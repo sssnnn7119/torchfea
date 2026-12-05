@@ -14,6 +14,10 @@ namespace torchfea
     /// @param[in] p_path Existing model archive.
     /// @return Independently owned analysis configuration.
     FEAController load_model_archive(const std::filesystem::path &p_path);
+    /// Reads a converged native result without an in-memory solver factorization.
+    /// @param[in] p_path Native result archive.
+    /// @return Owned equilibrium fields and diagnostics.
+    StaticResult load_result_archive(const std::filesystem::path &p_path);
     /// Writes displacement and equilibrium diagnostics to an NPZ archive.
     /// @param[in] p_result Converged solution.
     /// @param[in] p_path Output archive path.

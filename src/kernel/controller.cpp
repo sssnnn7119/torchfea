@@ -11,10 +11,9 @@ namespace torchfea
         controller.m_assembly.m_instance = {part->m_name, std::move(part)};
         return controller;
     }
-    StaticResult FEAController::solve(std::optional<std::reference_wrapper<std::ostream>> p_log,
-                                      bool p_keep_adjoint) const
+    StaticResult FEAController::solve(std::optional<std::reference_wrapper<std::ostream>> p_log) const
     {
-        return m_solver.solve(m_assembly, p_log, p_keep_adjoint);
+        return m_solver.solve(m_assembly, p_log);
     }
     void FEAController::save_model(const std::filesystem::path &p_path, bool p_include_source) const
     {

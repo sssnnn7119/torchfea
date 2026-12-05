@@ -9,6 +9,7 @@
 #include <iomanip>
 #include <limits>
 #include <span>
+#include <type_traits>
 #include <sstream>
 #include <stdexcept>
 
@@ -86,7 +87,7 @@ namespace torchfea
         /// @param[in] p_archive Open model archive borrowed for this read.
         /// @param[in] p_name Name of the archive entry.
         /// @return UTF-8 archive payload.
-        std::string read_bytes(zip_t &p_archive, const std::string &p_name)
+        std::string read_bytes(zip_t &p_archive, const std::string &p_name, std::string *p_header = nullptr)
         {
             zip_stat_t stat;
             if (zip_stat(&p_archive, p_name.c_str(), 0, &stat) < 0)
@@ -109,7 +110,40 @@ namespace torchfea
             }
             size_t offset =
                 10 + static_cast<unsigned char>(bytes[8]) + 256 * static_cast<unsigned char>(bytes[9]);
+            if (offset > bytes.size())
+            {
+                throw std::runtime_error("Truncated NPY header");
+            }
+            if (p_header)
+            {
+                *p_header = bytes.substr(10, offset - 10);
+            }
             return bytes.substr(offset);
+        }
+        /// Reads a numeric array in the layout emitted by the native result writer.
+        template <class Value>
+        std::vector<Value> read_values(zip_t &p_archive, const std::string &p_name, bool p_scalar = false)
+        {
+            std::string header;
+            const auto bytes = read_bytes(p_archive, p_name + ".npy", &header);
+            const size_t count = bytes.size() / sizeof(Value);
+            const std::string shape = p_scalar ? "" : std::to_string(count) +
+                (std::is_same_v<Value, Point> ? ", 3" : ",");
+            const std::string dtype = std::string(std::endian::native == std::endian::little ? "<" : ">") +
+                                      (std::is_same_v<Value, int32_t> ? "i4" : "f8");
+            if (bytes.size() % sizeof(Value) || (p_scalar && count != 1) ||
+                header.find("'descr': '" + dtype + "'") == std::string::npos ||
+                header.find("'fortran_order': False") == std::string::npos ||
+                header.find("'shape': (" + shape + ")") == std::string::npos)
+            {
+                throw std::runtime_error("Invalid native result array: " + p_name);
+            }
+            std::vector<Value> values(count);
+            if (count)
+            {
+                std::memcpy(values.data(), bytes.data(), bytes.size());
+            }
+            return values;
         }
     } // namespace
     void save_model_archive(const FEAController &p_model, const std::filesystem::path &p_path,
@@ -127,20 +161,22 @@ namespace torchfea
         for (auto &boundary : p_model.m_assembly.m_boundaries)
         {
             output_stream << "boundary " << std::quoted(boundary.m_instance) << ' '
-                          << std::quoted(boundary.m_node_set) << '\n';
+                          << std::quoted(boundary.m_node_set) << ' ' << std::quoted(boundary.m_name) << '\n';
         }
         for (auto &reference : p_model.m_assembly.m_reference_points)
         {
             output_stream << "rp " << reference.m_location[0] << ' ' << reference.m_location[1] << ' '
-                          << reference.m_location[2] << '\n';
+                          << reference.m_location[2] << ' ' << std::quoted(reference.m_name) << '\n';
         }
         for (auto &couple : p_model.m_assembly.m_constraints)
         {
             output_stream << "couple " << std::quoted(couple.m_instance) << ' '
-                          << std::quoted(couple.m_node_set) << ' ' << couple.m_reference_point << '\n';
+                          << std::quoted(couple.m_node_set) << ' ' << couple.m_reference_point << ' ' << std::quoted(couple.m_name) << '\n';
         }
         Fields fields{{"input", byte_array(p_model.m_input.m_text)},
                       {"setup", byte_array(output_stream.str())}};
+        const auto &nodes = p_model.m_assembly.m_instance.m_part->m_nodes;
+        fields["nodes"] = doubles(std::span(nodes), std::to_string(nodes.size()) + ", 3");
         if (p_include_source)
         {
             fields["source_code"] = byte_array(kernel_source());
@@ -156,6 +192,16 @@ namespace torchfea
             throw std::runtime_error("Cannot open " + p_path.string());
         }
         auto controller = FEAController::from_inp({read_bytes(*archive, "input.npy")});
+        if (zip_name_locate(archive.get(), "nodes.npy", 0) >= 0)
+        {
+            auto nodes = read_values<Point>(*archive, "nodes");
+            auto &instance = controller.m_assembly.m_instance;
+            if (nodes.size() != instance.m_part->m_nodes.size())
+                throw std::runtime_error("Archived reference nodes do not match the mesh");
+            auto part = std::make_shared<Part>(*instance.m_part);
+            part->m_nodes = std::move(nodes);
+            instance.m_part = std::move(part);
+        }
         std::istringstream input_stream(read_bytes(*archive, "setup.npy"));
         for (std::string key; input_stream >> key;)
         {
@@ -174,6 +220,9 @@ namespace torchfea
             {
                 BoundaryCondition boundary;
                 input_stream >> std::quoted(boundary.m_instance) >> std::quoted(boundary.m_node_set);
+                std::string suffix;
+                std::getline(input_stream, suffix);
+                std::istringstream(suffix) >> std::quoted(boundary.m_name);
                 controller.m_assembly.m_boundaries.push_back(boundary);
             }
             else if (key == "rp")
@@ -183,6 +232,9 @@ namespace torchfea
                 {
                     input_stream >> coordinate;
                 }
+                std::string suffix;
+                std::getline(input_stream, suffix);
+                std::istringstream(suffix) >> std::quoted(reference.m_name);
                 controller.m_assembly.m_reference_points.push_back(reference);
             }
             else if (key == "couple")
@@ -190,6 +242,9 @@ namespace torchfea
                 Couple couple;
                 input_stream >> std::quoted(couple.m_instance) >> std::quoted(couple.m_node_set) >>
                     couple.m_reference_point;
+                std::string suffix;
+                std::getline(input_stream, suffix);
+                std::istringstream(suffix) >> std::quoted(couple.m_name);
                 controller.m_assembly.m_constraints.push_back(couple);
             }
             else
@@ -203,19 +258,64 @@ namespace torchfea
         }
         return controller;
     }
+    StaticResult load_result_archive(const std::filesystem::path &p_path)
+    {
+        std::unique_ptr<zip_t, decltype(&zip_discard)> archive(
+            zip_open(p_path.string().c_str(), ZIP_RDONLY, nullptr), zip_discard);
+        if (!archive)
+        {
+            throw std::runtime_error("Cannot open " + p_path.string());
+        }
+        StaticResult result{};
+        result.m_generalized_coordinates = read_values<double>(*archive, "GC");
+        result.m_displacement = read_values<Point>(*archive, "displacement");
+        result.m_work_conditions.m_load_values = read_values<double>(*archive, "pressures");
+        if (zip_name_locate(archive.get(), "load_names.npy", 0) >= 0)
+        {
+            std::istringstream names(read_bytes(*archive, "load_names.npy"));
+            for (std::string name; names >> std::quoted(name);)
+                result.m_work_conditions.m_load_names.push_back(name);
+            if (result.m_work_conditions.m_load_names.size() != result.m_work_conditions.m_load_values.size())
+                throw std::runtime_error("Invalid archived load names");
+        }
+        result.m_energy = read_values<double>(*archive, "energy", true).front();
+        result.m_residual = read_values<double>(*archive, "residual", true).front();
+        result.m_total_time = read_values<double>(*archive, "total_time", true).front();
+        if (result.m_displacement.empty() || result.m_generalized_coordinates.empty() ||
+            read_bytes(*archive, "converged.npy") != std::string(1, 1))
+        {
+            throw std::runtime_error("Expected a converged native static result");
+        }
+        result.m_iterations = -1;  // Earlier archives omitted the iteration count.
+        if (zip_name_locate(archive.get(), "iterations.npy", 0) >= 0)
+        {
+            result.m_iterations = read_values<int32_t>(*archive, "iterations", true).front();
+        }
+        return result;
+    }
     void save_result_archive(const StaticResult &p_result, const std::filesystem::path &p_path)
     {
+        const int32_t iterations = p_result.m_iterations;
         Fields fields{
             {"GC", doubles(std::span(p_result.m_generalized_coordinates),
                            std::to_string(p_result.m_generalized_coordinates.size()) + ",")},
             {"displacement", doubles(std::span(p_result.m_displacement),
                                      std::to_string(p_result.m_displacement.size()) + ", 3")},
+            {"iterations", npy(std::endian::native == std::endian::little ? "<i4" : ">i4", "",
+                               std::string_view(reinterpret_cast<const char *>(&iterations), sizeof(iterations)))},
             {"energy", doubles(std::span<const double>(std::array{p_result.m_energy}), "")},
             {"residual", doubles(std::span<const double>(std::array{p_result.m_residual}), "")},
-            {"pressures", doubles(std::span(p_result.m_pressures),
-                                  std::to_string(p_result.m_pressures.size()) + ",")},
+            {"pressures", doubles(std::span(p_result.m_work_conditions.m_load_values),
+                                  std::to_string(p_result.m_work_conditions.m_load_values.size()) + ",")},
             {"total_time", doubles(std::span<const double>(std::array{p_result.m_total_time}), "")},
             {"converged", npy("|b1", "", std::string(1, 1))}};
+        if (!p_result.m_work_conditions.m_load_names.empty())
+        {
+            std::ostringstream names;
+            for (const auto &name : p_result.m_work_conditions.m_load_names)
+                names << std::quoted(name) << '\n';
+            fields["load_names"] = byte_array(names.str());
+        }
         torchfea::save(p_path, fields);
     }
 } // namespace torchfea

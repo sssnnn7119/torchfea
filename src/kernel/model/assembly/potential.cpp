@@ -1,24 +1,12 @@
 #include "model/assembly/potential.h"
-#include "model/elements/factory.h"
-#include "model/loads/pressure_block.h"
 #include <ATen/core/grad_mode.h>
 #include <algorithm>
 namespace torchfea
 {
     Potential::Potential(const Assembly &p_assembly) : m_coordinates(p_assembly)
     {
-        const auto &part = *p_assembly.m_instance.m_part;
-        m_terms.push_back({make_element(part.m_elements, points(part.m_nodes)), 1, {}});
-        for (const auto &pressure : p_assembly.m_loads)
-        {
-            if (pressure.m_instance != p_assembly.m_instance.m_name || !std::isfinite(pressure.m_value))
-            {
-                throw std::invalid_argument("Invalid pressure on " + pressure.m_instance);
-            }
-            m_terms.push_back({std::make_unique<PressureBlock>(part.m_surfaces.at(pressure.m_surface)),
-                               pressure.m_value, {}});
-        }
-        prepare_tangent(part.m_nodes.size());
+        m_terms = energy_terms(p_assembly, points(p_assembly.m_instance.m_part->m_nodes));
+        prepare_tangent(p_assembly.m_instance.m_part->m_nodes.size());
     }
     void Potential::prepare_tangent(size_t p_node_count)
     {
@@ -98,11 +86,9 @@ namespace torchfea
         Evaluation evaluation;
         const int full_dofs = kinematics.m_position.numel();
         Vector force;
-        Eigen::MatrixXd loads;
         if (p_derivatives)
         {
             force.setZero(full_dofs);
-            loads.setZero(full_dofs, m_terms.size() - 1);
             m_full_tangent.coeffs().setZero();
         }
         for (size_t term_index = 0; term_index < m_terms.size(); ++term_index)
@@ -121,7 +107,7 @@ namespace torchfea
                 evaluation.m_energy += term.m_scale * response.m_energy.sum().item<double>();
                 if (p_derivatives)
                 {
-                    add_derivatives(term_index, first_cell, response, force, loads);
+                    add_derivatives(term_index, first_cell, response, force);
                 }
             }
         }
@@ -131,13 +117,11 @@ namespace torchfea
             evaluation.m_residual = transpose * force;
             evaluation.m_tangent = transpose * (m_full_tangent * kinematics.m_jacobian) +
                                    m_coordinates.curvature(kinematics, force);
-            evaluation.m_load_derivative = transpose * loads;
-            evaluation.m_map = std::move(kinematics.m_jacobian);
         }
         return evaluation;
     }
     void Potential::add_derivatives(size_t p_term_index, int64_t p_first_cell, const CellResponse &p_response,
-                                    Vector &p_force, Eigen::MatrixXd &p_loads)
+                                    Vector &p_force)
     {
         const auto &term = m_terms[p_term_index];
         const auto nodes = term.m_block->m_nodes.accessor<int64_t, 2>();
@@ -154,10 +138,6 @@ namespace torchfea
                 const int column_node = column / 3;
                 const int global_column = 3 * nodes[block_cell][column_node] + column % 3;
                 p_force[global_column] += term.m_scale * residual[cell][column];
-                if (p_term_index)
-                {
-                    p_loads(global_column, p_term_index - 1) += residual[cell][column];
-                }
                 const int start = column_starts[global_column];
                 for (int row_node = 0; row_node < nodes.size(1); ++row_node)
                 {

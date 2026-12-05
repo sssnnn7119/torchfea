@@ -1,5 +1,6 @@
 #pragma once
 #include "model/instance.h"
+#include <ATen/core/Tensor.h>
 #include "model/loads/pressure.h"
 #include "model/constraints/couple.h"
 #include "model/reference_points.h"
@@ -19,6 +20,9 @@ namespace torchfea
         std::vector<ReferencePoint> m_reference_points;
         std::vector<Couple> m_constraints;
 
+        /// Assembles the reduced analytic cell forces with a differentiable coordinate map.
+        at::Tensor assemble_force(const at::Tensor &p_gc, const at::Tensor &p_reference,
+                                  const at::Tensor &p_loads) const;
         /// Registers a named pressure on an instance surface.
         /// @param[in] p_load Surface pressure in model units.
         void add_load(Pressure p_load);

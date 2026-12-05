@@ -15,14 +15,13 @@ namespace torchfea
         /// Builds the compressed nodal matrix and maps local Hessian columns to its values.
         /// @param[in] p_node_count Total mesh nodes, including fixed and coupled nodes.
         void prepare_tangent(size_t p_node_count);
-        /// Adds a batch of analytic nodal derivatives to the global residual, pressure derivatives and tangent.
+        /// Adds a batch of analytic nodal derivatives to the global residual and tangent.
         /// @param[in] p_term_index Solid or pressure term in assembly order.
         /// @param[in] p_first_cell First connectivity row of this batch.
         /// @param[in] p_response Local residuals and tangents.
         /// @param[in,out] p_force Global nodal residual.
-        /// @param[in,out] p_loads Derivatives of the residual with respect to individual pressures.
         void add_derivatives(size_t p_term_index, int64_t p_first_cell, const CellResponse &p_response,
-                             Vector &p_force, Eigen::MatrixXd &p_loads);
+                             Vector &p_force);
 
       public:
         /// Prepares solid and surface integration kernels.

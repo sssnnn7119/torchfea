@@ -1,108 +1,89 @@
-"""Python model ownership and first-order equilibrium differentiation."""
+"""Coordinates the native assembly, solver and model archive."""
+
 import ctypes as ct
 import os
-import weakref
+from typing import Self
 
-import torch
-from torch.autograd.function import once_differentiable
+from torch import Tensor
 
-from ._native import ResultInfo, check, lib
-
-
-class _Result:
-    def __init__(self, handle):
-        """Takes ownership of a result produced by a successful native solve."""
-        self.handle = handle
-        weakref.finalize(self, lib.torchfea_free_result, handle)
-
-
-class _Equilibrium(torch.autograd.Function):
-    @staticmethod
-    def forward(ctx, model, pressures, tolerance):
-        """Solves with a snapshot of the loads and saves the adjoint if requested."""
-        values = pressures.detach().contiguous() if pressures is not None else None
-        track = pressures is not None and ctx.needs_input_grad[1]
-        handle = ct.c_void_p()
-        check(lib.torchfea_solve(
-            model._handle, values.data_ptr() if values is not None else None,
-            values.numel() if values is not None else 0, tolerance, track, None, ct.byref(handle),
-        ))
-        result = _Result(handle)
-        info = ResultInfo()
-        check(lib.torchfea_get_result_info(handle, ct.byref(info)))
-        displacement = torch.empty((info.node_count, 3), device="cpu", dtype=torch.float64)
-        check(lib.torchfea_displacement(handle, displacement.data_ptr(), displacement.numel()))
-        if track:
-            ctx.result = result
-            ctx.count = values.numel()
-        return displacement
-
-    @staticmethod
-    @once_differentiable
-    def backward(ctx, seed):
-        """Applies the retained equilibrium adjoint to the upstream nodal gradient."""
-        seed = seed.contiguous()
-        gradients = seed.new_empty(ctx.count)
-        check(lib.torchfea_pressure_vjp(ctx.result.handle, seed.data_ptr(), seed.numel(),
-                                       gradients.data_ptr(), gradients.numel()))
-        return None, gradients, None
+from ._native import ModelHandle, check, lib
+from .model import Assembly, ReferencePoint, boundarys, constraints, loads
+from .solver import StaticImplicitSolver, StaticResult
+from .model.assembly import _REFERENCE
 
 
 class FEAController:
-    def __init__(self, handle):
-        """Takes ownership of an initialized native controller."""
-        self._handle = handle
-        weakref.finalize(self, lib.torchfea_free_model, handle)
+    def __init__(self, model: ModelHandle):
+        """Owns the imported model and restores its native solver settings."""
+        self.assembly = Assembly(model)
+        tolerance, iterations = ct.c_double(), ct.c_int32()
+        check(
+            lib.torchfea_get_solver_options(
+                model.ptr, ct.byref(tolerance), ct.byref(iterations)
+            )
+        )
+        self.solver = StaticImplicitSolver(iterations.value, tolerance.value)
+
+    @property
+    def solver(self) -> StaticImplicitSolver:
+        """Returns this model's static solver."""
+        return self._solver
+
+    @solver.setter
+    def solver(self, value: StaticImplicitSolver) -> None:
+        """Binds a static solver to this controller's assembly."""
+        if value.assembly is not None and value.assembly is not self.assembly:
+            raise ValueError("Solver is already bound to another model")
+        value.assembly = self.assembly
+        self._solver = value
 
     @classmethod
-    def from_inp(cls, path):
-        """Reads the solid mesh, named sets and Neo-Hookean material sections."""
-        handle = ct.c_void_p()
-        check(lib.torchfea_read_inp(os.fspath(path).encode(), ct.byref(handle)))
-        return cls(handle)
+    def from_inp(cls, path: str | os.PathLike[str]) -> Self:
+        """Reads a C3D4 input deck directly into a controller."""
+        return cls(ModelHandle(lib.torchfea_read_inp, os.fsencode(path)))
 
     @classmethod
-    def load_model(cls, path):
-        """Restores the model and analysis configuration from a native NPZ archive."""
-        handle = ct.c_void_p()
-        check(lib.torchfea_load_model(os.fspath(path).encode(), ct.byref(handle)))
-        return cls(handle)
+    def load_model(cls, path: str | os.PathLike[str]) -> Self:
+        """Restores the native assembly and solver from a model archive."""
+        return cls(ModelHandle(lib.torchfea_load_model, os.fsencode(path)))
 
-    def save_model(self, path):
-        """Saves a reproducible native model archive with its source snapshot."""
-        check(lib.torchfea_save_model(self._handle, os.fspath(path).encode()))
+    def save_model(self, path, if_save_source_code=True):
+        """Archives the native model, current pressure values and optional source snapshot."""
+        self.solver._configure()
+        model = self.assembly._snapshot()
+        check(
+            lib.torchfea_save_model_options(
+                model.ptr, os.fsencode(path), if_save_source_code
+            )
+        )
 
-    def add_pressure(self, instance, surface, value, name=None):
-        """Adds follower pressure in model stress units to the named surface."""
-        check(lib.torchfea_add_pressure(self._handle, instance.encode(), surface.encode(), value,
-                                       None if name is None else name.encode()))
+    def solve(
+        self, pressures: Tensor | None = None, tolerance: float | None = None
+    ) -> StaticResult:
+        """Returns the StaticResult produced by the assigned solver."""
+        return self.solver.solve(pressures=pressures, tolerance=tolerance)
 
     def fix_nodes(self, instance, node_set):
-        """Fixes all translation components of the selected nodes."""
-        check(lib.torchfea_fix_nodes(self._handle, instance.encode(), node_set.encode()))
+        """Registers a fixed node set via the assembly."""
+        return self.assembly.add_boundary(
+            boundarys.Boundary_Condition(instance, node_set)
+        )
 
     def add_reference_point(self, location):
-        """Returns the index of a new six-degree-of-freedom reference point."""
-        reference = ct.c_int32()
-        check(lib.torchfea_add_reference_point(self._handle, *location, ct.byref(reference)))
-        return reference.value
+        """Registers a reference point and returns its native index."""
+        name = self.assembly.add_reference_point(ReferencePoint(location))
+        return self.assembly._index(_REFERENCE, name)
 
     def couple(self, instance, node_set, reference_point):
-        """Constrains the selected nodes to move rigidly with the reference point."""
-        check(lib.torchfea_couple(self._handle, instance.encode(), node_set.encode(), reference_point))
+        """Registers a coupling to an existing native reference index."""
+        name = self.assembly._name(_REFERENCE, reference_point)
+        return self.assembly.add_constraint(
+            constraints.Couple(instance, node_set, name)
+        )
 
-    def solve(self, pressures=None, tolerance=1e-8):
-        """Returns nodal displacement with shape (node_count, 3).
+    def add_pressure(self, instance, surface, value, name=None):
+        """Registers a pressure via the assembly."""
+        return self.assembly.add_load(loads.Pressure(instance, surface, value), name)
 
-        Args:
-            pressures: Optional CPU float64 tensor in pressure insertion order.
-                Supports first-order reverse-mode derivatives of displacement.
-            tolerance: Maximum absolute reduced force for convergence.
-        """
-        if pressures is not None:
-            if pressures.device.type != "cpu" or pressures.dtype != torch.float64:
-                raise ValueError("Expected CPU float64 pressures")
-            pressures = pressures.reshape(-1)
-            if not pressures.numel():
-                raise ValueError("Use None to solve with the model's saved loads")
-        return _Equilibrium.apply(self, pressures, tolerance)
+
+load_model = FEAController.load_model

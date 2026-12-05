@@ -12,7 +12,7 @@ namespace torchfea
         /// @param[in] p_derivatives Requests residual and tangent in node-major order.
         /// @return Per-cell contributions before load scaling and global assembly.
         virtual CellResponse evaluate(const Tensor &p_positions, int64_t p_first_cell,
-                                      bool p_derivatives) const = 0;
+                                      bool p_derivatives, bool p_tangent = true) const = 0;
         /// Releases the owned cell data.
         virtual ~EnergyBlock() = default;
     };

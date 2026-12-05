@@ -1,4 +1,7 @@
 #include "model/assembly.h"
+#include "model/assembly/reduced_coordinates.h"
+#include "model/assembly/energy_term.h"
+#include <torch/csrc/autograd/autograd.h>
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -6,6 +9,25 @@
 
 namespace torchfea
 {
+    Tensor Assembly::assemble_force(const Tensor &p_gc, const Tensor &p_reference, const Tensor &p_loads) const
+    {
+        const auto displacement = ReducedCoordinates(*this).displacement(p_gc, p_reference);
+        const auto positions = p_reference + displacement;
+        auto force = at::zeros_like(positions);
+        const auto terms = energy_terms(*this, p_reference);
+        for (size_t index = 0; index < terms.size(); ++index)
+        {
+            const auto &block = *terms[index].m_block;
+            const auto local = positions.index({block.m_nodes});
+            auto residual = block.evaluate(local, 0, true, false).m_residual.reshape({-1, 3});
+            if (index > 0)
+                residual = p_loads[index - 1] * residual;
+            force = force.index_add(0, block.m_nodes.flatten(), residual);
+        }
+        // Apply the transpose of the kinematic map, retaining its dependence on the reference geometry.
+        return torch::autograd::grad({displacement}, {p_gc}, {force}, true, true).front();
+    }
+
     void Assembly::require_node_set(const std::string &p_instance, const std::string &p_node_set) const
     {
         if (!m_instance.m_part || m_instance.m_name != p_instance ||

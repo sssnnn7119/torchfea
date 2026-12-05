@@ -3,7 +3,7 @@
 namespace torchfea
 {
     MaterialResponse neo_hookean_response(const Tensor &p_gradient, const Tensor &p_mu,
-                                          const Tensor &p_kappa, bool p_derivatives)
+                                          const Tensor &p_kappa, bool p_derivatives, bool p_tangent)
     {
         const auto first = p_gradient.select(1, 0);
         const auto second = p_gradient.select(1, 1);
@@ -25,6 +25,10 @@ namespace torchfea
             const auto bulk = (p_kappa * jacobian * (2 * jacobian - 1) + (2.0 / 9) * p_mu * trace)
                                   .view({-1, 1, 1});
             response.m_stress = shear * p_gradient + pressure * inverse_transpose;
+            if (!p_tangent)
+            {
+                return response;
+            }
             const auto coupling = (-2.0 / 3) * shear * p_gradient;
             response.m_elasticity = at::einsum("eij,ekl->eijkl",
                                                {bulk * inverse_transpose + coupling, inverse_transpose}).contiguous();

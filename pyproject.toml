@@ -21,6 +21,13 @@ build-backend = "setuptools.build_meta"
 [tool.setuptools.packages.find]
 where = ["python"]
 
+[tool.uv]
+cache-keys = [
+    { file = "pyproject.toml" }, { file = "setup.py" }, { file = "CMakeLists.txt" },
+    { file = "cmake/*.in" }, { file = "include/*.h" }, { file = "src/**/*.h" },
+    { file = "src/**/*.cpp" }, { file = "python/**/*.py" }, { file = "thirdparty/eigen/README.torchfea.md" },
+]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"

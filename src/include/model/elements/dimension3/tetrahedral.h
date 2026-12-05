@@ -13,7 +13,7 @@ namespace torchfea
         /// @param[in] p_reference Undeformed nodal coordinates in mesh order.
         C3D4(const ElementBlock &p_block, const Tensor &p_reference);
         CellResponse evaluate(const Tensor &p_positions, int64_t p_first_cell,
-                              bool p_derivatives) const override;
+                              bool p_derivatives, bool p_tangent = true) const override;
     };
 
 } // namespace torchfea

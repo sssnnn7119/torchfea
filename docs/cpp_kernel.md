@@ -13,6 +13,8 @@
 | `model.boundarys.boundary_condition`、`model.constraints.couple` | [boundary_condition](../src/kernel/model/boundarys/boundary_condition.cpp)、[couple](../src/kernel/model/constraints/couple.cpp) | 确定固定节点和耦合节点所属的参考点，检查重叠约束。 |
 | `model.assembly`、`utils.rotation` | [assembly/potential](../src/kernel/model/assembly/potential.cpp)、[assembly/reduced_coordinates](../src/kernel/model/assembly/reduced_coordinates.cpp)、[utils/rotation](../src/kernel/utils/rotation.cpp) | 复用节点切线的稀疏结构，累加单元和载荷的解析残差与切线。刚性耦合的转动导数通过 LibTorch 自动微分计算，用于自由度约化。 |
 | `solver.sparse_solver` | [solver/sparse_solver](../src/kernel/solver/sparse_solver.cpp) | 分解约化刚度矩阵，使用已分解的矩阵求解右端项。Linux / Windows x86-64 默认使用 oneMKL PARDISO。 |
-| `solver.static.solver`、`solver.static.result` | [static/solver](../src/kernel/solver/static/solver.cpp)、[static/result](../src/kernel/solver/static/result.cpp) | Newton 迭代和能量线搜索，生成静力结果，按需复用平衡态分解计算压力梯度。 |
+| `solver.static.solver`、`solver.static.result` | [static/solver](../src/kernel/solver/static/solver.cpp)、[static/result](../src/kernel/solver/static/result.cpp)、[static/sensitivity](../src/kernel/solver/static/sensitivity.cpp) | Newton 迭代和能量线搜索，生成静力结果，在收敛坐标处分解刚度，利用目标偏导与残差功的设计导数求灵敏度。 |
+
+[LibTorch 算子](../src/kernel/bindings/tensor_assembly.cpp) 接收 Python 传来的张量。平衡态反向节点持有正向求解时的装配快照，因此在 Python 释放模型后仍可求导。
 
 原生 NPZ 读写位于 [io/archive](../src/kernel/io/archive.cpp)。[C99 接口](../src/torchfea.cpp) 负责句柄、异常转换和缓冲区访问。

@@ -21,6 +21,8 @@ namespace torchfea
         /// @param[in] p_derivatives Requests the tangent and kinematic derivatives.
         /// @return Nodal positions and requested derivatives.
         Kinematics evaluate(const Vector &p_generalized_coordinates, bool p_derivatives) const;
+        /// Expands generalized coordinates using tensor operations that retain shape and state derivatives.
+        Tensor displacement(const Tensor &p_gc, const Tensor &p_reference) const;
         /// Contracts nodal forces with the second derivative of the rigid motion.
         /// @param[in] p_kinematics Current coordinate map and its rotational curvature.
         /// @param[in] p_force Full nodal residual in component order.

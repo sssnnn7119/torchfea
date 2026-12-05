@@ -9,6 +9,7 @@ namespace torchfea
     {
         std::string m_instance, m_node_set;
         int m_reference_point;
+        std::string m_name;
     };
     /// Assigns coupled nodes to controlling reference points and checks for overlapping constraints.
     /// @param[in] p_instance Instance providing the named node sets.

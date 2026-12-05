@@ -9,7 +9,7 @@ namespace torchfea
         }
         m_nodes = connectivity(p_faces);
     }
-    CellResponse PressureBlock::evaluate(const Tensor &p_positions, int64_t, bool p_derivatives) const
+    CellResponse PressureBlock::evaluate(const Tensor &p_positions, int64_t, bool p_derivatives, bool p_tangent) const
     {
         const auto first = p_positions.select(1, 0);
         const auto second = p_positions.select(1, 1);
@@ -21,6 +21,10 @@ namespace torchfea
         {
             // Differentiate the oriented triple product. This also works for a face through the origin.
             response.m_residual = at::cat({normal, at::cross(third, first, 1), at::cross(first, second, 1)}, 1) / 6;
+            if (!p_tangent)
+            {
+                return response;
+            }
             const auto cross_matrix = [](const Tensor &p_vector)
             {
                 const auto x = p_vector.select(1, 0), y = p_vector.select(1, 1), z = p_vector.select(1, 2);

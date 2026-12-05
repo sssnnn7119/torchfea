@@ -1,6 +1,6 @@
 # TorchFEA
 
-TorchFEA 的 C++ 内核使用 LibTorch 批量计算 C3D4 单元和三角形压力面的解析残差与切线矩阵，在 Linux 和 Windows 的 x86-64 构建中默认使用 Intel oneMKL PARDISO 求解静力平衡。Newton 更新和压力梯度的伴随求解都使用实对称不定矩阵的 LDLᵀ 分解。当前版本支持单部件、单实例、C3D4、可压缩 Neo-Hookean 材料、三角形表面压力、固定节点以及节点与六自由度参考点的有限转动耦合。坐标、位移和求解使用 CPU float64。
+TorchFEA 的 C++ 内核使用 LibTorch 批量计算 C3D4 单元和三角形压力面的解析残差与切线矩阵，在 Linux 和 Windows 的 x86-64 构建中默认使用 Intel oneMKL PARDISO 求解静力平衡。Newton 更新和静力灵敏度的伴随求解都使用实对称不定矩阵的 LDLᵀ 分解。当前版本支持单部件、单实例、C3D4、可压缩 Neo-Hookean 材料、三角形表面压力、固定节点以及节点与六自由度参考点的有限转动耦合。坐标、位移和求解使用 CPU float64。
 
 ## 构建原生算例
 
@@ -32,21 +32,25 @@ CMake 通过 oneMKL 的官方配置链接 LP64 接口。oneMKL 安装在自定�
 
 ```python
 import torch
-from torchfea import FEAController
+import torchfea
 
-model = FEAController.from_inp("examples/models/C3D4.inp")
-model.fix_nodes("final_model", "surface_0_Bottom")
-reference = model.add_reference_point([0, 0, 80])
-model.couple("final_model", "surface_0_Head", reference)
-model.add_pressure("final_model", "surface_1_All", 0.06)
-
+fem = torchfea.FEA_INP()
+fem.read_inp("examples/models/C3D4.inp")
+fe = torchfea.from_inp(fem)
+fe.solver = torchfea.solver.StaticImplicitSolver(tol_error=1e-8)
+fe.assembly.add_boundary(torchfea.boundarys.Boundary_Condition("final_model", "surface_0_Bottom"))
+head = fe.assembly.add_reference_point(torchfea.ReferencePoint([0, 0, 80]))
+fe.assembly.add_constraint(torchfea.constraints.Couple("final_model", "surface_0_Head", head))
 pressure = torch.tensor(0.06, dtype=torch.float64, requires_grad=True)
-displacement = model.solve(pressure)
-displacement.square().sum().backward()
+fe.assembly.add_load(torchfea.loads.Pressure("final_model", "surface_1_All", pressure), "pressure-1")
+result = fe.solve()
+result.displacement.square().mean().backward()
 print(pressure.grad)
 ```
 
-Python 的一阶压力梯度与 C 接口的 `torchfea_pressure_vjp` 共用平衡态伴随实现。多项压力按添加顺序传入。原生模型 NPZ 包含原始 INP、分析设置及源码，支持 `FEAController.load_model()`。结果 NPZ 中的 `GC` 是约化自由度，`displacement` 形状为 `[节点数, 3]`。这些原生归档使用独立于旧 Python 对象序列化的数据格式。
+`fe.solve()` 返回 `torchfea.solver.StaticResult`。用 `result.GC` 访问约化自由度，用 `result.displacement` 访问节点位移。压力算例沿用旧版的 `fe.solver.get_sensitivity(result, design_vars, apply_func, compute_objective_func)`。在 `apply_func` 中可以把设计变量赋给部件的 `nodes`、已注册的载荷值，或同时赋给两者。求解器计算目标对约化坐标和设计变量的偏导，求解 `K W = -∂J/∂GC`，再对 `WᵀR` 求设计导数。节点位移通过约束运动学关联到 `GC`。Python 只调用用户定义的设计映射和目标函数。它们生成的张量通过 `torch.ops.torchfea` 直接传入 LibTorch，C++ 在同一张计算图上计算目标偏导和残差功导数。对求解结果调用 PyTorch `backward()` 时，C++ 的平衡态反向节点使用同一套伴随求解。
+
+`result.save(path)` 和 `torchfea.solver.StaticResult.load(path)` 保存和读取平衡态。用匹配的模型对读回的结果调用 `get_sensitivity` 时，求解器恢复当时的载荷，在已有平衡态重新分解刚度矩阵。`torchfea_get_sensitivity` 是 C ABI 2 的通用入口，调用方提供目标偏导和残差功求导回调。更新旧的动态库时需要同步更新绑定并重新编译 C 调用方。需要用 `get_mesh()` 或 `show_all()` 可视化时，在 Python 环境中安装 PyVista。
 
 ## 代码组织
 
@@ -54,7 +58,7 @@ Python 的一阶压力梯度与 C 接口的 `torchfea_pressure_vjp` 共用平衡
 - `src/include/` 存放内核的私有声明，`src/kernel/` 以相同相对路径和文件名存放实现。内部模块沿用旧 Python 包的分工。
 - `model/elements/dimension3/` 放实体单元，`model/elements/materials/` 放本构，`model/loads/`、`model/boundarys/` 和 `model/constraints/` 分别管理载荷、边界和约束。
 - `model/assembly/` 负责能量、切线装配和自由度约化，`solver/static/` 负责 Newton 迭代、静力结果与伴随，`solver/sparse_solver` 封装稀疏直接求解。
-- `python/torchfea/` 管理 ctypes 绑定、模型句柄以及 PyTorch 反向传播。
+- `python/torchfea/` 管理模型句柄，通过 ctypes 调用 C ABI，通过 PyTorch 注册算子传递带计算图的张量。
 - `examples/pressure_test/` 包含 C++ 压力算例和 Python 压力梯度算例，`tests/` 包含小型非连续编号网格、归档往返和有限差分梯度回归。
 
 代码规范沿用 [cpgeo 编码规范原文](docs/CODING_RULES.md)。其中的曲面重建和网格拓扑算法描述属于 cpgeo，TorchFEA 的数值模块见 [内核模块说明](docs/cpp_kernel.md)。

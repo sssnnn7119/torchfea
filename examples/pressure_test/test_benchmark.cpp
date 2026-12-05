@@ -69,7 +69,7 @@ int main(int p_argc, char **p_argv)
         check(torchfea_save_model(model.get(), (base + "_model.npz").c_str()));
         torchfea_result *raw_result = nullptr;
         check(
-            torchfea_solve(model.get(), nullptr, 0, 1e-8, false, (base + ".log").c_str(), &raw_result));
+            torchfea_solve(model.get(), nullptr, 0, 1e-8, (base + ".log").c_str(), &raw_result));
         std::unique_ptr<torchfea_result, decltype(&torchfea_free_result)> result(raw_result,
                                                                                  torchfea_free_result);
         check(torchfea_save_result(result.get(), (base + "_results.npz").c_str()));

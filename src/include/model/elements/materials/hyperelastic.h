@@ -10,5 +10,5 @@ namespace torchfea
     /// @param[in] p_derivatives Requests first Piola stress and material tangent.
     /// @return Energy density and the requested derivatives with respect to the gradient.
     MaterialResponse neo_hookean_response(const Tensor &p_gradient, const Tensor &p_mu,
-                                          const Tensor &p_kappa, bool p_derivatives);
+                                          const Tensor &p_kappa, bool p_derivatives, bool p_tangent = true);
 } // namespace torchfea

@@ -1,16 +1,42 @@
 #include "solver/static/solver.h"
 
 #include "model/assembly/potential.h"
-#include "solver/static/pressure_adjoint.h"
+#include "solver/sparse_solver.h"
 #include <cmath>
 #include <chrono>
 #include <iomanip>
 
 namespace torchfea
 {
+    Vector StaticImplicitSolver::solve_adjoint(const Assembly &p_assembly, const Vector &p_gc,
+                                               const Vector &p_objective_gc) const
+    {
+        if (p_objective_gc.size() != p_gc.size())
+            throw std::invalid_argument("Invalid objective coordinate gradient");
+        SparseSolver factor;
+        {
+            Potential potential(p_assembly);
+            if (p_gc.size() != potential.size())
+                throw std::invalid_argument("Equilibrium coordinate count does not match the model");
+            factor.factorize(potential.evaluate(p_gc, true).m_tangent);
+        }
+        return factor.solve(-p_objective_gc);
+    }
+
+    Vector StaticImplicitSolver::get_sensitivity(const Assembly &p_assembly, const Vector &p_gc,
+        const std::function<std::pair<Vector, Vector>()> &p_objective_derivatives,
+        const std::function<Vector(const Vector &)> &p_work_derivative) const
+    {
+        const auto [objective_gc, objective_design] = p_objective_derivatives();
+        const Vector adjoint = solve_adjoint(p_assembly, p_gc, objective_gc);
+        const Vector work_design = p_work_derivative(adjoint);
+        if (work_design.size() != objective_design.size())
+            throw std::invalid_argument("Inconsistent design gradient dimensions");
+        return objective_design + work_design;
+    }
+
     StaticResult StaticImplicitSolver::solve(const Assembly &p_assembly,
-                                             std::optional<std::reference_wrapper<std::ostream>> p_log,
-                                             bool p_keep_adjoint) const
+                                             std::optional<std::reference_wrapper<std::ostream>> p_log) const
     {
         if (!p_assembly.m_instance.m_part || (!std::isfinite(m_tolerance) || m_tolerance <= 0) ||
             m_max_iterations < 1)
@@ -24,7 +50,7 @@ namespace torchfea
         {
             throw std::invalid_argument("No free coordinates");
         }
-        auto state = std::make_shared<PressureAdjoint>();
+        SparseSolver linear_solver;
         for (int iteration = 0; iteration <= m_max_iterations; ++iteration)
         {
             auto evaluation = potential.evaluate(coordinates, true);
@@ -57,23 +83,17 @@ namespace torchfea
                 result.m_energy = evaluation.m_energy;
                 result.m_residual = error;
                 result.m_iterations = iteration;
-                if (p_keep_adjoint)
-                {
-                    state->m_solver.factorize(evaluation.m_tangent);
-                    state->m_map = std::move(evaluation.m_map);
-                    state->m_load_derivative = std::move(evaluation.m_load_derivative);
-                    result.m_adjoint = state;
-                }
                 result.m_total_time =
                     std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
-                for (const auto &pressure : p_assembly.m_loads)
+                for (const auto &load : p_assembly.m_loads)
                 {
-                    result.m_pressures.push_back(pressure.m_value);
+                    result.m_work_conditions.m_load_names.push_back(load.m_name);
+                    result.m_work_conditions.m_load_values.push_back(load.m_value);
                 }
                 return result;
             }
-            state->m_solver.factorize(evaluation.m_tangent);
-            const Vector step = state->m_solver.solve(-evaluation.m_residual);
+            linear_solver.factorize(evaluation.m_tangent);
+            const Vector step = linear_solver.solve(-evaluation.m_residual);
             bool accepted = false;
             const double slope = evaluation.m_residual.dot(step);
             for (double alpha = 1; alpha >= 1. / 65536; alpha *= 0.5)

@@ -143,6 +143,38 @@ namespace torchfea
         }
         return kinematics;
     }
+    Tensor ReducedCoordinates::displacement(const Tensor &p_gc, const Tensor &p_reference) const
+    {
+        TORCH_CHECK(p_gc.numel() == size(), "Invalid reduced coordinate count");
+        std::vector<int64_t> free_nodes;
+        std::vector<std::vector<int64_t>> coupled(m_assembly.m_reference_points.size());
+        for (size_t node = 0; node < m_owner.size(); ++node)
+        {
+            if (m_free_start[node] >= 0)
+                free_nodes.push_back(node);
+            else if (m_owner[node] >= 0)
+                coupled[m_owner[node]].push_back(node);
+        }
+        auto displacement = at::zeros_like(p_reference);
+        if (!free_nodes.empty())
+        {
+            displacement = displacement.index_copy(0, at::tensor(free_nodes, at::kLong),
+                                                   p_gc.narrow(0, 0, m_rp_start).reshape({-1, 3}));
+        }
+        for (size_t index = 0; index < coupled.size(); ++index)
+        {
+            if (coupled[index].empty())
+                continue;
+            const auto nodes = at::tensor(coupled[index], at::kLong);
+            const auto center = at::tensor(at::ArrayRef<double>(m_assembly.m_reference_points[index].m_location), at::kDouble);
+            const auto offset = p_reference.index_select(0, nodes) - center;
+            const auto start = m_rp_start + 6 * index;
+            const auto rotated = offset.matmul(rotation(p_gc.narrow(0, start + 3, 3)).t());
+            displacement = displacement.index_copy(0, nodes, p_gc.narrow(0, start, 3) + rotated - offset);
+        }
+        return displacement;
+    }
+
     Sparse ReducedCoordinates::curvature(const Kinematics &p_kinematics, const Vector &p_force) const
     {
         std::vector<Triplet> entries;

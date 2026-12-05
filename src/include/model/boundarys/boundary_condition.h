@@ -7,6 +7,7 @@ namespace torchfea
     struct BoundaryCondition
     {
         std::string m_instance, m_node_set;
+        std::string m_name;
     };
     /// Collects the fixed nodes of all prescribed boundaries.
     /// @param[in] p_instance Instance providing the named node sets.
