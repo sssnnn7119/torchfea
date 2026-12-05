@@ -27,10 +27,9 @@ class BaseResult:
         Args:
             path (str): The path to the file where the result will be saved.
         """
-        pass
 
     @classmethod
-    def load(cls, path: str) -> "BaseResult":
+    def load(cls, path: str) -> BaseResult:
         """
         Load the FEA result from a file.
 
@@ -40,4 +39,3 @@ class BaseResult:
         Returns:
             Load.
         """
-        pass

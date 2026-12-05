@@ -27,7 +27,7 @@ class Boundary_Condition(BaseBoundary):
         self,
         instance_name: str,
         set_nodes_name: str,
-        indexDoF: list[int] = [0, 1, 2],
+        indexDoF: list[int] | None = None,
     ) -> None:
         """
         Initialize Boundary Condition with the supplied configuration.
@@ -40,7 +40,7 @@ class Boundary_Condition(BaseBoundary):
         super().__init__()
         self.set_nodes_name: str = set_nodes_name
         self.instance_name: str = instance_name
-        self.indexDoF: list[int] = indexDoF
+        self.indexDoF: list[int] = [0, 1, 2] if indexDoF is None else indexDoF
         self._constraint_index: int
         self.index_nodes: np.ndarray
 

@@ -43,20 +43,23 @@ def test_equilibrium_pressure_gradient_and_archive(tmp_path: Path) -> None:
     assert displacement[3, 2] < 0
 
     # The adjoint belongs to the forward call and survives model destruction.
-    def solve(pressure_override: float | torch.Tensor) -> torch.Tensor:
+    def solve(
+        archive: FEAController, pressure_override: float | torch.Tensor
+    ) -> torch.Tensor:
         """
         Returns the displacements used in the finite-difference check.
 
         Args:
+            archive: Model restored from the saved archive.
             pressure_override: Pressure value for the perturbed equilibrium solve.
 
         Returns:
             Displacements used by the finite-difference check.
         """
-        loaded.assembly.get_load("p").pressure = pressure_override
-        return loaded.solve(tolerance=1e-12).displacement
+        archive.assembly.get_load("p").pressure = pressure_override
+        return archive.solve(tolerance=1e-12).displacement
 
-    assert torch.autograd.gradcheck(solve, (pressure,), atol=1e-8, rtol=1e-5)
+    assert torch.autograd.gradcheck(solve, (loaded, pressure), atol=1e-8, rtol=1e-5)
     del loaded
     displacement[3, 2].backward()
     assert pressure.grad < 0

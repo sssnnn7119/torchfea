@@ -9,17 +9,12 @@ reported rotation vector is the principal one (angle <= pi).
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, TypeAlias
 
 import numpy as np
 import torch
 
-if TYPE_CHECKING:
-    pass
-
-
-RotationInput: TypeAlias = Sequence[float] | np.ndarray | torch.Tensor
-MatrixInput: TypeAlias = Sequence[Sequence[float]] | np.ndarray | torch.Tensor
+type RotationInput = Sequence[float] | np.ndarray | torch.Tensor
+type MatrixInput = Sequence[Sequence[float]] | np.ndarray | torch.Tensor
 
 
 def skew_symmetric(vector: torch.Tensor) -> torch.Tensor:

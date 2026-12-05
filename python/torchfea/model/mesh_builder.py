@@ -80,7 +80,7 @@ def build_mesh(instances: dict[str, Instance]) -> ModelHandle:
             table(index, block_name, type(block).__name__.encode(), block._elems)
         for set_name, rows in instance.set_nodes.items():
             table(index, set_name, None, rows)
-        for surface in instance.surfaces.keys():
+        for surface in instance.surfaces:
             for face in instance.part.extract_surfaces(surface):
                 table(index, surface, type(face).__name__.encode(), face._elems)
     return ModelHandle(

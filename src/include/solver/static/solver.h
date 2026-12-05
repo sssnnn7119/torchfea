@@ -9,6 +9,16 @@
 #include <iosfwd>
 namespace torchfea
 {
+    /// Autograd inputs at one equilibrium of a load-Jacobian objective.
+    struct JacobianSensitivityStep
+    {
+        Tensor m_gc;                   ///< Solved independent coordinates.
+        std::vector<Tensor> m_columns; ///< Jacobian blocks in selected load order.
+        Tensor m_loads;                ///< Independent parameters of the selected loads.
+        Tensor m_equilibrium_residual; ///< Residual on the original design graph.
+        Tensor m_residual;             ///< Residual rebuilt with independent loads.
+    };
+
     class StaticImplicitSolver
     {
       public:
@@ -24,34 +34,36 @@ namespace torchfea
         /// @param[in] p_solve Optional solve using the factorization retained by the result.
         /// @return Load columns of dGC/dp at equilibrium, in the caller's load order.
         Tensor get_jacobian(const Assembly &p_assembly, const Tensor &p_gc, at::IntArrayRef p_columns,
-                                const std::function<Tensor(const Tensor &)> &p_solve = {}) const;
+                            const std::function<Tensor(const Tensor &)> &p_solve = {}) const;
         /// Returns the reduced residual and the COO indices and values of its analytic tangent.
         ///
         /// @param[in] p_assembly Geometry, constraints and loads of the analysis.
         /// @param[in] p_gc Independent generalized coordinates.
         /// @return Reduced residual and the COO indices and values of its analytic tangent.
-        std::tuple<Tensor, Tensor, Tensor> get_stiffness_matrix(const Assembly &p_assembly, const Tensor &p_gc) const;
+        std::tuple<Tensor, Tensor, Tensor> get_stiffness_matrix(const Assembly &p_assembly,
+                                                                const Tensor &p_gc) const;
 
-        /// Computes one equilibrium's contribution to the load-Jacobian adjoint objective.
-        /// @param[in] p_objective Scalar objective shared by the equilibria.
-        /// @param[in] p_gc Independent coordinates of this equilibrium.
-        /// @param[in] p_columns Jacobian blocks in the selected load order.
-        /// @param[in] p_loads Independent load parameters used for the directional derivative.
-        /// @param[in] p_equilibrium_residual Residual on the original design graph.
-        /// @param[in] p_residual Residual rebuilt with the independent load parameters.
-        /// @param[in] p_solve Linear solve using this result's factorized stiffness.
-        /// @return Residual work to differentiate with respect to the design.
-        Tensor jacobian_adjoint_work(const Tensor &p_objective, const Tensor &p_gc, at::TensorList p_columns,
-                                     const Tensor &p_loads, const Tensor &p_equilibrium_residual,
-                                     const Tensor &p_residual, const std::function<Tensor(const Tensor &)> &p_solve) const;
+        /// Differentiates a scalar objective of the equilibrium coordinates and load Jacobian.
+        /// @param[in] p_objective Objective on the retained autograd graph.
+        /// @param[in] p_design Independent tensor of design variables.
+        /// @param[in] p_step Solved state and residual graphs.
+        /// @param[in] p_solve Linear solve using the state's factorized stiffness.
+        /// @return Total objective derivative in the shape of the design.
+        Tensor get_jacobian_sensitivity(const Tensor &p_objective, const Tensor &p_design,
+                                        const JacobianSensitivityStep &p_step,
+                                        const std::function<Tensor(const Tensor &)> &p_solve) const;
 
-        /// Accumulates the adjoint work of the supplied equilibria and differentiates the total.
+        /// Accumulates equilibrium adjoints for a joint objective over multiple load steps.
         /// @param[in] p_objective Joint scalar objective at fixed coordinates and Jacobians.
         /// @param[in] p_design Independent design tensor used for all equilibria.
-        /// @param[in] p_step_work Adjoint work from each equilibrium in objective order.
+        /// @param[in] p_steps Number of solved load steps in objective order.
+        /// @param[in] p_next Restores the next step's working conditions, residual graphs and factors.
+        /// @param[in] p_solve Linear solve using the current step's factorized stiffness.
         /// @return Total objective derivative in the shape of the design.
-        static Tensor get_jacobian_sensitivity_multistep(const Tensor &p_objective, const Tensor &p_design,
-                                                   at::TensorList p_step_work);
+        Tensor get_jacobian_sensitivity_multistep(const Tensor &p_objective, const Tensor &p_design,
+                                                  int64_t p_steps,
+                                                  const std::function<JacobianSensitivityStep()> &p_next,
+                                                  const std::function<Tensor(const Tensor &)> &p_solve) const;
 
         /// Collects objective partials with respect to the equilibrium and the requested load columns.
         ///
@@ -60,19 +72,20 @@ namespace torchfea
         /// @param[in] p_jacobians Equilibrium Jacobian blocks in selected load order.
         /// @return Objective partials with respect to the equilibrium and the requested load columns.
         static std::tuple<Tensor, Tensor> objective_partials(const Tensor &p_objective, const Tensor &p_gc,
-                                                      at::TensorList p_jacobians);
+                                                             at::TensorList p_jacobians);
 
         /// Computes the load-direction residual work and the associated stiffness-derivative right-hand side.
         ///
         /// @param[in] p_residual Assembled residual in the current coordinate basis.
         /// @param[in] p_gc Independent generalized coordinates.
         /// @param[in] p_loads Load parameters in native assembly order.
-        /// @param[in] p_jacobian Derivative of the equilibrium coordinates with respect to the selected loads.
+        /// @param[in] p_jacobian Derivative of the equilibrium coordinates with respect to the selected
+        /// loads.
         /// @param[in] p_adjoint Solution of the transposed equilibrium system.
         /// @return Load-direction residual work and the associated stiffness-derivative right-hand side.
         static std::tuple<Tensor, Tensor> jacobian_work(const Tensor &p_residual, const Tensor &p_gc,
-                                                 const Tensor &p_loads, const Tensor &p_jacobian,
-                                                 const Tensor &p_adjoint);
+                                                        const Tensor &p_loads, const Tensor &p_jacobian,
+                                                        const Tensor &p_adjoint);
 
         /// Differentiates the work contraction with respect to the design tensor.
         ///

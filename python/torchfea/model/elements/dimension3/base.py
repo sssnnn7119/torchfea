@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 import numpy as np
 import torch
@@ -54,7 +54,7 @@ class Element_3D(BaseElement):
     shape_function_d2_gaussian: torch.Tensor
     gaussian_weight: torch.Tensor
     _dNW: torch.Tensor
-    _serialized_attributes_exclude: list[str] = [
+    _serialized_attributes_exclude: ClassVar[list[str]] = [
         "shape_function_d0_gaussian",
         "shape_function_d1_gaussian",
         "shape_function_d2_gaussian",
@@ -281,9 +281,7 @@ class Element_3D(BaseElement):
             self._get_EpdUe_EpdUe2(U=U, if_onlyforce=if_onlyforce)
         )
         if if_onlyforce:
-            Relement: (
-                torch.Tensor | tuple[torch.Tensor, torch.Tensor] | torch.Tensor
-            ) = result
+            Relement: torch.Tensor | tuple[torch.Tensor, torch.Tensor] = result
             if rotation_matrix is not None:
                 Relement = torch.einsum("mj,aje->ame", rotation_matrix, Relement)
             return (self._indices_force, Relement.flatten())

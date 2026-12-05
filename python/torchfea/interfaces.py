@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import inspect
 from contextvars import ContextVar
-from typing import Any, Self
+from typing import Any, ClassVar, Self
 
 _preserve_precision: ContextVar[bool] = ContextVar("preserve_precision", default=False)
 
@@ -13,16 +13,16 @@ import torch
 class Serializable:
     """Serialize model definitions and reconstruct registered subclasses."""
 
-    _serialized_attributes: list[str] = []
+    _serialized_attributes: ClassVar[list[str]] = []
     """List of attribute names to be serialized."""
 
-    _serialized_attributes_exclude: list[str] = []
+    _serialized_attributes_exclude: ClassVar[list[str]] = []
     """List of attribute names to be excluded from serialization."""
 
-    _subclasses: dict[str, type[Serializable]] = {}
+    _subclasses: ClassVar[dict[str, type[Serializable]]] = {}
     """Registry of subclasses for factory method."""
 
-    _subclass_source_code: dict[str, str] = {}
+    _subclass_source_code: ClassVar[dict[str, str]] = {}
     """Registry of subclass source code for debugging and reproducibility."""
 
     def __init_subclass__(cls) -> None:
@@ -65,7 +65,7 @@ class Serializable:
         serialized_attrs: list[str] = []
         if not self._serialized_attributes:
             serialized_attrs = [
-                attr for attr in self.__dict__.keys() if not attr.startswith("__")
+                attr for attr in self.__dict__ if not attr.startswith("__")
             ]
         else:
             serialized_attrs = self._serialized_attributes
@@ -166,7 +166,7 @@ class Serializable:
         serialized_data: dict[Any, Any] = {}
 
         all_attributes: list[str] = [
-            attr for attr in self.__dict__.keys() if not attr.startswith("__")
+            attr for attr in self.__dict__ if not attr.startswith("__")
         ]
         selected_attributes: list[str] = self.serialized_attributes
 

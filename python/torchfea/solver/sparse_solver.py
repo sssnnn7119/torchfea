@@ -76,7 +76,7 @@ def _pardiso_solver_class() -> type[_Pardiso] | None:
         Pardiso solver class.
     """
     try:
-        torch.classes.torchfea.PardisoLU
+        _ = torch.classes.torchfea.PardisoLU
     except RuntimeError as error:
         logger.debug("PARDISO unavailable: %s", error)
         return None
@@ -214,6 +214,7 @@ class SparseSolver:
                     self._pardiso.factorize(self.matrix)
                     return
                 except Exception as error:
+                    logger.debug("PARDISO factorization failed", exc_info=True)
                     self._handle_pardiso_failure(error)
             elif self._backend == "pardiso":
                 raise RuntimeError(
@@ -234,7 +235,9 @@ class SparseSolver:
             try:
                 self._release()
             except Exception as cleanup_error:
-                logger.warning("PARDISO cleanup failed: %s", cleanup_error)
+                logger.warning(
+                    "PARDISO cleanup failed: %s", cleanup_error, exc_info=True
+                )
         self._pardiso = None
         if self._backend == "pardiso":
             raise error
@@ -370,6 +373,7 @@ class SparseSolver:
                     raise ArithmeticError("non-finite solution")
                 return result
             except Exception as error:
+                logger.debug("PARDISO solve failed", exc_info=True)
                 self._handle_pardiso_failure(error)
                 self._factorize()
         return self._superlu.solve(rhs)

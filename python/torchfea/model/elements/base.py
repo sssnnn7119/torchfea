@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator, ValuesView
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 import numpy as np
 import torch
@@ -24,7 +24,7 @@ class BaseElement(Serializable):
         material_element_indices: Local element rows assigned to each material region.
     """
 
-    _serialized_attributes_exclude: list[str] = [
+    _serialized_attributes_exclude: ClassVar[list[str]] = [
         "_indices_matrix",
         "_indices_force",
         "_index_matrix_coalesce",
@@ -146,7 +146,6 @@ class BaseElement(Serializable):
             **kwargs: Additional keyword arguments accepted by the underlying
                 implementation.
         """
-        pass
 
     def get_mass_matrix(
         self, rotation_matrix: torch.Tensor
@@ -176,7 +175,6 @@ class BaseElement(Serializable):
         Returns:
             Strain energy integrated over the block.
         """
-        pass
 
     def structural_Force(
         self,
@@ -202,7 +200,6 @@ class BaseElement(Serializable):
         Returns:
             Indexed internal forces and, when requested, the sparse element tangent.
         """
-        pass
 
     def _iter_material_values(self) -> ValuesView[Materials_Base]:
         """

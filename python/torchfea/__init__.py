@@ -42,9 +42,9 @@ __all__: list[str] = [
     "enable_logging",
     "from_inp",
     "load_model",
-    "retrieve_source_code",
     "loads",
     "materials",
+    "retrieve_source_code",
     "solver",
     "surfaces",
 ]

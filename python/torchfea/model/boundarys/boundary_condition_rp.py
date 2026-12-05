@@ -24,7 +24,7 @@ class Boundary_Condition_RP(BaseBoundary):
     def __init__(
         self,
         rp_name: str,
-        indexDoF: list[int] = [0, 1, 2, 3, 4, 5],
+        indexDoF: list[int] | None = None,
     ) -> None:
         """
         Initialize Boundary Condition RP with the supplied configuration.
@@ -35,7 +35,7 @@ class Boundary_Condition_RP(BaseBoundary):
         """
         super().__init__()
         self.rp_name: str = rp_name
-        self.indexDoF: list[int] = indexDoF
+        self.indexDoF: list[int] = [0, 1, 2, 3, 4, 5] if indexDoF is None else indexDoF
         self._constraint_index: int
 
     def initialize(self, assembly: Assembly) -> None:

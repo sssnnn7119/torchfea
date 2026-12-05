@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, ClassVar
 
 import numpy as np
 import torch
@@ -32,7 +32,7 @@ class BaseSurface:
     """
 
     gaussian_weight: torch.Tensor
-    _subclasses: dict[str, type[BaseSurface]] = {}
+    _subclasses: ClassVar[dict[str, type[BaseSurface]]] = {}
 
     def __init_subclass__(cls) -> None:
         """Register subclasses in the class registry for factory method."""
@@ -58,8 +58,7 @@ class BaseSurface:
         self._part: Part | ImportedPart = part
         coeff: Any
         local: Any
-        faces: Any
-        coeff, local, self.gaussian_weight, faces = torch.ops.torchfea.cell_data(
+        coeff, local, self.gaussian_weight, _ = torch.ops.torchfea.cell_data(
             part.nodes, type(self).__name__
         )
         self.num_nodes_per_elem: int = coeff.shape[0]

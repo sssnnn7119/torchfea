@@ -38,6 +38,32 @@ def inp_to_controller(inp: FEA_INP, create_instance: bool = True) -> FEAControll
     return controller
 
 
+def _node_rows(
+    original_labels: np.ndarray,
+    sorted_labels: np.ndarray,
+    order: np.ndarray,
+    part_name: str,
+) -> np.ndarray:
+    """
+    Translate original Abaqus node labels to local mesh rows.
+
+    Args:
+        original_labels: Abaqus node labels to translate to local rows.
+        sorted_labels: Sorted labels of the current part.
+        order: Local row index for each sorted label.
+        part_name: Part name for diagnostics.
+
+    Returns:
+        Node rows.
+    """
+    positions: np.ndarray = np.searchsorted(sorted_labels, original_labels)
+    if np.any(positions >= len(sorted_labels)) or np.any(
+        sorted_labels[positions] != original_labels
+    ):
+        raise ValueError(f"Unknown node label in part '{part_name}'.")
+    return order[positions]
+
+
 def _editable_controller(inp: FEA_INP, create_instance: bool) -> FEAController:
     """
     Resolves Abaqus labels and material sections to independent part definitions.
@@ -60,23 +86,6 @@ def _editable_controller(inp: FEA_INP, create_instance: bool) -> FEAController:
         order: np.ndarray = np.argsort(labels)
         sorted_labels: np.ndarray = labels[order]
 
-        def node_rows(original_labels: np.ndarray) -> np.ndarray:
-            """
-            Translate original Abaqus node labels to local mesh rows.
-
-            Args:
-                original_labels: Abaqus node labels to translate to local rows.
-
-            Returns:
-                Node rows.
-            """
-            positions: np.ndarray = np.searchsorted(sorted_labels, original_labels)
-            if np.any(positions >= len(labels)) or np.any(
-                sorted_labels[positions] != original_labels
-            ):
-                raise ValueError(f"Unknown node label in part '{source.name}'.")
-            return order[positions]
-
         part_now: Part = Part(
             torch.tensor(
                 nodes[:, 1:],
@@ -85,8 +94,11 @@ def _editable_controller(inp: FEA_INP, create_instance: bool) -> FEAController:
             )
         )
         for node_set in source.node_sets:
-            part_now.set_nodes[node_set.name] = node_rows(
-                source.node_set_labels(node_set.name) - 1
+            part_now.set_nodes[node_set.name] = _node_rows(
+                source.node_set_labels(node_set.name) - 1,
+                sorted_labels,
+                order,
+                source.name,
             )
         for element_set in source.element_sets:
             part_now.set_elements[element_set.name] = (
@@ -109,7 +121,10 @@ def _editable_controller(inp: FEA_INP, create_instance: bool) -> FEAController:
             element: BaseElement = elements.initialize_element(
                 element_type=element_type,
                 elems_index=torch.tensor(element_labels - 1, dtype=torch.int64),
-                elems=torch.tensor(node_rows(connectivity - 1), dtype=torch.int64),
+                elems=torch.tensor(
+                    _node_rows(connectivity - 1, sorted_labels, order, source.name),
+                    dtype=torch.int64,
+                ),
                 part=part_now,
             )
             assigned: np.ndarray = np.zeros(len(element_labels), dtype=bool)

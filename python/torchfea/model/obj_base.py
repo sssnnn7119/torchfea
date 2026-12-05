@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, ClassVar
 
 import numpy as np
 import torch
@@ -20,7 +20,7 @@ class BaseObj(Serializable):
             serialized definition.
     """
 
-    _serialized_attributes_exclude: list[str] = [
+    _serialized_attributes_exclude: ClassVar[list[str]] = [
         "_assembly",
         "_RGC_index",
         "_index_start",
@@ -99,7 +99,6 @@ class BaseObj(Serializable):
 
     def initialize_dynamic(self) -> None:
         """Prepare transient fields for time integration."""
-        pass
 
     def reinitialize(self, RGC: list[torch.Tensor]) -> None:
         """
@@ -108,4 +107,3 @@ class BaseObj(Serializable):
         Args:
             RGC: Per-object redundant coordinate fields before reduction.
         """
-        pass

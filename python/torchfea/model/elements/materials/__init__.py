@@ -50,5 +50,5 @@ def initialize_materials(
         nu: torch.Tensor = materials_params[0, 1]
         mat_now = LinearElastic(E, nu)
     else:
-        raise Exception("Unknown material type")
+        raise ValueError(f"Unknown material type: {materials_type}")
     return mat_now

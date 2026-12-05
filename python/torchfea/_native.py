@@ -10,7 +10,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from importlib import metadata
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Self
+from typing import TYPE_CHECKING, Any, ClassVar, Self
 
 import torch  # Load the matching LibTorch runtime before the native library.
 
@@ -80,7 +80,7 @@ class Continuation(ct.Structure):
         growth_factor: float
         maximum_cutbacks: int
 
-    _fields_: list[tuple[str, type]] = [
+    _fields_: ClassVar[list[tuple[str, type]]] = [
         ("initial_increment", ct.c_double),
         ("maximum_increment", ct.c_double),
         ("minimum_increment", ct.c_double),
@@ -108,7 +108,7 @@ class ResultInfo(ct.Structure):
         energy: float
         max_residual: float
 
-    _fields_: list[tuple[str, type]] = [
+    _fields_: ClassVar[list[tuple[str, type]]] = [
         ("node_count", ct.c_size_t),
         ("iterations", ct.c_int32),
         ("energy", ct.c_double),
@@ -138,7 +138,7 @@ class MeshView(ct.Structure):
         face_count: int
         faces: int | None
 
-    _fields_: list[tuple[str, type]] = [
+    _fields_: ClassVar[list[tuple[str, type]]] = [
         ("node_count", ct.c_size_t),
         ("nodes", ct.c_void_p),
         ("element_count", ct.c_size_t),
@@ -170,7 +170,7 @@ class ItemInfo(ct.Structure):
         location: ct.Array[ct.c_double]
         reference: int
 
-    _fields_: list[tuple[str, type]] = [
+    _fields_: ClassVar[list[tuple[str, type]]] = [
         ("name", ct.c_char_p),
         ("instance", ct.c_char_p),
         ("set_name", ct.c_char_p),
@@ -194,7 +194,10 @@ class Array(ct.Structure):
         data: int | None
         count: int
 
-    _fields_: list[tuple[str, type]] = [("data", ct.c_void_p), ("count", ct.c_size_t)]
+    _fields_: ClassVar[list[tuple[str, type]]] = [
+        ("data", ct.c_void_p),
+        ("count", ct.c_size_t),
+    ]
 
     @classmethod
     def borrow(cls, tensor: torch.Tensor) -> Self:
@@ -230,7 +233,10 @@ class InstanceMesh(ct.Structure):
         name: bytes | None
         coordinates: Array
 
-    _fields_: list[tuple[str, type]] = [("name", ct.c_char_p), ("coordinates", Array)]
+    _fields_: ClassVar[list[tuple[str, type]]] = [
+        ("name", ct.c_char_p),
+        ("coordinates", Array),
+    ]
 
 
 class MeshTable(ct.Structure):
@@ -253,7 +259,7 @@ class MeshTable(ct.Structure):
         indices: int | None
         count: int
 
-    _fields_: list[tuple[str, type]] = [
+    _fields_: ClassVar[list[tuple[str, type]]] = [
         ("instance", ct.c_size_t),
         ("name", ct.c_char_p),
         ("cell_type", ct.c_char_p),

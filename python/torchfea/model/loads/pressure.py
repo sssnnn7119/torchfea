@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 import torch
 
@@ -26,7 +26,11 @@ class Pressure(ContinuousLoad):
         surface_element: Oriented integration cells belonging to the loaded surface.
     """
 
-    _serialized_attributes: list[str] = ["surface_set", "instance_name", "_parameters"]
+    _serialized_attributes: ClassVar[list[str]] = [
+        "surface_set",
+        "instance_name",
+        "_parameters",
+    ]
 
     def __init__(
         self, instance_name: str, surface_set: str, pressure: float | torch.Tensor

@@ -176,22 +176,36 @@ namespace torchfea
         /// @return Equilibrium derivatives in the requested column order.
         Tensor factorized_jacobian(int64_t p_id, const Tensor &p_gc, at::IntArrayRef p_columns)
         {
-            return StaticImplicitSolver{}.get_jacobian(*get_tensor_assembly(p_id), p_gc, p_columns, solve_result_tangent);
+            return StaticImplicitSolver{}.get_jacobian(*get_tensor_assembly(p_id), p_gc, p_columns,
+                                                       solve_result_tangent);
         }
 
-        /// Forwards the two residual graphs and the saved factorization to the solver.
-        /// @param[in] p_objective Joint scalar objective.
-        /// @param[in] p_gc Solved independent coordinates.
-        /// @param[in] p_columns Jacobian blocks in objective order.
-        /// @param[in] p_loads Independent load parameters.
-        /// @param[in] p_equilibrium_residual Residual on the design graph.
-        /// @param[in] p_residual Residual on the independent load graph.
-        /// @return This equilibrium's adjoint work on the design graph.
-        Tensor jacobian_adjoint_work(const Tensor &p_objective, const Tensor &p_gc, at::TensorList p_columns,
-                                     const Tensor &p_loads, const Tensor &p_equilibrium_residual, const Tensor &p_residual)
+        /// Retrieves the graphs for the next solved state from the active language binding.
+        /// @return Coordinate, load and residual tensors at this step's saved working conditions.
+        JacobianSensitivityStep next_jacobian_step()
         {
-            return StaticImplicitSolver{}.jacobian_adjoint_work(p_objective, p_gc, p_columns, p_loads,
-                                                                p_equilibrium_residual, p_residual, solve_result_tangent);
+            using Fields = std::tuple<Tensor, std::vector<Tensor>, Tensor, Tensor, Tensor>;
+            static const auto next = c10::Dispatcher::singleton()
+                                         .findSchemaOrThrow("torchfea::_next_jacobian_step", "")
+                                         .typed<Fields()>();
+            auto [gc, columns, loads, equilibrium_residual, residual] = next.call();
+            return {std::move(gc), std::move(columns), std::move(loads), std::move(equilibrium_residual),
+                    std::move(residual)};
+        }
+
+        /// Dispatches the Jacobian adjoint using the binding's saved results.
+        /// @param[in] p_objective Scalar objective on the caller's autograd graph.
+        /// @param[in] p_design Independent design tensor.
+        /// @param[in] p_steps Number of equilibria in objective order.
+        /// @return Total derivative with respect to the design.
+        Tensor jacobian_sensitivity(const Tensor &p_objective, const Tensor &p_design, int64_t p_steps)
+        {
+            const StaticImplicitSolver solver;
+            if (p_steps == 1)
+                return solver.get_jacobian_sensitivity(p_objective, p_design, next_jacobian_step(),
+                                                       solve_result_tangent);
+            return solver.get_jacobian_sensitivity_multistep(p_objective, p_design, p_steps,
+                                                             next_jacobian_step, solve_result_tangent);
         }
 
         TORCH_LIBRARY_FRAGMENT(torchfea, m)
@@ -200,19 +214,20 @@ namespace torchfea
                   torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(jacobian)));
             m.def("get_stiffness_matrix(int model, Tensor gc) -> (Tensor,Tensor,Tensor)",
                   torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(stiffness)));
-            m.def("objective_partials",
-                  torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(StaticImplicitSolver::objective_partials)));
-            m.def("jacobian_work",
-                  torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(StaticImplicitSolver::jacobian_work)));
-            m.def("design_derivative",
-                  torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(StaticImplicitSolver::design_derivative)));
+            m.def("objective_partials", torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd,
+                                                        TORCH_FN(StaticImplicitSolver::objective_partials)));
+            m.def("jacobian_work", torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd,
+                                                   TORCH_FN(StaticImplicitSolver::jacobian_work)));
+            m.def("design_derivative", torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd,
+                                                       TORCH_FN(StaticImplicitSolver::design_derivative)));
             m.def("_solve_result_tangent(Tensor rhs) -> Tensor");
-            m.def("get_jacobian.factorized(int model, Tensor gc, int[] columns) -> Tensor",
-                  torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(factorized_jacobian)));
-            m.def("jacobian_adjoint_work",
-                  torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(jacobian_adjoint_work)));
-            m.def("get_jacobian_sensitivity_multistep",
-                  torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(StaticImplicitSolver::get_jacobian_sensitivity_multistep)));
+            m.def(
+                "get_jacobian.factorized(int model, Tensor gc, int[] columns) -> Tensor",
+                torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(factorized_jacobian)));
+            m.def("_next_jacobian_step() -> (Tensor, Tensor[], Tensor, Tensor, Tensor)");
+            m.def(
+                "get_jacobian_sensitivity_multistep(Tensor objective, Tensor design, int steps) -> Tensor",
+                torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(jacobian_sensitivity)));
             m.def("equilibrium(int model, Tensor gc, Tensor nodes, Tensor loads) -> Tensor",
                   torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(bind_equilibrium)));
             m.def("get_sensitivity(int model, int design_model, Tensor gc, Tensor design, Tensor objective, "

@@ -33,7 +33,6 @@ class Materials_Base(Serializable):
         Returns:
             Stress in the solid kernel convention and its analytic derivative with respect to F.
         """
-        pass
 
     def strain_energy_density_C3(self, F: torch.Tensor) -> torch.Tensor:
         """
@@ -45,4 +44,3 @@ class Materials_Base(Serializable):
         Returns:
             Strain energy per unit reference volume at the integration points.
         """
-        pass

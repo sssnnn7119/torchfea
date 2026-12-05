@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from .C3base import Element_3D
+from .base import Element_3D
 
 
 class C3D4(Element_3D):

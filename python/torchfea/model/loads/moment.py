@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 import numpy as np
 import torch
@@ -26,7 +26,7 @@ class Moment(ContinuousLoad):
             entries.
     """
 
-    _serialized_attributes_exclude: list[str] = ["rp_index"]
+    _serialized_attributes_exclude: ClassVar[list[str]] = ["rp_index"]
 
     def __init__(self, rp_name: str, moment: list[float]) -> None:
         """

@@ -7,7 +7,7 @@ import os
 import zipfile
 from collections.abc import Sequence
 from os import PathLike
-from typing import TYPE_CHECKING, Any, Self
+from typing import TYPE_CHECKING, Any, ClassVar, Self
 
 import numpy as np
 from torch import Tensor
@@ -38,7 +38,7 @@ class FEAController(Serializable):
         _assembly: Assembly to which this object is bound.
     """
 
-    _serialized_attributes: list[str] = ["assembly", "solver"]
+    _serialized_attributes: ClassVar[list[str]] = ["assembly", "solver"]
 
     def __init__(self, maximum_iteration: int = 10000) -> None:
         """

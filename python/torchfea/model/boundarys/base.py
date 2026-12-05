@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 import numpy as np
 import torch
@@ -14,7 +14,10 @@ if TYPE_CHECKING:
 class BaseBoundary(BaseObj):
     """Define how boundary conditions restrict the independent coordinates."""
 
-    _serialized_attributes_exclude: list[str] = ["index_nodes", "_constraint_index"]
+    _serialized_attributes_exclude: ClassVar[list[str]] = [
+        "index_nodes",
+        "_constraint_index",
+    ]
     """
 	Boundary base class. Provides the same surface API as constraints where relevant,
 	but typically only modifies RGC and required DoFs (Dirichlet conditions).

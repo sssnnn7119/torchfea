@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 import numpy as np
 import torch
@@ -30,7 +30,7 @@ class BodyForce(ContinuousLoad):
         _parameters: Parameters consumed by the native kernel in declaration order.
     """
 
-    _serialized_attributes_exclude: list[str] = [
+    _serialized_attributes_exclude: ClassVar[list[str]] = [
         "_element",
         "_pdU_indices",
         "_pdU_values",
@@ -41,7 +41,7 @@ class BodyForce(ContinuousLoad):
         self,
         instance_name: str,
         element_name: str,
-        force_density: list[float] = [0.0, 0.0, -9.81e-6],
+        force_density: list[float] | torch.Tensor | None = None,
     ) -> None:
         """
         Initialize the body force load.
@@ -53,7 +53,9 @@ class BodyForce(ContinuousLoad):
                 per unit volume)
         """
         super().__init__()
-        self.force_density = force_density
+        self.force_density = (
+            [0.0, 0.0, -9.81e-6] if force_density is None else force_density
+        )
 
         self._element_name: str = element_name
 

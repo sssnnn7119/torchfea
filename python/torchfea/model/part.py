@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 import numpy as np
 import torch
@@ -12,11 +12,12 @@ from .elements import BaseElement, BaseSurface, Element_3D, surfaces
 from .obj_base import BaseObj
 
 if TYPE_CHECKING:
-    from ._imported_part import ImportedPart
-    import pyvista as pv
+    from collections.abc import Iterator
+
     from pyvista import PolyData
 
     from .. import Assembly
+    from ._imported_part import ImportedPart
 
 
 class _Surfaces(Serializable):
@@ -31,7 +32,10 @@ class _Surfaces(Serializable):
         _initialized: Whether the model's transient data have been initialized.
     """
 
-    _serialized_attributes_exclude: list[str] = ["_surface_elements", "_initialized"]
+    _serialized_attributes_exclude: ClassVar[list[str]] = [
+        "_surface_elements",
+        "_initialized",
+    ]
 
     def __init__(self) -> None:
         """Initialize Surfaces with the supplied configuration."""
@@ -47,7 +51,7 @@ class _Surfaces(Serializable):
             part: Part definition providing local geometry and element blocks.
         """
         self._surface_elements = {}
-        for name, surface_indices in self._surface_dict.items():
+        for name in self._surface_dict:
             element_now: list[BaseSurface] = part.extract_surfaces(name)
             self._surface_elements[name] = element_now
 
@@ -134,6 +138,14 @@ class _Surfaces(Serializable):
         """
         return key in self._surface_dict
 
+    def __iter__(self) -> Iterator[str]:
+        """Iterate over the registered surface names in insertion order.
+
+        Returns:
+            An iterator over the names in this surface set.
+        """
+        return iter(self._surface_dict)
+
     def keys(self) -> list[str]:
         """
         Get the keys of the surface set.
@@ -153,7 +165,7 @@ class Part(Serializable):
             serialized definition.
     """
 
-    _serialized_attributes_exclude: list[str] = [
+    _serialized_attributes_exclude: ClassVar[list[str]] = [
         "mass_matrix_indices",
         "mass_matrix_values",
         "mid_pt_idxmap_torch",
@@ -232,9 +244,9 @@ class Part(Serializable):
         """
         if name is None:
             number: int = len(self.elems)
-            while ("element-%d" % number) in self.elems:
+            while f"element-{number}" in self.elems:
                 number += 1
-            name = "element-%d" % number
+            name = f"element-{number}"
         self.elems[name] = element
         return name
 
@@ -543,7 +555,7 @@ class Part(Serializable):
         )
 
         if if_update_setnodes:
-            for key in self.set_nodes.keys():
+            for key in self.set_nodes:
                 set_nodes: np.ndarray = self.set_nodes[key]
                 new_set_nodes: set[Any] = set(set_nodes.tolist())
                 for n1, n2 in unique_edges:
@@ -808,7 +820,7 @@ class Part(Serializable):
                         + "\n"
                     )
 
-            for surface_name in self.surfaces.keys():
+            for surface_name in self.surfaces:
                 surface_items: Any = self.surfaces[surface_name]
                 if len(surface_items) == 0:
                     continue
@@ -946,7 +958,7 @@ class Part(Serializable):
 
     # endregion
 
-    def get_mesh(self, surf_name: str | None = None) -> pv.PolyData:
+    def get_mesh(self, surf_name: str | None = None) -> PolyData:
         """
         Get the Part mesh for visualization.
         Args:
@@ -986,7 +998,7 @@ class Instance(BaseObj):
         _rotation: Rotation vector placing the part in global axes.
     """
 
-    _serialized_attributes_exclude: list[str] = [
+    _serialized_attributes_exclude: ClassVar[list[str]] = [
         "part",
     ]
 
@@ -1256,7 +1268,7 @@ class Instance(BaseObj):
 
     def get_mesh(
         self, RGC: list[torch.Tensor] | None = None, surf_name: str | None = None
-    ) -> pv.PolyData:
+    ) -> PolyData:
         """
         Get the mesh of the instance for visualization.
 
@@ -1309,6 +1321,8 @@ class Instance(BaseObj):
             RGC: Per-object redundant coordinate fields before reduction.
             surf_name: Name of the requested mesh surface.
         """
+        import pyvista as pv
+
         mesh: PolyData = self.get_mesh(RGC=RGC, surf_name=surf_name)
         if mesh.n_points == 0:
             print("No surface to show.")

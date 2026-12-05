@@ -1883,14 +1883,14 @@ class FEA_INP:
     """
 
     __slots__: tuple[str, str, str, str, str, str, str, str] = (
-        "part",
-        "material",
         "assemble",
-        "steps",
+        "material",
         "mesh",
-        "records",
+        "part",
         "preamble",
+        "records",
         "source_path",
+        "steps",
     )
     Parts: type[Parts] = Parts
     Materials: type[Materials] = Materials

@@ -6,10 +6,10 @@ from .pressure import Pressure
 
 __all__: list[str] = [
     "BaseLoad",
-    "ContinuousLoad",
-    "ContinuationLoad",
     "BodyForce",
     "Concentrate_Force",
+    "ContinuationLoad",
+    "ContinuousLoad",
     "Moment",
     "Pressure",
 ]

@@ -96,7 +96,7 @@ class DynamicResult(BaseResult):
         np.savez_compressed(path, **save_dict)
 
     @classmethod
-    def load(cls, path: str) -> "DynamicResult":
+    def load(cls, path: str) -> DynamicResult:
         """
         Load.
 

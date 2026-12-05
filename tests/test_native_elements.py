@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     from torchfea.model.loads.body_force import BodyForce
     from torchfea.model.part import Part
     from torchfea.solver.baseresult import BaseResult
+    from torchfea.solver.sparse_solver import SparseSolver
 
 
 @pytest.mark.parametrize(
@@ -122,7 +123,7 @@ def test_solid_and_surface_derivatives(cell_type: str) -> None:
     val, grad, hess = surf.evaluate_shape_functions(coord)
     for axis in range(2):
         actual: Any = torch.autograd.functional.jacobian(
-            lambda x: surf.evaluate_shape_functions(x)[1][axis], coord
+            lambda x, axis=axis: surf.evaluate_shape_functions(x)[1][axis], coord
         )
         torch.testing.assert_close(actual.T, hess[axis])
     torch.testing.assert_close(val.sum(), val.new_tensor(1))
@@ -161,6 +162,28 @@ def test_equilibrium_load_jacobian() -> None:
     pressure: torch.Tensor = torch.tensor(0.06, requires_grad=True)
     derivative: Any = torch.autograd.functional.jacobian(residual, pressure)
     torch.testing.assert_close(stiffness @ result.jacobian["p"][:, 0], -derivative)
+
+
+def test_jacobian_reuses_the_solved_tangent_after_geometry_changes() -> None:
+    """Rebuild and reuse the saved equilibrium's factors after editing the live mesh."""
+    model: FEAController = torchfea.FEAController.from_inp(
+        Path(__file__).with_name("pressure_tetra.inp")
+    )
+    model.fix_nodes("Tet", "Fixed")
+    model.add_pressure("Tet", "Loaded", 0.04, "p")
+    result: StaticResult = model.solve(need_jacobian=True)
+    expected: torch.Tensor = result.jacobian["p"].clone()
+    result.remove_stored_factorization()
+    part: ImportedPart = model.assembly.get_part("Tet")
+    part.nodes = part.nodes * 1.2
+
+    rebuilt: torch.Tensor = model.solver.get_jacobian(result, ["p"])["p"]
+    torch.testing.assert_close(rebuilt, expected)
+    factors: SparseSolver | None = result.K_solver
+    assert factors is not None
+    assert model.solver.get_jacobian(result, []) == {}
+    torch.testing.assert_close(model.solver.get_jacobian(result)["p"], expected)
+    assert result.K_solver is factors
 
 
 def test_load_jacobian_sensitivity_at_two_equilibria(

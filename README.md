@@ -36,7 +36,9 @@ CUDA 模式在显卡上计算单元和压力的能量、解析残差、切线与
 import logging
 import torchfea
 
-logger = torchfea.enable_logging(level=logging.INFO, log_file="fea.log", file_log_level=logging.DEBUG)
+logger = torchfea.enable_logging(
+    level=logging.INFO, log_file="fea.log", file_log_level=logging.DEBUG
+)
 ```
 
 静力求解的 Newton 迭代表和动力求解的步进信息直接打印到标准输出，关闭 logging 后仍然可见。静力求解的 INFO 日志依次记录开始、迭代数与总耗时、最大残差和结束。DEBUG 为每个接受的 Newton 步记录步长、能量、能量变化、残差，以及组装（`Ktime`）、线性求解（`linear`）、线搜索（`search`）和整步（`step`）的耗时，单位为秒。达到迭代上限或停止载荷回退时会记录 WARNING。日志在标准错误和文件中分别按级别过滤，文件以追加模式写入。`torchfea.disable_logging()` 关闭日志并释放文件。
@@ -55,11 +57,17 @@ fem = torchfea.FEA_INP()
 fem.read_inp("examples/models/C3D4.inp")
 fe = torchfea.from_inp(fem)
 fe.solver = torchfea.solver.StaticImplicitSolver(tol_error=1e-8)
-fe.assembly.add_boundary(torchfea.boundarys.Boundary_Condition("final_model", "surface_0_Bottom"))
+fe.assembly.add_boundary(
+    torchfea.boundarys.Boundary_Condition("final_model", "surface_0_Bottom")
+)
 head = fe.assembly.add_reference_point(torchfea.ReferencePoint([0, 0, 80]))
-fe.assembly.add_constraint(torchfea.constraints.Couple("final_model", "surface_0_Head", head))
+fe.assembly.add_constraint(
+    torchfea.constraints.Couple("final_model", "surface_0_Head", head)
+)
 pressure = torch.tensor(0.06, dtype=torch.float64, requires_grad=True)
-fe.assembly.add_load(torchfea.loads.Pressure("final_model", "surface_1_All", pressure), "pressure-1")
+fe.assembly.add_load(
+    torchfea.loads.Pressure("final_model", "surface_1_All", pressure), "pressure-1"
+)
 result = fe.solve()
 result.displacement.square().mean().backward()
 print(pressure.grad)

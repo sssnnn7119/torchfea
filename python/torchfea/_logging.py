@@ -24,7 +24,10 @@ class _NativeHandler(logging.Handler):
                     record.levelno, record.name.encode(), self.format(record).encode()
                 )
             )
-        except Exception:
+        except Exception as error:
+            # Match StreamHandler's recursion handling for user-provided formatters.
+            if isinstance(error, RecursionError):
+                raise
             self.handleError(record)
 
 

@@ -324,7 +324,13 @@ class StaticResult(BaseResult):
         assembly.set_work_conditions(self.work_conditions)
         K_indices: torch.Tensor
         K_values: torch.Tensor
-        K_indices, K_values = assembly.assemble_Stiffness_Matrix(GC=self.GC)[1:]
+        if self._model is not None and self._owner is assembly:
+            with self._model.tensor_assembly() as snapshot:
+                _, K_indices, K_values = torch.ops.torchfea.get_stiffness_matrix(
+                    snapshot, self.GC
+                )
+        else:
+            K_indices, K_values = assembly.assemble_Stiffness_Matrix(GC=self.GC)[1:]
         solver: SparseSolver = SparseSolver.from_coo(
             K_indices, K_values, self.GC.numel()
         )
@@ -351,14 +357,14 @@ class StaticResult(BaseResult):
         serialized_work_conditions: np.ndarray = np.empty((), dtype=object)
         serialized_work_conditions[()] = self.work_conditions._serialize()
 
-        archive: dict[Any, Any] = dict(
-            GC=self.GC.cpu().numpy(),
-            work_conditions=serialized_work_conditions,
-            total_time=self.total_time,
-            time_items=self.time_items,
-            converged=self.converged,
-            model_hash=self.model_hash,
-        )
+        archive: dict[Any, Any] = {
+            "GC": self.GC.cpu().numpy(),
+            "work_conditions": serialized_work_conditions,
+            "total_time": self.total_time,
+            "time_items": self.time_items,
+            "converged": self.converged,
+            "model_hash": self.model_hash,
+        }
         if self.compatibility_hash:
             archive["compatibility_hash"] = self.compatibility_hash
         np.savez_compressed(file=path, **archive)

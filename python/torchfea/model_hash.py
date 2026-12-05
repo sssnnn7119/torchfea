@@ -238,7 +238,7 @@ def _update_checksum(checksum: int, value: Any) -> int:
         ).encode("utf-8")
         return zlib.crc32(data + b";", checksum)
     checksum = zlib.crc32(
-        f"{type(value).__module__}.{type(value).__qualname__}:".encode("utf-8"),
+        f"{type(value).__module__}.{type(value).__qualname__}:".encode(),
         checksum,
     )
     return zlib.crc32(repr(value).encode("utf-8"), checksum)

@@ -5,10 +5,10 @@ from __future__ import annotations
 import ctypes as ct
 import logging
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from contextvars import ContextVar, Token
 from copy import copy
-from typing import TYPE_CHECKING, Any, Self
+from typing import TYPE_CHECKING, Any, ClassVar, Self
 
 import torch
 
@@ -30,6 +30,23 @@ logger: logging.Logger = logging.getLogger(__name__)
 
 _result_factor: ContextVar[SparseSolver] = ContextVar("torchfea_result_factor")
 """Result factorization borrowed by a synchronous native solver call in this context."""
+
+
+_StepFields = tuple[
+    torch.Tensor, list[torch.Tensor], torch.Tensor, torch.Tensor, torch.Tensor
+]
+_step_fields: ContextVar[Iterator[_StepFields]] = ContextVar("torchfea_jacobian_steps")
+"""Iterator over the solved states of the current Jacobian objective."""
+
+
+@torch.library.impl("torchfea::_next_jacobian_step", "CompositeImplicitAutograd")
+def _next_jacobian_step() -> _StepFields:
+    """Restore the next saved state for the native multi-step adjoint.
+
+    Returns:
+        Coordinates, Jacobian blocks, load parameters and the two residual graphs.
+    """
+    return next(_step_fields.get())
 
 
 @contextmanager
@@ -84,7 +101,7 @@ class StaticImplicitSolver(BaseSolver):
         assembly: Assembly providing the model geometry and registered objects.
     """
 
-    _serialized_attributes_exclude: list[str] = ["device"]
+    _serialized_attributes_exclude: ClassVar[list[str]] = ["device"]
 
     def __init__(
         self,
@@ -477,62 +494,20 @@ class StaticImplicitSolver(BaseSolver):
                     result.displacement = assembly.displacement(result.GC)
 
             objective: torch.Tensor = compute_objective_funcs(results, assembly)
-            step_work: list[torch.Tensor] = []
             logger.info("Computing Jacobian sensitivity for each step:")
             logger.info(" -Step 0/%d sensitivity computed.\r", len(results))
-            for step, result in enumerate(results, start=1):
-                assembly.set_work_conditions(result.work_conditions)
-                columns: list[torch.Tensor] = [
-                    result.jacobian[name] for name in load_names
-                ]
-                if native:
-                    parameters: list[torch.Tensor] = [
-                        assembly.get_load(name)._parameters.reshape(-1)
-                        for name in load_names
-                    ]
-                else:
-                    parameters = [
-                        assembly._loads[name]._parameters.flatten()
-                        for name in load_names
-                    ]
-                loads: torch.Tensor = (
-                    (torch.cat(parameters) if parameters else result.GC.new_empty(0))
-                    .detach()
-                    .requires_grad_(True)
-                )
-                equilibrium_residual: torch.Tensor = assembly.assemble_force(
-                    GC=result.GC
-                )
-                offset: int = 0
-                for name, parameter in zip(load_names, parameters):
-                    value: torch.Tensor = loads.narrow(0, offset, parameter.numel())
-                    if native:
-                        load: BaseLoad = assembly.get_load(name)
-                        if not isinstance(load, BodyForce):
-                            load._parameters = value
-                    else:
-                        assembly._loads[name]._parameters = value.reshape_as(
-                            assembly._loads[name]._parameters
-                        )
-                    offset += parameter.numel()
-                residual: torch.Tensor = assembly.assemble_force(GC=result.GC)
-                with _use_result_factor(result):
-                    step_work.append(
-                        torch.ops.torchfea.jacobian_adjoint_work(
-                            objective,
-                            result.GC,
-                            columns,
-                            loads,
-                            equilibrium_residual,
-                            residual,
+            with closing(self._jacobian_steps(results, load_names, assembly)) as steps:
+                token: Token = _step_fields.set(steps)
+                try:
+                    sensitivity: torch.Tensor = (
+                        torch.ops.torchfea.get_jacobian_sensitivity_multistep(
+                            objective, design, len(results)
                         )
                     )
-                logger.info(" -Step %d/%d sensitivity computed.", step, len(results))
-            sensitivity: torch.Tensor = (
-                torch.ops.torchfea.get_jacobian_sensitivity_multistep(
-                    objective, design, step_work
-                )
-            )
+                    # Resume the final yield to release its factors and report completion.
+                    next(steps, None)
+                finally:
+                    _step_fields.reset(token)
         finally:
             for result in results:
                 result.remove_stored_factorization()
@@ -540,6 +515,56 @@ class StaticImplicitSolver(BaseSolver):
                 self._detach_recursive(assembly)
         logger.info("All steps sensitivity computation completed.")
         return sensitivity
+
+    @staticmethod
+    def _jacobian_steps(
+        results: list[StaticResult], load_names: list[str], assembly: Assembly
+    ) -> Iterator[_StepFields]:
+        """Restore the assembly and lend each result's factors for one native adjoint.
+
+        Args:
+            results: Differentiable copies of the solved equilibrium states.
+            load_names: Load names in objective column order.
+            assembly: Model with the design callback applied.
+
+        Yields:
+            Coordinates, Jacobian blocks, independent loads and residuals before and after load substitution.
+        """
+        native: bool = isinstance(assembly, Assembly)
+        for step, result in enumerate(results, start=1):
+            assembly.set_work_conditions(result.work_conditions)
+            columns: list[torch.Tensor] = [result.jacobian[name] for name in load_names]
+            if native:
+                parameters: list[torch.Tensor] = [
+                    assembly.get_load(name)._parameters.reshape(-1)
+                    for name in load_names
+                ]
+            else:
+                parameters = [
+                    assembly._loads[name]._parameters.flatten() for name in load_names
+                ]
+            loads: torch.Tensor = (
+                (torch.cat(parameters) if parameters else result.GC.new_empty(0))
+                .detach()
+                .requires_grad_(True)
+            )
+            equilibrium_residual: torch.Tensor = assembly.assemble_force(GC=result.GC)
+            offset: int = 0
+            for name, parameter in zip(load_names, parameters):
+                value: torch.Tensor = loads.narrow(0, offset, parameter.numel())
+                if native:
+                    load: BaseLoad = assembly.get_load(name)
+                    if not isinstance(load, BodyForce):
+                        load._parameters = value
+                else:
+                    assembly._loads[name]._parameters = value.reshape_as(
+                        assembly._loads[name]._parameters
+                    )
+                offset += parameter.numel()
+            residual: torch.Tensor = assembly.assemble_force(GC=result.GC)
+            with _use_result_factor(result):
+                yield result.GC, columns, loads, equilibrium_residual, residual
+            logger.info(" -Step %d/%d sensitivity computed.", step, len(results))
 
     @classmethod
     def _detach_recursive(cls, obj: object, visited: set | None = None) -> None:

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 import torch
 
@@ -20,7 +20,7 @@ class BaseLoad(BaseObj):
             serialized definition.
     """
 
-    _serialized_attributes_exclude: list[str] = [
+    _serialized_attributes_exclude: ClassVar[list[str]] = [
         "_indices_matrix",
         "_indices_force",
         "_index_matrix_coalesce",
@@ -127,7 +127,7 @@ class BaseLoad(BaseObj):
             Force indices and entries, followed by tangent indices and entries when
             requested.
         """
-        return self._get_stiffness(RGC=RGC, if_onlyforce=if_onlyforce, *args, **kwargs)
+        return self._get_stiffness(*args, RGC=RGC, if_onlyforce=if_onlyforce, **kwargs)
 
     def _get_stiffness(
         self,
@@ -254,7 +254,7 @@ class ContinuousLoad(BaseLoad):
             requested.
         """
         response: tuple[torch.Tensor, ...] = super().get_stiffness(
-            RGC=RGC, if_onlyforce=if_onlyforce, *args, **kwargs
+            *args, RGC=RGC, if_onlyforce=if_onlyforce, **kwargs
         )
         if if_onlyforce:
             force_indices: torch.Tensor

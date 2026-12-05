@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 import numpy as np
 import torch
@@ -34,8 +34,12 @@ class Couple(BaseConstraint):
         _indexNodes: Local node indices participating in the coupling.
     """
 
-    _serialized_attributes: list[str] = ["instance_name", "set_nodes_name", "rp_name"]
-    _serialized_attributes_exclude: list[str] = ["_node_lookup"]
+    _serialized_attributes: ClassVar[list[str]] = [
+        "instance_name",
+        "set_nodes_name",
+        "rp_name",
+    ]
+    _serialized_attributes_exclude: ClassVar[list[str]] = ["_node_lookup"]
 
     def __init__(self, instance_name: str, set_nodes_name: str, rp_name: str) -> None:
         """
@@ -139,7 +143,7 @@ class Couple(BaseConstraint):
             mass_values: Mass values corresponding to the sparse indices.
             RGC: Per-object redundant coordinate fields before reduction.
         """
-        return None
+        return
 
     def set_required_DoFs(self, RGC_remain_index: list[np.ndarray]) -> list[np.ndarray]:
         """

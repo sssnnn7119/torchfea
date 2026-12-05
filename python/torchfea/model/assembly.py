@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import ctypes as ct
 from copy import copy
-from typing import TYPE_CHECKING, Any, Self
+from typing import TYPE_CHECKING, Any, ClassVar, Self
 
 import numpy as np
 import torch
@@ -52,7 +52,7 @@ class WorkCondition(Serializable):
         _unnamed_values: Load values in insertion order, used when reading older result archives.
     """
 
-    _serialized_attributes_exclude: list[str] = ["_unnamed_values"]
+    _serialized_attributes_exclude: ClassVar[list[str]] = ["_unnamed_values"]
 
     def __init__(self) -> None:
         """Stores the named load state of a static equilibrium."""
@@ -103,7 +103,7 @@ class Assembly(Serializable):
     _loads: dict[str, BaseLoad]
     _constraints: dict[str, BaseConstraint]
     _boundarys: dict[str, BaseBoundary]
-    _serialized_attributes: list[str] = [
+    _serialized_attributes: ClassVar[list[str]] = [
         "_parts",
         "_instances",
         "_loads",
@@ -1067,7 +1067,7 @@ class Assembly(Serializable):
         elif kind == 1:
             load = BodyForce(info.instance.decode(), info.set_name.decode(), value)
         else:
-            cls: type[Concentrate_Force] | type[Moment] = (
+            cls: type[Concentrate_Force | Moment] = (
                 Concentrate_Force if kind == 2 else Moment
             )
             load = cls(self._name(_REFERENCE, info.reference), value)
