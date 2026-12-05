@@ -1,0 +1,32 @@
+#include "model/loads/body_force.h"
+#include "model/elements/reference_cell.h"
+namespace torchfea
+{
+    BodyForceBlock::BodyForceBlock(const std::string &p_type, const std::vector<int32_t> &p_indices,
+                                   const Tensor &p_reference, int p_axis)
+        : m_axis(p_axis)
+    {
+        const auto &cell = reference_cell(p_type);
+        const auto [shape, gradient] = cell.shape_functions();
+        m_nodes = at::tensor(p_indices, at::kLong).view({-1, shape.size(1)});
+        const auto volume = gradient.to(p_reference.device()).unsqueeze(1).matmul(p_reference.index({m_nodes})).det() *
+                            at::tensor(cell.m_weights, at::kDouble).to(p_reference.device()).unsqueeze(1);
+        m_nodal_weights = -at::einsum("ga,ge->ea", {shape.to(p_reference.device()), volume});
+    }
+    CellResponse BodyForceBlock::evaluate(const Tensor &p_positions, int64_t p_first_cell, bool p_derivatives,
+                                          bool p_tangent) const
+    {
+        CellResponse result;
+        const auto weights = m_nodal_weights.narrow(0, p_first_cell, p_positions.size(0));
+        result.m_energy = (weights * p_positions.select(2, m_axis)).sum(1);
+        if (p_derivatives)
+        {
+            const auto unit = at::eye(3, p_positions.options())[m_axis];
+            result.m_residual = (weights.unsqueeze(2) * unit).flatten(1);
+            if (p_tangent)
+                result.m_tangent = p_positions.new_zeros({1}).expand(
+                    {p_positions.size(0), result.m_residual.size(1), result.m_residual.size(1)});
+        }
+        return result;
+    }
+} // namespace torchfea

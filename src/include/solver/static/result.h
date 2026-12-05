@@ -12,7 +12,11 @@ namespace torchfea
         std::vector<Point> m_displacement;
         double m_energy, m_residual, m_total_time;
         WorkCondition m_work_conditions;
-        int m_iterations;
+        int m_iterations = 0;
+        bool m_converged = true;
+        double m_load_factor = 1;
+        std::array<std::vector<double>, 4> m_time_items; // assemble, linear, line_search, step
+
         /// Writes equilibrium fields and diagnostics as NumPy arrays.
         /// @param[in] p_path Filesystem path to the native input or archive.
         void save(const std::filesystem::path &p_path) const;

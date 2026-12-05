@@ -1,28 +1,166 @@
 #include "utils/rotation.h"
+#include <torch/library.h>
+#include <array>
+#include <cmath>
+#include <numbers>
 
 namespace torchfea
 {
+    namespace
+    {
+        Tensor skew(const Tensor &p_vector)
+        {
+            const auto x = p_vector[0], y = p_vector[1], z = p_vector[2], zero = at::zeros_like(x);
+            return at::stack({zero, -z, y, z, zero, -x, -y, x, zero}).reshape({3, 3});
+        }
+
+        Tensor normalized(const Tensor &p_q)
+        {
+            TORCH_CHECK_VALUE(p_q.sizes() == at::IntArrayRef({4}) && p_q.isfinite().all().item<bool>(),
+                              "quaternion must contain four finite numbers.");
+            auto norm = at::linalg_vector_norm(p_q);
+            TORCH_CHECK_VALUE(norm.item<double>() != 0, "quaternion must have a finite nonzero norm.");
+            const auto unit = p_q / norm;
+            return at::where(unit[0] < 0, -unit, unit);
+        }
+
+        Tensor from_rotvec(const Tensor &p_z)
+        {
+            const auto t = p_z.dot(p_z);
+            if (t.item<double>() < 1e-10)
+                return at::cat(
+                    {(1 - t / 8 + t.square() / 384).reshape({1}), (0.5 - t / 48 + t.square() / 3840) * p_z});
+            const auto half = t.sqrt() / 2;
+            return at::cat({half.cos().reshape({1}), 0.5 * at::sinc(half / std::numbers::pi) * p_z});
+        }
+
+        Tensor as_matrix(const Tensor &p_q)
+        {
+            const auto w = p_q[0], v = p_q.slice(0, 1);
+            return (w.square() - v.dot(v)) * at::eye(3, v.options()) + 2 * v.outer(v) + 2 * w * skew(v);
+        }
+
+        Tensor as_rotvec(const Tensor &p_q)
+        {
+            const auto w = p_q[0], v = p_q.slice(0, 1), t = v.dot(v);
+            if (t.item<double>() < 1e-10)
+                return (2 / w - 2 * t / (3 * w.pow(3)) + 2 * t.square() / (5 * w.pow(5))) * v;
+            const auto s = t.sqrt();
+            return (2 * at::atan2(s, w) / s) * v;
+        }
+
+        Tensor from_matrix(const Tensor &p_r)
+        {
+            TORCH_CHECK_VALUE(p_r.sizes() == at::IntArrayRef({3, 3}) && p_r.isfinite().all().item<bool>(),
+                              "matrix must be a finite 3x3 rotation matrix.");
+            TORCH_CHECK_VALUE(at::allclose(p_r.t().mm(p_r), at::eye(3, p_r.options()), 1e-6, 1e-6) &&
+                                  at::allclose(at::linalg_det(p_r), at::ones({}, p_r.options()), 1e-6, 1e-6),
+                              "matrix must be orthogonal with determinant +1.");
+            auto trace = p_r.trace();
+            if (trace.item<double>() > 0)
+            {
+                const auto s = 2 * (1 + trace).sqrt();
+                return at::stack({s / 4, (p_r[2][1] - p_r[1][2]) / s, (p_r[0][2] - p_r[2][0]) / s,
+                                  (p_r[1][0] - p_r[0][1]) / s});
+            }
+            const int axis = p_r.diag().argmax().item<int>(), j = (axis + 1) % 3, k = (axis + 2) % 3;
+            const auto s = 2 * (1 + p_r[axis][axis] - p_r[j][j] - p_r[k][k]).sqrt();
+            std::array<Tensor, 4> q;
+            q[0] = (p_r[k][j] - p_r[j][k]) / s;
+            q[axis + 1] = s / 4;
+            q[j + 1] = (p_r[axis][j] + p_r[j][axis]) / s;
+            q[k + 1] = (p_r[axis][k] + p_r[k][axis]) / s;
+            return at::stack(q);
+        }
+
+        Tensor from_euler(const Tensor &p_angles, bool p_degrees)
+        {
+            const auto half = (p_degrees ? at::deg2rad(p_angles) : p_angles) / 2;
+            const auto s = half.sin(), c = half.cos();
+            return at::stack(
+                {c[0] * c[1] * c[2] + s[0] * s[1] * s[2], s[0] * c[1] * c[2] - c[0] * s[1] * s[2],
+                 c[0] * s[1] * c[2] + s[0] * c[1] * s[2], c[0] * c[1] * s[2] - s[0] * s[1] * c[2]});
+        }
+
+        Tensor as_euler(const Tensor &p_q, bool p_degrees)
+        {
+            const auto r = as_matrix(p_q);
+            const auto c = at::hypot(r[0][0], r[1][0]), pitch = at::atan2(-r[2][0], c);
+            const bool locked = c.item<double>() < 1e-7;
+            const auto roll = locked ? at::zeros_like(pitch) : at::atan2(r[2][1], r[2][2]);
+            const auto yaw = locked ? at::atan2(-r[0][1], r[1][1]) : at::atan2(r[1][0], r[0][0]);
+            const auto xyz = at::stack({roll, pitch, yaw});
+            return p_degrees ? at::rad2deg(xyz) : xyz;
+        }
+
+        Tensor product(const Tensor &p_left, const Tensor &p_right)
+        {
+            const auto a = p_left.slice(0, 1), b = p_right.slice(0, 1);
+            return at::cat({(p_left[0] * p_right[0] - a.dot(b)).view({1}),
+                            p_left[0] * b + p_right[0] * a + at::cross(a, b, 0)});
+        }
+
+        // Evaluate the 24-term even Taylor series and its first two derivatives in |z|².
+        std::array<Tensor, 3> series(const Tensor &p_t, int p_offset)
+        {
+            std::array<double, 24> coefficients;
+            for (size_t n = 0; n < coefficients.size(); ++n)
+                coefficients[n] = (n % 2 ? -1.0 : 1.0) / std::tgamma(2 * n + p_offset + 1);
+            const auto options = p_t.options();
+            const auto coeff = at::tensor(at::ArrayRef<double>(coefficients), at::kDouble).to(options);
+            const auto n = at::arange(24, options);
+            const auto powers =
+                at::cat({at::ones({1}, options), p_t.reshape({1}), at::pow(p_t, n.slice(0, 2))});
+            return {coeff.dot(powers), (coeff * n).slice(0, 1).dot(powers.narrow(0, 0, 23)),
+                    (coeff * n * (n - 1)).slice(0, 2).dot(powers.narrow(0, 0, 22))};
+        }
+    } // namespace
+
     Tensor rotation(const Tensor &p_rotation_vector)
     {
-        const auto axis_x = p_rotation_vector[0], axis_y = p_rotation_vector[1],
-                   axis_z = p_rotation_vector[2], zero = axis_x * 0;
-        const auto skew =
-            at::stack({zero, -axis_z, axis_y, axis_z, zero, -axis_x, -axis_y, axis_x, zero})
-                .reshape({3, 3});
-        const auto squared_angle = p_rotation_vector.square().sum();
-        Tensor sinc, cosc;
-        if (squared_angle.item<double>() < 1e-6)
-        {
-            // Rodrigues coefficients in squared angle, smooth through zero.
-            sinc = 1 - squared_angle / 6 + squared_angle.square() / 120;
-            cosc = 0.5 - squared_angle / 24 + squared_angle.square() / 720;
-        }
-        else
-        {
-            const auto angle = squared_angle.sqrt();
-            sinc = angle.sin() / angle;
-            cosc = (1 - angle.cos()) / squared_angle;
-        }
-        return at::eye(3, p_rotation_vector.options()) + sinc * skew + cosc * skew.mm(skew);
+        return as_matrix(normalized(from_rotvec(p_rotation_vector)));
+    }
+
+    std::tuple<Tensor, Tensor, Tensor> rotation_derivatives(const Tensor &p_z)
+    {
+        const auto t = p_z.dot(p_z);
+        const auto [a, da, dda] = series(t, 1);
+        const auto [b, db, ddb] = series(t, 2);
+        const auto s = skew(p_z), s2 = s.mm(s), eye = at::eye(3, p_z.options());
+        const auto basis = at::stack({skew(eye[0]), skew(eye[1]), skew(eye[2])});
+        const auto ds2 = basis.matmul(s) + s.matmul(basis);
+        const auto z = p_z.view({3, 1, 1}), zz = p_z.outer(p_z);
+        const auto first = 2 * da * z * s + a * basis + 2 * db * z * s2 + b * ds2;
+        const auto second =
+            (2 * da * eye + 4 * dda * zz).view({3, 3, 1, 1}) * s +
+            2 * da * (z.unsqueeze(1) * basis.unsqueeze(0) + z.unsqueeze(0) * basis.unsqueeze(1)) +
+            (2 * db * eye + 4 * ddb * zz).view({3, 3, 1, 1}) * s2 +
+            2 * db * (z.unsqueeze(1) * ds2.unsqueeze(0) + z.unsqueeze(0) * ds2.unsqueeze(1)) +
+            b * (basis.unsqueeze(1).matmul(basis.unsqueeze(0)) +
+                 basis.unsqueeze(0).matmul(basis.unsqueeze(1)));
+        return {eye + a * s + b * s2, first.permute({1, 2, 0}), second.permute({2, 3, 0, 1})};
+    }
+
+    TORCH_LIBRARY_FRAGMENT(torchfea, m)
+    {
+        m.def("skew_symmetric", torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(skew)));
+        m.def("normalize_quaternion",
+              torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(normalized)));
+        m.def("quaternion_from_rotvec",
+              torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(from_rotvec)));
+        m.def("quaternion_from_matrix",
+              torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(from_matrix)));
+        m.def("quaternion_from_euler",
+              torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(from_euler)));
+        m.def("quaternion_as_matrix",
+              torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(as_matrix)));
+        m.def("quaternion_as_euler",
+              torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(as_euler)));
+        m.def("quaternion_as_rotvec",
+              torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(as_rotvec)));
+        m.def("quaternion_product",
+              torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(product)));
+        m.def("rotation_derivatives",
+              torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(rotation_derivatives)));
     }
 } // namespace torchfea

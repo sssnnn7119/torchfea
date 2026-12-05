@@ -1,6 +1,12 @@
 #include "bindings/tensor_assembly.h"
+#include "model/constraints/execution_plan.h"
 #include "model/assembly/reduced_coordinates.h"
+#include "model/elements/reference_cell.h"
 #include "solver/static/sensitivity.h"
+#include "solver/dynamic/explicit.h"
+#include "solver/dynamic/implicit.h"
+#include "solver/static/jacobian.h"
+#include "model/assembly/energy_term.h"
 #include <torch/library.h>
 #include <mutex>
 #include <unordered_map>
@@ -28,8 +34,10 @@ namespace torchfea
                 TORCH_CHECK(input.device().is_cpu() && input.scalar_type() == at::kDouble,
                             "Expected CPU float64 model tensors");
             TORCH_CHECK(p_gc.dim() == 1 && p_nodes.dim() == 2 && p_nodes.size(1) == 3 &&
-                        p_nodes.size(0) == static_cast<int64_t>(p_assembly.m_instance.m_part->m_nodes.size()) &&
-                        p_loads.dim() == 1 && p_loads.numel() == static_cast<int64_t>(p_assembly.m_loads.size()),
+                            p_nodes.size(0) ==
+                                static_cast<int64_t>(p_assembly.m_instance.m_part->m_nodes.size()) &&
+                            p_loads.dim() == 1 &&
+                            p_loads.numel() == static_cast<int64_t>(p_assembly.load_parameter_count()),
                         "Invalid TorchFEA model tensor dimensions");
         }
 
@@ -49,7 +57,8 @@ namespace torchfea
             return record ? force : force.detach();
         }
 
-        Tensor bind_equilibrium(int64_t p_id, const Tensor &p_gc, const Tensor &p_nodes, const Tensor &p_loads)
+        Tensor bind_equilibrium(int64_t p_id, const Tensor &p_gc, const Tensor &p_nodes,
+                                const Tensor &p_loads)
         {
             auto assembly = snapshot(p_id);
             check_inputs(*assembly, p_gc, p_nodes, p_loads);
@@ -61,19 +70,274 @@ namespace torchfea
         {
             const auto design_assembly = snapshot(p_design_id);
             check_inputs(*design_assembly, p_gc, p_nodes, p_loads);
-            return get_sensitivity(*snapshot(p_id), *design_assembly, p_gc, p_design, p_objective, p_nodes, p_loads);
+            return get_sensitivity(*snapshot(p_id), *design_assembly, p_gc, p_design, p_objective, p_nodes,
+                                   p_loads);
+        }
+
+        Tensor energy(int64_t p_id, const Tensor &p_gc, const Tensor &p_nodes, const Tensor &p_loads)
+        {
+            const auto assembly = snapshot(p_id);
+            check_inputs(*assembly, p_gc, p_nodes, p_loads);
+            const ReducedCoordinates coordinates(*assembly);
+            const auto positions = (p_nodes + coordinates.displacement(p_gc, p_nodes)).to(assembly->m_device);
+            auto total = p_gc.dot(coordinates.reference_load_residual(p_loads));
+            for (const auto &term : energy_terms(*assembly, p_nodes.to(assembly->m_device)))
+            {
+                const auto &block = *term.m_block;
+                const auto cell_energy =
+                    block.evaluate(positions.index({block.m_nodes}), 0, false, false).m_energy.sum().to(p_gc.device());
+                total =
+                    total + (term.m_load_index < 0 ? cell_energy : p_loads[term.m_load_index] * cell_energy);
+            }
+            return total;
+        }
+
+        Tensor jacobian(int64_t p_id, const Tensor &p_gc, at::IntArrayRef p_columns)
+        {
+            return load_jacobian(*snapshot(p_id), p_gc, p_columns);
+        }
+
+        std::tuple<Tensor, Tensor, Tensor> stiffness(int64_t p_id, const Tensor &p_gc)
+        {
+            return reduced_stiffness(*snapshot(p_id), p_gc);
+        }
+
+        std::vector<Tensor> redundant_coordinates(int64_t p_id, const Tensor &p_gc, const Tensor &p_nodes)
+        {
+            return ReducedCoordinates(*snapshot(p_id)).redundant(p_gc, p_nodes);
+        }
+
+        Tensor reduced_coordinates(int64_t p_id, at::TensorList p_fields)
+        {
+            return ReducedCoordinates(*snapshot(p_id)).reduced(p_fields);
+        }
+
+        using RegionData =
+            std::tuple<Tensor, Tensor, Tensor, std::vector<std::string>, std::vector<std::string>,
+                       std::vector<Tensor>, std::vector<int64_t>, std::vector<Tensor>>;
+        std::tuple<std::vector<std::string>, std::vector<Tensor>> node_sets(int64_t p_id)
+        {
+            auto assembly = snapshot(p_id);
+            const auto &instance = assembly->m_instance;
+            std::vector<std::string> names;
+            std::vector<Tensor> rows;
+            auto collect = [&](const std::string &name) {
+                if (auto nodes = instance.node_set(name))
+                {
+                    names.push_back(name);
+                    rows.push_back(at::tensor(*nodes, at::kLong));
+                }
+            };
+            for (const auto &[name, _] : instance.m_part->m_node_sets)
+                collect(name);
+            for (const auto &[name, _] : instance.m_node_set_changes)
+                if (!instance.m_part->m_node_sets.contains(name))
+                    collect(name);
+            return {names, rows};
+        }
+
+        /// Returns structural instance flags retained by a native archive.
+        std::vector<std::string> disabled_instances(int64_t p_id)
+        {
+            const auto assembly = snapshot(p_id);
+            return {assembly->m_disabled_instances.begin(), assembly->m_disabled_instances.end()};
+        }
+        using PlacedTables =
+            std::tuple<std::vector<std::string>, std::vector<int64_t>, std::vector<int64_t>,
+                       std::vector<std::string>, std::vector<std::string>, std::vector<Tensor>>;
+        /// Returns owned local table indices for a model constructed through the C ABI.
+        PlacedTables placed_tables(int64_t p_id)
+        {
+            const auto assembly = snapshot(p_id);
+            const auto &part = *assembly->m_instance.m_part;
+            PlacedTables result;
+            auto &[instances, sizes, owners, names, types, tables] = result;
+            size_t offset = 0;
+            for (const auto &instance : part.m_instance_order)
+            {
+                const auto prefix = part.table_name(instance, "");
+                const auto append = [&](const std::string &p_name, const std::string &p_type,
+                                        const auto &p_rows) {
+                    owners.push_back(instances.size());
+                    names.push_back(p_name.substr(prefix.size()));
+                    types.push_back(p_type);
+                    const auto width = p_type.empty() ? 1 : reference_cell(p_type).m_coefficients.size();
+                    tables.push_back((at::tensor(p_rows, at::kLong) - static_cast<int64_t>(offset))
+                                         .reshape({-1, static_cast<int64_t>(width)}));
+                };
+                for (const auto &[key, indices] : part.m_cells)
+                    if (key.starts_with(prefix))
+                        append(key, part.block_type(key), indices);
+                for (const auto &[key, indices] : part.m_node_sets)
+                    if (key.starts_with(prefix))
+                        append(key, "", indices);
+                for (const auto &[key, blocks] : part.m_surface_cells)
+                    if (key.starts_with(prefix))
+                        for (const auto &[width, indices] : blocks)
+                            append(key, surface_name(width), indices);
+                instances.push_back(instance);
+                sizes.push_back(part.m_instance_sizes.at(instance));
+                offset += sizes.back();
+            }
+            return result;
+        }
+
+        RegionData element_data(int64_t p_id, const std::string &p_type)
+        {
+            const auto assembly = snapshot(p_id);
+            const auto &part = *assembly->m_instance.m_part;
+            const auto width =
+                static_cast<int64_t>(reference_cell(part.block_type(p_type)).m_coefficients.size());
+            RegionData result;
+            auto &[labels, cells, density, names, laws, rows, counts, parameters] = result;
+            if (!part.m_cells.contains(p_type))
+            {
+                labels = at::empty({0}, at::kLong);
+                cells = labels.reshape({0, width});
+                density = at::empty({0}, at::kDouble);
+                return result;
+            }
+            cells = at::tensor(part.m_cells.at(p_type), at::kLong).view({-1, width});
+            labels = part.m_labels.contains(p_type) ? at::tensor(part.m_labels.at(p_type), at::kLong)
+                                                    : at::arange(cells.size(0), at::kLong);
+            density = part.m_densities.contains(p_type)
+                          ? at::tensor(part.m_densities.at(p_type), at::kDouble)
+                          : at::empty({0}, at::kDouble);
+            const auto found = assembly->m_material_overrides.find(p_type);
+            if (found == assembly->m_material_overrides.end() && !part.m_regions.contains(p_type))
+                return result;
+            const auto &regions =
+                found == assembly->m_material_overrides.end() ? part.m_regions.at(p_type) : found->second;
+            for (const auto &region : regions)
+            {
+                names.push_back(region.m_name);
+                laws.push_back(region.m_law);
+                rows.push_back(region.m_whole_block ? at::scalar_tensor(-1, at::kLong)
+                                                    : at::tensor(region.m_rows, at::kLong));
+                counts.push_back(region.m_parameters.size());
+                for (const auto &parameter : region.m_parameters)
+                    parameters.push_back(parameter.clone());
+            }
+            return result;
+        }
+
+        int64_t with_materials(int64_t p_id, const std::string &p_type, std::vector<std::string> p_names,
+                               std::vector<std::string> p_laws, at::TensorList p_rows,
+                               at::IntArrayRef p_counts, at::TensorList p_parameters)
+        {
+            Assembly assembly = *snapshot(p_id);
+            auto &regions = assembly.m_material_overrides[p_type];
+            regions.clear();
+            TORCH_CHECK(p_names.size() == p_laws.size() && p_rows.size() == p_names.size() &&
+                            p_counts.size() == p_names.size(),
+                        "Invalid material regions");
+            size_t offset = 0;
+            const auto &part = *assembly.m_instance.m_part;
+            const auto n = part.m_cells.at(p_type).size() /
+                           reference_cell(part.block_type(p_type)).m_coefficients.size();
+            for (size_t i = 0; i < p_names.size(); ++i)
+            {
+                MaterialRegion region;
+                region.m_name = p_names[i];
+                region.m_law = p_laws[i];
+                TORCH_CHECK(p_counts[i] == static_cast<int64_t>(material_parameter_count(region.m_law)) &&
+                                offset + p_counts[i] <= p_parameters.size(),
+                            "Invalid material parameter count");
+                const auto rows = p_rows[i].cpu().to(at::kLong).contiguous();
+                region.m_whole_block = rows.dim() == 0 && rows.item<int64_t>() == -1;
+                if (!region.m_whole_block)
+                {
+                    TORCH_CHECK(rows.dim() == 1, "Invalid material region rows");
+                    for (auto row : std::span(rows.const_data_ptr<int64_t>(), rows.numel()))
+                    {
+                        TORCH_CHECK(row >= 0 && static_cast<size_t>(row) < n,
+                                    "Invalid material region index");
+                        region.m_rows.push_back(row);
+                    }
+                }
+                for (int64_t j = 0; j < p_counts[i]; ++j)
+                    region.m_parameters.push_back(p_parameters[offset++].clone());
+                regions.push_back(std::move(region));
+            }
+            TORCH_CHECK(offset == p_parameters.size(), "Unexpected material parameters");
+            return share_tensor_assembly(assembly);
+        }
+
+        DynamicHistory integrate_explicit(int64_t p_id, const Tensor &p_gc, const Tensor &p_velocity,
+                                          const Tensor &p_inverse, double p_step, double p_end,
+                                          double p_storage, double p_next)
+        {
+            return explicit_dynamics(*snapshot(p_id), p_gc, p_velocity, p_inverse, p_step, p_end, p_storage,
+                                     p_next);
+        }
+
+        DynamicHistory integrate_implicit(int64_t p_id, const Tensor &gc, const Tensor &v, const Tensor &i,
+                                          const Tensor &m, double dt, double end, double beta, double gamma,
+                                          int64_t iterations, double tol, const std::optional<Tensor> &p_assembly_gc)
+        {
+            return implicit_dynamics(*snapshot(p_id), gc, v, i, m, dt, end, beta, gamma, iterations, tol, p_assembly_gc);
+        }
+
+        Tensor coordinate_map(int64_t p_id)
+        {
+            return ReducedCoordinates(*snapshot(p_id)).full_to_reduced();
+        }
+
+        std::tuple<Tensor, Tensor> reduced_mass(int64_t p_id, const Tensor &p_indices, const Tensor &p_values)
+        {
+            const auto assembly = snapshot(p_id);
+            TORCH_CHECK(assembly->m_constraints.empty(),
+                        "Constraint 'Couple' returned None from modify_mass_matrix().");
+            const auto reduced = coordinate_map(p_id).index({p_indices});
+            const auto active = (reduced >= 0).all(0);
+            return {reduced.index({at::indexing::Slice(), active}), p_values.index({active})};
         }
 
         TORCH_LIBRARY(torchfea, m)
         {
+            m.def("constraint_order", torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(constraint_order)));
+            m.def("coordinate_map",
+                  torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(coordinate_map)));
+            m.def("reduced_mass",
+                  torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(reduced_mass)));
+            m.def("implicit_dynamics(int _0, Tensor _1, Tensor _2, Tensor _3, Tensor _4, float _5, "
+                  "float _6, float _7, float _8, int _9, float _10, Tensor? assembly_gc=None) "
+                  "-> (Tensor[], Tensor[], Tensor[], float[])",
+                  torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(integrate_implicit)));
+            m.def("explicit_dynamics",
+                  torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(integrate_explicit)));
+            m.def("inverse_lumped_mass", torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd,
+                                                         TORCH_FN(inverse_lumped_mass)));
+            m.def("node_sets",
+                  torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(node_sets)));
+            m.def("disabled_instances", torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(disabled_instances)));
+            m.def("placed_tables", torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(placed_tables)));
+            m.def("element_data",
+                  torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(element_data)));
+            m.def("with_materials",
+                  torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(with_materials)));
+            m.def("redundant_coordinates(int model, Tensor gc, Tensor nodes) -> Tensor[]",
+                  torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd,
+                                  TORCH_FN(redundant_coordinates)));
+            m.def(
+                "reduced_coordinates(int model, Tensor[] fields) -> Tensor",
+                torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(reduced_coordinates)));
+            m.def("potential_energy(int model, Tensor gc, Tensor nodes, Tensor loads) -> Tensor",
+                  torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(energy)));
+            m.def("get_jacobian(int model, Tensor gc, int[] columns) -> Tensor",
+                  torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(jacobian)));
+            m.def("get_stiffness_matrix(int model, Tensor gc) -> (Tensor,Tensor,Tensor)",
+                  torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(stiffness)));
             m.def("assembly_field(int model, bool force, Tensor gc, Tensor nodes, Tensor loads) -> Tensor",
                   torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(assembly_field)));
             m.def("equilibrium(int model, Tensor gc, Tensor nodes, Tensor loads) -> Tensor",
                   torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(bind_equilibrium)));
-            m.def("get_sensitivity(int model, int design_model, Tensor gc, Tensor design, Tensor objective, Tensor nodes, Tensor loads) -> Tensor",
+            m.def("get_sensitivity(int model, int design_model, Tensor gc, Tensor design, Tensor objective, "
+                  "Tensor "
+                  "nodes, Tensor loads) -> Tensor",
                   torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(sensitivity)));
         }
-    }
+    } // namespace
 
     int64_t share_tensor_assembly(const Assembly &p_assembly)
     {
@@ -84,9 +348,17 @@ namespace torchfea
         return next_id;
     }
 
+    void apply_material_snapshot(Assembly &p_assembly, int64_t p_id)
+    {
+        const auto source = snapshot(p_id);
+        TORCH_CHECK(p_assembly.m_instance.m_part == source->m_instance.m_part,
+                    "Material snapshot belongs to another model");
+        p_assembly.m_material_overrides = source->m_material_overrides;
+    }
+
     void release_tensor_assembly(int64_t p_id)
     {
         std::lock_guard lock(snapshot_mutex);
         snapshots.erase(p_id);
     }
-}
+} // namespace torchfea

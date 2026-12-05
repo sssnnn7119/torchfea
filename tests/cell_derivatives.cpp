@@ -37,23 +37,27 @@ namespace
             throw std::runtime_error("Inconsistent batch or energy-only evaluation");
         }
     }
-}
+} // namespace
 
 int main()
 {
     using namespace torchfea;
     try
     {
-        const std::vector<Point> nodes{{0,0,0}, {1,0,0}, {0,1,0}, {0,0,1}, {0.2,0.1,1.7}};
+        const std::vector<Point> nodes{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0.2, 0.1, 1.7}};
         const auto reference = points(nodes);
-        const ElementBlock solids{"C3D4", {{0,1,2,3}, {0,1,2,4}}, {0.45,0.9}, {4.5,3.1}};
+        const ElementBlock solids{"C3D4", {0, 1, 2, 3, 0, 1, 2, 4}, {0.45, 0.9}, {4.5, 3.1}};
         const C3D4 tetrahedra(solids, reference);
-        const std::vector<Point> moved{{0.1,0.2,0.0}, {1.3,-0.1,0.0}, {0.2,0.85,0.0},
-                                       {0.4,0.1,0.92}, {0.1,0.2,1.8}};
+        const std::vector<Point> moved{
+            {0.1, 0.2, 0.0}, {1.3, -0.1, 0.0}, {0.2, 0.85, 0.0}, {0.4, 0.1, 0.92}, {0.1, 0.2, 1.8}};
         const auto deformed = points(moved);
         check_derivatives(tetrahedra, deformed.index({tetrahedra.m_nodes}));
+        ElementBlock linear = solids;
+        linear.m_material = ElementBlock::Material::linear_elastic;
+        const C3D4 elastic(linear, reference);
+        check_derivatives(elastic, deformed.index({elastic.m_nodes}));
         // Include a face in a plane through the origin and both orientations of an off-plane face.
-        const PressureBlock faces({{0,1,2}, {1,2,3}, {1,3,2}});
+        const PressureBlock faces({{0, 1, 2}, {1, 2, 3}, {1, 3, 2}});
         const auto positions = deformed.index({faces.m_nodes});
         check_derivatives(faces, positions);
         const auto volumes = faces.evaluate(positions, 0, false).m_energy;

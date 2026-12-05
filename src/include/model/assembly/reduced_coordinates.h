@@ -6,13 +6,21 @@ namespace torchfea
     class ReducedCoordinates
     {
         const Assembly &m_assembly;
-        std::vector<int> m_free_start, m_owner;
-        int m_rp_start = 0;
+        std::vector<int> m_owner, m_fixed, m_dof;
+        std::vector<int64_t> m_active;
+        std::vector<int64_t> m_reference_rows, m_reference_load_columns;
+        Tensor expanded(const Tensor &p_gc) const;
 
       public:
         /// Counts the independent generalized coordinates.
         /// @return Number of free degrees of freedom.
         int size() const;
+        Tensor full_to_reduced() const
+        {
+            return at::tensor(m_dof, at::kLong);
+        }
+        /// Returns the reduced residual of the concentrated forces and moments.
+        Tensor reference_load_residual(const Tensor &p_loads) const;
         /// Indexes free nodes and coupled nodes in the assembly.
         /// @param[in] p_model Assembly borrowed throughout the lifetime of the reduction.
         explicit ReducedCoordinates(const Assembly &p_model);
@@ -23,6 +31,8 @@ namespace torchfea
         Kinematics evaluate(const Vector &p_generalized_coordinates, bool p_derivatives) const;
         /// Expands generalized coordinates using tensor operations that retain shape and state derivatives.
         Tensor displacement(const Tensor &p_gc, const Tensor &p_reference) const;
+        std::vector<Tensor> redundant(const Tensor &p_gc, const Tensor &p_reference) const;
+        Tensor reduced(at::TensorList p_fields) const;
         /// Contracts nodal forces with the second derivative of the rigid motion.
         /// @param[in] p_kinematics Current coordinate map and its rotational curvature.
         /// @param[in] p_force Full nodal residual in component order.

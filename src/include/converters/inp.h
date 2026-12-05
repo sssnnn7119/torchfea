@@ -8,4 +8,6 @@ namespace torchfea
     /// @param[in] p_input Source input deck.
     /// @return Owned part with zero-based indices.
     Part part_from_inp(const FeaInp &p_input);
+    /// Imports part-local labels independently and shares material records across parts.
+    std::vector<Part> parts_from_inp(const FeaInp &p_input);
 } // namespace torchfea

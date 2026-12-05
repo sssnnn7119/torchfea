@@ -9,8 +9,12 @@ namespace torchfea
     class Potential
     {
         ReducedCoordinates m_coordinates;
+        at::Device m_device;
+        Tensor m_column_starts, m_axes;
         std::vector<EnergyTerm> m_terms;
         Sparse m_full_tangent;
+        Vector m_reference_force;
+        double m_load_factor = 1;
 
         /// Builds the compressed nodal matrix and maps local Hessian columns to its values.
         /// @param[in] p_node_count Total mesh nodes, including fixed and coupled nodes.
@@ -30,6 +34,10 @@ namespace torchfea
         /// Counts coordinates in the reduced potential.
         /// @return Reduced dimension.
         int size() const;
+        /// Returns the device used to integrate and assemble the nodal equations.
+        at::Device device() const { return m_device; }
+        void set_load_factor(double p_factor);
+
         /// Assembles the total potential and requested derivatives.
         /// @param[in] p_generalized_coordinates Reduced translations and reference-point rotations.
         /// @param[in] p_derivatives Requests the tangent and kinematic derivatives.

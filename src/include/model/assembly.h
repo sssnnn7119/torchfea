@@ -1,7 +1,9 @@
 #pragma once
 #include "model/instance.h"
 #include <ATen/core/Tensor.h>
+#include <set>
 #include "model/loads/pressure.h"
+#include "model/loads/load.h"
 #include "model/constraints/couple.h"
 #include "model/reference_points.h"
 #include "model/boundarys/boundary_condition.h"
@@ -14,8 +16,14 @@ namespace torchfea
         void require_node_set(const std::string &p_instance, const std::string &p_node_set) const;
 
       public:
+        // Execution device for element integration and nodal assembly. ABI arrays remain host-owned.
+        at::Device m_device{at::kCPU};
         Instance m_instance;
-        std::vector<Pressure> m_loads;
+        std::set<std::string> m_disabled_instances;
+        /// Queries whether the solid block contributes internal energy and activates nodal DOFs.
+        bool block_enabled(const std::string &p_block) const;
+        std::map<std::string, std::vector<MaterialRegion>> m_material_overrides;
+        std::vector<Load> m_loads;
         std::vector<BoundaryCondition> m_boundaries;
         std::vector<ReferencePoint> m_reference_points;
         std::vector<Couple> m_constraints;
@@ -26,6 +34,9 @@ namespace torchfea
         /// Registers a named pressure on an instance surface.
         /// @param[in] p_load Surface pressure in model units.
         void add_load(Pressure p_load);
+        void add_load(Load p_load);
+        size_t load_parameter_count() const;
+        std::vector<double> load_parameters() const;
         /// Fixes the Cartesian coordinates of a node set.
         /// @param[in] p_boundary Instance and node set to fix.
         void add_boundary(BoundaryCondition p_boundary);

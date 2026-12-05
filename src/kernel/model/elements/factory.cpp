@@ -1,6 +1,7 @@
 #include "model/elements/factory.h"
 
 #include "model/elements/dimension3/tetrahedral.h"
+#include "model/elements/dimension3/isoparametric.h"
 
 namespace torchfea
 {
@@ -10,7 +11,7 @@ namespace torchfea
         {
             return std::make_unique<C3D4>(p_block, p_reference);
         }
-        throw std::invalid_argument("Unsupported element type: " + p_block.m_type);
+        return std::make_unique<IsoparametricSolid>(p_block, p_reference);
     }
 
 } // namespace torchfea

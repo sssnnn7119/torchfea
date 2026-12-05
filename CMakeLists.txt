@@ -3,8 +3,8 @@ project(torchfea LANGUAGES CXX)
 include(GNUInstallDirs)
 option(TORCHFEA_EXAMPLES "Build the native pressure benchmark" ON)
 option(TORCHFEA_VIEWER "Build interactive VTK views in the benchmark" ON)
-# A CPU-only kernel can also use the CPU component of a CUDA PyTorch wheel
-# on a build machine without nvcc. Set this prefix to that wheel's torch directory.
+# Link ATen through the CPU library. CUDA dispatch kernels load at runtime when a model selects CUDA,
+# so building against an unpacked PyTorch wheel does not require nvcc.
 set(TORCHFEA_TORCH_ROOT "" CACHE PATH "LibTorch prefix for CPU component linking")
 if(TORCHFEA_TORCH_ROOT)
     find_library(torch_cpu NAMES torch_cpu PATHS "${TORCHFEA_TORCH_ROOT}/lib" NO_DEFAULT_PATH REQUIRED)
@@ -98,8 +98,13 @@ if(BUILD_TESTING)
     target_compile_features(torchfea_c99_test PRIVATE c_std_99)
     target_link_libraries(torchfea_c99_test PRIVATE torchfea)
     add_test(NAME native_pressure_abi COMMAND torchfea_c99_test "${PROJECT_SOURCE_DIR}/tests/pressure_tetra.inp")
+    add_executable(torchfea_placed_test tests/placed_assembly.c)
+    target_compile_features(torchfea_placed_test PRIVATE c_std_99)
+    target_link_libraries(torchfea_placed_test PRIVATE torchfea)
+    add_test(NAME native_placed_assembly COMMAND torchfea_placed_test "${PROJECT_BINARY_DIR}/placed-test.npz")
     add_executable(torchfea_cell_test tests/cell_derivatives.cpp
         src/kernel/model/elements/dimension3/tetrahedral.cpp
+        src/kernel/model/elements/materials/linear.cpp
         src/kernel/model/elements/materials/hyperelastic.cpp
         src/kernel/model/loads/pressure_block.cpp src/kernel/utils/tensor.cpp)
     target_include_directories(torchfea_cell_test PRIVATE src/include ${TORCH_INCLUDE_DIRS})

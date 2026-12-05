@@ -1,6 +1,6 @@
 # TorchFEA
 
-TorchFEA 的 C++ 内核使用 LibTorch 批量计算 C3D4 单元和三角形压力面的解析残差与切线矩阵，在 Linux 和 Windows 的 x86-64 构建中默认使用 Intel oneMKL PARDISO 求解静力平衡。Newton 更新和静力灵敏度的伴随求解都使用实对称不定矩阵的 LDLᵀ 分解。当前版本支持单部件、单实例、C3D4、可压缩 Neo-Hookean 材料、三角形表面压力、固定节点以及节点与六自由度参考点的有限转动耦合。坐标、位移和求解使用 CPU float64。
+TorchFEA 的 C++ 内核支持多部件、多实例的静力平衡、显式中心差分和隐式 Newmark 动力学计算。INP 可导入 C3D4、C3D6、C3D8、C3D10、C3D15、C3D20 实体单元，可压缩 Neo-Hookean 与 Saint Venant–Kirchhoff 材料，以及 T3、T6、Q4、Q8 面压力。载荷支持表面压力、均布体力、参考点集中力和力矩。单元和压力切线采用解析导数。节点和参考点可按自由度施加约束，节点与参考点可进行有限转动耦合。静力平衡支持 CPU 和 CUDA，使用 float64，Linux 和 Windows x86-64 默认使用 oneMKL PARDISO。Python 也可直接构造单元、曲面和材料，调用 LibTorch 计算积分点场、质量矩阵、能量、应力和切线。
 
 ## 构建原生算例
 
@@ -19,16 +19,33 @@ CMake 通过 oneMKL 的官方配置链接 LP64 接口。oneMKL 安装在自定�
 算例读取 [C3D4.inp](examples/models/C3D4.inp)，设置 0.06 压力、底面固定及顶部刚性耦合。默认将迭代日志、含源码快照的模型和结果写入 `outputs/pressure/`，随后依次显示变形外表面和初始实体网格。自动化运行可以选择：
 
 ```sh
-./build/pressure_benchmark --headless --output /tmp/pressure
+./build/pressure_benchmark --device cuda --headless --output /tmp/pressure
 ```
 
+两个压力算例默认选择 CUDA，使用 CPU 时传入 `--device cpu`，指定显卡时传入 `--device cuda:1`。其他模型的静力求解器默认使用 CPU。Python 通过 `StaticImplicitSolver(device="cuda")` 选择设备，其他语言通过 `torchfea_set_solver_device(model, "cuda")` 设置。CUDA 运行需要 NVIDIA 驱动和带 CUDA 的 LibTorch，独立 C++ 程序从运行库搜索路径加载 Linux 的 `libtorch_cuda.so` 或 Windows 的 `torch_cuda.dll`。
+
+CUDA 模式在显卡上计算单元和压力的能量、解析残差、切线与节点稀疏组装。约束矩阵的约化在 CPU 上完成。Newton 步按旧版判据在 CUDA CG 与 CPU 稀疏直接求解之间切换，伴随方程使用 CPU 直接分解，残差对设计变量的导数沿同一条 LibTorch 计算图反传。C ABI 通过主机缓冲区交换数据。Python 侧的模型、压力和设计变量均使用 CPU 张量。即使选择 `device="cuda"`，`result.GC`、`result.displacement`、载荷雅可比和伴随灵敏度也都在 CPU；设计映射和目标函数回调直接操作 CPU 张量。
+
 图形版支持 `--render`，会离屏渲染这两个视图并将 PNG 写到输出目录。无 VTK 的机器可配置 `-DTORCHFEA_VIEWER=OFF`，并使用 `--headless`。原生程序通过 [torchfea.h](include/torchfea.h) 调用 C99 ABI，同一接口适用于 C、C++ 和其他 FFI 调用方。运行时需提供与构建匹配的 LibTorch、libzip 及其依赖。启用 PARDISO 的动态链接构建还需要对应的 oneMKL 运行库和线程运行库，原生 SDK 和 Python wheel 遵循同一要求。
+
+## 求解日志
+
+日志默认关闭。C 和 C++ 可用 `torchfea_enable_logging(TORCHFEA_LOG_INFO, "fea.log", TORCHFEA_LOG_DEBUG)` 配置日志。Python 沿用旧版接口，直接配置同一个 C++ 日志系统。
+
+```python
+import logging
+import torchfea
+
+logger = torchfea.enable_logging(level=logging.INFO, log_file="fea.log", file_log_level=logging.DEBUG)
+```
+
+静力求解的 Newton 迭代表和动力求解的步进信息直接打印到标准输出，关闭 logging 后仍然可见。静力求解的 INFO 日志依次记录开始、迭代数与总耗时、最大残差和结束。DEBUG 为每个接受的 Newton 步记录步长、能量、能量变化、残差，以及组装（`Ktime`）、线性求解（`linear`）、线搜索（`search`）和整步（`step`）的耗时，单位为秒。达到迭代上限或停止载荷回退时会记录 WARNING。日志在标准错误和文件中分别按级别过滤，文件以追加模式写入。`torchfea.disable_logging()` 关闭日志并释放文件。
 
 ## Python 绑定
 
 从仓库运行 `uv sync` 可创建开发环境，也可以用 `python -m pip install .` 安装。Eigen 头文件随源码包分发。wheel 中已编译的内核无需在运行时加载 Eigen。Linux / Windows x86-64 源码构建还会安装配套的 oneMKL 开发包与运行库。本机需要 C++20 编译器、CMake 和 libzip 开发包。独立 CMake 构建仍按上面的原生 SDK 步骤配置。本地测试还可通过环境变量 `TORCHFEA_LIBRARY` 指定已构建的动态库，并设置 `PYTHONPATH=python`。
 
-使用 uv 时，在仓库根目录执行 `uv run python examples/pressure_test/pressure_gradient.py` 可运行完整的 C3D4 算例，输出位移分量的均方值及其对压力的导数。[Python 算例源码](examples/pressure_test/pressure_gradient.py)
+使用 uv 时，在仓库根目录执行 `uv run python examples/pressure_test/pressure_gradient.py --device cuda` 可运行完整的 C3D4 算例，输出位移分量的均方值及其对压力的导数。[Python 算例源码](examples/pressure_test/pressure_gradient.py)
 
 ```python
 import torch
@@ -47,6 +64,8 @@ result = fe.solve()
 result.displacement.square().mean().backward()
 print(pressure.grad)
 ```
+
+`fe.solve(GC0)` 的位置参数是初始广义坐标。载荷通过 `fe.assembly.add_load(...)` 和 `fe.assembly.get_load(name)` 设置。静力求解默认沿用旧版收敛判据，显式传入 `tolerance=` 时要求无穷范数残差达到该值。
 
 `fe.solve()` 返回 `torchfea.solver.StaticResult`。用 `result.GC` 访问约化自由度，用 `result.displacement` 访问节点位移。压力算例沿用旧版的 `fe.solver.get_sensitivity(result, design_vars, apply_func, compute_objective_func)`。在 `apply_func` 中可以把设计变量赋给部件的 `nodes`、已注册的载荷值，或同时赋给两者。求解器计算目标对约化坐标和设计变量的偏导，求解 `K W = -∂J/∂GC`，再对 `WᵀR` 求设计导数。节点位移通过约束运动学关联到 `GC`。Python 只调用用户定义的设计映射和目标函数。它们生成的张量通过 `torch.ops.torchfea` 直接传入 LibTorch，C++ 在同一张计算图上计算目标偏导和残差功导数。对求解结果调用 PyTorch `backward()` 时，C++ 的平衡态反向节点使用同一套伴随求解。
 

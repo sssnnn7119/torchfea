@@ -3,9 +3,16 @@
 #include <algorithm>
 namespace torchfea
 {
-    Potential::Potential(const Assembly &p_assembly) : m_coordinates(p_assembly)
+    Potential::Potential(const Assembly &p_assembly) : m_coordinates(p_assembly), m_device(p_assembly.m_device)
     {
-        m_terms = energy_terms(p_assembly, points(p_assembly.m_instance.m_part->m_nodes));
+        m_terms = energy_terms(p_assembly, points(p_assembly.m_instance.m_part->m_nodes).to(m_device));
+        if (std::any_of(p_assembly.m_loads.begin(), p_assembly.m_loads.end(),
+                        [](const Load &load) { return load.m_reference >= 0; }))
+        {
+            const auto force =
+                m_coordinates.reference_load_residual(at::tensor(p_assembly.load_parameters(), at::kDouble));
+            m_reference_force = Eigen::Map<const Vector>(force.const_data_ptr<double>(), force.numel());
+        }
         prepare_tangent(p_assembly.m_instance.m_part->m_nodes.size());
     }
     void Potential::prepare_tangent(size_t p_node_count)
@@ -18,7 +25,8 @@ namespace torchfea
         std::vector<std::vector<int>> neighbors(p_node_count);
         for (const auto &term : m_terms)
         {
-            const auto nodes = term.m_block->m_nodes.accessor<int64_t, 2>();
+            const auto host_nodes = term.m_block->m_nodes.cpu();
+            const auto nodes = host_nodes.accessor<int64_t, 2>();
             for (int cell = 0; cell < nodes.size(0); ++cell)
             {
                 for (int column = 0; column < nodes.size(1); ++column)
@@ -56,9 +64,16 @@ namespace torchfea
             }
         }
         m_full_tangent.finalize();
+        if (m_device.is_cuda())
+        {
+            m_column_starts = at::tensor(at::ArrayRef<int>(m_full_tangent.outerIndexPtr(),
+                                                          m_full_tangent.outerSize() + 1), at::kInt).to(m_device);
+            m_axes = at::arange(3, at::TensorOptions().dtype(at::kLong).device(m_device));
+        }
         for (auto &term : m_terms)
         {
-            const auto nodes = term.m_block->m_nodes.accessor<int64_t, 2>();
+            const auto host_nodes = term.m_block->m_nodes.cpu();
+            const auto nodes = host_nodes.accessor<int64_t, 2>();
             term.m_row_offsets = at::empty({nodes.size(1), nodes.size(0), nodes.size(1)}, at::kInt);
             auto offsets = term.m_row_offsets.accessor<int, 3>();
             for (int column = 0; column < nodes.size(1); ++column)
@@ -73,8 +88,14 @@ namespace torchfea
                     }
                 }
             }
+            term.m_row_offsets = term.m_row_offsets.to(m_device);
         }
     }
+    void Potential::set_load_factor(double p_factor)
+    {
+        m_load_factor = p_factor;
+    }
+
     int Potential::size() const
     {
         return m_coordinates.size();
@@ -85,11 +106,20 @@ namespace torchfea
         auto kinematics = m_coordinates.evaluate(p_generalized_coordinates, p_derivatives);
         Evaluation evaluation;
         const int full_dofs = kinematics.m_position.numel();
+        const auto positions = kinematics.m_position.to(m_device);
         Vector force;
+        Tensor device_force, device_tangent;
+        auto energy = positions.new_zeros({});
         if (p_derivatives)
         {
             force.setZero(full_dofs);
-            m_full_tangent.coeffs().setZero();
+            if (m_device.is_cuda())
+            {
+                device_force = positions.new_zeros({full_dofs});
+                device_tangent = positions.new_zeros({m_full_tangent.nonZeros()});
+            }
+            else
+                m_full_tangent.coeffs().setZero();
         }
         for (size_t term_index = 0; term_index < m_terms.size(); ++term_index)
         {
@@ -102,21 +132,47 @@ namespace torchfea
             {
                 const auto count = std::min(batch_size, node_indices.size(0) - first_cell);
                 const auto nodes = node_indices.narrow(0, first_cell, count);
-                const auto local = kinematics.m_position.index({nodes});
+                const auto local = positions.index({nodes});
                 const auto response = term.m_block->evaluate(local, first_cell, p_derivatives);
-                evaluation.m_energy += term.m_scale * response.m_energy.sum().item<double>();
-                if (p_derivatives)
+                const double scale = term.m_load_index < 0 ? term.m_scale : term.m_scale * m_load_factor;
+                energy += scale * response.m_energy.sum();
+                if (p_derivatives && m_device.is_cuda())
+                {
+                    // Map each local row/column to its existing slot in the compressed nodal tangent.
+                    const auto width = nodes.size(1);
+                    const auto dofs = nodes.unsqueeze(-1) * 3 + m_axes;
+                    const auto starts = m_column_starts.index({dofs}).view({count, 1, 1, width, 3});
+                    const auto offsets = term.m_row_offsets.narrow(1, first_cell, count).permute({1, 2, 0});
+                    const auto slots = starts + offsets.reshape({count, width, 1, width, 1}) +
+                                       m_axes.view({1, 1, 3, 1, 1});
+                    device_force.index_add_(0, dofs.flatten(), response.m_residual.flatten(), scale);
+                    device_tangent.index_add_(0, slots.flatten(), response.m_tangent.flatten(), scale);
+                }
+                else if (p_derivatives)
                 {
                     add_derivatives(term_index, first_cell, response, force);
                 }
             }
         }
+        evaluation.m_energy = energy.item<double>();
         if (p_derivatives)
         {
+            if (m_device.is_cuda())
+            {
+                at::from_blob(force.data(), {full_dofs}, at::kDouble).copy_(device_force);
+                at::from_blob(m_full_tangent.valuePtr(), {m_full_tangent.nonZeros()}, at::kDouble)
+                    .copy_(device_tangent);
+            }
             const Sparse transpose = kinematics.m_jacobian.transpose();
             evaluation.m_residual = transpose * force;
             evaluation.m_tangent = transpose * (m_full_tangent * kinematics.m_jacobian) +
                                    m_coordinates.curvature(kinematics, force);
+        }
+        if (m_reference_force.size())
+        {
+            evaluation.m_energy += m_load_factor * p_generalized_coordinates.dot(m_reference_force);
+            if (p_derivatives)
+                evaluation.m_residual += m_load_factor * m_reference_force;
         }
         return evaluation;
     }
@@ -128,7 +184,8 @@ namespace torchfea
         const auto offsets = term.m_row_offsets.accessor<int, 3>();
         const auto residual = p_response.m_residual.accessor<double, 2>();
         const auto tangent = p_response.m_tangent.accessor<double, 3>();
-        const std::span<const int> column_starts(m_full_tangent.outerIndexPtr(), m_full_tangent.outerSize() + 1);
+        const std::span<const int> column_starts(m_full_tangent.outerIndexPtr(),
+                                                 m_full_tangent.outerSize() + 1);
         auto values = m_full_tangent.coeffs();
         for (int64_t cell = 0; cell < residual.size(0); ++cell)
         {
@@ -137,14 +194,18 @@ namespace torchfea
             {
                 const int column_node = column / 3;
                 const int global_column = 3 * nodes[block_cell][column_node] + column % 3;
-                p_force[global_column] += term.m_scale * residual[cell][column];
+                p_force[global_column] +=
+                    (term.m_load_index < 0 ? term.m_scale : term.m_scale * m_load_factor) *
+                    residual[cell][column];
                 const int start = column_starts[global_column];
                 for (int row_node = 0; row_node < nodes.size(1); ++row_node)
                 {
                     const int slot = start + offsets[column_node][block_cell][row_node];
                     for (int axis = 0; axis < 3; ++axis)
                     {
-                        values[slot + axis] += term.m_scale * tangent[cell][3 * row_node + axis][column];
+                        values[slot + axis] +=
+                            (term.m_load_index < 0 ? term.m_scale : term.m_scale * m_load_factor) *
+                            tangent[cell][3 * row_node + axis][column];
                     }
                 }
             }

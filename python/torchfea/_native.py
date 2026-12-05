@@ -11,6 +11,13 @@ from pathlib import Path
 import torch  # Load the matching LibTorch runtime before the native library.
 
 
+@contextmanager
+def cpu_tensors():
+    """Allocates Python model and callback tensors on the host for the duration of an API call."""
+    with torch.device("cpu"):
+        yield
+
+
 def _packaged_mkl():
     """Load the oneMKL dispatcher from the active Python environment, including editable installs."""
     try:
@@ -32,6 +39,17 @@ def _packaged_mkl():
                     raise
             return ct.CDLL(str(path))
     return None
+
+
+class Continuation(ct.Structure):
+    _fields_ = [
+        ("initial_increment", ct.c_double),
+        ("maximum_increment", ct.c_double),
+        ("minimum_increment", ct.c_double),
+        ("cutback_factor", ct.c_double),
+        ("growth_factor", ct.c_double),
+        ("maximum_cutbacks", ct.c_int32),
+    ]
 
 
 class ResultInfo(ct.Structure):
@@ -82,6 +100,20 @@ class Array(ct.Structure):
         return cls(tensor.data_ptr(), tensor.numel())
 
 
+class InstanceMesh(ct.Structure):
+    _fields_ = [("name", ct.c_char_p), ("coordinates", Array)]
+
+
+class MeshTable(ct.Structure):
+    _fields_ = [
+        ("instance", ct.c_size_t),
+        ("name", ct.c_char_p),
+        ("cell_type", ct.c_char_p),
+        ("indices", ct.c_void_p),
+        ("count", ct.c_size_t),
+    ]
+
+
 class ModelHandle:
     def __init__(self, function, *arguments):
         """Takes ownership of the model created by a native constructor."""
@@ -124,15 +156,60 @@ def _load_library():
     signatures = {
         "abi_version": (ct.c_uint32, []),
         "error": (string, []),
+        "enable_logging": (status, [index, string, index]),
+        "disable_logging": (None, []),
+        "log_message": (status, [index, string, string]),
+        "create_assembly": (
+            status,
+            [ct.POINTER(InstanceMesh), size, ct.POINTER(MeshTable), size, out_handle],
+        ),
+        "set_instance_enabled": (status, [handle, string, ct.c_bool]),
+        "input_text": (status, [handle, out_handle, ct.POINTER(size)]),
         "clone_model": (status, [handle, out_handle]),
+        "solve_equilibrium": (
+            status,
+            [handle, handle, size, ct.POINTER(real), out_handle],
+        ),
+        "solve_from": (status, [handle, handle, size, real, out_handle]),
+        "get_continuation": (status, [handle, ct.POINTER(Continuation)]),
+        "set_continuation": (status, [handle, ct.POINTER(Continuation)]),
+        "result_convergence": (
+            status,
+            [handle, ct.POINTER(ct.c_bool), ct.POINTER(real)],
+        ),
+        "result_timings": (status, [handle, index, handle, size, ct.POINTER(size)]),
         "get_solver_options": (status, [handle, ct.POINTER(real), ct.POINTER(index)]),
+        "set_solver_device": (status, [handle, string]),
         "set_solver_options": (status, [handle, real, index]),
+        "mesh_cells": (
+            status,
+            [handle, string, out_handle, ct.POINTER(size), ct.POINTER(size)],
+        ),
         "mesh": (status, [handle, string, ct.POINTER(MeshView)]),
         "instance_name": (status, [handle, ct.POINTER(string)]),
         "positions": (status, [handle, handle, size, handle, size]),
         "item_count": (status, [handle, ct.c_int, ct.POINTER(size)]),
         "get_item_info": (status, [handle, ct.c_int, size, ct.POINTER(ItemInfo)]),
+        "add_vector_load": (
+            status,
+            [
+                handle,
+                ct.c_int32,
+                string,
+                string,
+                ct.c_int32,
+                ct.POINTER(ct.c_double),
+                string,
+            ],
+        ),
+        "set_node_set": (status, [handle, string, ct.POINTER(ct.c_int32), size, index]),
+        "set_load_parameters": (status, [handle, size, Array]),
+        "load_kind": (status, [handle, size, ct.POINTER(ct.c_int32)]),
         "set_pressure": (status, [handle, size, real]),
+        "add_boundary_components": (
+            status,
+            [handle, string, string, index, index, string],
+        ),
         "add_named_boundary": (status, [handle, string, string, string]),
         "add_named_reference": (
             status,
@@ -147,8 +224,14 @@ def _load_library():
         "with_nodes": (status, [handle, Array, out_handle]),
         "result_load_name": (status, [handle, size, ct.POINTER(string)]),
         "result_loads": (status, [handle, handle, size, ct.POINTER(size)]),
+        "apply_material_snapshot": (status, [handle, ct.c_int64]),
         "share_tensor_assembly": (status, [handle, ct.POINTER(ct.c_int64)]),
         "release_tensor_assembly": (None, [ct.c_int64]),
+        "read_inp_text": (status, [string, size, out_handle]),
+        "inp_records": (
+            status,
+            [string, size, ct.POINTER(size), size, ct.POINTER(size)],
+        ),
         "read_inp": (status, [string, out_handle]),
         "load_model": (status, [string, out_handle]),
         "free_model": (None, [handle]),

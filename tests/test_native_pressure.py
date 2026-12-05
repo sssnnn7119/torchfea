@@ -10,13 +10,14 @@ def test_equilibrium_pressure_gradient_and_archive(tmp_path):
         Path(__file__).with_name("pressure_tetra.inp")
     )
     model.fix_nodes("Tet", "Fixed")
-    model.add_pressure("Tet", "Loaded", 0.06)
+    model.add_pressure("Tet", "Loaded", 0.06, "p")
     path = tmp_path / "model.npz"
     model.save_model(path)
     loaded = torchfea.FEAController.load_model(path)
     reference = model.solve(tolerance=1e-12).displacement
     pressure = torch.tensor(0.06, dtype=torch.float64, requires_grad=True)
-    displacement = loaded.solve(pressure, tolerance=1e-12).displacement
+    loaded.assembly.get_load("p").pressure = pressure
+    displacement = loaded.solve(tolerance=1e-12).displacement
     torch.testing.assert_close(displacement, reference)
     assert torch.count_nonzero(displacement[:3]) == 0
     assert displacement[3, 2] < 0
@@ -24,7 +25,8 @@ def test_equilibrium_pressure_gradient_and_archive(tmp_path):
     # The adjoint belongs to the forward call and survives model destruction.
     def solve(pressure_override):
         """Returns the displacements used in the finite-difference check."""
-        return loaded.solve(pressure_override, tolerance=1e-12).displacement
+        loaded.assembly.get_load("p").pressure = pressure_override
+        return loaded.solve(tolerance=1e-12).displacement
 
     assert torch.autograd.gradcheck(solve, (pressure,), atol=1e-8, rtol=1e-5)
     del loaded
@@ -71,14 +73,16 @@ def test_coupled_face_rotation_and_two_pressure_gradients(tmp_path):
     model.fix_nodes("Cube", "Bottom")
     reference_point = model.add_reference_point([0.5, 0.5, 1.0])
     model.couple("Cube", "Head", reference_point)
-    model.add_pressure("Cube", "Left", 0.08)
-    model.add_pressure("Cube", "Right", 0.02)
+    model.add_pressure("Cube", "Left", 0.08, "left")
+    model.add_pressure("Cube", "Right", 0.02, "right")
     pressures = torch.tensor([0.08, 0.02], dtype=torch.float64, requires_grad=True)
     top = pressures.new_tensor([[0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]])
 
     def solve(overrides):
         """Returns coupled face displacements for two independent pressure inputs."""
-        return model.solve(overrides, tolerance=1e-11).displacement[4:]
+        for name, value in zip(("left", "right"), overrides):
+            model.assembly.get_load(name).pressure = value
+        return model.solve(tolerance=1e-11).displacement[4:]
 
     displacement = solve(pressures)
     assert displacement[:, 2].max() - displacement[:, 2].min() > 1e-3
@@ -151,7 +155,7 @@ def test_class_bindings_and_pressure_sensitivity(tmp_path):
         )
 
     apply_pressure(fe.assembly, design)
-    result = fe.solve()
+    result = fe.solve(tolerance=1e-12)
     assert isinstance(result, torchfea.solver.StaticResult) and result.converged
     assert result.GC.shape == (3,) and result.displacement.shape == (4, 3)
     automatic = torch.autograd.grad(objective(result, fe.assembly), design)[0]
@@ -161,7 +165,7 @@ def test_class_bindings_and_pressure_sensitivity(tmp_path):
         values = []
         for step in [-1e-6, 1e-6]:
             apply_pressure(fe.assembly, design + step)
-            values.append(objective(fe.solve(), fe.assembly))
+            values.append(objective(fe.solve(tolerance=1e-12), fe.assembly))
         torch.testing.assert_close(
             explicit, (values[1] - values[0]) / 2e-6, atol=1e-8, rtol=1e-5
         )
@@ -265,3 +269,187 @@ def test_native_adjoint_with_python_objective():
     (expected,) = torch.autograd.grad(objective(result, fe.assembly), design)
     torch.testing.assert_close(explicit, expected)
     assert explicit[0, 0] != 0 and explicit[0, 1] == 0
+
+
+def test_native_logging_from_python(tmp_path, capfd):
+    """Checks native solver events, sink filtering, append, and logger reconfiguration."""
+    import logging
+    import re
+
+    import pytest
+
+    fe = torchfea.FEAController.from_inp(Path(__file__).with_name("pressure_tetra.inp"))
+    fe.fix_nodes("Tet", "Fixed")
+    fe.add_pressure("Tet", "Loaded", 0.06, "p")
+    path = tmp_path / "求解.log"
+    pressure = torch.tensor([0.06], dtype=torch.float64, requires_grad=True)
+    try:
+        logger = torchfea.enable_logging(logging.INFO, path, logging.DEBUG)
+        logger.info("来自 Python")
+        fe.assembly.get_load("p").pressure = pressure
+        fe.solve(tolerance=1e-12).GC.sum().backward()
+        captured = capfd.readouterr()
+        records = path.read_text(encoding="utf-8")
+        info = [line.split(" | ")[-1] for line in captured.err.splitlines()]
+        banner = "-" * 24
+        assert info[:2] == ["来自 Python", f"{banner} FEA Start {banner}"]
+        assert re.fullmatch(r"total_iter:\d+, total_time:\d+\.\d{2}", info[2])
+        assert re.fullmatch(r"max_error:\d\.\d{4}e[+-]\d+", info[3])
+        assert info[4:] == [f"{banner} FEA Finished {banner}"]
+        file_info = [
+            line.split(" | ")[-1]
+            for line in records.splitlines()
+            if " | INFO    | " in line
+        ]
+        assert file_info == info
+
+        titles = [
+            "iter",
+            "alpha",
+            "total",
+            "energy",
+            "delta_energy",
+            "error",
+            "Ktime",
+            "linear",
+            "search",
+            "step",
+        ]
+        widths = (8, 8, 8, 15, 15, 15, 10, 10, 10, 10)
+        header = "".join(f"{title:^{width}}" for title, width in zip(titles, widths))
+        debug = [
+            line.split(" | ")[-1]
+            for line in records.splitlines()
+            if " | DEBUG   | torchfea.solver.static.solver | " in line
+        ]
+        rows = captured.out.splitlines()
+        assert len(rows) == 2 * len(debug) and len(debug) >= 2
+        for index, message in enumerate(debug):
+            assert rows[2 * index] == ("\x1b[1A\x1b[1A\x1b[K" if index else "") + header
+            fields = [pair.split(":") for pair in message.split(", ")]
+            assert [key for key, _ in fields] == [
+                *titles[:2],
+                "total_time",
+                *titles[3:],
+            ]
+            values = [value for _, value in fields]
+            assert values[0] == str(index + 1)
+            for value in values[1:3] + values[6:]:
+                assert re.fullmatch(r"\d+\.\d{2}", value)
+            for value in values[3:6]:
+                assert re.fullmatch(r"-?\d\.\d{4}e[+-]\d+", value)
+            assert rows[2 * index + 1] == "".join(
+                f"{v:^{w}}" for v, w in zip(values, widths)
+            )
+
+        torchfea.enable_logging(logging.ERROR, path, logging.WARNING)
+        logger.warning("file only")
+        with pytest.raises(RuntimeError):
+            torchfea.enable_logging(log_file=tmp_path / "missing" / "solver.log")
+        with pytest.raises(RuntimeError):
+            fe.solve(tolerance=-1)
+        console = capfd.readouterr().err
+        updated = path.read_text(encoding="utf-8")
+        assert updated.startswith(records)
+        assert "file only" not in console and updated.count("file only") == 1
+        assert console == ""
+        assert len(updated[len(records) :].splitlines()) == 1
+
+        fe.solver.maximum_iteration = fe.solver.maximum_cutbacks = 1
+        assert not fe.solve().converged
+        final_log = path.read_text(encoding="utf-8")
+        assert [
+            line.split(" | ")[-1] for line in final_log[len(updated) :].splitlines()
+        ] == [
+            "maximum iteration reached",
+            "static solve stopped at load factor 0 after 1 cutbacks",
+        ]
+        updated = final_log
+        capfd.readouterr()
+    finally:
+        torchfea.disable_logging()
+
+    fe.solve()
+    captured = capfd.readouterr()
+    assert captured.err == ""
+    assert captured.out.splitlines()[0] == header
+    assert path.read_text(encoding="utf-8") == updated
+
+
+def test_cuda_equilibrium_and_pressure_adjoint(tmp_path):
+    """Checks CPU inputs, results, callbacks and gradients with CUDA and CPU compute backends."""
+    import pytest
+
+    if not torch.cuda.is_available():
+        pytest.skip("CUDA device unavailable")
+    cpu = torch.device("cpu")
+
+    def solve(device):
+        model = torchfea.FEAController.from_inp(
+            Path(__file__).with_name("pressure_tetra.inp")
+        )
+        model.fix_nodes("Tet", "Fixed")
+        pressure = torch.tensor(
+            0.12, dtype=torch.float64, device=cpu, requires_grad=True
+        )
+        model.add_pressure("Tet", "Loaded", pressure, "p")
+        model.solver = torchfea.solver.StaticImplicitSolver(device=device)
+        result = model.solve(tolerance=1e-12, need_jacobian=True)
+        assert result.converged
+        assert all(
+            field.device == cpu
+            for field in (
+                model.assembly.get_load("p").pressure,
+                result.work_conditions.load_info["p"],
+                result.GC,
+                result.displacement,
+                result.jacobian["p"],
+                model.solver.get_total_energy(result.GC),
+                *model.solver.get_stiffness_matrix(result.GC),
+            )
+        )
+        result.displacement.square().mean().backward()
+        assert pressure.grad.device == cpu
+
+        def apply(assembly, design):
+            assert design.device == cpu and design.requires_grad
+            assembly.get_load("p").pressure = design
+
+        def objective(state, assembly):
+            assert state.displacement.device == state.GC.device == cpu
+            return state.displacement.square().mean()
+
+        adjoint = model.solver.get_sensitivity(result, pressure, apply, objective)
+        assert adjoint.device == cpu
+        torch.testing.assert_close(pressure.grad, adjoint, rtol=1e-8, atol=1e-12)
+        if device == "cuda:0":
+            # A device copy supplied by an existing caller must not become the callback variable.
+            supplied = pressure.detach().to(device)
+            torch.testing.assert_close(
+                model.solver.get_sensitivity(result, supplied, apply, objective),
+                adjoint,
+            )
+            path = tmp_path / "cuda-equilibrium.npz"
+            result.save(path)
+            restored = torchfea.solver.StaticResult.load(path)
+            assert (
+                restored.GC.device
+                == restored.displacement.device
+                == restored.work_conditions.load_info["p"].device
+                == cpu
+            )
+
+            def jacobian_objective(state, assembly):
+                return state.GC.sum() + state.jacobian["p"].sum()
+
+            jacobian_adjoint = model.solver.get_jacobian_sensitivity(
+                result, supplied, ["p"], apply, jacobian_objective
+            )
+            assert jacobian_adjoint.device == cpu and jacobian_adjoint.isfinite()
+        return result.GC.detach(), pressure.grad
+
+    with torch.device("cuda"):
+        gpu_results = solve("cuda:0")
+        assert torch.empty(0).device.type == "cuda"
+    for actual, reference in zip(gpu_results, solve("cpu")):
+        torch.testing.assert_close(actual, reference, rtol=1e-8, atol=1e-12)
