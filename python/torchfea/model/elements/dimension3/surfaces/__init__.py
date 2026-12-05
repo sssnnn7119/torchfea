@@ -1,8 +1,15 @@
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
 import torch
 
 from .basesurface import BaseSurface
 from .quadrilateral import Q4, Q8
 from .triangle import T3, T6
+
+if TYPE_CHECKING:
+    from typing import Any
 
 
 def initialize_surfaces(surface_elems: torch.Tensor) -> BaseSurface:
@@ -18,9 +25,9 @@ def initialize_surfaces(surface_elems: torch.Tensor) -> BaseSurface:
     if not isinstance(surface_elems, torch.Tensor):
         raise TypeError("surface_elems must be a torch.Tensor.")
 
-    elem_type = surface_elems.shape[1]
+    elem_type: int = surface_elems.shape[1]
     if elem_type == 3:  # T3
-        surfaces = T3(surface_elems)
+        surfaces: T3 | T6 | Q4 | Q8 = T3(surface_elems)
     elif elem_type == 6:  # T6
         surfaces = T6(surface_elems)
     elif elem_type == 4:  # Q4
@@ -50,10 +57,10 @@ def merge_surfaces(surfaces: list[T3 | T6 | Q4 | Q8]) -> list[T3 | T6 | Q4 | Q8]
     if len(surfaces) <= 1:
         return surfaces
 
-    merged_elems_T3 = []
-    merged_elems_T6 = []
-    merged_elems_Q4 = []
-    merged_elems_Q8 = []
+    merged_elems_T3: list[Any] | torch.Tensor = []
+    merged_elems_T6: list[Any] | torch.Tensor = []
+    merged_elems_Q4: list[Any] | torch.Tensor = []
+    merged_elems_Q8: list[Any] | torch.Tensor = []
 
     for i in range(len(surfaces)):
         if surfaces[i].__class__.__name__ == "T3":

@@ -1,8 +1,20 @@
-#include "model/constraints/couple_reduction.h"
+#include "utils/tensor.h"
 #include <torch/library.h>
 namespace torchfea
 {
-    std::tuple<Tensor, Tensor, Tensor> reduce_couple(const Tensor &p_nodes, const Tensor &p_first,
+    /// Adds one rigid coupling's reference-point residual, cross terms and 6x6 tangent to a COO assembly.
+    ///
+    /// @param[in] p_nodes Indices of the coupled nodes within the instance.
+    /// @param[in] p_first First derivative of the coupling kinematics.
+    /// @param[in] p_second Second derivative of the coupling kinematics.
+    /// @param[in] p_residual Assembled residual in the current coordinate basis.
+    /// @param[in] p_node_start First nodal degree of freedom of the instance.
+    /// @param[in] p_rp_start First degree of freedom of the reference point.
+    /// @param[in] p_node_count Number of mesh nodes in the indexed region.
+    /// @param[in] p_indices Zero-based indices into the corresponding data.
+    /// @param[in] p_values Values corresponding to the entries in index order.
+    /// @return Residual and COO tangent contributions from this coupling.
+    static std::tuple<Tensor, Tensor, Tensor> reduce_couple(const Tensor &p_nodes, const Tensor &p_first,
                                                      const Tensor &p_second, const Tensor &p_residual,
                                                      int64_t p_node_start, int64_t p_rp_start,
                                                      int64_t p_node_count,

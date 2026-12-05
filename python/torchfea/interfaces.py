@@ -1,37 +1,43 @@
-from contextvars import ContextVar
-import inspect
+from __future__ import annotations
 
-_preserve_precision = ContextVar("preserve_precision", default=False)
+import inspect
+from contextvars import ContextVar
+from typing import Any, Self
+
+_preserve_precision: ContextVar[bool] = ContextVar("preserve_precision", default=False)
 
 import numpy as np
 import torch
 
 
 class Serializable:
+    """Serialize model definitions and reconstruct registered subclasses."""
+
     _serialized_attributes: list[str] = []
     """List of attribute names to be serialized."""
 
     _serialized_attributes_exclude: list[str] = []
     """List of attribute names to be excluded from serialization."""
 
-    _subclasses: dict[str, "Serializable"] = {}
+    _subclasses: dict[str, type[Serializable]] = {}
     """Registry of subclasses for factory method."""
 
     _subclass_source_code: dict[str, str] = {}
     """Registry of subclass source code for debugging and reproducibility."""
 
-    def __init_subclass__(cls):
+    def __init_subclass__(cls) -> None:
         """Register subclasses in the class registry for factory method."""
         cls._subclasses[cls._get_obj_name()] = cls
         cls._subclass_source_code[cls._get_obj_name()] = cls._get_source_code()
-        excluded = []
+        excluded: list[Any] = []
         for klass in reversed(inspect.getmro(cls)):
             excluded.extend(klass.__dict__.get("_serialized_attributes_exclude", ()))
         cls._serialized_attributes_exclude = list(dict.fromkeys(excluded))
 
     @classmethod
     def _get_source_code(cls) -> str:
-        """Get source code of this class and all its ancestor classes.
+        """
+        Get source code of this class and all its ancestor classes.
 
         Walks the MRO (Method Resolution Order) and concatenates the source
         code of each class from the root base down to this class.
@@ -45,12 +51,18 @@ class Serializable:
         return "\n".join(source_parts)
 
     def __init__(self) -> None:
+        """Initialize Serializable with the supplied configuration."""
         super().__init__()
 
     @property
-    def serialized_attributes(self):
-        """Get the list of attributes to be serialized."""
-        serialized_attrs = []
+    def serialized_attributes(self) -> list[str]:
+        """
+        Get the list of attributes to be serialized.
+
+        Returns:
+            List of attributes to be serialized.
+        """
+        serialized_attrs: list[str] = []
         if not self._serialized_attributes:
             serialized_attrs = [
                 attr for attr in self.__dict__.keys() if not attr.startswith("__")
@@ -67,12 +79,17 @@ class Serializable:
         return serialized_attrs
 
     @classmethod
-    def _get_obj_name(cls):
-        """Get the name of the object's class, including the mro."""
+    def _get_obj_name(cls) -> str:
+        """
+        Get the name of the object's class, including the mro.
 
-        mro = inspect.getmro(cls)
+        Returns:
+            Name of the object's class, including the mro.
+        """
 
-        name: list[str] = []
+        mro: tuple[type, ...] = inspect.getmro(cls)
+
+        name: list[str] | str = []
         for klass in mro:
             if klass is object:
                 continue
@@ -81,10 +98,18 @@ class Serializable:
         return name
 
     @staticmethod
-    def _serialize_obj(obj):
-        """Helper function to serialize an object."""
+    def _serialize_obj(obj: Any) -> tuple[Any, str]:
+        """
+        Helper function to serialize an object.
+
+        Args:
+            obj: Object being inspected or serialized.
+
+        Returns:
+            Serialized payload and class tag for reconstruction.
+        """
         if isinstance(obj, torch.Tensor):
-            obj_np = obj.detach().cpu().numpy()
+            obj_np: np.ndarray = obj.detach().cpu().numpy()
             if _preserve_precision.get():
                 return (obj_np.copy(), type(obj).__name__)
             if obj_np.dtype == np.float64 or obj_np.dtype == np.float32:
@@ -117,15 +142,20 @@ class Serializable:
                 f"{type(obj).__qualname__}."
             )
 
-    def _definition_record(self):
-        """Copies persistent fields at working precision for native model snapshots."""
-        token = _preserve_precision.set(True)
+    def _definition_record(self) -> tuple[dict[str, Any], str]:
+        """
+        Copies persistent fields at working precision for native model snapshots.
+
+        Returns:
+            Definition record.
+        """
+        token: Any = _preserve_precision.set(True)
         try:
             return self._serialize()
         finally:
             _preserve_precision.reset(token)
 
-    def _serialize(self) -> dict:
+    def _serialize(self) -> tuple[dict[str, Any], str]:
         """
         Serialize the object to a dictionary.
 
@@ -133,19 +163,19 @@ class Serializable:
             dict: A dictionary containing the serialized attributes.
         """
 
-        serialized_data = {}
+        serialized_data: dict[Any, Any] = {}
 
-        all_attributes = [
+        all_attributes: list[str] = [
             attr for attr in self.__dict__.keys() if not attr.startswith("__")
         ]
-        selected_attributes = self.serialized_attributes
+        selected_attributes: list[str] = self.serialized_attributes
 
         selected_attributes = list(set(selected_attributes))
 
         for attr in all_attributes:
             if attr in selected_attributes:
-                value = getattr(self, attr)
-                sub_serialized = self._serialize_obj(value)
+                value: Any = getattr(self, attr)
+                sub_serialized: tuple[Any, str] = self._serialize_obj(value)
                 if sub_serialized:
                     serialized_data[attr] = sub_serialized
             else:
@@ -154,15 +184,25 @@ class Serializable:
         return (serialized_data, self._get_obj_name())
 
     @staticmethod
-    def _deserialize_obj(data: tuple):
-        """Helper function to deserialize an object."""
+    def _deserialize_obj(data: tuple) -> Any:
+        """
+        Helper function to deserialize an object.
+
+        Args:
+            data: Data to parse or restore in the current record.
+
+        Returns:
+            Deserialize obj.
+        """
         if not data:
             return None
+        value: Any
+        type_name: Any
         value, type_name = data
         if type_name in Serializable._subclasses:
             return Serializable._subclasses[type_name]._deserialize((value, type_name))
         elif type_name == "Tensor":
-            data_now = torch.from_numpy(value)
+            data_now: torch.Tensor = torch.from_numpy(value)
             if data_now.dtype == torch.float64 or data_now.dtype == torch.float32:
                 data_now = data_now.to(torch.get_default_dtype())
             return data_now
@@ -180,22 +220,29 @@ class Serializable:
             raise ValueError(f"Unknown type name '{type_name}' during deserialization.")
 
     @classmethod
-    def _deserialize(cls, data: tuple[dict, str]):
+    def _deserialize(cls, data: tuple[dict, str]) -> Self:
         """
         Deserialize the object from a dictionary.
 
         Args:
-            data (dict): A dictionary containing the serialized attributes.
+            data: A dictionary containing the serialized attributes.
+
+        Returns:
+            An instance of this class with the requested state.
         """
+        serialized_data: dict[Any, Any]
+        class_name: str
         serialized_data, class_name = data
         if class_name not in cls._subclasses:
             raise ValueError(
                 f"Unknown class name '{class_name}' during deserialization."
             )
 
-        obj = cls._subclasses[class_name].__new__(cls._subclasses[class_name])
+        obj: Serializable = cls._subclasses[class_name].__new__(
+            cls._subclasses[class_name]
+        )
         for attr, value in serialized_data.items():
-            deserialized_value = cls._deserialize_obj(value)
+            deserialized_value: Any = cls._deserialize_obj(value)
             setattr(obj, attr, deserialized_value)
         return obj
 

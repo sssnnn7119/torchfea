@@ -4,6 +4,8 @@
 #include "solver/sparse_solver.h"
 #include "solver/iteration_output.h"
 #include "utils/logger.h"
+#include <torch/csrc/autograd/autograd.h>
+#include "model/assembly/reduced_coordinates.h"
 #include <cmath>
 #include <cstring>
 #include <chrono>
@@ -14,38 +16,219 @@ namespace torchfea
     namespace
     {
         constexpr auto log_name = "torchfea.solver.static.solver";
+
+        /// Evaluates the potential and its requested derivatives.
+        ///
+        /// @param[in] p_assembly Geometry, constraints and loads of the analysis.
+        /// @param[in] p_gc Independent generalized coordinates.
+        /// @return Potential energy and the requested derivative fields.
+        Evaluation evaluate_tangent(const Assembly &p_assembly, const Tensor &p_gc)
+        {
+            Potential potential(p_assembly);
+            TORCH_CHECK_VALUE(p_gc.device().is_cpu() && p_gc.scalar_type() == at::kDouble &&
+                                  p_gc.dim() == 1 && p_gc.numel() == potential.size(),
+                              "Invalid equilibrium coordinates");
+            const auto gc = p_gc.contiguous();
+            return potential.evaluate(Eigen::Map<const Vector>(gc.const_data_ptr<double>(), gc.numel()),
+                                      true);
+        }
+
+        using Tensors = torch::autograd::variable_list;
+
+        /// Computes a Jacobian-vector product without materializing the Jacobian.
+        ///
+        /// @param[in] p_output Residual field to differentiate.
+        /// @param[in] p_inputs Tensors retained for differentiation.
+        /// @param[in] p_directions Directions.
+        /// @return Jacobian-vector product without materializing the Jacobian.
+        Tensor directional_derivative(const Tensor &p_output, const Tensors &p_inputs,
+                                      const Tensors &p_directions)
+        {
+            if (!p_output.requires_grad())
+                return at::zeros_like(p_output);
+            const auto seed = at::zeros_like(p_output).requires_grad_(true);
+            const auto partials = torch::autograd::grad({p_output}, p_inputs, {seed}, true, true, true);
+            auto product = seed.sum() * 0;
+            for (size_t i = 0; i < partials.size(); ++i)
+                if (partials[i].defined())
+                    product = product + (partials[i] * p_directions[i]).sum();
+            return torch::autograd::grad({product}, {seed}, {}, true, true).front();
+        }
     } // namespace
 
-    Vector StaticImplicitSolver::solve_adjoint(const Assembly &p_assembly, const Vector &p_gc,
-                                               const Vector &p_objective_gc) const
+    std::tuple<Tensor, Tensor, Tensor> StaticImplicitSolver::get_stiffness_matrix(const Assembly &p_assembly, const Tensor &p_gc) const
     {
-        if (p_objective_gc.size() != p_gc.size())
+        const auto state = evaluate_tangent(p_assembly, p_gc);
+        const auto &matrix = state.m_tangent;
+        auto indices = at::empty({2, matrix.nonZeros()}, at::kLong);
+        auto rows = indices.accessor<int64_t, 2>();
+        int64_t entry = 0;
+        for (int col = 0; col < matrix.outerSize(); ++col)
+            for (Sparse::InnerIterator value(matrix, col); value; ++value, ++entry)
+            {
+                rows[0][entry] = value.row();
+                rows[1][entry] = value.col();
+            }
+        return {
+            at::tensor(at::ArrayRef<double>(state.m_residual.data(), state.m_residual.size()), at::kDouble),
+            indices, at::tensor(at::ArrayRef<double>(matrix.valuePtr(), matrix.nonZeros()), at::kDouble)};
+    }
+
+    Tensor StaticImplicitSolver::get_jacobian(const Assembly &p_assembly, const Tensor &p_gc, at::IntArrayRef p_columns,
+                                             const std::function<Tensor(const Tensor &)> &p_solve) const
+    {
+        TORCH_CHECK_VALUE(p_gc.device().is_cpu() && p_gc.scalar_type() == at::kDouble && p_gc.dim() == 1 &&
+                              p_gc.numel() == ReducedCoordinates(p_assembly).size(), "Invalid equilibrium coordinates");
+        at::AutoGradMode grad(true);
+        auto result = at::empty({p_gc.numel(), static_cast<int64_t>(p_columns.size())}, p_gc.options());
+        if (p_columns.empty())
+            return result;
+
+        const auto values = p_assembly.load_parameters();
+        const auto loads = at::tensor(values, at::kDouble).set_requires_grad(true);
+        const auto gc = p_gc.detach().set_requires_grad(true);
+        // BodyForce integrates its nodal values during initialize(). The reference JVP
+        // replaces the live load parameters after initialization, leaving that integral fixed.
+        std::vector<uint8_t> cached;
+        for (const auto &load : p_assembly.m_loads)
+            cached.insert(cached.end(), load.m_parameters.size(), load.m_kind == LoadKind::body_force);
+        const auto effective = at::where(at::tensor(cached, at::kByte).to(at::kBool), loads.detach(), loads);
+        const auto residual =
+            p_assembly.assemble_force(gc, points(p_assembly.m_instance.m_part->m_nodes), effective);
+        const auto seed = at::zeros_like(gc).set_requires_grad(true);
+        // Reverse-over-reverse JVP, as in torch.autograd.functional.jvp in the reference solver.
+        const auto weighted = torch::autograd::grad({residual}, {loads}, {seed}, true, true).front();
+        for (size_t col = 0; col < p_columns.size(); ++col)
+        {
+            const auto index = p_columns[col];
+            TORCH_CHECK_INDEX(index >= 0 && index < loads.numel(), "Invalid load column");
+            const auto rhs = torch::autograd::grad({weighted[index]}, {seed}, {}, true).front().contiguous();
+            result.select(1, col).copy_(rhs);
+        }
+        if (p_solve)
+            return -p_solve(result);
+
+        SparseSolver solver;
+        solver.factorize(evaluate_tangent(p_assembly, p_gc).m_tangent);
+        for (int64_t col = 0; col < result.size(1); ++col)
+        {
+            auto rhs = result.select(1, col).contiguous();
+            const Vector solution = solver.solve(-Eigen::Map<const Vector>(rhs.const_data_ptr<double>(), gc.numel()));
+            result.select(1, col).copy_(at::tensor(at::ArrayRef<double>(solution.data(), solution.size()), at::kDouble));
+        }
+        return result;
+    }
+
+    std::tuple<Tensor, Tensor> StaticImplicitSolver::objective_partials(const Tensor &p_objective, const Tensor &p_gc,
+                                                  at::TensorList p_jacobians)
+    {
+        Tensors inputs{p_gc};
+        inputs.insert(inputs.end(), p_jacobians.begin(), p_jacobians.end());
+        const auto gradients = torch::autograd::grad({p_objective}, inputs, {}, true, false, true);
+        Tensors columns;
+        for (size_t i = 1; i < inputs.size(); ++i)
+            columns.push_back(gradients[i].defined() ? gradients[i] : at::zeros_like(inputs[i]));
+        return {gradients[0].defined() ? gradients[0] : at::zeros_like(p_gc),
+                columns.empty() ? p_gc.new_empty({p_gc.numel(), 0}) : at::cat(columns, 1)};
+    }
+
+    std::tuple<Tensor, Tensor> StaticImplicitSolver::jacobian_work(const Tensor &p_residual, const Tensor &p_gc,
+                                             const Tensor &p_loads, const Tensor &p_jacobian,
+                                             const Tensor &p_adjoint)
+    {
+        auto work = p_gc.new_zeros({});
+        auto rhs = at::zeros_like(p_gc);
+        for (int64_t i = 0; i < p_loads.numel(); ++i)
+        {
+            const auto adjoint = p_adjoint.select(1, i);
+            if (!adjoint.any().item<bool>())
+                continue;
+            auto unit = at::zeros_like(p_loads);
+            unit[i].fill_(1);
+            // D_p R includes both the direct load derivative and K times the equilibrium Jacobian.
+            const auto total =
+                directional_derivative(p_residual, {p_gc, p_loads}, {p_jacobian.select(1, i), unit});
+            work = work - (adjoint * total).sum();
+            // For fixed J_i and W_i, D_u(D_p R) W_i equals (D_p K) W_i.
+            rhs = rhs + directional_derivative(total, {p_gc}, {adjoint}).detach();
+        }
+        return {work, rhs};
+    }
+
+    Tensor StaticImplicitSolver::design_derivative(const Tensor &p_work, const Tensor &p_design)
+    {
+        if (!p_work.requires_grad())
+            return at::zeros_like(p_design);
+        const auto gradient = torch::autograd::grad({p_work}, {p_design}, {}, false, false, true).front();
+        return gradient.defined() ? gradient : at::zeros_like(p_design);
+    }
+
+    Tensor StaticImplicitSolver::jacobian_adjoint_work(
+        const Tensor &p_objective, const Tensor &p_gc, at::TensorList p_columns, const Tensor &p_loads,
+        const Tensor &p_equilibrium_residual, const Tensor &p_residual,
+        const std::function<Tensor(const Tensor &)> &p_solve) const
+    {
+        const auto [dx, dy] = objective_partials(p_objective, p_gc, p_columns);
+        const auto w0 = -p_solve(dx);
+        const auto jacobian = p_columns.empty() ? dy : at::cat(p_columns, 1).detach();
+        const auto w1 = p_solve(dy);
+        const auto [load_work, rhs] = jacobian_work(p_residual, p_gc, p_loads, jacobian, w1);
+        const auto correction = rhs.any().item<bool>() ? p_solve(rhs) : rhs;
+        return load_work + at::dot(w0 + correction, p_equilibrium_residual);
+    }
+
+    Tensor StaticImplicitSolver::get_jacobian_sensitivity_multistep(
+        const Tensor &p_objective, const Tensor &p_design, at::TensorList p_step_work)
+    {
+        auto work = p_objective;
+        for (const auto &step : p_step_work)
+            work = work + step;
+        return design_derivative(work, p_design);
+    }
+
+    Tensor StaticImplicitSolver::solve_adjoint(const Assembly &p_assembly, const Tensor &p_gc,
+                                               const Tensor &p_objective_gc) const
+    {
+        if (p_objective_gc.numel() != p_gc.numel())
             throw std::invalid_argument("Invalid objective coordinate gradient");
+        const auto gc = p_gc.contiguous();
+        const auto seed = p_objective_gc.contiguous();
         SparseSolver factor;
         {
             Potential potential(p_assembly);
-            if (p_gc.size() != potential.size())
+            if (gc.numel() != potential.size())
                 throw std::invalid_argument("Equilibrium coordinate count does not match the model");
-            factor.factorize(potential.evaluate(p_gc, true).m_tangent);
+            const Eigen::Map<const Vector> coordinates(gc.const_data_ptr<double>(), gc.numel());
+            factor.factorize(potential.evaluate(coordinates, true).m_tangent);
         }
-        return factor.solve(-p_objective_gc);
+        const Eigen::Map<const Vector> objective_gc(seed.const_data_ptr<double>(), seed.numel());
+        const Vector adjoint = factor.solve(-objective_gc);
+        return at::tensor(at::ArrayRef<double>(adjoint.data(), adjoint.size()), at::kDouble);
     }
 
-    Vector StaticImplicitSolver::get_sensitivity(
-        const Assembly &p_assembly, const Vector &p_gc,
-        const std::function<std::pair<Vector, Vector>()> &p_objective_derivatives,
-        const std::function<Vector(const Vector &)> &p_work_derivative) const
+    Tensor StaticImplicitSolver::get_sensitivity(
+        const Assembly &p_assembly, const Tensor &p_gc, const Tensor &p_objective_gc,
+        const Tensor &p_objective_design, const std::function<Tensor(const Tensor &)> &p_work_derivative) const
     {
-        const auto [objective_gc, objective_design] = p_objective_derivatives();
-        const Vector adjoint = solve_adjoint(p_assembly, p_gc, objective_gc);
-        const Vector work_design = p_work_derivative(adjoint);
-        if (work_design.size() != objective_design.size())
+        const auto adjoint = solve_adjoint(p_assembly, p_gc, p_objective_gc);
+        const auto work_design = p_work_derivative(adjoint);
+        if (!p_objective_design.defined())
+            return work_design;
+        if (work_design.sizes() != p_objective_design.sizes())
             throw std::invalid_argument("Inconsistent design gradient dimensions");
-        return objective_design + work_design;
+        return work_design + p_objective_design;
     }
 
     namespace
     {
+        /// Attempts a Newton solve at the current load factor.
+        ///
+        /// @param[in,out] p_potential Assembly potential supplying energy, residual and tangent.
+        /// @param[in] p_options Solver or continuation settings.
+        /// @param[in,out] p_gc Independent generalized coordinates.
+        /// @param[in,out] p_trial State and diagnostics for this trial increment.
+        /// @param[in] p_log Optional stream for iteration diagnostics.
+        /// @return True when the increment converged.
         bool solve_increment(Potential &p_potential, const StaticImplicitSolver &p_options, Vector &p_gc,
                              StaticResult &p_trial, std::optional<std::reference_wrapper<std::ostream>> p_log)
         {

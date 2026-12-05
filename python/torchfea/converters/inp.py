@@ -1,3 +1,7 @@
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
 import numpy as np
 import torch
 
@@ -5,39 +9,75 @@ from ..controller import FEAController
 from ..inp import FEA_INP
 from ..model import Assembly, Instance, Part, elements, materials
 
+if TYPE_CHECKING:
+    from typing import Any
+
+    from torchfea.inp import Elements, Materials
+    from torchfea.model.elements.base import BaseElement
+    from torchfea.model.elements.materials.hyperelastic import NeoHookean
+    from torchfea.model.elements.materials.linear import LinearElastic
+
 
 def inp_to_controller(inp: FEA_INP, create_instance: bool = True) -> FEAController:
-    """Builds editable parts from the typed input, optionally placing one instance of each."""
+    """
+    Builds editable parts from the typed input, optionally placing one instance of each.
+
+    Args:
+        inp: Parsed Abaqus input model.
+        create_instance: Whether to create an instance for each imported part.
+
+    Returns:
+        Editable parts from the typed input, optionally placing one instance of
+        each.
+    """
     from ..solver import StaticImplicitSolver
 
     with torch.device("cpu"):
-        controller = _editable_controller(inp, create_instance)
+        controller: FEAController = _editable_controller(inp, create_instance)
     controller.solver = StaticImplicitSolver()
     return controller
 
 
-def _editable_controller(inp, create_instance):
-    """Resolves Abaqus labels and material sections to independent part definitions."""
-    assembly_now = Assembly()
+def _editable_controller(inp: FEA_INP, create_instance: bool) -> FEAController:
+    """
+    Resolves Abaqus labels and material sections to independent part definitions.
+
+    Args:
+        inp: Parsed Abaqus input model.
+        create_instance: Whether to create an instance for each imported part.
+
+    Returns:
+        Editable controller.
+    """
+    assembly_now: Assembly = Assembly()
     if not inp.part:
         raise NotImplementedError("The solver importer needs part-based solid meshes.")
     for source in inp.part:
-        nodes = source.nodes
+        nodes: np.ndarray = source.nodes
         if not len(nodes):
             raise ValueError(f"Part '{source.name}' has no numeric nodes.")
-        labels = nodes[:, 0].astype(np.int64)
-        order = np.argsort(labels)
-        sorted_labels = labels[order]
+        labels: np.ndarray = nodes[:, 0].astype(np.int64)
+        order: np.ndarray = np.argsort(labels)
+        sorted_labels: np.ndarray = labels[order]
 
         def node_rows(original_labels: np.ndarray) -> np.ndarray:
-            positions = np.searchsorted(sorted_labels, original_labels)
+            """
+            Translate original Abaqus node labels to local mesh rows.
+
+            Args:
+                original_labels: Abaqus node labels to translate to local rows.
+
+            Returns:
+                Node rows.
+            """
+            positions: np.ndarray = np.searchsorted(sorted_labels, original_labels)
             if np.any(positions >= len(labels)) or np.any(
                 sorted_labels[positions] != original_labels
             ):
                 raise ValueError(f"Unknown node label in part '{source.name}'.")
             return order[positions]
 
-        part_now = Part(
+        part_now: Part = Part(
             torch.tensor(
                 nodes[:, 1:],
                 device="cpu",
@@ -57,21 +97,25 @@ def _editable_controller(inp, create_instance):
             assembly_now.add_instance(Instance(source.name), name=source.name)
         # Repeated blocks of the same type are merged, retaining original labels.
         for element_type in sorted({block.element_type for block in source.elements}):
-            blocks = [
+            blocks: list[Elements] = [
                 block for block in source.elements if block.element_type == element_type
             ]
-            element_labels = np.concatenate([block.labels for block in blocks])
-            connectivity = np.concatenate([block.connectivity for block in blocks])
-            element = elements.initialize_element(
+            element_labels: np.ndarray = np.concatenate(
+                [block.labels for block in blocks]
+            )
+            connectivity: np.ndarray = np.concatenate(
+                [block.connectivity for block in blocks]
+            )
+            element: BaseElement = elements.initialize_element(
                 element_type=element_type,
                 elems_index=torch.tensor(element_labels - 1, dtype=torch.int64),
                 elems=torch.tensor(node_rows(connectivity - 1), dtype=torch.int64),
                 part=part_now,
             )
-            assigned = np.zeros(len(element_labels), dtype=bool)
-            density = np.zeros(len(element_labels))
+            assigned: np.ndarray = np.zeros(len(element_labels), dtype=bool)
+            density: np.ndarray = np.zeros(len(element_labels))
             for region, section in enumerate(source.sections):
-                indices = np.flatnonzero(
+                indices: np.ndarray = np.flatnonzero(
                     np.isin(
                         element_labels, source.element_set_labels(section.element_set)
                     )
@@ -80,17 +124,19 @@ def _editable_controller(inp, create_instance):
                     continue
                 if np.any(assigned[indices]):
                     raise ValueError(f"Overlapping sections in part '{source.name}'.")
-                material = next(
+                material: Materials = next(
                     mat for mat in inp.material if mat.name == section.material
                 )
                 if material.elastic is not None:
-                    mat = materials.LinearElastic(
+                    mat: LinearElastic | NeoHookean = materials.LinearElastic(
                         material.elastic.young_modulus, material.elastic.poisson_ratio
                     )
                 elif (
                     material.hyperelastic is not None
                     and material.hyperelastic.model == "NEO HOOKE"
                 ):
+                    c10: float
+                    d1: float
                     c10, d1 = material.hyperelastic.constants[:2]
                     if d1 <= 0:
                         raise NotImplementedError(
@@ -114,19 +160,19 @@ def _editable_controller(inp, create_instance):
         for surface in source.surfaces:
             if surface.surface_type != "ELEMENT":
                 continue
-            faces = []
+            faces: list[Any] = []
             for entry in surface.entries:
                 if not entry.face.upper().startswith("S"):
                     raise NotImplementedError(
                         "Solver import requires numbered solid faces."
                     )
-                ids = (
+                ids: np.ndarray = (
                     np.array([int(entry.target)])
                     if entry.target.isdigit()
                     else source.element_set_labels(entry.target)
                 )
                 faces.append((ids - 1, int(entry.face[1:]) - 1))
             part_now.add_surface_set(surface.name, faces)
-    controller = FEAController()
+    controller: FEAController = FEAController()
     controller.assembly = assembly_now
     return controller

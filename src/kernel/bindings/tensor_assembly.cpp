@@ -2,10 +2,8 @@
 #include "model/constraints/execution_plan.h"
 #include "model/assembly/reduced_coordinates.h"
 #include "model/elements/reference_cell.h"
-#include "solver/static/sensitivity.h"
 #include "solver/dynamic/explicit.h"
 #include "solver/dynamic/implicit.h"
-#include "solver/static/jacobian.h"
 #include "model/assembly/energy_term.h"
 #include <torch/library.h>
 #include <mutex>
@@ -19,33 +17,19 @@ namespace torchfea
         int64_t next_id = 0;
         std::unordered_map<int64_t, std::shared_ptr<const Assembly>> snapshots;
 
-        std::shared_ptr<const Assembly> snapshot(int64_t p_id)
-        {
-            std::lock_guard lock(snapshot_mutex);
-            const auto found = snapshots.find(p_id);
-            TORCH_CHECK(found != snapshots.end(), "Expired TorchFEA assembly snapshot");
-            return found->second;
-        }
-
-        void check_inputs(const Assembly &p_assembly, const Tensor &p_gc, const Tensor &p_nodes,
-                          const Tensor &p_loads)
-        {
-            for (const auto &input : {p_gc, p_nodes, p_loads})
-                TORCH_CHECK(input.device().is_cpu() && input.scalar_type() == at::kDouble,
-                            "Expected CPU float64 model tensors");
-            TORCH_CHECK(p_gc.dim() == 1 && p_nodes.dim() == 2 && p_nodes.size(1) == 3 &&
-                            p_nodes.size(0) ==
-                                static_cast<int64_t>(p_assembly.m_instance.m_part->m_nodes.size()) &&
-                            p_loads.dim() == 1 &&
-                            p_loads.numel() == static_cast<int64_t>(p_assembly.load_parameter_count()),
-                        "Invalid TorchFEA model tensor dimensions");
-        }
-
+        /// Evaluates the requested field on the assembly snapshot.
+        ///
+        /// @param[in] p_id Handle identifying a registered assembly snapshot.
+        /// @param[in] p_force Force.
+        /// @param[in] p_gc Independent generalized coordinates.
+        /// @param[in] p_nodes Nodal coordinates in mesh order.
+        /// @param[in] p_loads Load parameters in native assembly order.
+        /// @return Requested field on the assembly snapshot.
         Tensor assembly_field(int64_t p_id, bool p_force, const Tensor &p_gc, const Tensor &p_nodes,
                               const Tensor &p_loads)
         {
-            const auto assembly = snapshot(p_id);
-            check_inputs(*assembly, p_gc, p_nodes, p_loads);
+            const auto assembly = get_tensor_assembly(p_id);
+            check_assembly_inputs(*assembly, p_gc, p_nodes, p_loads);
             if (!p_force)
                 return ReducedCoordinates(*assembly).displacement(p_gc, p_nodes);
 
@@ -57,27 +41,17 @@ namespace torchfea
             return record ? force : force.detach();
         }
 
-        Tensor bind_equilibrium(int64_t p_id, const Tensor &p_gc, const Tensor &p_nodes,
-                                const Tensor &p_loads)
-        {
-            auto assembly = snapshot(p_id);
-            check_inputs(*assembly, p_gc, p_nodes, p_loads);
-            return equilibrium(std::move(assembly), p_gc, p_nodes, p_loads);
-        }
-
-        Tensor sensitivity(int64_t p_id, int64_t p_design_id, const Tensor &p_gc, const Tensor &p_design,
-                           const Tensor &p_objective, const Tensor &p_nodes, const Tensor &p_loads)
-        {
-            const auto design_assembly = snapshot(p_design_id);
-            check_inputs(*design_assembly, p_gc, p_nodes, p_loads);
-            return get_sensitivity(*snapshot(p_id), *design_assembly, p_gc, p_design, p_objective, p_nodes,
-                                   p_loads);
-        }
-
+        /// Evaluates the strain or potential energy for the supplied state.
+        ///
+        /// @param[in] p_id Handle identifying a registered assembly snapshot.
+        /// @param[in] p_gc Independent generalized coordinates.
+        /// @param[in] p_nodes Nodal coordinates in mesh order.
+        /// @param[in] p_loads Load parameters in native assembly order.
+        /// @return Strain or potential energy for the supplied state.
         Tensor energy(int64_t p_id, const Tensor &p_gc, const Tensor &p_nodes, const Tensor &p_loads)
         {
-            const auto assembly = snapshot(p_id);
-            check_inputs(*assembly, p_gc, p_nodes, p_loads);
+            const auto assembly = get_tensor_assembly(p_id);
+            check_assembly_inputs(*assembly, p_gc, p_nodes, p_loads);
             const ReducedCoordinates coordinates(*assembly);
             const auto positions = (p_nodes + coordinates.displacement(p_gc, p_nodes)).to(assembly->m_device);
             auto total = p_gc.dot(coordinates.reference_load_residual(p_loads));
@@ -92,32 +66,37 @@ namespace torchfea
             return total;
         }
 
-        Tensor jacobian(int64_t p_id, const Tensor &p_gc, at::IntArrayRef p_columns)
-        {
-            return load_jacobian(*snapshot(p_id), p_gc, p_columns);
-        }
-
-        std::tuple<Tensor, Tensor, Tensor> stiffness(int64_t p_id, const Tensor &p_gc)
-        {
-            return reduced_stiffness(*snapshot(p_id), p_gc);
-        }
-
+        /// Expands a reduced vector into per-object fields.
+        ///
+        /// @param[in] p_id Handle identifying a registered assembly snapshot.
+        /// @param[in] p_gc Independent generalized coordinates.
+        /// @param[in] p_nodes Nodal coordinates in mesh order.
+        /// @return Reduced vector into per-object fields.
         std::vector<Tensor> redundant_coordinates(int64_t p_id, const Tensor &p_gc, const Tensor &p_nodes)
         {
-            return ReducedCoordinates(*snapshot(p_id)).redundant(p_gc, p_nodes);
+            return ReducedCoordinates(*get_tensor_assembly(p_id)).redundant(p_gc, p_nodes);
         }
 
+        /// Packs redundant fields into a reduced coordinate vector.
+        ///
+        /// @param[in] p_id Handle identifying a registered assembly snapshot.
+        /// @param[in] p_fields Fields.
+        /// @return Redundant fields into a reduced coordinate vector.
         Tensor reduced_coordinates(int64_t p_id, at::TensorList p_fields)
         {
-            return ReducedCoordinates(*snapshot(p_id)).reduced(p_fields);
+            return ReducedCoordinates(*get_tensor_assembly(p_id)).reduced(p_fields);
         }
 
         using RegionData =
             std::tuple<Tensor, Tensor, Tensor, std::vector<std::string>, std::vector<std::string>,
                        std::vector<Tensor>, std::vector<int64_t>, std::vector<Tensor>>;
+        /// Enumerates named node sets and their mesh indices.
+        ///
+        /// @param[in] p_id Handle identifying a registered assembly snapshot.
+        /// @return Named node sets and their mesh indices.
         std::tuple<std::vector<std::string>, std::vector<Tensor>> node_sets(int64_t p_id)
         {
-            auto assembly = snapshot(p_id);
+            auto assembly = get_tensor_assembly(p_id);
             const auto &instance = assembly->m_instance;
             std::vector<std::string> names;
             std::vector<Tensor> rows;
@@ -137,18 +116,24 @@ namespace torchfea
         }
 
         /// Returns structural instance flags retained by a native archive.
+        ///
+        /// @param[in] p_id Handle identifying a registered assembly snapshot.
+        /// @return Structural instance flags retained by a native archive.
         std::vector<std::string> disabled_instances(int64_t p_id)
         {
-            const auto assembly = snapshot(p_id);
+            const auto assembly = get_tensor_assembly(p_id);
             return {assembly->m_disabled_instances.begin(), assembly->m_disabled_instances.end()};
         }
         using PlacedTables =
             std::tuple<std::vector<std::string>, std::vector<int64_t>, std::vector<int64_t>,
                        std::vector<std::string>, std::vector<std::string>, std::vector<Tensor>>;
         /// Returns owned local table indices for a model constructed through the C ABI.
+        ///
+        /// @param[in] p_id Handle identifying a registered assembly snapshot.
+        /// @return Owned local table indices for a model constructed through the C ABI.
         PlacedTables placed_tables(int64_t p_id)
         {
-            const auto assembly = snapshot(p_id);
+            const auto assembly = get_tensor_assembly(p_id);
             const auto &part = *assembly->m_instance.m_part;
             PlacedTables result;
             auto &[instances, sizes, owners, names, types, tables] = result;
@@ -182,9 +167,14 @@ namespace torchfea
             return result;
         }
 
+        /// Looks up connectivity and material regions for an element type.
+        ///
+        /// @param[in] p_id Handle identifying a registered assembly snapshot.
+        /// @param[in] p_type Type.
+        /// @return Connectivity and material regions for an element type.
         RegionData element_data(int64_t p_id, const std::string &p_type)
         {
-            const auto assembly = snapshot(p_id);
+            const auto assembly = get_tensor_assembly(p_id);
             const auto &part = *assembly->m_instance.m_part;
             const auto width =
                 static_cast<int64_t>(reference_cell(part.block_type(p_type)).m_coefficients.size());
@@ -221,11 +211,21 @@ namespace torchfea
             return result;
         }
 
+        /// Registers an assembly snapshot with updated material regions.
+        ///
+        /// @param[in] p_id Handle identifying a registered assembly snapshot.
+        /// @param[in] p_type Type.
+        /// @param[in] p_names Names.
+        /// @param[in] p_laws Constitutive law names in region order.
+        /// @param[in] p_rows Rows assigned to each material region.
+        /// @param[in] p_counts Number of parameters consumed by each material region.
+        /// @param[in] p_parameters Parameters in the order required by the constitutive law.
+        /// @return Handle to the registered snapshot with updated material regions.
         int64_t with_materials(int64_t p_id, const std::string &p_type, std::vector<std::string> p_names,
                                std::vector<std::string> p_laws, at::TensorList p_rows,
                                at::IntArrayRef p_counts, at::TensorList p_parameters)
         {
-            Assembly assembly = *snapshot(p_id);
+            Assembly assembly = *get_tensor_assembly(p_id);
             auto &regions = assembly.m_material_overrides[p_type];
             regions.clear();
             TORCH_CHECK(p_names.size() == p_laws.size() && p_rows.size() == p_names.size() &&
@@ -263,29 +263,65 @@ namespace torchfea
             return share_tensor_assembly(assembly);
         }
 
+        /// Advances the assembly using explicit time integration.
+        ///
+        /// @param[in] p_id Handle identifying a registered assembly snapshot.
+        /// @param[in] p_gc Independent generalized coordinates.
+        /// @param[in] p_velocity Current generalized velocity vector.
+        /// @param[in] p_inverse Whether to apply the inverse mapping.
+        /// @param[in] p_step Integration step size.
+        /// @param[in] p_end End time of integration.
+        /// @param[in] p_storage Time interval for recording state histories.
+        /// @param[in] p_next Next.
+        /// @return Sample times and corresponding coordinate, velocity and acceleration histories.
         DynamicHistory integrate_explicit(int64_t p_id, const Tensor &p_gc, const Tensor &p_velocity,
                                           const Tensor &p_inverse, double p_step, double p_end,
                                           double p_storage, double p_next)
         {
-            return explicit_dynamics(*snapshot(p_id), p_gc, p_velocity, p_inverse, p_step, p_end, p_storage,
+            return explicit_dynamics(*get_tensor_assembly(p_id), p_gc, p_velocity, p_inverse, p_step, p_end, p_storage,
                                      p_next);
         }
 
+        /// Advances the assembly using implicit time integration.
+        ///
+        /// @param[in] p_id Handle identifying a registered assembly snapshot.
+        /// @param[in] gc Independent generalized coordinates.
+        /// @param[in] v V.
+        /// @param[in] i I.
+        /// @param[in] m M.
+        /// @param[in] dt Time increment.
+        /// @param[in] end End time of integration.
+        /// @param[in] beta Newmark displacement integration coefficient.
+        /// @param[in] gamma Newmark velocity integration coefficient.
+        /// @param[in] iterations Number or limit of nonlinear iterations for this solve.
+        /// @param[in] tol Tol.
+        /// @param[in] p_assembly_gc Generalized coordinates of the assembly.
+        /// @return Sample times and corresponding coordinate, velocity and acceleration histories.
         DynamicHistory integrate_implicit(int64_t p_id, const Tensor &gc, const Tensor &v, const Tensor &i,
                                           const Tensor &m, double dt, double end, double beta, double gamma,
                                           int64_t iterations, double tol, const std::optional<Tensor> &p_assembly_gc)
         {
-            return implicit_dynamics(*snapshot(p_id), gc, v, i, m, dt, end, beta, gamma, iterations, tol, p_assembly_gc);
+            return implicit_dynamics(*get_tensor_assembly(p_id), gc, v, i, m, dt, end, beta, gamma, iterations, tol, p_assembly_gc);
         }
 
+        /// Maps coordinates between full and reduced representations.
+        ///
+        /// @param[in] p_id Handle identifying a registered assembly snapshot.
+        /// @return Reduced index for each full component, with negative entries for eliminated components.
         Tensor coordinate_map(int64_t p_id)
         {
-            return ReducedCoordinates(*snapshot(p_id)).full_to_reduced();
+            return ReducedCoordinates(*get_tensor_assembly(p_id)).full_to_reduced();
         }
 
+        /// Assembles the sparse mass in reduced coordinates.
+        ///
+        /// @param[in] p_id Handle identifying a registered assembly snapshot.
+        /// @param[in] p_indices Zero-based indices into the corresponding data.
+        /// @param[in] p_values Values corresponding to the entries in index order.
+        /// @return Reduced mass indices and corresponding values.
         std::tuple<Tensor, Tensor> reduced_mass(int64_t p_id, const Tensor &p_indices, const Tensor &p_values)
         {
-            const auto assembly = snapshot(p_id);
+            const auto assembly = get_tensor_assembly(p_id);
             TORCH_CHECK(assembly->m_constraints.empty(),
                         "Constraint 'Couple' returned None from modify_mass_matrix().");
             const auto reduced = coordinate_map(p_id).index({p_indices});
@@ -324,20 +360,32 @@ namespace torchfea
                 torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(reduced_coordinates)));
             m.def("potential_energy(int model, Tensor gc, Tensor nodes, Tensor loads) -> Tensor",
                   torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(energy)));
-            m.def("get_jacobian(int model, Tensor gc, int[] columns) -> Tensor",
-                  torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(jacobian)));
-            m.def("get_stiffness_matrix(int model, Tensor gc) -> (Tensor,Tensor,Tensor)",
-                  torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(stiffness)));
             m.def("assembly_field(int model, bool force, Tensor gc, Tensor nodes, Tensor loads) -> Tensor",
                   torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(assembly_field)));
-            m.def("equilibrium(int model, Tensor gc, Tensor nodes, Tensor loads) -> Tensor",
-                  torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(bind_equilibrium)));
-            m.def("get_sensitivity(int model, int design_model, Tensor gc, Tensor design, Tensor objective, "
-                  "Tensor "
-                  "nodes, Tensor loads) -> Tensor",
-                  torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(sensitivity)));
         }
     } // namespace
+
+    std::shared_ptr<const Assembly> get_tensor_assembly(int64_t p_id)
+    {
+        std::lock_guard lock(snapshot_mutex);
+        const auto found = snapshots.find(p_id);
+        TORCH_CHECK(found != snapshots.end(), "Expired TorchFEA assembly snapshot");
+        return found->second;
+    }
+
+    void check_assembly_inputs(const Assembly &p_assembly, const Tensor &p_gc, const Tensor &p_nodes,
+                               const Tensor &p_loads)
+    {
+        for (const auto &input : {p_gc, p_nodes, p_loads})
+            TORCH_CHECK(input.device().is_cpu() && input.scalar_type() == at::kDouble,
+                        "Expected CPU float64 model tensors");
+        TORCH_CHECK(p_gc.dim() == 1 && p_nodes.dim() == 2 && p_nodes.size(1) == 3 &&
+                        p_nodes.size(0) ==
+                            static_cast<int64_t>(p_assembly.m_instance.m_part->m_nodes.size()) &&
+                        p_loads.dim() == 1 &&
+                        p_loads.numel() == static_cast<int64_t>(p_assembly.load_parameter_count()),
+                    "Invalid TorchFEA model tensor dimensions");
+    }
 
     int64_t share_tensor_assembly(const Assembly &p_assembly)
     {
@@ -350,7 +398,7 @@ namespace torchfea
 
     void apply_material_snapshot(Assembly &p_assembly, int64_t p_id)
     {
-        const auto source = snapshot(p_id);
+        const auto source = get_tensor_assembly(p_id);
         TORCH_CHECK(p_assembly.m_instance.m_part == source->m_instance.m_part,
                     "Material snapshot belongs to another model");
         p_assembly.m_material_overrides = source->m_material_overrides;

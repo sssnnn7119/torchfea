@@ -8,6 +8,9 @@ namespace
     using namespace torchfea;
 
     /// Checks all force components and tangent columns independently for every cell in a batch.
+    ///
+    /// @param[in] p_block Element connectivity and material assignments.
+    /// @param[in] p_positions Current Cartesian coordinates in mesh order.
     void check_derivatives(const EnergyBlock &p_block, const Tensor &p_positions)
     {
         const auto value = p_block.evaluate(p_positions, 0, true);
@@ -39,6 +42,9 @@ namespace
     }
 } // namespace
 
+/// Runs the native regression checks.
+///
+/// @return Zero on success, or a nonzero exit code on failure.
 int main()
 {
     using namespace torchfea;

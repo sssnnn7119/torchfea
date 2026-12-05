@@ -1,4 +1,3 @@
-#include "solver/pardiso_lu.h"
 #include "utils/tensor.h"
 #include <torch/custom_class.h>
 #ifdef TORCHFEA_USE_PARDISO
@@ -17,6 +16,11 @@ namespace torchfea
             std::mutex m_mutex;
 
           public:
+            /// Factorizes a compressed sparse row matrix with PARDISO.
+            ///
+            /// @param[in] p_starts Starts.
+            /// @param[in] p_columns Column indices in the requested order.
+            /// @param[in] p_values Values corresponding to the entries in index order.
             PardisoLU(Tensor p_starts, Tensor p_columns, Tensor p_values)
             {
                 TORCH_CHECK(p_starts.device().is_cpu() && p_columns.device().is_cpu() &&
@@ -37,6 +41,10 @@ namespace torchfea
                 m_solver.compute(view);
                 TORCH_CHECK(m_solver.info() == Eigen::Success, "PARDISO LU factorization failed");
             }
+            /// Applies the stored factorization to a right-hand side.
+            ///
+            /// @param[in] p_rhs Right-hand side of the linear system.
+            /// @return Solution in the ordering of the right-hand side.
             Tensor solve(Tensor p_rhs)
             {
                 TORCH_CHECK(p_rhs.device().is_cpu() && (p_rhs.dim() == 1 || p_rhs.dim() == 2) &&

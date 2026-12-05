@@ -85,8 +85,10 @@ namespace torchfea
             archive.release(); // zip_close released the archive.
         }
         /// Reads the byte payload from a model input entry.
+        ///
         /// @param[in] p_archive Open model archive borrowed for this read.
         /// @param[in] p_name Name of the archive entry.
+        /// @param[in] p_header Keyword or file header being decoded.
         /// @return UTF-8 archive payload.
         std::string read_bytes(zip_t &p_archive, const std::string &p_name, std::string *p_header = nullptr)
         {
@@ -122,6 +124,11 @@ namespace torchfea
             return bytes.substr(offset);
         }
         /// Reads a numeric array in the layout emitted by the native result writer.
+        ///
+        /// @param[in,out] p_archive Archive.
+        /// @param[in] p_name Name.
+        /// @param[in] p_scalar Scalar.
+        /// @return Numeric array in the layout emitted by the native result writer.
         template <class Value>
         std::vector<Value> read_values(zip_t &p_archive, const std::string &p_name, bool p_scalar = false)
         {
@@ -363,10 +370,10 @@ namespace torchfea
             }
             else if (key == "pressure")
             {
-                Pressure pressure;
-                input_stream >> std::quoted(pressure.m_instance) >> std::quoted(pressure.m_surface) >>
-                    pressure.m_value >> std::quoted(pressure.m_name);
-                controller.m_assembly.add_load(std::move(pressure));
+                Load load{.m_kind = LoadKind::pressure, .m_parameters = {0.0}};
+                input_stream >> std::quoted(load.m_instance) >> std::quoted(load.m_set) >>
+                    load.m_parameters.front() >> std::quoted(load.m_name);
+                controller.m_assembly.add_load(std::move(load));
             }
             else if (key == "boundary")
             {

@@ -1,6 +1,6 @@
 # TorchFEA C++ 内核
 
-`src/include/` 和 `src/kernel/` 按相同模块和基本文件名配对。公开 C 接口位于 `include/torchfea.h`，Python 绑定位于 `python/torchfea/`。
+`src/include/` 和 `src/kernel/` 按相同模块和基本文件名配对。仅用于 LibTorch 注册的实现直接放在 `src/kernel/` 对应模块的 `.cpp` 中。公开 C 接口位于 `include/torchfea.h`，Python 绑定位于 `python/torchfea/`。
 
 | 旧 Python 模块 | C++ 模块入口 | 职责 |
 | --- | --- | --- |
@@ -16,9 +16,9 @@
 | `model.boundarys.boundary_condition`、`model.constraints.couple` | [boundary_condition](../src/kernel/model/boundarys/boundary_condition.cpp)、[couple](../src/kernel/model/constraints/couple.cpp) | 确定固定节点和耦合节点所属的参考点，检查重叠约束。 |
 | `model.assembly`、`utils.rotation` | [assembly/potential](../src/kernel/model/assembly/potential.cpp)、[assembly/reduced_coordinates](../src/kernel/model/assembly/reduced_coordinates.cpp)、[utils/rotation](../src/kernel/utils/rotation.cpp) | 复用节点切线的稀疏结构，累加单元和载荷的解析残差与切线。刚性耦合使用旋转向量的一阶和二阶解析导数，用于自由度约化。 |
 | `solver.sparse_solver` | [solver/sparse_solver](../src/kernel/solver/sparse_solver.cpp) | 分解约化刚度矩阵，使用已分解的矩阵求解右端项。Linux / Windows x86-64 默认使用 oneMKL PARDISO。 |
-| `solver.static.solver`、`solver.static.result` | [static/solver](../src/kernel/solver/static/solver.cpp)、[static/result](../src/kernel/solver/static/result.cpp)、[static/sensitivity](../src/kernel/solver/static/sensitivity.cpp) | Newton 迭代和能量线搜索，生成静力结果，在收敛坐标处分解刚度，利用目标偏导与残差功的设计导数求灵敏度。 |
+| `solver.static.solver`、`solver.static.result` | [static/solver](../src/kernel/solver/static/solver.cpp)、[static/result](../src/kernel/solver/static/result.cpp) | Newton 迭代和能量线搜索，生成静力结果，在收敛坐标处分解刚度，静力求解器计算载荷雅可比、平衡伴随和单步或多步雅可比灵敏度。Python 的 StaticResult 持有可复用的刚度分解。 |
 | `solver.dynamic.explicit`、`solver.dynamic.implicit` | [显式中心差分](../src/kernel/solver/dynamic/explicit.cpp)、[隐式 Newmark](../src/kernel/solver/dynamic/implicit.cpp) | 按旧版时间步和采样规则生成位移、速度、加速度历史。 |
 
-[LibTorch 算子](../src/kernel/bindings/tensor_assembly.cpp) 接收 Python 传来的张量。平衡态反向节点持有正向求解时的装配快照，因此在 Python 释放模型后仍可求导。
+[LibTorch 算子](../src/kernel/bindings/tensor_assembly.cpp) 接收 Python 传来的张量。[平衡态的 autograd 绑定](../src/kernel/bindings/equilibrium.cpp) 提取目标偏导并按 solver 给出的伴随向量对残差求导。平衡态反向节点持有正向求解时的装配快照，因此在 Python 释放模型后仍可求导。
 
 原生 NPZ 读写位于 [io/archive](../src/kernel/io/archive.cpp)。[C99 接口](../src/torchfea.cpp) 负责句柄、异常转换和缓冲区访问。

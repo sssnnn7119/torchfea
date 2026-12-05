@@ -1,20 +1,26 @@
 from __future__ import annotations
 
-from typing import Optional, TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
+
+import torch
+
+from ..interfaces import Serializable
 
 if TYPE_CHECKING:
     from .. import Assembly
     from .baseresult import BaseResult
-import torch
-from ..interfaces import Serializable
 
 
 class BaseSolver(Serializable):
     """
     Base class for all solvers in the FEA module.
+
+    Attributes:
+        _serialized_attributes_exclude: Transient attributes excluded from the
+            serialized definition.
     """
 
-    _serialized_attributes_exclude = [
+    _serialized_attributes_exclude: list[str] = [
         "assembly",
         "_iter_now",
         "K_solver",
@@ -34,24 +40,33 @@ class BaseSolver(Serializable):
         self.assembly: Assembly = None
         """ The assembly of the finite element model. """
 
-    def initialize(self, assembly: Assembly, *args, **kwargs):
+    def initialize(self, assembly: Assembly, *args: Any, **kwargs: Any) -> None:
         """
         Initialize the finite element model.
 
         Args:
-            assembly (Assembly): The assembly of the finite element model.
+            assembly: The assembly of the finite element model.
+            *args: Additional positional arguments accepted by the underlying
+                implementation.
+            **kwargs: Additional keyword arguments accepted by the underlying
+                implementation.
         """
         self.assembly = assembly
 
-    def solve(self, GC0: torch.Tensor = None, *args, **kwargs) -> BaseResult:
+    def solve(
+        self, GC0: torch.Tensor | None = None, *args: Any, **kwargs: Any
+    ) -> BaseResult:
         """
         Solves the finite element analysis problem.
 
         Args:
-            GC0 (torch.Tensor, optional): Initial generalized coordinates. Defaults to an empty tensor.
-            tol_error (float, optional): Tolerance error for convergence. Defaults to 1e-7.
+            GC0: Initial generalized coordinates. Defaults to an empty tensor.
+            *args: Additional positional arguments accepted by the underlying
+                implementation.
+            **kwargs: Additional keyword arguments accepted by the underlying
+                implementation.
 
         Returns:
-            BaseResult: The result of the finite element analysis. The result object should include convergence metadata (e.g. `converged`).
+            The result of the finite element analysis. The result object should
+            include convergence metadata (e.g. `converged`).
         """
-        pass

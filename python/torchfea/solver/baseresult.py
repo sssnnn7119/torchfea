@@ -1,15 +1,13 @@
+from __future__ import annotations
+
 import torch
 
 
 class BaseResult:
-    """
-    A class to represent the results of a finite element analysis (FEA) simulation.
-    """
+    """A class to represent the results of a finite element analysis (FEA) simulation."""
 
-    def __init__(self):
-        """
-        Initialize the FEA result.
-        """
+    def __init__(self) -> None:
+        """Initialize the FEA result."""
         self.converged: bool = False
         """Whether the solution converged."""
 
@@ -22,7 +20,7 @@ class BaseResult:
         self.GC: torch.Tensor = None
         """The generalized coordinates of the solution."""
 
-    def save(self, path: str):
+    def save(self, path: str) -> None:
         """
         Save the FEA result to a file.
 
@@ -37,6 +35,9 @@ class BaseResult:
         Load the FEA result from a file.
 
         Args:
-            path (str): The path to the file from which the result will be loaded.
+            path: The path to the file from which the result will be loaded.
+
+        Returns:
+            Load.
         """
         pass

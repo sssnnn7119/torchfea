@@ -1,10 +1,14 @@
-#include "bindings/materials.h"
 #include "model/elements/materials/linear.h"
 #include <torch/library.h>
 namespace torchfea
 {
     namespace
     {
+        /// Broadcasts material parameters over the integration points.
+        ///
+        /// @param[in] p_value Value.
+        /// @param[in] p_f Deformation gradient.
+        /// @return Parameter field.
         Tensor parameter_field(const Tensor &p_value, const Tensor &p_f)
         {
             const auto value = p_value.to(p_f.options());
@@ -20,6 +24,13 @@ namespace torchfea
             return value.reshape({-1});
         }
 
+        /// Evaluates the requested linear-elastic response.
+        ///
+        /// @param[in] p_f Deformation gradient.
+        /// @param[in] p_lambda First Lamé parameter.
+        /// @param[in] p_mu Shear modulus of the material.
+        /// @param[in] p_tangent Whether to assemble the tangent as well as the residual.
+        /// @return Requested linear-elastic response.
         MaterialResponse linear_response(const Tensor &p_f, const Tensor &p_lambda, const Tensor &p_mu,
                                          bool p_tangent)
         {
@@ -30,12 +41,24 @@ namespace torchfea
                                            p_tangent, p_tangent);
         }
 
+        /// Evaluates the linear-elastic energy density.
+        ///
+        /// @param[in] p_f Deformation gradient.
+        /// @param[in] p_lambda First Lamé parameter.
+        /// @param[in] p_mu Shear modulus of the material.
+        /// @return Linear-elastic energy density.
         Tensor linear_energy(const Tensor &p_f, const Tensor &p_lambda, const Tensor &p_mu)
         {
             return linear_response(p_f, p_lambda, p_mu, false)
                 .m_energy_density.view({p_f.size(0), p_f.size(1)});
         }
 
+        /// Computes the linear-elastic stress and material tangent.
+        ///
+        /// @param[in] p_f Deformation gradient.
+        /// @param[in] p_lambda First Lamé parameter.
+        /// @param[in] p_mu Shear modulus of the material.
+        /// @return Stress and tangent tensors.
         std::tuple<Tensor, Tensor> linear_constitutive(const Tensor &p_f, const Tensor &p_lambda,
                                                        const Tensor &p_mu)
         {

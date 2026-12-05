@@ -4,7 +4,7 @@ from .elements import materials, surfaces
 from .part import Instance, Part
 from .reference_points import ReferencePoint
 
-__all__ = [
+__all__: list[str] = [
     "Assembly",
     "Instance",
     "Part",

@@ -13,5 +13,9 @@ namespace torchfea
         int64_t m_load_index = -1;
     };
     /// Builds the element and load blocks at the supplied reference coordinates.
+    ///
+    /// @param[in] p_assembly Geometry, constraints and loads of the analysis.
+    /// @param[in] p_reference Index of the reference point in assembly order.
+    /// @return Element and load blocks at the supplied reference coordinates.
     std::vector<EnergyTerm> energy_terms(const Assembly &p_assembly, const Tensor &p_reference);
 } // namespace torchfea

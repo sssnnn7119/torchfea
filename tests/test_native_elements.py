@@ -1,18 +1,38 @@
+from __future__ import annotations
+
 from pathlib import Path
 from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any
 
 import pytest
 import torch
 import torchfea
+from torchfea.model.assembly import Assembly
+from torchfea.solver.static.result import StaticResult
+
+if TYPE_CHECKING:
+    from torchfea.controller import FEAController
+    from torchfea.model._imported_part import ImportedPart
+    from torchfea.model.assembly import WorkCondition
+    from torchfea.model.elements.materials.base import Materials_Base
+    from torchfea.model.elements.materials.hyperelastic import Yeoh
+    from torchfea.model.loads.body_force import BodyForce
+    from torchfea.model.part import Part
+    from torchfea.solver.baseresult import BaseResult
 
 
 @pytest.mark.parametrize(
     "cell_type", ["C3D4", "C3D6", "C3D8", "C3D10", "C3D15", "C3D20"]
 )
-def test_solid_and_surface_derivatives(cell_type):
-    """Checks virtual work, COO tangent, consistent mass and surface differentiation."""
-    cls = getattr(torchfea.elements, cell_type)
-    coordinates = {
+def test_solid_and_surface_derivatives(cell_type: str) -> None:
+    """
+    Checks virtual work, COO tangent, consistent mass and surface differentiation.
+
+    Args:
+        cell_type: Abaqus element type used to select the integration kernel.
+    """
+    cls: Any = getattr(torchfea.elements, cell_type)
+    coordinates: dict[str, list[list[int]]] = {
         "C3D4": [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]],
         "C3D6": [[0, 0, -1], [1, 0, -1], [0, 1, -1], [0, 0, 1], [1, 0, 1], [0, 1, 1]],
         "C3D8": [
@@ -26,7 +46,7 @@ def test_solid_and_surface_derivatives(cell_type):
             [-1, 1, 1],
         ],
     }
-    edges = {
+    edges: dict[str, tuple[str, list[tuple[int, int]]]] = {
         "C3D10": ("C3D4", [(0, 1), (1, 2), (2, 0), (0, 3), (1, 3), (2, 3)]),
         "C3D15": (
             "C3D6",
@@ -51,40 +71,57 @@ def test_solid_and_surface_derivatives(cell_type):
         ),
     }
     if cell_type in edges:
+        linear: str
+        pairs: list[tuple[int, int]]
         linear, pairs = edges[cell_type]
-        vertices = torch.tensor(coordinates[linear], dtype=torch.float64)
-        nodes = torch.cat(
+        vertices: torch.Tensor = torch.tensor(coordinates[linear], dtype=torch.float64)
+        nodes: torch.Tensor = torch.cat(
             [vertices, torch.stack([(vertices[a] + vertices[b]) / 2 for a, b in pairs])]
         )
     else:
         nodes = torch.tensor(coordinates[cell_type], dtype=torch.float64)
-    element = cls(torch.tensor([23]), torch.arange(len(nodes)).view(1, -1))
+    element: Any = cls(torch.tensor([23]), torch.arange(len(nodes)).view(1, -1))
     element.set_materials(torchfea.materials.LinearElastic(5.0, 0.2))
     element.density = torch.tensor([2.0])
     element.initialize(nodes)
-    u = (torch.arange(nodes.numel()).sin().view_as(nodes) * 0.017).requires_grad_()
-    direction = torch.arange(nodes.numel()).cos().view_as(nodes)
+    u: torch.Tensor = (
+        torch.arange(nodes.numel()).sin().view_as(nodes) * 0.017
+    ).requires_grad_()
+    direction: torch.Tensor = torch.arange(nodes.numel()).cos().view_as(nodes)
+    force_index: Any
+    force_value: Any
+    idx: Any
+    values: Any
     force_index, force_value, idx, values = element.structural_Force(u)
-    force = torch.zeros_like(u).flatten().scatter_add(0, force_index, force_value)
+    force: torch.Tensor = (
+        torch.zeros_like(u).flatten().scatter_add(0, force_index, force_value)
+    )
+    d_energy: torch.Tensor
     (d_energy,) = torch.autograd.grad(element.potential_Energy(u), u, create_graph=True)
     torch.testing.assert_close(force, d_energy.flatten())
-    size = (u.numel(), u.numel())
-    stiffness = torch.sparse_coo_tensor(
+    size: tuple[int, int] = (u.numel(), u.numel())
+    stiffness: torch.Tensor = torch.sparse_coo_tensor(
         idx, values, size, check_invariants=True
     ).to_dense()
+    d_force: torch.Tensor
     (d_force,) = torch.autograd.grad((d_energy * direction).sum(), u)
     torch.testing.assert_close(stiffness @ direction.flatten(), d_force.flatten())
+    mass_index: Any
+    mass_values: Any
     mass_index, mass_values = element.get_mass_matrix()
-    mass = torch.sparse_coo_tensor(
+    mass: torch.Tensor = torch.sparse_coo_tensor(
         mass_index, mass_values, size, check_invariants=True
     ).to_dense()
     torch.testing.assert_close(mass.sum(), 6 * element.get_volumn())
-    surf = element.extract_surface(0, [23])[0]
+    surf: Any = element.extract_surface(0, [23])[0]
     surf.initialize(SimpleNamespace(nodes=nodes))
-    coord = torch.tensor([0.21, 0.17], requires_grad=True)
+    coord: torch.Tensor = torch.tensor([0.21, 0.17], requires_grad=True)
+    val: Any
+    grad: Any
+    hess: Any
     val, grad, hess = surf.evaluate_shape_functions(coord)
     for axis in range(2):
-        actual = torch.autograd.functional.jacobian(
+        actual: Any = torch.autograd.functional.jacobian(
             lambda x: surf.evaluate_shape_functions(x)[1][axis], coord
         )
         torch.testing.assert_close(actual.T, hess[axis])
@@ -92,57 +129,102 @@ def test_solid_and_surface_derivatives(cell_type):
     torch.testing.assert_close(grad.sum(-1), torch.zeros_like(coord))
 
 
-def test_equilibrium_load_jacobian():
+def test_equilibrium_load_jacobian() -> None:
     """Checks the reduced pressure derivative against the differentiated equilibrium residual."""
-    model = torchfea.FEAController.from_inp(
+    model: FEAController = torchfea.FEAController.from_inp(
         Path(__file__).with_name("pressure_tetra.inp")
     )
     model.fix_nodes("Tet", "Fixed")
     model.add_pressure("Tet", "Loaded", 0.06, "p")
-    result = model.solve(need_jacobian=True)
+    result: BaseResult = model.solve(need_jacobian=True)
+    force: Any
+    k_index: Any
+    k_value: Any
     force, k_index, k_value = model.solver.get_stiffness_matrix(result.GC)
-    stiffness = torch.sparse_coo_tensor(
+    stiffness: torch.Tensor = torch.sparse_coo_tensor(
         k_index, k_value, (force.numel(), force.numel())
     ).to_dense()
 
-    def residual(value):
+    def residual(value: Any) -> torch.Tensor:
+        """
+        Residual.
+
+        Args:
+            value: Value to store or convert.
+
+        Returns:
+            Residual.
+        """
         model.assembly.get_load("p").pressure = value
         return model.assembly.assemble_force(result.GC)
 
-    pressure = torch.tensor(0.06, requires_grad=True)
-    derivative = torch.autograd.functional.jacobian(residual, pressure)
+    pressure: torch.Tensor = torch.tensor(0.06, requires_grad=True)
+    derivative: Any = torch.autograd.functional.jacobian(residual, pressure)
     torch.testing.assert_close(stiffness @ result.jacobian["p"][:, 0], -derivative)
 
 
-def test_load_jacobian_sensitivity_at_two_equilibria(caplog):
-    """Checks a mixed second derivative from a pair of pressure states against reassembly."""
-    model = torchfea.FEAController.from_inp(
+def test_load_jacobian_sensitivity_at_two_equilibria(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """
+    Checks a mixed second derivative from a pair of pressure states against reassembly.
+
+    Args:
+        caplog: Captured Python log records.
+    """
+    model: FEAController = torchfea.FEAController.from_inp(
         Path(__file__).with_name("pressure_tetra.inp")
     )
     model.fix_nodes("Tet", "Fixed")
     model.add_pressure("Tet", "Loaded", 0.04, "p")
-    reference = model.assembly.get_part("Tet").nodes
+    reference: torch.Tensor = model.assembly.get_part("Tet").nodes
 
-    def apply(assembly, shape):
+    def apply(assembly: Assembly, shape: tuple[int, ...]) -> None:
+        """
+        Apply.
+
+        Args:
+            assembly: Assembly providing the model geometry and registered objects.
+            shape: Dimensions of the array in storage order.
+        """
         assembly.get_part("Tet").nodes = reference * torch.stack(
             [shape.new_ones(()), shape.new_ones(()), shape]
         )
 
-    def solve_pair(shape):
+    def solve_pair(shape: torch.Tensor) -> list[StaticResult]:
+        """
+        Solve pair.
+
+        Args:
+            shape: Dimensions of the array in storage order.
+
+        Returns:
+            The two equilibrium states in load order.
+        """
         apply(model.assembly, shape)
-        results = []
+        results: list[StaticResult] = []
         for value in (0.04, 0.07):
             model.assembly.get_load("p").pressure = value
             results.append(model.solve(need_jacobian=True))
         return results
 
-    def objective(results, assembly):
+    def objective(results: list[StaticResult], assembly: Assembly) -> torch.Tensor:
+        """
+        Objective.
+
+        Args:
+            results: Equilibrium states in objective evaluation order.
+            assembly: Assembly providing the model geometry and registered objects.
+
+        Returns:
+            Objective.
+        """
         return sum(r.jacobian["p"][-1, 0] * r.GC[-1] for r in results)
 
-    shape = torch.tensor(1.05)
-    states = solve_pair(shape)
+    shape: torch.Tensor = torch.tensor(1.05)
+    states: list[StaticResult] = solve_pair(shape)
     caplog.set_level("INFO", logger="torchfea.solver.static.solver")
-    actual = model.solver.get_jacobian_sensitivity_multistep(
+    actual: Any = model.solver.get_jacobian_sensitivity_multistep(
         states, shape, ["p"], apply, objective
     )
     assert caplog.messages == [
@@ -152,27 +234,32 @@ def test_load_jacobian_sensitivity_at_two_equilibria(caplog):
         " -Step 2/2 sensitivity computed.",
         "All steps sensitivity computation completed.",
     ]
-    step = 1e-4
-    expected = (
+    step: float = 1e-4
+    expected: torch.Tensor = (
         objective(solve_pair(shape + step), model.assembly)
         - objective(solve_pair(shape - step), model.assembly)
     ) / (2 * step)
     torch.testing.assert_close(actual, expected, rtol=3e-5, atol=1e-8)
 
 
-def test_legacy_result_fields(tmp_path):
-    """Constructs, persists and restores a result with the original Python data representation."""
-    conditions = torchfea.WorkCondition()
+def test_legacy_result_fields(tmp_path: Path) -> None:
+    """
+    Constructs, persists and restores a result with the original Python data representation.
+
+    Args:
+        tmp_path: Temporary directory supplied by pytest.
+    """
+    conditions: WorkCondition = torchfea.WorkCondition()
     conditions.load_info["p"] = torch.tensor([0.05])
-    result = torchfea.solver.StaticResult(
+    result: StaticResult = torchfea.solver.StaticResult(
         torch.tensor([0.25]),
         conditions,
         time_items={"linear": [0.1]},
         model_hash="81726354",
     )
-    path = tmp_path / "fields.npz"
+    path: Path = tmp_path / "fields.npz"
     result.save(path)
-    loaded = torchfea.solver.StaticResult.load(path)
+    loaded: StaticResult = torchfea.solver.StaticResult.load(path)
     assert loaded.time_items == result.time_items
     assert loaded.model_hash == result.model_hash
     torch.testing.assert_close(
@@ -180,31 +267,57 @@ def test_legacy_result_fields(tmp_path):
     )
 
 
-def test_material_design_and_archive(tmp_path):
-    """Checks native material replacement, a constitutive design adjoint and archive replay."""
-    fe = torchfea.FEAController.from_inp(Path(__file__).with_name("pressure_tetra.inp"))
+def test_material_design_and_archive(tmp_path: Path) -> None:
+    """
+    Checks native material replacement, a constitutive design adjoint and archive replay.
+
+    Args:
+        tmp_path: Temporary directory supplied by pytest.
+    """
+    fe: FEAController = torchfea.FEAController.from_inp(
+        Path(__file__).with_name("pressure_tetra.inp")
+    )
     fe.fix_nodes("Tet", "Fixed")
     fe.add_pressure("Tet", "Loaded", 0.07, "p")
 
-    def apply(assembly, parameter):
-        material = torchfea.materials.Yeoh(parameter, 0.01, 0.001, 4.5)
+    def apply(assembly: Assembly, parameter: float | torch.Tensor) -> None:
+        """
+        Apply.
+
+        Args:
+            assembly: Assembly providing the model geometry and registered objects.
+            parameter: Coefficient supplied to the model or native kernel.
+        """
+        material: Yeoh = torchfea.materials.Yeoh(parameter, 0.01, 0.001, 4.5)
         assembly.get_part("Tet").elems["C3D4"].set_materials({"rubber": material})
 
-    def objective(result, assembly):
+    def objective(result: StaticResult, assembly: Assembly) -> torch.Tensor:
+        """
+        Objective.
+
+        Args:
+            result: Saved equilibrium state.
+            assembly: Assembly providing the model geometry and registered objects.
+
+        Returns:
+            Objective.
+        """
         return result.GC[-1]
 
-    scalar = torch.tensor(0.23)
+    scalar: torch.Tensor = torch.tensor(0.23)
     apply(fe.assembly, scalar)
-    base = fe.solve()
-    gradient = fe.solver.get_sensitivity(base, scalar, apply, objective)
-    path = tmp_path / "model.npz"
+    base: BaseResult = fe.solve()
+    gradient: Any = fe.solver.get_sensitivity(base, scalar, apply, objective)
+    path: Path = tmp_path / "model.npz"
     fe.save_model(path)
-    restored = torchfea.FEAController.load_model(path)
+    restored: FEAController = torchfea.FEAController.load_model(path)
     torch.testing.assert_close(restored.solve().GC, base.GC, atol=1e-10, rtol=1e-8)
-    law = restored.assembly.get_part("Tet").elems["C3D4"].materials["rubber"]
+    law: Materials_Base = (
+        restored.assembly.get_part("Tet").elems["C3D4"].materials["rubber"]
+    )
     torch.testing.assert_close(law.c1, scalar)
-    step = 1e-4
-    values = []
+    step: float = 1e-4
+    values: list[Any] = []
     for perturbed in (scalar - step, scalar + step):
         apply(fe.assembly, perturbed)
         values.append(fe.solve().GC[-1])
@@ -213,43 +326,54 @@ def test_material_design_and_archive(tmp_path):
     )
 
 
-def test_body_and_reference_loads_with_edited_node_sets(tmp_path):
-    fe = torchfea.FEAController.from_inp(Path(__file__).with_name("pressure_tetra.inp"))
-    assembly = fe.assembly
-    part = assembly.get_part("Tet")
+def test_body_and_reference_loads_with_edited_node_sets(tmp_path: Path) -> None:
+    """
+    Check body and reference loads with edited node sets.
+
+    Args:
+        tmp_path: Temporary directory supplied by pytest.
+    """
+    fe: FEAController = torchfea.FEAController.from_inp(
+        Path(__file__).with_name("pressure_tetra.inp")
+    )
+    assembly: Assembly = fe.assembly
+    part: Part | ImportedPart = assembly.get_part("Tet")
     part.add_node_set("base", part.set_nodes["Fixed"].copy())
     part.add_node_set("tip", torch.tensor([3]))
     part.delete_node_set("Fixed")
     fe.fix_nodes("Tet", "base")
-    rp = assembly.add_reference_point(torchfea.ReferencePoint([0, 0, 1]), "tip RP")
+    rp: str = assembly.add_reference_point(torchfea.ReferencePoint([0, 0, 1]), "tip RP")
     assembly.add_constraint(torchfea.constraints.Couple("Tet", "tip", rp))
     assembly.add_boundary(torchfea.boundarys.Boundary_Condition_RP(rp, [3, 4, 5]))
-    body = torchfea.loads.BodyForce("Tet", "C3D4", [0.0, 0.0, 0.012])
+    body: BodyForce = torchfea.loads.BodyForce("Tet", "C3D4", [0.0, 0.0, 0.012])
     assembly.add_load(body, "body")
     assembly.add_load(
         torchfea.loads.Concentrate_Force(rp, [0.001, 0.0, 0.002]), "force"
     )
     assembly.add_load(torchfea.loads.Moment(rp, [0.0, 0.0, 0.003]), "moment")
-    zeros = torch.zeros(3)
+    zeros: torch.Tensor = torch.zeros(3)
+    residual: torch.Tensor
+    indices: torch.Tensor
+    values: torch.Tensor
     residual, indices, values = assembly.assemble_Stiffness_Matrix(GC=zeros)
     torch.testing.assert_close(residual, torch.tensor([-0.001, 0, -0.002 - 0.012 / 24]))
-    result = fe.solve(zeros, True, need_jacobian=True, tolerance=1e-12)
+    result: BaseResult = fe.solve(zeros, True, need_jacobian=True, tolerance=1e-12)
     assert result.converged and result.jacobian["body"].shape == (3, 3)
     assert torch.count_nonzero(result.jacobian["body"]) == 0
     assert torch.count_nonzero(result.jacobian["moment"]) == 0
     _, indices, values = assembly.assemble_Stiffness_Matrix(GC=result.GC)
-    tangent = torch.sparse_coo_tensor(indices, values, (3, 3)).to_dense()
+    tangent: torch.Tensor = torch.sparse_coo_tensor(indices, values, (3, 3)).to_dense()
     torch.testing.assert_close(tangent @ result.jacobian["force"], torch.eye(3))
-    path = tmp_path / "mixed.npz"
+    path: Path = tmp_path / "mixed.npz"
     fe.save_model(path)
-    replay = torchfea.load_model(path)
+    replay: FEAController = torchfea.load_model(path)
     assert set(replay.assembly.get_part("Tet").set_nodes) == set(part.set_nodes)
     torch.testing.assert_close(replay.solve(result.GC, tolerance=1e-12).GC, result.GC)
     body.force_density = [0.0, 0.0, 0.024]
     assert fe.solve(tolerance=1e-12).GC[-1] > result.GC[-1]
 
 
-DYNAMIC_REFERENCE = {
+DYNAMIC_REFERENCE: dict[bool, list[list[float]]] = {
     True: [
         [-5.995163565801037e-24, 1.3322628334037056e-24, -1.2798955583031267e-07],
         [-3.3306378989930117e-21, 1.3322628334037057e-21, -6.399216692598214e-05],
@@ -264,13 +388,21 @@ DYNAMIC_REFERENCE = {
 
 
 @pytest.mark.parametrize("implicit", [True, False])
-def test_dynamic_state_histories(implicit, capfd):
-    """Check the two stepping schemes against the reference tetrahedron histories."""
-    text = (
+def test_dynamic_state_histories(
+    implicit: bool, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """
+    Check the two stepping schemes against the reference tetrahedron histories.
+
+    Args:
+        implicit: Whether to run the implicit integration case.
+        capfd: Captured output from the native file descriptors.
+    """
+    text: str = (
         Path(__file__).with_name("pressure_tetra.inp").read_text()
         + "\n*Density\n2.0,\n"
     )
-    fe = torchfea.from_inp(torchfea.FEA_INP.from_text(text))
+    fe: FEAController = torchfea.from_inp(torchfea.FEA_INP.from_text(text))
     fe.fix_nodes("Tet", "Fixed")
     fe.add_pressure("Tet", "Loaded", 0.002)
     if implicit:
@@ -281,9 +413,9 @@ def test_dynamic_state_histories(implicit, capfd):
         fe.solver = torchfea.solver.DynamicExplicitSolver(
             time_end=1.9e-5, time_per_storage=1e-5
         )
-    result = fe.solve()
-    lines = capfd.readouterr().out.splitlines()
-    banner = "-" * 24
+    result: BaseResult = fe.solve()
+    lines: list[str] = capfd.readouterr().out.splitlines()
+    banner: str = "-" * 24
     if implicit:
         assert lines[0:2] == [
             f"{banner} FEA Step 1 {banner}",
@@ -314,7 +446,7 @@ def test_dynamic_state_histories(implicit, capfd):
             f"{banner} Explicit FEA Finished {banner}",
         ]
         assert len(lines) == 4 and lines[-1].startswith("Total steps: 5, Total time:")
-    expected = DYNAMIC_REFERENCE[implicit]
+    expected: list[list[float]] = DYNAMIC_REFERENCE[implicit]
     torch.testing.assert_close(
         torch.stack([result.GC_list[-1], result.GV_list[-1], result.GA_list[-1]]),
         torch.tensor(expected),
@@ -326,17 +458,18 @@ def test_dynamic_state_histories(implicit, capfd):
     )
 
 
-def test_solver_initial_coordinates_and_strict_tolerance():
-    model = torchfea.FEAController.from_inp(
+def test_solver_initial_coordinates_and_strict_tolerance() -> None:
+    """Check solver initial coordinates and strict tolerance."""
+    model: FEAController = torchfea.FEAController.from_inp(
         Path(__file__).with_name("pressure_tetra.inp")
     )
     model.fix_nodes("Tet", "Fixed")
     model.add_pressure("Tet", "Loaded", 0.06, "load")
     model.solver.tol_error = 1e-12
-    original = model.solve()
+    original: BaseResult = model.solve()
     assert original.converged
-    tight = model.solve(original.GC, False, tolerance=1e-12)
-    force = model.assembly.assemble_force(GC=tight.GC)
+    tight: BaseResult = model.solve(original.GC, False, tolerance=1e-12)
+    force: torch.Tensor = model.assembly.assemble_force(GC=tight.GC)
     torch.testing.assert_close(
         force, model.assembly.assemble_force(model.GC2RGC(tight.GC))
     )

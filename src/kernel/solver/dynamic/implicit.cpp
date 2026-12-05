@@ -9,6 +9,12 @@ namespace torchfea
 {
     namespace
     {
+        /// Builds a sparse mass matrix from coordinate entries.
+        ///
+        /// @param[in] p_indices Zero-based indices into the corresponding data.
+        /// @param[in] p_values Values corresponding to the entries in index order.
+        /// @param[in] p_size Receives the number of entries required.
+        /// @return Sparse mass matrix from coordinate entries.
         Sparse mass_matrix(const Tensor &p_indices, const Tensor &p_values, int p_size)
         {
             auto indices = p_indices.to(at::kLong).contiguous();
@@ -32,6 +38,17 @@ namespace torchfea
             return result;
         }
 
+        /// Solves one implicit displacement increment.
+        ///
+        /// @param[in,out] p_potential Assembly potential supplying energy, residual and tangent.
+        /// @param[in] p_previous State at the preceding step.
+        /// @param[in] p_predictor Predicted generalized displacement for the time step.
+        /// @param[in] p_inertia Effective mass operator for the time-discrete system.
+        /// @param[in] p_iterations Number or limit of nonlinear iterations for this solve.
+        /// @param[in] p_tolerance Residual tolerance for the equilibrium solve.
+        /// @param[in,out] p_potential_energy Potential energy at the displacement iterate.
+        /// @param[in,out] p_report_coordinates Coordinates retained for solver diagnostics.
+        /// @return One implicit displacement increment.
         Vector displacement_step(Potential &p_potential, const Vector &p_previous, const Vector &p_predictor,
                                  const Sparse &p_inertia, int64_t p_iterations, double p_tolerance,
                                  double &p_potential_energy, std::optional<Vector> &p_report_coordinates)
@@ -100,6 +117,16 @@ namespace torchfea
             TORCH_CHECK(false, "Newmark iteration limit reached");
         }
 
+        /// Updates the Newmark velocity and acceleration.
+        ///
+        /// @param[in] p_current State at the current iteration.
+        /// @param[in] p_previous State at the preceding step.
+        /// @param[in] p_velocity Current generalized velocity vector.
+        /// @param[in] p_acceleration Current generalized acceleration vector.
+        /// @param[in] p_step Integration step size.
+        /// @param[in] p_beta Newmark displacement integration coefficient.
+        /// @param[in] p_gamma Newmark velocity integration coefficient.
+        /// @return Newmark velocity and acceleration.
         std::tuple<Tensor, Tensor> velocity_acceleration(const Tensor &p_current, const Tensor &p_previous,
                                                          const Tensor &p_velocity,
                                                          const Tensor &p_acceleration, double p_step,
@@ -111,10 +138,27 @@ namespace torchfea
                     diff / (p_beta * p_step * p_step) - p_velocity / (p_beta * p_step) -
                         (1 / (2 * p_beta) - 1) * p_acceleration};
         }
+        /// Contracts the velocity field with the mass matrix.
+        ///
+        /// @param[in] p_motion Motion.
+        /// @param[in] p_indices Zero-based indices into the corresponding data.
+        /// @param[in] p_values Values corresponding to the entries in index order.
+        /// @return Scalar kinetic energy of the supplied motion.
         Tensor kinetic_energy(const Tensor &p_motion, const Tensor &p_indices, const Tensor &p_values)
         {
             return (p_values * p_motion.index({p_indices[0]}) * p_motion.index({p_indices[1]}) / 2).sum();
         }
+        /// Combines the mechanical tangent and Newmark inertia contribution.
+        ///
+        /// @param[in] p_residual Assembled residual in the current coordinate basis.
+        /// @param[in] p_indices Zero-based indices into the corresponding data.
+        /// @param[in] p_values Values corresponding to the entries in index order.
+        /// @param[in] p_delta Increment in the generalized coordinates.
+        /// @param[in] p_mass_indices Sparse row and column indices of the mass matrix.
+        /// @param[in] p_mass_values Mass entries corresponding to the sparse indices.
+        /// @param[in] p_step Integration step size.
+        /// @param[in] p_beta Newmark displacement integration coefficient.
+        /// @return Mechanical tangent and Newmark inertia contribution.
         std::tuple<Tensor, Tensor, Tensor> incremental_stiffness(
             const Tensor &p_residual, const Tensor &p_indices, const Tensor &p_values, const Tensor &p_delta,
             const Tensor &p_mass_indices, const Tensor &p_mass_values, double p_step, double p_beta)

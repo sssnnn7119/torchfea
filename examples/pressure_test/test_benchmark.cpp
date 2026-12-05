@@ -21,7 +21,7 @@ static void check(torchfea_status p_status)
 /// Runs the original pressure experiment through the installed public C ABI.
 /// @param[in] p_argc Number of command-line arguments.
 /// @param[in] p_argv Argument strings.
-/// @return Zero after convergence and successful output.
+/// @return Zero on success, or a nonzero exit code on failure.
 int main(int p_argc, char **p_argv)
 {
     try

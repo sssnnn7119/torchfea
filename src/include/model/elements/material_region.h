@@ -4,6 +4,9 @@
 namespace torchfea
 {
     /// Returns the number of tensor arguments of the named constitutive law.
+    ///
+    /// @param[in] p_law Selected isotropic constitutive law.
+    /// @return Number of tensor arguments of the named constitutive law.
     size_t material_parameter_count(const std::string &p_law);
 
     /// Stores a material contribution on local rows of a single element type.

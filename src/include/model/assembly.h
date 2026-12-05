@@ -2,7 +2,6 @@
 #include "model/instance.h"
 #include <ATen/core/Tensor.h>
 #include <set>
-#include "model/loads/pressure.h"
 #include "model/loads/load.h"
 #include "model/constraints/couple.h"
 #include "model/reference_points.h"
@@ -13,6 +12,9 @@ namespace torchfea
     class Assembly
     {
         /// Resolves a node set used by a boundary or coupling on this instance.
+        ///
+        /// @param[in] p_instance Instance.
+        /// @param[in] p_node_set Registered name of the nodal set.
         void require_node_set(const std::string &p_instance, const std::string &p_node_set) const;
 
       public:
@@ -21,6 +23,9 @@ namespace torchfea
         Instance m_instance;
         std::set<std::string> m_disabled_instances;
         /// Queries whether the solid block contributes internal energy and activates nodal DOFs.
+        ///
+        /// @param[in] p_block Element connectivity and material assignments.
+        /// @return Whether the block belongs to an enabled instance.
         bool block_enabled(const std::string &p_block) const;
         std::map<std::string, std::vector<MaterialRegion>> m_material_overrides;
         std::vector<Load> m_loads;
@@ -29,13 +34,24 @@ namespace torchfea
         std::vector<Couple> m_constraints;
 
         /// Assembles the reduced analytic cell forces with a differentiable coordinate map.
+        ///
+        /// @param[in] p_gc Independent generalized coordinates.
+        /// @param[in] p_reference Index of the reference point in assembly order.
+        /// @param[in] p_loads Load parameters in native assembly order.
+        /// @return Reduced analytic cell forces with a differentiable coordinate map.
         at::Tensor assemble_force(const at::Tensor &p_gc, const at::Tensor &p_reference,
                                   const at::Tensor &p_loads) const;
-        /// Registers a named pressure on an instance surface.
-        /// @param[in] p_load Surface pressure in model units.
-        void add_load(Pressure p_load);
+        /// Registers a load in assembly order.
+        ///
+        /// @param[in] p_load Load definition to register or evaluate.
         void add_load(Load p_load);
+        /// Counts the scalar parameters across registered loads.
+        ///
+        /// @return Number of scalar load parameters.
         size_t load_parameter_count() const;
+        /// Flattens the registered load parameters in assembly order.
+        ///
+        /// @return Registered load parameters in assembly order.
         std::vector<double> load_parameters() const;
         /// Fixes the Cartesian coordinates of a node set.
         /// @param[in] p_boundary Instance and node set to fix.

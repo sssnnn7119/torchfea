@@ -3,6 +3,13 @@
 #include <stdio.h>
 
 /// Seeds the objective J = GC[-1], with zero direct dependence on the design.
+///
+/// @param[in] context Caller-owned data passed through to the callbacks.
+/// @param[in] gc Independent generalized coordinates.
+/// @param[in] n N.
+/// @param[in] design Tensor of design variables to differentiate.
+/// @param[in] count Number of entries in the supplied buffer.
+/// @return Objective.
 static bool objective(void *context, double *gc, size_t n, double *design, size_t count)
 {
     (void)context;
@@ -13,6 +20,13 @@ static bool objective(void *context, double *gc, size_t n, double *design, size_
 }
 
 /// Differentiates W.T R through the graph retained by the native assembly.
+///
+/// @param[in] context Caller-owned data passed through to the callbacks.
+/// @param[in] w W.
+/// @param[in] n N.
+/// @param[in] design Tensor of design variables to differentiate.
+/// @param[in] count Number of entries in the supplied buffer.
+/// @return W.T R through the graph retained by the native assembly.
 static bool work(void *context, const double *w, size_t n, double *design, size_t count)
 {
     return count == 1 && torchfea_backward(context, (torchfea_array){w,n}, NULL, NULL, design) == TORCHFEA_OK;
@@ -21,7 +35,7 @@ static bool work(void *context, const double *w, size_t n, double *design, size_
 /// Checks header compatibility, owned result lifetime and an equilibrium pressure adjoint.
 /// @param[in] p_argc Number of arguments, including the executable.
 /// @param[in] p_argv Fixture path in argument one.
-/// @return Zero when the ABI contract holds.
+/// @return Zero on success, or a nonzero exit code on failure.
 int main(int p_argc, char **p_argv)
 {
     torchfea_model *model = NULL;

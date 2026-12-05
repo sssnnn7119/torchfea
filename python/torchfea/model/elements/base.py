@@ -1,14 +1,30 @@
 from __future__ import annotations
 
+from collections.abc import Iterator, ValuesView
+from typing import TYPE_CHECKING, Any
+
 import numpy as np
 import torch
 
 from ...interfaces import Serializable
 from . import materials
 
+if TYPE_CHECKING:
+    from torchfea.model.elements.materials.base import Materials_Base
+
 
 class BaseElement(Serializable):
-    _serialized_attributes_exclude = [
+    """
+    Define element connectivity, material regions and assembly interfaces.
+
+    Attributes:
+        _serialized_attributes_exclude: Transient attributes excluded from the
+            serialized definition.
+        materials: Named constitutive definitions associated with this model or block.
+        material_element_indices: Local element rows assigned to each material region.
+    """
+
+    _serialized_attributes_exclude: list[str] = [
         "_indices_matrix",
         "_indices_force",
         "_index_matrix_coalesce",
@@ -38,7 +54,13 @@ class BaseElement(Serializable):
     """the coordinates of gaussian points in the reference space"""
 
     def __init__(self, elems_index: torch.Tensor, elems: torch.Tensor) -> None:
+        """
+        Initialize Base Element with the supplied configuration.
 
+        Args:
+            elems_index: Element indices within the parent part.
+            elems: Zero-based element connectivity in node order.
+        """
         super().__init__()
 
         self.shape_function_gaussian: list[torch.Tensor]
@@ -53,11 +75,11 @@ class BaseElement(Serializable):
                 g, the num of guassian point
             ]
         """
-        self._elems_index = torch.as_tensor(elems_index, device="cpu")
+        self._elems_index: torch.Tensor = torch.as_tensor(elems_index, device="cpu")
         """
             the index of the element
         """
-        self._elems = torch.as_tensor(elems, device="cpu")
+        self._elems: torch.Tensor = torch.as_tensor(elems, device="cpu")
         """
             [elem, N]\n
             the element connectivity 
@@ -79,10 +101,22 @@ class BaseElement(Serializable):
 
     @property
     def density(self) -> torch.Tensor:
+        """
+        Return mass per unit reference volume.
+
+        Returns:
+            Mass per unit reference volume.
+        """
         return self._density
 
     @density.setter
-    def density(self, value: np.ndarray | torch.Tensor):
+    def density(self, value: np.ndarray | torch.Tensor) -> None:
+        """
+        Set mass per unit reference volume.
+
+        Args:
+            value: Mass per unit reference volume.
+        """
         if isinstance(value, np.ndarray):
             value = torch.tensor(value, device="cpu")
         self._density = value.cpu() if torch.is_tensor(value) else value
@@ -90,28 +124,58 @@ class BaseElement(Serializable):
     def get_gaussian_points(self, nodes: torch.Tensor) -> torch.Tensor:
         """
         get the gaussian points of the element
+
+        Args:
+            nodes: Nodal coordinates in connectivity order.
+
+        Returns:
+            Gaussian points of the element.
         """
         raise NotImplementedError(
             "The gaussian points of the element is not implemented yet"
         )
 
-    def initialize(self, nodes: torch.Tensor, *args, **kwargs):
+    def initialize(self, nodes: torch.Tensor, *args: Any, **kwargs: Any) -> None:
+        """
+        Bind model data and prepare the cached quantities used during assembly.
+
+        Args:
+            nodes: Nodal coordinates in connectivity order.
+            *args: Additional positional arguments accepted by the underlying
+                implementation.
+            **kwargs: Additional keyword arguments accepted by the underlying
+                implementation.
+        """
         pass
 
     def get_mass_matrix(
         self, rotation_matrix: torch.Tensor
     ) -> tuple[torch.Tensor, torch.Tensor]:
         """
-            get the mass matrix of the element
+        get the mass matrix of the element
+
+        Args:
+            rotation_matrix: Rotation mapping local vector components into the
+                global frame.
+
         Returns:
-            indices (torch.Tensor): the indices of the mass matrix
-            M (torch.Tensor): the mass matrix of the element
+            indices (torch.Tensor): the indices of the mass matrix M (torch.Tensor):
+            the mass matrix of the element
         """
         raise NotImplementedError(
             "The mass matrix of the element is not implemented yet"
         )
 
-    def potential_Energy(self, RGC: torch.Tensor):
+    def potential_Energy(self, RGC: torch.Tensor) -> torch.Tensor:
+        """
+        Integrate strain energy over the element block.
+
+        Args:
+            RGC: Per-object redundant coordinate fields before reduction.
+
+        Returns:
+            Strain energy integrated over the block.
+        """
         pass
 
     def structural_Force(
@@ -119,38 +183,65 @@ class BaseElement(Serializable):
         RGC: torch.Tensor,
         rotation_matrix: torch.Tensor,
         if_onlyforce: bool = False,
-        *args,
-        **kwargs,
-    ):
+        *args: Any,
+        **kwargs: Any,
+    ) -> tuple[torch.Tensor, ...]:
+        """
+        Assemble indexed internal forces and the optional element tangent.
+
+        Args:
+            RGC: Per-object redundant coordinate fields before reduction.
+            rotation_matrix: Rotation mapping local vector components into the
+                global frame.
+            if_onlyforce: Whether to omit assembly of the tangent matrix.
+            *args: Additional positional arguments accepted by the underlying
+                implementation.
+            **kwargs: Additional keyword arguments accepted by the underlying
+                implementation.
+
+        Returns:
+            Indexed internal forces and, when requested, the sparse element tangent.
+        """
         pass
 
-    def _iter_material_values(self):
-        """Iterate the named materials assigned to this element block."""
+    def _iter_material_values(self) -> ValuesView[Materials_Base]:
+        """
+        Iterate the named materials assigned to this element block.
+
+        Returns:
+            Iter material values.
+        """
         if not isinstance(self.materials, dict):
             raise TypeError("materials must be a dict[str, Materials_Base]")
         return self.materials.values()
 
-    def _iter_material_contributions(self):
-        """Yield ``(material, local element indices)`` contributions.
+    def _iter_material_contributions(
+        self,
+    ) -> Iterator[tuple[Materials_Base, np.ndarray | None]]:
+        """
+        Yield ``(material, local element indices)`` contributions.
 
         Empty assignments apply every named material to the whole element
         block; populated assignments select element regions.
+
+        Yields:
+            ``(material, local element indices)`` contributions.
         """
-        assignments = self.material_element_indices
+        assignments: Any = self.material_element_indices
         if not assignments:
             yield from ((material, None) for material in self._iter_material_values())
             return
         for name, material in self.materials.items():
-            indices = np.asarray(assignments[name], dtype=int).ravel()
+            indices: np.ndarray = np.asarray(assignments[name], dtype=int).ravel()
             if len(indices):
                 yield material, indices
 
     def set_materials(
         self,
         mat: materials.Materials_Base | dict[str, materials.Materials_Base],
-        name=None,
-        element_indices=None,
-    ):
+        name: str | None = None,
+        element_indices: np.ndarray | torch.Tensor | None = None,
+    ) -> None:
         """
         Set materials of the element.
 
@@ -177,16 +268,21 @@ class BaseElement(Serializable):
 
         self.materials[name] = mat
         if element_indices is not None:
-            indices = np.asarray(element_indices, dtype=int).ravel()
+            indices: np.ndarray = np.asarray(element_indices, dtype=int).ravel()
             if np.any(indices < 0) or np.any(indices >= len(self._elems)):
                 raise ValueError(
                     f"Material '{name}' contains an out-of-range element index."
                 )
             self.material_element_indices[name] = np.unique(indices)
 
-    def delete_material(self, name: str | None = None):
-        """Delete one material by name, or clear all when name is None."""
-        mats = self.materials
+    def delete_material(self, name: str | None = None) -> None:
+        """
+        Delete one material by name, or clear all when name is None.
+
+        Args:
+            name: Name used for registration or lookup.
+        """
+        mats: dict[str, Materials_Base] = self.materials
 
         if name is None:
             mats.clear()
@@ -200,10 +296,24 @@ class BaseElement(Serializable):
     def set_required_DoFs(self, RGC_remain_index: np.ndarray) -> np.ndarray:
         """
         Modify the RGC_remain_index
+
+        Args:
+            RGC_remain_index: Mask or indices identifying retained redundant degrees
+                of freedom.
+
+        Returns:
+            Updated masks identifying the retained redundant coordinate components.
         """
 
     def refine_RGC(self, RGC: torch.Tensor, nodes: torch.Tensor) -> torch.Tensor:
         """
         refine the RGC of the element
+
+        Args:
+            RGC: Per-object redundant coordinate fields before reduction.
+            nodes: Nodal coordinates in connectivity order.
+
+        Returns:
+            Refine RGC.
         """
         return RGC

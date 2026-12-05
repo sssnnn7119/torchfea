@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from .C3base import Element_3D
 
 

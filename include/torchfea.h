@@ -131,25 +131,60 @@ extern "C"
         int32_t maximum_cutbacks;
     } torchfea_continuation;
     /// Configures or reads the continuous-load increment controls of the model's static solver.
+    ///
+    /// @param[in] p_model Native model handle used for this operation.
+    /// @param[in] p_options Solver or continuation settings.
+    /// @return TORCHFEA_OK on success, otherwise consult torchfea_error().
     TORCHFEA_API torchfea_status torchfea_set_continuation(torchfea_model *p_model,
                                                            const torchfea_continuation *p_options);
+    /// Reads the load-stepping settings from the model.
+    ///
+    /// @param[in] p_model Native model handle used for this operation.
+    /// @param[out] p_options Receives the load continuation settings.
+    /// @return TORCHFEA_OK on success, otherwise consult torchfea_error().
     TORCHFEA_API torchfea_status torchfea_get_continuation(const torchfea_model *p_model,
                                                            torchfea_continuation *p_options);
     /// Solves with registered loads and optional initial generalized coordinates. A null tolerance uses
     /// the configured Python convergence rule. A supplied tolerance bounds the converged residual.
+    ///
+    /// @param[in] p_model Native model handle used for this operation.
+    /// @param[in] p_initial Starting coordinates in reduced degree-of-freedom order.
+    /// @param[in] p_count Length of the optional initial coordinate vector.
+    /// @param[in] p_tolerance Optional strict tolerance. Pass NULL to use the configured legacy convergence test.
+    /// @param[out] p_out_result Receives an owned result handle. Release it with torchfea_free_result().
+    /// @return TORCHFEA_OK on success, otherwise consult torchfea_error().
     TORCHFEA_API torchfea_status torchfea_solve_equilibrium(const torchfea_model *p_model,
                                                             const double *p_initial, size_t p_count,
                                                             const double *p_tolerance,
                                                             torchfea_result **p_out_result);
     /// Solves from optional initial reduced coordinates. A failed continuation returns its last accepted
     /// result.
+    ///
+    /// @param[in] p_model Native model handle used for this operation.
+    /// @param[in] p_initial Starting coordinates in reduced degree-of-freedom order.
+    /// @param[in] p_count Number of entries in the supplied buffer.
+    /// @param[in] p_tolerance Residual tolerance for the equilibrium solve.
+    /// @param[out] p_out_result Receives an owned result handle. Release it with torchfea_free_result().
+    /// @return TORCHFEA_OK on success, otherwise consult torchfea_error().
     TORCHFEA_API torchfea_status torchfea_solve_from(const torchfea_model *p_model, const double *p_initial,
                                                      size_t p_count, double p_tolerance,
                                                      torchfea_result **p_out_result);
     /// Reads convergence and the achieved load factor of a complete or partial solve.
+    ///
+    /// @param[in] p_result Saved equilibrium fields and diagnostics.
+    /// @param[out] p_converged Receives the convergence flag of the stored equilibrium.
+    /// @param[out] p_factor Fraction of the prescribed load reached by the solve.
+    /// @return TORCHFEA_OK on success, otherwise consult torchfea_error().
     TORCHFEA_API torchfea_status torchfea_result_convergence(const torchfea_result *p_result,
                                                              bool *p_converged, double *p_factor);
     /// Copies last accepted increment timings. Stage 0/1/2/3 denotes assembly/linear/search/step.
+    ///
+    /// @param[in] p_result Saved equilibrium fields and diagnostics.
+    /// @param[in] p_stage Index of the recorded solver stage.
+    /// @param[out] p_out Timing samples in seconds. Pass NULL with zero count to query the size.
+    /// @param[in] p_count Number of entries in the supplied buffer.
+    /// @param[out] p_size Receives the number of entries required.
+    /// @return TORCHFEA_OK on success, otherwise consult torchfea_error().
     TORCHFEA_API torchfea_status torchfea_result_timings(const torchfea_result *p_result, int32_t p_stage,
                                                          double *p_out, size_t p_count, size_t *p_size);
     /// Loads a native result archive for postprocessing, without a retained factorization.
@@ -177,6 +212,10 @@ extern "C"
     TORCHFEA_API torchfea_status torchfea_positions(const torchfea_model *p_model, const double *p_gc,
                                                     size_t p_count, double *p_out, size_t p_out_count);
     /// Applies material assignments and their design tensors from a compatible assembly snapshot.
+    ///
+    /// @param[in] p_model Native model handle used for this operation.
+    /// @param[in] p_id Handle identifying a registered assembly snapshot.
+    /// @return TORCHFEA_OK on success, otherwise consult torchfea_error().
     TORCHFEA_API torchfea_status torchfea_apply_material_snapshot(torchfea_model *p_model, int64_t p_id);
     /// Shares an immutable assembly with the LibTorch tensor operators.
     /// @param[in] p_model Native model to snapshot.
@@ -215,18 +254,44 @@ extern "C"
     TORCHFEA_API torchfea_status torchfea_set_pressure(torchfea_model *p_model, size_t p_index,
                                                        double p_value);
     /// Registers a body force (1), reference-point force (2), or reference-point moment (3).
+    ///
+    /// @param[in] p_model Native model handle used for this operation.
+    /// @param[in] p_kind Native enum identifying the requested item type.
+    /// @param[in] p_instance Instance.
+    /// @param[in] p_set Name of the selected mesh region.
+    /// @param[in] p_reference Index of the reference point in assembly order.
+    /// @param[in] p_values Three Cartesian force, moment or body-force components.
+    /// @param[in] p_name Registered name used for lookup.
+    /// @return TORCHFEA_OK on success, otherwise consult torchfea_error().
     TORCHFEA_API torchfea_status torchfea_add_vector_load(torchfea_model *p_model, int32_t p_kind,
                                                           const char *p_instance, const char *p_set,
                                                           int32_t p_reference, const double *p_values,
                                                           const char *p_name);
     /// Reads a load's kind in registration order. Pressure is zero.
+    ///
+    /// @param[in] p_model Native model handle used for this operation.
+    /// @param[in] p_index Zero-based entry within the selected collection.
+    /// @param[out] p_kind Receives the native load kind at the specified index.
+    /// @return TORCHFEA_OK on success, otherwise consult torchfea_error().
     TORCHFEA_API torchfea_status torchfea_load_kind(const torchfea_model *p_model, size_t p_index,
                                                     int32_t *p_kind);
     /// Adds or replaces a named set of zero-based node rows, or removes it when p_delete is nonzero.
+    ///
+    /// @param[in] p_model Native model handle used for this operation.
+    /// @param[in] p_name Registered name used for lookup.
+    /// @param[in] p_nodes Zero-based node indices to store in the set.
+    /// @param[in] p_count Number of entries in the supplied buffer.
+    /// @param[in] p_delete Nonzero to remove the named set.
+    /// @return TORCHFEA_OK on success, otherwise consult torchfea_error().
     TORCHFEA_API torchfea_status torchfea_set_node_set(torchfea_model *p_model, const char *p_name,
                                                        const int32_t *p_nodes, size_t p_count,
                                                        int32_t p_delete);
     /// Sets all components of the selected load.
+    ///
+    /// @param[in] p_model Native model handle used for this operation.
+    /// @param[in] p_index Zero-based entry within the selected collection.
+    /// @param[in] p_values Values corresponding to the entries in index order.
+    /// @return TORCHFEA_OK on success, otherwise consult torchfea_error().
     TORCHFEA_API torchfea_status torchfea_set_load_parameters(torchfea_model *p_model, size_t p_index,
                                                               torchfea_array p_values);
     /// Registers a named fixed boundary.
@@ -460,28 +525,76 @@ extern "C"
     } torchfea_field;
 
     /// Creates an independent model with new reference nodes [N,3] and the same configuration.
+    ///
+    /// @param[in] p_model Native model handle used for this operation.
+    /// @param[in] p_nodes Nodal coordinates in mesh order.
+    /// @param[out] p_out Receives the owned copy of the model with the supplied coordinates.
+    /// @return TORCHFEA_OK on success, otherwise consult torchfea_error().
     TORCHFEA_API torchfea_status torchfea_with_nodes(const torchfea_model *p_model, torchfea_array p_nodes,
                                                      torchfea_model **p_out);
     /// Copies the scalar load values stored at equilibrium. NULL output queries the count.
+    ///
+    /// @param[in] p_result Saved equilibrium fields and diagnostics.
+    /// @param[out] p_out Packed load values. Pass NULL with zero count to query the size.
+    /// @param[in] p_count Number of entries in the supplied buffer.
+    /// @param[out] p_size Receives the number of entries required.
+    /// @return TORCHFEA_OK on success, otherwise consult torchfea_error().
     TORCHFEA_API torchfea_status torchfea_result_loads(const torchfea_result *p_result, double *p_out,
                                                        size_t p_count, size_t *p_size);
     /// Borrows the saved load name until result destruction; older archives return NULL.
+    ///
+    /// @param[in] p_result Saved equilibrium fields and diagnostics.
+    /// @param[in] p_index Zero-based entry within the selected collection.
+    /// @param[out] p_out Receives the borrowed name, valid while the result is alive.
+    /// @return TORCHFEA_OK on success, otherwise consult torchfea_error().
     TORCHFEA_API torchfea_status torchfea_result_load_name(const torchfea_result *p_result, size_t p_index,
                                                            const char **p_out);
-    /// Callbacks run synchronously on the calling thread. Return false on failure.
-    /// Write partial J/GC and direct J/design at fixed GC to the two output arrays.
+    /// Evaluates the objective partials synchronously at the saved equilibrium.
+    ///
+    /// @param[in] p_context Caller-owned state passed to torchfea_get_sensitivity().
+    /// @param[out] p_gc Receives the objective gradient with respect to independent coordinates.
+    /// @param[in] p_gc_count Number of independent coordinates.
+    /// @param[out] p_design Receives the direct design gradient at fixed coordinates.
+    /// @param[in] p_design_count Number of design variables.
+    /// @return True when both output buffers have been filled successfully.
     typedef bool (*torchfea_objective_derivatives)(void *p_context, double *p_gc, size_t p_gc_count,
                                                    double *p_design, size_t p_design_count);
-    /// Write d(W.T R)/d(design) at fixed GC and supplied W.
+    /// Differentiates the contraction of the adjoint with the residual at fixed coordinates.
+    ///
+    /// @param[in] p_context Caller-owned state passed to torchfea_get_sensitivity().
+    /// @param[in] p_w Adjoint vector in independent coordinate order.
+    /// @param[in] p_gc_count Number of components of the adjoint vector.
+    /// @param[out] p_design Receives the design derivative of the residual contraction.
+    /// @param[in] p_design_count Number of design variables.
+    /// @return True when the output buffer has been filled successfully.
     typedef bool (*torchfea_work_derivative)(void *p_context, const double *p_w, size_t p_gc_count,
                                              double *p_design, size_t p_design_count);
     /// Factorizes the tangent, solves K W = -J/GC, and returns the sum of the direct and work derivatives.
+    ///
+    /// @param[in] p_model Native model handle used for this operation.
+    /// @param[in] p_gc Independent generalized coordinates.
+    /// @param[in] p_objective Callback providing the partial derivatives of the objective.
+    /// @param[in] p_work Callback evaluating the design derivative of residual work.
+    /// @param[in] p_context Caller-owned data passed through to the callbacks.
+    /// @param[out] p_out Caller-provided output buffer.
+    /// @param[in] p_design_count Design count.
+    /// @return TORCHFEA_OK on success, otherwise consult torchfea_error().
     TORCHFEA_API torchfea_status torchfea_get_sensitivity(const torchfea_model *p_model, torchfea_array p_gc,
                                                           torchfea_objective_derivatives p_objective,
                                                           torchfea_work_derivative p_work, void *p_context,
                                                           double *p_out, size_t p_design_count);
     /// Evaluates a field at independent (GC, reference nodes, load values). Output is GC-sized for force,
     /// or [N,3] for displacement. A non-NULL graph output retains operations for subsequent backward calls.
+    ///
+    /// @param[in] p_model Native model handle used for this operation.
+    /// @param[in] p_field Assembly field to evaluate.
+    /// @param[in] p_gc Independent generalized coordinates.
+    /// @param[in] p_nodes Nodal coordinates in mesh order.
+    /// @param[in] p_loads Load parameters in native assembly order.
+    /// @param[out] p_out Caller-provided output buffer.
+    /// @param[in] p_count Number of doubles in the field output buffer.
+    /// @param[out] p_graph Optional destination for the retained graph. Release it with torchfea_free_graph().
+    /// @return TORCHFEA_OK on success, otherwise consult torchfea_error().
     TORCHFEA_API torchfea_status torchfea_assembly_field(const torchfea_model *p_model,
                                                          torchfea_field p_field, torchfea_array p_gc,
                                                          torchfea_array p_nodes, torchfea_array p_loads,
@@ -489,8 +602,18 @@ extern "C"
                                                          torchfea_graph **p_graph);
     /// Differentiates an assembly field with the upstream gradient. Optional output buffers match the
     /// lengths of GC, nodes and loads passed to assembly_field, respectively.
+    ///
+    /// @param[in] p_graph Graph retaining the native field evaluation.
+    /// @param[in] p_seed Upstream derivative of the objective.
+    /// @param[out] p_gc Optional gradient buffer matching the generalized coordinate input of torchfea_assembly_field().
+    /// @param[out] p_nodes Optional gradient buffer matching the nodal coordinate input of torchfea_assembly_field().
+    /// @param[out] p_loads Optional gradient buffer matching the load parameter input of torchfea_assembly_field().
+    /// @return TORCHFEA_OK on success, otherwise consult torchfea_error().
     TORCHFEA_API torchfea_status torchfea_backward(const torchfea_graph *p_graph, torchfea_array p_seed,
                                                    double *p_gc, double *p_nodes, double *p_loads);
+    /// Releases storage owned by a dependency graph.
+    ///
+    /// @param[in] p_graph Owned graph to release.
     TORCHFEA_API void torchfea_free_graph(torchfea_graph *p_graph);
 #ifdef __cplusplus
 }

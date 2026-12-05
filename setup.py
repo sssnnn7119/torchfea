@@ -1,45 +1,68 @@
 """Build the same native library for the Python package and the standalone SDK."""
 
-from importlib import metadata
+from __future__ import annotations
+
 import os
-from pathlib import Path
 import shlex
 import subprocess
 import sys
+from importlib import metadata
+from pathlib import Path
+from typing import TYPE_CHECKING
 
 from setuptools import Extension, setup
-from setuptools.command.build_ext import build_ext
 from setuptools.command.bdist_wheel import bdist_wheel
+from setuptools.command.build_ext import build_ext
+
+if TYPE_CHECKING:
+    from importlib.metadata import Distribution, PackagePath
 
 
 class NativeBuild(build_ext):
-    def get_ext_filename(self, fullname):
-        """Returns the platform library name relative to the package root."""
-        name = {"win32": "torchfea.dll", "darwin": "libtorchfea.dylib"}.get(
+    """Build and stage the CMake extension during package installation."""
+
+    def get_ext_filename(self, fullname: str) -> str:
+        """
+        Returns the platform library name relative to the package root.
+
+        Args:
+            fullname: Fully qualified Python extension module name.
+
+        Returns:
+            Platform library name relative to the package root.
+        """
+        name: str = {"win32": "torchfea.dll", "darwin": "libtorchfea.dylib"}.get(
             sys.platform, "libtorchfea.so"
         )
         return str(Path(*fullname.split(".")[:-1]) / name)
 
-    def build_extension(self, ext):
-        """Compiles the CPU kernel and stages the installed library in the wheel."""
+    def build_extension(self, ext: Extension) -> None:
+        """
+        Compiles the CPU kernel and stages the installed library in the wheel.
+
+        Args:
+            ext: Extension definition being built.
+        """
         import torch
 
-        root = Path(__file__).resolve().parent
-        destination = Path(self.get_ext_fullpath(ext.name)).resolve().parent
-        build = Path(self.build_temp).resolve() / "native"
-        stage = build / "stage"
-        arguments = [
+        root: Path = Path(__file__).resolve().parent
+        destination: Path = Path(self.get_ext_fullpath(ext.name)).resolve().parent
+        build: Path = Path(self.build_temp).resolve() / "native"
+        stage: Path = build / "stage"
+        arguments: list[str] = [
             "-DTORCHFEA_EXAMPLES=OFF",
             "-DBUILD_TESTING=OFF",
             "-DCMAKE_BUILD_TYPE=Release",
             f"-DTORCHFEA_TORCH_ROOT={Path(torch.__file__).resolve().parent}",
         ]
         try:
-            mkl = metadata.distribution("mkl-devel")
+            mkl: Distribution = metadata.distribution("mkl-devel")
         except metadata.PackageNotFoundError:
             pass  # Platforms using the Eigen backend do not need oneMKL.
         else:
-            config = next(f for f in mkl.files if f.name == "MKLConfig.cmake")
+            config: PackagePath = next(
+                f for f in mkl.files if f.name == "MKLConfig.cmake"
+            )
             arguments.extend(
                 [
                     f"-DMKL_DIR={mkl.locate_file(config).resolve().parent}",
@@ -74,14 +97,21 @@ class NativeBuild(build_ext):
             ],
             check=True,
         )
-        lib = next(stage.rglob(Path(self.get_ext_filename(ext.name)).name))
+        lib: Path = next(stage.rglob(Path(self.get_ext_filename(ext.name)).name))
         destination.mkdir(parents=True, exist_ok=True)
         self.copy_file(str(lib), str(destination / lib.name))
 
 
 class NativeWheel(bdist_wheel):
-    def get_tag(self):
-        """Returns the Python-independent platform tag for the ctypes ABI."""
+    """Package the compiled native library in a platform-specific wheel."""
+
+    def get_tag(self) -> tuple[str, str, str]:
+        """
+        Returns the Python-independent platform tag for the ctypes ABI.
+
+        Returns:
+            Python-independent platform tag for the ctypes ABI.
+        """
         return "py3", "none", super().get_tag()[2]
 
 

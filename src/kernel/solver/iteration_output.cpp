@@ -11,6 +11,10 @@ namespace torchfea
     namespace
     {
         /// Pads a table entry on both sides as in Python's centered format.
+        ///
+        /// @param[in] p_text Text.
+        /// @param[in] p_width Width.
+        /// @return Text centered within the requested field width.
         std::string center(std::string_view p_text, size_t p_width)
         {
             const auto padding = std::max(p_width, p_text.size()) - p_text.size();

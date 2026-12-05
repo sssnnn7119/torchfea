@@ -8,12 +8,20 @@ namespace torchfea
 {
     namespace
     {
+        /// Builds the skew-symmetric cross-product matrix.
+        ///
+        /// @param[in] p_vector Vector.
+        /// @return Skew-symmetric cross-product matrix.
         Tensor skew(const Tensor &p_vector)
         {
             const auto x = p_vector[0], y = p_vector[1], z = p_vector[2], zero = at::zeros_like(x);
             return at::stack({zero, -z, y, z, zero, -x, -y, x, zero}).reshape({3, 3});
         }
 
+        /// Normalizes a quaternion.
+        ///
+        /// @param[in] p_q Quaternion representing the rotation.
+        /// @return Unit quaternion with the same rotation.
         Tensor normalized(const Tensor &p_q)
         {
             TORCH_CHECK_VALUE(p_q.sizes() == at::IntArrayRef({4}) && p_q.isfinite().all().item<bool>(),
@@ -24,6 +32,10 @@ namespace torchfea
             return at::where(unit[0] < 0, -unit, unit);
         }
 
+        /// Converts a rotation vector to a quaternion.
+        ///
+        /// @param[in] p_z Z.
+        /// @return Rotation quaternion in scalar-first order.
         Tensor from_rotvec(const Tensor &p_z)
         {
             const auto t = p_z.dot(p_z);
@@ -34,12 +46,20 @@ namespace torchfea
             return at::cat({half.cos().reshape({1}), 0.5 * at::sinc(half / std::numbers::pi) * p_z});
         }
 
+        /// Converts a quaternion to a rotation matrix.
+        ///
+        /// @param[in] p_q Quaternion representing the rotation.
+        /// @return Three-by-three rotation matrix.
         Tensor as_matrix(const Tensor &p_q)
         {
             const auto w = p_q[0], v = p_q.slice(0, 1);
             return (w.square() - v.dot(v)) * at::eye(3, v.options()) + 2 * v.outer(v) + 2 * w * skew(v);
         }
 
+        /// Converts a quaternion to a rotation vector.
+        ///
+        /// @param[in] p_q Quaternion representing the rotation.
+        /// @return Axis-angle rotation vector in radians.
         Tensor as_rotvec(const Tensor &p_q)
         {
             const auto w = p_q[0], v = p_q.slice(0, 1), t = v.dot(v);
@@ -49,6 +69,10 @@ namespace torchfea
             return (2 * at::atan2(s, w) / s) * v;
         }
 
+        /// Converts a rotation matrix to a quaternion.
+        ///
+        /// @param[in] p_r R.
+        /// @return Rotation quaternion in scalar-first order.
         Tensor from_matrix(const Tensor &p_r)
         {
             TORCH_CHECK_VALUE(p_r.sizes() == at::IntArrayRef({3, 3}) && p_r.isfinite().all().item<bool>(),
@@ -73,6 +97,11 @@ namespace torchfea
             return at::stack(q);
         }
 
+        /// Converts Euler angles to a quaternion.
+        ///
+        /// @param[in] p_angles Euler angles in the requested axis order.
+        /// @param[in] p_degrees Whether the angular input or output is in degrees.
+        /// @return Rotation quaternion in scalar-first order.
         Tensor from_euler(const Tensor &p_angles, bool p_degrees)
         {
             const auto half = (p_degrees ? at::deg2rad(p_angles) : p_angles) / 2;
@@ -82,6 +111,11 @@ namespace torchfea
                  c[0] * s[1] * c[2] + s[0] * c[1] * s[2], c[0] * c[1] * s[2] - s[0] * s[1] * c[2]});
         }
 
+        /// Converts a quaternion to Euler angles.
+        ///
+        /// @param[in] p_q Quaternion representing the rotation.
+        /// @param[in] p_degrees Whether the angular input or output is in degrees.
+        /// @return Euler angles in the requested axis sequence and units.
         Tensor as_euler(const Tensor &p_q, bool p_degrees)
         {
             const auto r = as_matrix(p_q);
@@ -93,6 +127,11 @@ namespace torchfea
             return p_degrees ? at::rad2deg(xyz) : xyz;
         }
 
+        /// Composes two quaternion rotations.
+        ///
+        /// @param[in] p_left Left operand in rotation composition.
+        /// @param[in] p_right Right operand in rotation composition.
+        /// @return Quaternion representing the composed rotation.
         Tensor product(const Tensor &p_left, const Tensor &p_right)
         {
             const auto a = p_left.slice(0, 1), b = p_right.slice(0, 1);
@@ -101,6 +140,11 @@ namespace torchfea
         }
 
         // Evaluate the 24-term even Taylor series and its first two derivatives in |z|².
+        /// Evaluates the even Taylor series and its first two derivatives.
+        ///
+        /// @param[in] p_t T.
+        /// @param[in] p_offset Offset.
+        /// @return Series value, first derivative and second derivative.
         std::array<Tensor, 3> series(const Tensor &p_t, int p_offset)
         {
             std::array<double, 24> coefficients;

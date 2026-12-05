@@ -27,10 +27,12 @@ namespace torchfea
         /// @param[in] p_tangent Reduced equilibrium tangent.
         void factorize(const Sparse &p_tangent);
         /// Solves the diagonally scaled Newton system, retaining the last direction for CUDA CG.
+        ///
         /// @param[in,out] p_matrix Reduced tangent, scaled in place.
         /// @param[in] p_residual Reduced force imbalance.
         /// @param[in] p_device Execution device for iterative solves.
         /// @param[in] p_previous_alpha Last accepted step length, or zero on the first iteration.
+        /// @return Diagonally scaled Newton system, retaining the last direction for CUDA CG.
         Vector newton_step(Sparse &p_matrix, const Vector &p_residual, c10::Device p_device = c10::kCPU,
                            double p_previous_alpha = 1);
         /// Solves with the current factors, including concurrent adjoints on one result.

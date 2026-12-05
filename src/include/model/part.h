@@ -11,8 +11,15 @@ namespace torchfea
         std::vector<std::string> m_instance_order;
         std::map<std::string, std::string> m_block_types, m_block_instances;
         /// Resolves a local collection name to the placed mesh table.
+        ///
+        /// @param[in] p_instance Instance.
+        /// @param[in] p_name Registered name used for lookup.
+        /// @return Local collection name to the placed mesh table.
         std::string table_name(const std::string &p_instance, const std::string &p_name) const;
         /// Resolves the reference cell of a named element block.
+        ///
+        /// @param[in] p_name Registered name used for lookup.
+        /// @return Reference cell of a named element block.
         const std::string &block_type(const std::string &p_name) const;
         std::vector<Point> m_nodes;
         std::map<std::string, std::vector<int32_t>> m_cells; // Mesh views in element order per type.

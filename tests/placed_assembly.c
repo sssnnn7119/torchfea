@@ -3,6 +3,10 @@
 #include <stdio.h>
 
 /// Creates two solid blocks sharing local names, solves one load case, and replays a native archive.
+///
+/// @param[in] p_argc Number of command-line arguments.
+/// @param[in] p_argv Command-line arguments, including the executable name.
+/// @return Zero on success, or a nonzero exit code on failure.
 int main(int p_argc, char **p_argv)
 {
     if (p_argc != 2)

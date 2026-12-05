@@ -1,4 +1,3 @@
-#include "bindings/elements.h"
 #include "model/loads/surface_pressure.h"
 #include "model/elements/reference_cell.h"
 #include <torch/library.h>
@@ -12,6 +11,11 @@ namespace torchfea
         using OptionalTensor = std::optional<Tensor>;
 
         /// Differentiates the ordered interpolation polynomial coefficients along one local axis.
+        ///
+        /// @param[in] p_coefficients Coefficients of the reference shape polynomial.
+        /// @param[in] p_dimension Number of reference-coordinate components.
+        /// @param[in] p_axis Coordinate axis used for this rotation.
+        /// @return Ordered interpolation polynomial coefficients along one local axis.
         Tensor differentiate(const Tensor &p_coefficients, int64_t p_dimension, int64_t p_axis)
         {
             const auto powers = polynomial_powers(p_dimension);
@@ -32,6 +36,10 @@ namespace torchfea
         }
 
         /// Evaluates monomials in the original element family's interpolation order.
+        ///
+        /// @param[in] p_local Coordinates in the reference cell.
+        /// @param[in] p_terms Terms.
+        /// @return Monomials in the original element family's interpolation order.
         Tensor basis(const Tensor &p_local, int64_t p_terms)
         {
             const int dimension = p_local.size(-1);
@@ -52,6 +60,10 @@ namespace torchfea
         }
 
         /// Returns the reference polynomial, quadrature locations, weights and boundary topology.
+        ///
+        /// @param[in] p_like Reference tensor supplying dtype and device.
+        /// @param[in] p_type Type.
+        /// @return Reference polynomial, quadrature locations, weights and boundary topology.
         std::tuple<Tensor, Tensor, Tensor, std::vector<Tensor>> cell_data(const Tensor &p_like,
                                                                           const std::string &p_type)
         {
@@ -67,6 +79,10 @@ namespace torchfea
         }
 
         /// Builds coefficient tensors through polynomial degree two.
+        ///
+        /// @param[in] p_value Value.
+        /// @param[in] p_dimension Number of reference-coordinate components.
+        /// @return Coefficient tensors through polynomial degree two.
         std::vector<Tensor> coefficients(const Tensor &p_value, int64_t p_dimension)
         {
             std::vector<Tensor> first, second;
@@ -82,6 +98,10 @@ namespace torchfea
         }
 
         /// Evaluates shape functions and the first two natural derivatives.
+        ///
+        /// @param[in] p_local Coordinates in the reference cell.
+        /// @param[in] p_shapes Shapes.
+        /// @return Shape functions and the first two natural derivatives.
         Triple interpolate(const Tensor &p_local, at::TensorList p_shapes)
         {
             const auto terms = basis(p_local, p_shapes[0].size(-1));
@@ -91,6 +111,13 @@ namespace torchfea
         }
 
         /// Pushes the quadrature weights, gradients and Hessians into physical space.
+        ///
+        /// @param[in] p_nodes Nodal coordinates in mesh order.
+        /// @param[in] p_cells Cell connectivity in mesh order.
+        /// @param[in] p_local Coordinates in the reference cell.
+        /// @param[in] p_shapes Shapes.
+        /// @param[in] p_weights Weights.
+        /// @return Solid geometry.
         std::vector<Tensor> solid_geometry(const Tensor &p_nodes, const Tensor &p_cells,
                                            const Tensor &p_local, at::TensorList p_shapes,
                                            const Tensor &p_weights)
@@ -111,6 +138,9 @@ namespace torchfea
         }
 
         /// Collects the lexicographically ordered COO entries and the element-to-COO scatter map.
+        ///
+        /// @param[in] p_cells Cell connectivity in mesh order.
+        /// @return Lexicographically ordered COO entries and the element-to-COO scatter map.
         Triple indices(const Tensor &p_cells)
         {
             const auto width = p_cells.size(1), count = p_cells.size(0);
@@ -124,6 +154,11 @@ namespace torchfea
         }
 
         /// Contracts nodal displacement with material-coordinate gradients to form F.
+        ///
+        /// @param[in] p_displacement Displacement.
+        /// @param[in] p_cells Cell connectivity in mesh order.
+        /// @param[in] p_gradients Derivatives at the integration points.
+        /// @return Nodal displacement with material-coordinate gradients to form F.
         Tensor deformation(const Tensor &p_displacement, const Tensor &p_cells, const Tensor &p_gradients)
         {
             return at::eye(3, p_displacement.options()) +
@@ -131,6 +166,13 @@ namespace torchfea
         }
 
         /// Integrates the stress and, when requested, its closed-form tangent over a block.
+        ///
+        /// @param[in] p_stress First Piola stress in the element kernel convention.
+        /// @param[in] p_elasticity Analytic material derivative of the stress.
+        /// @param[in] p_gradients Derivatives at the integration points.
+        /// @param[in] p_weighted Weighted.
+        /// @param[in] p_force_only Whether to omit the tangent.
+        /// @return Response.
         std::vector<Tensor> response(const Tensor &p_stress, const Tensor &p_elasticity,
                                      const Tensor &p_gradients, const Tensor &p_weighted, bool p_force_only)
         {
@@ -141,6 +183,14 @@ namespace torchfea
         }
 
         /// Assembles the consistent vector mass matrix using the stiffness COO pattern.
+        ///
+        /// @param[in] p_values Values corresponding to the entries in index order.
+        /// @param[in] p_weights Weights.
+        /// @param[in] p_density Mass per unit reference volume.
+        /// @param[in] p_scatter Scatter.
+        /// @param[in] p_size Receives the number of entries required.
+        /// @param[in] p_rotation Rotation.
+        /// @return Consistent vector mass matrix using the stiffness COO pattern.
         Tensor mass(const Tensor &p_values, const Tensor &p_weights, const Tensor &p_density,
                     const Tensor &p_scatter, int64_t p_size, const OptionalTensor &p_rotation)
         {
@@ -152,6 +202,11 @@ namespace torchfea
         }
 
         /// Computes oriented, area-weighted normals at each face quadrature point.
+        ///
+        /// @param[in] p_nodes Nodal coordinates in mesh order.
+        /// @param[in] p_cells Cell connectivity in mesh order.
+        /// @param[in] p_gradient Gradient.
+        /// @return Oriented, area-weighted normals at each face quadrature point.
         Tensor normal(const Tensor &p_nodes, const Tensor &p_cells, const Tensor &p_gradient)
         {
             const auto tangents = at::einsum("gma,eai->gemi", {p_gradient, p_nodes.index({p_cells})});

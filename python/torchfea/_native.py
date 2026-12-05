@@ -1,37 +1,54 @@
 """ctypes declarations for the TorchFEA C99 ABI."""
 
+from __future__ import annotations
+
 import ctypes as ct
-from contextlib import contextmanager
-from importlib import metadata
 import os
 import sys
 import weakref
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from importlib import metadata
 from pathlib import Path
+from typing import TYPE_CHECKING, Any, Self
 
 import torch  # Load the matching LibTorch runtime before the native library.
 
+if TYPE_CHECKING:
+    from importlib.metadata import Distribution
+
 
 @contextmanager
-def cpu_tensors():
-    """Allocates Python model and callback tensors on the host for the duration of an API call."""
+def cpu_tensors() -> Iterator[None]:
+    """
+    Allocates Python model and callback tensors on the host for the duration of an API call.
+
+    Yields:
+        Cpu tensors.
+    """
     with torch.device("cpu"):
         yield
 
 
-def _packaged_mkl():
-    """Load the oneMKL dispatcher from the active Python environment, including editable installs."""
+def _packaged_mkl() -> ct.CDLL | tuple[ct.CDLL, Any] | None:
+    """
+    Load the oneMKL dispatcher from the active Python environment, including editable installs.
+
+    Returns:
+        Packaged mkl.
+    """
     try:
-        dist = metadata.distribution("mkl")
+        dist: Distribution = metadata.distribution("mkl")
     except metadata.PackageNotFoundError:
         return None
     for file in dist.files or ():
         if file.name.startswith("libmkl_rt.so.") or (
             file.name.startswith("mkl_rt") and file.suffix.lower() == ".dll"
         ):
-            path = dist.locate_file(file).resolve()
+            path: Path = dist.locate_file(file).resolve()
             if sys.platform == "win32":
                 # The dispatcher loads additional DLLs on the first numerical call.
-                directory = os.add_dll_directory(str(path.parent))
+                directory: Any = os.add_dll_directory(str(path.parent))
                 try:
                     return ct.CDLL(str(path)), directory
                 except OSError:
@@ -42,7 +59,28 @@ def _packaged_mkl():
 
 
 class Continuation(ct.Structure):
-    _fields_ = [
+    """
+    Expose the native continuation structure through ctypes.
+
+    Attributes:
+        _fields_: Field names and ctypes storage types in native ABI order.
+        initial_increment: Load-factor increment attempted at the first continuation step.
+        maximum_increment: Largest permitted load-factor increment.
+        minimum_increment: Smallest permitted load-factor increment after cutback.
+        cutback_factor: Multiplier applied to an increment after a failed solve.
+        growth_factor: Multiplier for the next increment following convergence.
+        maximum_cutbacks: Maximum number of retries with a smaller load increment.
+    """
+
+    if TYPE_CHECKING:
+        initial_increment: float
+        maximum_increment: float
+        minimum_increment: float
+        cutback_factor: float
+        growth_factor: float
+        maximum_cutbacks: int
+
+    _fields_: list[tuple[str, type]] = [
         ("initial_increment", ct.c_double),
         ("maximum_increment", ct.c_double),
         ("minimum_increment", ct.c_double),
@@ -53,7 +91,24 @@ class Continuation(ct.Structure):
 
 
 class ResultInfo(ct.Structure):
-    _fields_ = [
+    """
+    Expose the native result info structure through ctypes.
+
+    Attributes:
+        _fields_: Field names and ctypes storage types in native ABI order.
+        node_count: Number of nodes in the mesh view.
+        iterations: Number of nonlinear iterations performed.
+        energy: Potential energy at the reported equilibrium.
+        max_residual: Maximum absolute residual component at the reported state.
+    """
+
+    if TYPE_CHECKING:
+        node_count: int
+        iterations: int
+        energy: float
+        max_residual: float
+
+    _fields_: list[tuple[str, type]] = [
         ("node_count", ct.c_size_t),
         ("iterations", ct.c_int32),
         ("energy", ct.c_double),
@@ -62,7 +117,28 @@ class ResultInfo(ct.Structure):
 
 
 class MeshView(ct.Structure):
-    _fields_ = [
+    """
+    Expose the native mesh view structure through ctypes.
+
+    Attributes:
+        _fields_: Field names and ctypes storage types in native ABI order.
+        node_count: Number of nodes in the mesh view.
+        nodes: Address of contiguous Cartesian triples.
+        element_count: Number of elements in the mesh view.
+        elements: Address of the zero-based element connectivity.
+        face_count: Number of faces in the requested surface.
+        faces: Address of the oriented triangle indices.
+    """
+
+    if TYPE_CHECKING:
+        node_count: int
+        nodes: int | None
+        element_count: int
+        elements: int | None
+        face_count: int
+        faces: int | None
+
+    _fields_: list[tuple[str, type]] = [
         ("node_count", ct.c_size_t),
         ("nodes", ct.c_void_p),
         ("element_count", ct.c_size_t),
@@ -73,7 +149,28 @@ class MeshView(ct.Structure):
 
 
 class ItemInfo(ct.Structure):
-    _fields_ = [
+    """
+    Expose the native item info structure through ctypes.
+
+    Attributes:
+        _fields_: Field names and ctypes storage types in native ABI order.
+        name: UTF-8 name stored in the native structure.
+        instance: Owning instance of this mesh or assembly entry.
+        set_name: UTF-8 name of the referenced node or surface set.
+        value: Scalar value stored with this assembly entry.
+        location: Cartesian coordinates of the reference point.
+        reference: Zero-based reference-point index, or −1 when absent.
+    """
+
+    if TYPE_CHECKING:
+        name: bytes | None
+        instance: bytes | None
+        set_name: bytes | None
+        value: float
+        location: ct.Array[ct.c_double]
+        reference: int
+
+    _fields_: list[tuple[str, type]] = [
         ("name", ct.c_char_p),
         ("instance", ct.c_char_p),
         ("set_name", ct.c_char_p),
@@ -84,13 +181,32 @@ class ItemInfo(ct.Structure):
 
 
 class Array(ct.Structure):
-    """Borrows contiguous CPU double storage for the duration of a C call."""
+    """
+    Borrows contiguous CPU double storage for the duration of a C call.
 
-    _fields_ = [("data", ct.c_void_p), ("count", ct.c_size_t)]
+    Attributes:
+        _fields_: Field names and ctypes storage types in native ABI order.
+        data: Address of the contiguous double buffer, or None for a null pointer.
+        count: Number of scalar entries in the borrowed buffer.
+    """
+
+    if TYPE_CHECKING:
+        data: int | None
+        count: int
+
+    _fields_: list[tuple[str, type]] = [("data", ct.c_void_p), ("count", ct.c_size_t)]
 
     @classmethod
-    def borrow(cls, tensor):
-        """Returns a checked view; callers retain the tensor until the call returns."""
+    def borrow(cls, tensor: torch.Tensor) -> Self:
+        """
+        Returns a checked view; callers retain the tensor until the call returns.
+
+        Args:
+            tensor: Tensor whose storage or values are passed to the operation.
+
+        Returns:
+            An instance of this class with the requested state.
+        """
         if (
             tensor.dtype != torch.float64
             or tensor.device.type != "cpu"
@@ -101,11 +217,43 @@ class Array(ct.Structure):
 
 
 class InstanceMesh(ct.Structure):
-    _fields_ = [("name", ct.c_char_p), ("coordinates", Array)]
+    """
+    Expose the native instance mesh structure through ctypes.
+
+    Attributes:
+        _fields_: Field names and ctypes storage types in native ABI order.
+        name: UTF-8 name stored in the native structure.
+        coordinates: Cartesian coordinates in node-label order.
+    """
+
+    if TYPE_CHECKING:
+        name: bytes | None
+        coordinates: Array
+
+    _fields_: list[tuple[str, type]] = [("name", ct.c_char_p), ("coordinates", Array)]
 
 
 class MeshTable(ct.Structure):
-    _fields_ = [
+    """
+    Expose the native mesh table structure through ctypes.
+
+    Attributes:
+        _fields_: Field names and ctypes storage types in native ABI order.
+        instance: Owning instance of this mesh or assembly entry.
+        name: UTF-8 name stored in the native structure.
+        cell_type: UTF-8 cell type, or None for a node set.
+        indices: Address of the packed local index table.
+        count: Number of scalar entries in the borrowed buffer.
+    """
+
+    if TYPE_CHECKING:
+        instance: int
+        name: bytes | None
+        cell_type: bytes | None
+        indices: int | None
+        count: int
+
+    _fields_: list[tuple[str, type]] = [
         ("instance", ct.c_size_t),
         ("name", ct.c_char_p),
         ("cell_type", ct.c_char_p),
@@ -115,20 +263,43 @@ class MeshTable(ct.Structure):
 
 
 class ModelHandle:
-    def __init__(self, function, *arguments):
-        """Takes ownership of the model created by a native constructor."""
-        self.ptr = ct.c_void_p()
+    """
+    Expose the native model handle structure through ctypes.
+
+    Attributes:
+        ptr: Opaque native handle retained by this wrapper.
+    """
+
+    def __init__(self, function: Callable[..., Any], *arguments: Any) -> None:
+        """
+        Takes ownership of the model created by a native constructor.
+
+        Args:
+            function: Native entry point to invoke.
+            *arguments: Arguments.
+        """
+        self.ptr: ct.c_void_p = ct.c_void_p()
         check(function(*arguments, ct.byref(self.ptr)))
         weakref.finalize(self, lib.torchfea_free_model, self.ptr)
 
-    def clone(self):
-        """Copies the native configuration while sharing immutable geometry."""
+    def clone(self) -> ModelHandle:
+        """
+        Copies the native configuration while sharing immutable geometry.
+
+        Returns:
+            Clone.
+        """
         return ModelHandle(lib.torchfea_clone_model, self.ptr)
 
     @contextmanager
-    def tensor_assembly(self):
-        """Lends an immutable model snapshot to a LibTorch operator."""
-        key = ct.c_int64()
+    def tensor_assembly(self) -> Iterator[int]:
+        """
+        Lends an immutable model snapshot to a LibTorch operator.
+
+        Yields:
+            Tensor assembly.
+        """
+        key: ct.c_int64 = ct.c_int64()
         check(lib.torchfea_share_tensor_assembly(self.ptr, ct.byref(key)))
         try:
             yield key.value
@@ -136,24 +307,37 @@ class ModelHandle:
             lib.torchfea_release_tensor_assembly(key)
 
 
-def _load_library():
-    """Loads the native library and verifies the ABI before creating any handles."""
-    name = {"win32": "torchfea.dll", "darwin": "libtorchfea.dylib"}.get(
+def _load_library() -> ct.CDLL:
+    """
+    Loads the native library and verifies the ABI before creating any handles.
+
+    Returns:
+        Load library.
+    """
+    name: str = {"win32": "torchfea.dll", "darwin": "libtorchfea.dylib"}.get(
         sys.platform, "libtorchfea.so"
     )
-    override = os.getenv("TORCHFEA_LIBRARY")
-    runtime = None if override else _packaged_mkl()
-    library = ct.CDLL(str(override or Path(__file__).with_name(name)))
+    override: str | None = os.getenv("TORCHFEA_LIBRARY")
+    runtime: ct.CDLL | tuple[ct.CDLL, Any] | None = (
+        None if override else _packaged_mkl()
+    )
+    library: ct.CDLL = ct.CDLL(str(override or Path(__file__).with_name(name)))
     library._mkl_runtime = runtime
+    handle: type[ct.c_void_p]
+    string: type[ct.c_char_p]
+    size: type[ct.c_size_t]
     handle, string, size = ct.c_void_p, ct.c_char_p, ct.c_size_t
+    out_handle: Any
+    real: type[ct.c_double]
+    index: type[ct.c_int32]
     out_handle, real, index = ct.POINTER(handle), ct.c_double, ct.c_int32
-    status = ct.c_int
+    status: type[ct.c_int] = ct.c_int
     library.torchfea_abi_version.restype = ct.c_uint32
     if library.torchfea_abi_version() != 2:
         raise ImportError(
             "TorchFEA requires native ABI 2; rebuild the library and Python package together"
         )
-    signatures = {
+    signatures: dict[str, Any] = {
         "abi_version": (ct.c_uint32, []),
         "error": (string, []),
         "enable_logging": (status, [index, string, index]),
@@ -246,16 +430,21 @@ def _load_library():
         "displacement": (status, [handle, handle, size]),
     }
     for symbol, (return_type, argument_types) in signatures.items():
-        function = getattr(library, "torchfea_" + symbol)
+        function: Any = getattr(library, "torchfea_" + symbol)
         function.restype = return_type
         function.argtypes = argument_types
     return library
 
 
-lib = _load_library()
+lib: ct.CDLL = _load_library()
 
 
-def check(status):
-    """Raises a Python exception with the native thread-local error description."""
+def check(status: int) -> None:
+    """
+    Raises a Python exception with the native thread-local error description.
+
+    Args:
+        status: Status code returned by the native C interface.
+    """
     if status:
         raise RuntimeError(lib.torchfea_error().decode(errors="replace"))

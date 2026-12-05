@@ -26,7 +26,7 @@ from .model import (
 
 _torch.set_default_dtype(_torch.float64)
 
-__all__ = [
+__all__: list[str] = [
     "FEA_INP",
     "Assembly",
     "FEAController",

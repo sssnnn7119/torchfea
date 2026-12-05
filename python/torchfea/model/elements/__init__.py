@@ -1,3 +1,7 @@
+from __future__ import annotations
+
+from typing import Any
+
 import torch
 
 from . import materials
@@ -7,19 +11,26 @@ from .dimension3.surfaces import Q4, Q8, T3, T6, BaseSurface, initialize_surface
 
 
 def initialize_element(
-    element_type: str, elems_index: torch.Tensor, elems: torch.Tensor, *args, **kwargs
+    element_type: str,
+    elems_index: torch.Tensor,
+    elems: torch.Tensor,
+    *args: Any,
+    **kwargs: Any,
 ) -> BaseElement:
     """
     Initialize the element based on the element type.
 
     Args:
-        element_type (str): The type of the element to initialize.
-        elems (np.ndarray): The elements array containing element connectivity.
-        nodes (torch.Tensor): The nodes array containing node coordinates.
-        materials (torch.Tensor): The materials array containing material properties.
+        element_type: The type of the element to initialize.
+        elems_index: Element indices within the parent part.
+        elems: The elements array containing element connectivity.
+        *args: Additional positional arguments accepted by the underlying
+            implementation.
+        **kwargs: Additional keyword arguments accepted by the underlying
+            implementation.
 
     Returns:
-        Element_Base: An instance of the specified element type.
+        An instance of the specified element type.
     """
     for cls in BaseElement._subclasses.values():
         if issubclass(cls, BaseElement) and cls.__name__ == element_type:
@@ -27,7 +38,7 @@ def initialize_element(
     raise ValueError(f"Element type '{element_type}' is not recognized.")
 
 
-__all__ = [
+__all__: list[str] = [
     "C3D4",
     "C3D6",
     "C3D8",

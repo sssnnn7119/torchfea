@@ -261,7 +261,7 @@ torchfea_status torchfea_add_pressure(torchfea_model *p_model, const char *p_ins
         std::unique_lock lock(p_model->m_mutex);
         auto &assembly = p_model->m_model.m_assembly;
         const std::string name = p_name ? p_name : "pressure-" + std::to_string(assembly.m_loads.size() + 1);
-        assembly.add_load({p_instance, p_surface, p_pressure, name});
+        assembly.add_load({LoadKind::pressure, p_instance, p_surface, name, {p_pressure}});
     });
 }
 torchfea_status torchfea_fix_nodes(torchfea_model *p_model, const char *p_instance, const char *p_node_set)
@@ -817,22 +817,23 @@ torchfea_status torchfea_get_sensitivity(const torchfea_model *p_model, torchfea
             assembly = p_model->m_model.m_assembly;
             solver = p_model->m_model.m_solver;
         }
-        const auto objective_derivatives = [&]() {
-            Vector gc(p_gc.count), design(p_design_count);
-            if (!p_objective(p_context, gc.data(), p_gc.count, design.data(), p_design_count))
-                throw std::runtime_error("Objective differentiation failed");
-            return std::make_pair(std::move(gc), std::move(design));
-        };
-        const auto work_derivative = [&](const Vector &p_w) {
-            Vector design(p_design_count);
-            if (!p_work(p_context, p_w.data(), p_gc.count, design.data(), p_design_count))
+        const auto gc = at::tensor(at::ArrayRef<double>(p_gc.data, p_gc.count), at::kDouble);
+        const auto objective_gc = at::empty_like(gc);
+        const auto objective_design = at::empty({static_cast<int64_t>(p_design_count)}, at::kDouble);
+        if (!p_objective(p_context, objective_gc.data_ptr<double>(), p_gc.count,
+                         objective_design.data_ptr<double>(), p_design_count))
+            throw std::runtime_error("Objective differentiation failed");
+
+        const auto work_derivative = [&](const Tensor &p_adjoint) {
+            auto design = at::empty_like(objective_design);
+            if (!p_work(p_context, p_adjoint.const_data_ptr<double>(), p_gc.count,
+                        design.data_ptr<double>(), p_design_count))
                 throw std::runtime_error("Residual work differentiation failed");
             return design;
         };
-        const auto gradient =
-            solver.get_sensitivity(assembly, Eigen::Map<const Vector>(p_gc.data, p_gc.count),
-                                   objective_derivatives, work_derivative);
-        std::copy(gradient.begin(), gradient.end(), p_out);
+        const auto gradient = solver.get_sensitivity(assembly, gc, objective_gc, objective_design, work_derivative);
+        if (p_design_count)
+            std::copy_n(gradient.const_data_ptr<double>(), p_design_count, p_out);
     });
 }
 

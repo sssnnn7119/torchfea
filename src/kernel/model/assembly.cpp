@@ -47,11 +47,6 @@ namespace torchfea
             throw std::invalid_argument("Unknown instance or node set: " + p_instance + "/" + p_node_set);
         }
     }
-    void Assembly::add_load(Pressure p_load)
-    {
-        add_load(
-            Load{LoadKind::pressure, p_load.m_instance, p_load.m_surface, p_load.m_name, {p_load.m_value}});
-    }
     size_t Assembly::load_parameter_count() const
     {
         size_t count = 0;

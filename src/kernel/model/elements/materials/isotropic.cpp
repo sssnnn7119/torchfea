@@ -10,6 +10,11 @@ namespace torchfea
         using Pair = std::tuple<Tensor, Tensor>;
         using Derivatives =
             std::tuple<Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor>;
+        /// Broadcasts a material coefficient to the deformation-gradient batch.
+        ///
+        /// @param[in] value Value.
+        /// @param[in] F Deformation gradient at each integration point.
+        /// @return Field.
         Tensor field(const Tensor &value, const Tensor &F)
         {
             const auto p = value.to(F.options());
@@ -24,17 +29,33 @@ namespace torchfea
                               "Cannot broadcast parameter to deformation field");
             return p;
         }
+        /// Looks up the relative precision of the tensor scalar type.
+        ///
+        /// @param[in] type Type.
+        /// @return Relative precision of the tensor scalar type.
         double epsilon(at::ScalarType type)
         {
             return type == at::kDouble ? std::numeric_limits<double>::epsilon()
                                        : std::numeric_limits<float>::epsilon();
         }
+        /// Looks up the smallest positive normal value of the tensor scalar type.
+        ///
+        /// @param[in] type Type.
+        /// @return Smallest positive normal value of the tensor scalar type.
         double tiny(at::ScalarType type)
         {
             return type == at::kDouble ? std::numeric_limits<double>::min()
                                        : std::numeric_limits<float>::min();
         }
         // W and its analytical first and second derivatives in the order (I1bar, I2bar, J).
+        /// Differentiates the strain energy with respect to the modified invariants.
+        ///
+        /// @param[in] law Selected isotropic constitutive law.
+        /// @param[in] parameters Parameters in the order required by the constitutive law.
+        /// @param[in] I1bar First modified invariant.
+        /// @param[in] I2bar Second modified invariant.
+        /// @param[in] J Determinant of the deformation gradient.
+        /// @return Energy density and derivatives with respect to the modified invariants and volume.
         Derivatives derivatives(IsotropicLaw law, at::TensorList parameters, const Tensor &I1bar,
                                 const Tensor &I2bar, const Tensor &J)
         {
@@ -127,6 +148,10 @@ namespace torchfea
                 throw std::invalid_argument("Expected an invariant-based material");
             }
         }
+        /// Computes the eigenvalues of symmetric three-by-three tensors.
+        ///
+        /// @param[in] input Input.
+        /// @return Eigenvalues of symmetric three-by-three tensors.
         Tensor symmetric_eigenvalues_3x3(const Tensor &input)
         {
             auto C = (0.5 * (input + input.transpose((-1), (-2))));
@@ -160,12 +185,20 @@ namespace torchfea
             return at::where(repeated.index({Ellipsis, None}), mean.index({Ellipsis, None}).expand_as(roots),
                              roots);
         }
+        /// Normalizes vectors along their component dimension.
+        ///
+        /// @param[in] vector Vector.
+        /// @return Vectors along their component dimension.
         Tensor normalize_vector(const Tensor &vector)
         {
             auto minimum = tiny(vector.scalar_type());
             auto norm = at::sqrt((vector * vector).sum((-1), true));
             return (vector / norm.clamp_min(minimum));
         }
+        /// Computes the eigenvalues and eigenvectors of symmetric three-by-three tensors.
+        ///
+        /// @param[in] input Input.
+        /// @return Eigenvalues and eigenvectors of symmetric three-by-three tensors.
         Pair symmetric_eigensystem_3x3(const Tensor &input)
         {
             auto C = (0.5 * (input + input.transpose((-1), (-2))));
@@ -211,6 +244,12 @@ namespace torchfea
             eigensystem = at::where(triple.index({Ellipsis, None, None}), eye, eigensystem);
             return {eigenvalues, eigensystem};
         }
+        /// Computes the principal-stretch terms used by the Ogden law.
+        ///
+        /// @param[in] alpha_parameter Ogden exponents in material order.
+        /// @param[in] F Deformation gradient at each integration point.
+        /// @param[in] J Determinant of the deformation gradient.
+        /// @return Spectral factors for evaluating the Ogden stress and tangent.
         std::tuple<Tensor, Tensor, Tensor, Tensor, Tensor, Tensor> spectral_quantities(
             const Tensor &alpha_parameter, const Tensor &F, const Tensor &J)
         {
@@ -226,6 +265,15 @@ namespace torchfea
             auto H = at::einsum("geai,gemi,gebi->gemab", {eigenvectors, h, eigenvectors});
             return {C, eigenvalues, eigenvectors, stretch_power_sum, q, H};
         }
+        /// Evaluates the spectral Ogden constitutive response.
+        ///
+        /// @param[in] F Deformation gradient at each integration point.
+        /// @param[in] J Determinant of the deformation gradient.
+        /// @param[in] invF Inverse deformation gradient.
+        /// @param[in] mu_parameter Ogden shear coefficients in material order.
+        /// @param[in] alpha_parameter Ogden exponents in material order.
+        /// @param[in] kappa Bulk modulus of the material.
+        /// @return Spectral Ogden constitutive response.
         Pair ogden_response(const Tensor &F, const Tensor &J, const Tensor &invF, const Tensor &mu_parameter,
                             const Tensor &alpha_parameter, const Tensor &kappa)
         {
@@ -304,6 +352,14 @@ namespace torchfea
             auto C_tangent = (2.0 * (dA_Ft + direct));
             return {s, C_tangent};
         }
+        /// Evaluates the Ogden energy density from principal stretches.
+        ///
+        /// @param[in] F Deformation gradient at each integration point.
+        /// @param[in] J Determinant of the deformation gradient.
+        /// @param[in] mu_parameter Ogden shear coefficients in material order.
+        /// @param[in] alpha_parameter Ogden exponents in material order.
+        /// @param[in] kappa_parameter Bulk modulus controlling the volumetric response.
+        /// @return Ogden energy density from principal stretches.
         Tensor ogden_energy(const Tensor &F, const Tensor &J, const Tensor &mu_parameter,
                             const Tensor &alpha_parameter, const Tensor &kappa_parameter)
         {

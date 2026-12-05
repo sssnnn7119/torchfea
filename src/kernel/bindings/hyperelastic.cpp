@@ -1,4 +1,3 @@
-#include "bindings/hyperelastic.h"
 #include "model/elements/materials/hyperelastic.h"
 #include "model/elements/materials/isotropic.h"
 #include <torch/library.h>
@@ -8,6 +7,11 @@ namespace torchfea
     namespace
     {
         using OptionalTensor = std::optional<Tensor>;
+        /// Resolves a material name to its constitutive law.
+        ///
+        /// @param[in] law Selected isotropic constitutive law.
+        /// @param[in] parameters Parameters in the order required by the constitutive law.
+        /// @return Material name to its constitutive law.
         IsotropicLaw material_law(int64_t law, at::TensorList parameters)
         {
             TORCH_CHECK_VALUE(law >= 0 && law <= static_cast<int64_t>(IsotropicLaw::Ogden),
@@ -18,11 +22,26 @@ namespace torchfea
             return type;
         }
 
+        /// Evaluates the strain or potential energy for the supplied state.
+        ///
+        /// @param[in] F Deformation gradient at each integration point.
+        /// @param[in] parameters Parameters in the order required by the constitutive law.
+        /// @param[in] law Selected isotropic constitutive law.
+        /// @param[in] J Determinant of the deformation gradient.
+        /// @return Strain or potential energy for the supplied state.
         Tensor energy(const Tensor &F, at::TensorList parameters, int64_t law, const OptionalTensor &J)
         {
             return isotropic_energy(material_law(law, parameters), parameters, F, J);
         }
 
+        /// Computes the stress and constitutive tangent.
+        ///
+        /// @param[in] F Deformation gradient at each integration point.
+        /// @param[in] parameters Parameters in the order required by the constitutive law.
+        /// @param[in] law Selected isotropic constitutive law.
+        /// @param[in] J Determinant of the deformation gradient.
+        /// @param[in] invF Inverse deformation gradient.
+        /// @return Stress and tangent tensors.
         std::tuple<Tensor, Tensor> constitutive(const Tensor &F, at::TensorList parameters, int64_t law,
                                                 const OptionalTensor &J, const OptionalTensor &invF)
         {

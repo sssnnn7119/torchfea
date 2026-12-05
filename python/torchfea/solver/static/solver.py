@@ -1,9 +1,14 @@
 """Static equilibrium and discrete adjoint sensitivity analysis."""
 
+from __future__ import annotations
+
 import ctypes as ct
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar, Token
 from copy import copy
+from typing import TYPE_CHECKING, Any, Self
 
 import torch
 
@@ -14,29 +19,107 @@ from ...model.loads import BodyForce
 from ..basesolver import BaseSolver
 from .result import StaticResult, _ResultHandle
 
-logger = logging.getLogger(__name__)
+if TYPE_CHECKING:
+    from torchfea._native import ModelHandle
+    from torchfea.model.loads.base import BaseLoad
+    from torchfea.solver.sparse_solver import SparseSolver
+
+
+logger: logging.Logger = logging.getLogger(__name__)
+
+
+_result_factor: ContextVar[SparseSolver] = ContextVar("torchfea_result_factor")
+"""Result factorization borrowed by a synchronous native solver call in this context."""
+
+
+@contextmanager
+def _use_result_factor(result: StaticResult) -> Iterator[None]:
+    """Make a saved factorization available to the native solver for this call.
+
+    Args:
+        result: Equilibrium result with a factorized stiffness matrix.
+
+    Yields:
+        Control to the native Jacobian or adjoint calculation.
+    """
+    if result.K_solver is None:
+        raise RuntimeError("The result needs a factorized stiffness matrix")
+    token: Token = _result_factor.set(result.K_solver)
+    try:
+        yield
+    finally:
+        _result_factor.reset(token)
+
+
+@torch.library.impl("torchfea::_solve_result_tangent", "CompositeImplicitAutograd")
+def _solve_result_tangent(rhs: torch.Tensor) -> torch.Tensor:
+    """Apply the result's configured sparse solver to the native right-hand side.
+
+    Args:
+        rhs: Vector or matrix of right-hand sides in reduced coordinates.
+
+    Returns:
+        Solutions in the same order and shape as the right-hand sides.
+    """
+    return _result_factor.get().solve(rhs)
 
 
 class StaticImplicitSolver(BaseSolver):
-    _serialized_attributes_exclude = ["device"]
+    """
+    Solve static equilibrium by load continuation and Newton iteration.
+
+    Attributes:
+        _serialized_attributes_exclude: Transient attributes excluded from the
+            serialized definition.
+        device: Device on which the native kernels execute.
+        maximum_iteration: Maximum nonlinear iterations allowed per solve increment.
+        tol_error: Residual tolerance for the legacy convergence criterion.
+        initial_increment: Load-factor increment attempted at the first continuation
+            step.
+        maximum_increment: Largest permitted load-factor increment.
+        minimum_increment: Smallest permitted load-factor increment after cutback.
+        cutback_factor: Multiplier applied to an increment after a failed solve.
+        growth_factor: Multiplier for the next increment following convergence.
+        maximum_cutbacks: Maximum number of retries with a smaller load increment.
+        assembly: Assembly providing the model geometry and registered objects.
+    """
+
+    _serialized_attributes_exclude: list[str] = ["device"]
 
     def __init__(
         self,
-        maximum_iteration=10000,
-        tol_error=1e-5,
-        initial_increment=1.0,
-        maximum_increment=1.0,
-        minimum_increment=1e-4,
-        cutback_factor=0.5,
-        growth_factor=1.5,
-        maximum_cutbacks=12,
+        maximum_iteration: int = 10000,
+        tol_error: float = 1e-5,
+        initial_increment: float = 1.0,
+        maximum_increment: float = 1.0,
+        minimum_increment: float = 1e-4,
+        cutback_factor: float = 0.5,
+        growth_factor: float = 1.5,
+        maximum_cutbacks: int = 12,
         *,
-        device="cpu",
-    ):
-        """Selects the native compute device. Model inputs, callbacks and results use CPU tensors."""
-        self.device = str(torch.device(device))
-        self.maximum_iteration = maximum_iteration
-        self.tol_error = tol_error
+        device: str | torch.device = "cpu",
+    ) -> None:
+        """
+        Selects the native compute device. Model inputs, callbacks and results use CPU tensors.
+
+        Args:
+            maximum_iteration: Maximum nonlinear iterations allowed per solve
+                increment.
+            tol_error: Residual tolerance for the legacy convergence criterion.
+            initial_increment: Load-factor increment attempted at the first
+                continuation step.
+            maximum_increment: Largest permitted load-factor increment.
+            minimum_increment: Smallest permitted load-factor increment after
+                cutback.
+            cutback_factor: Multiplier applied to an increment after a failed solve.
+            growth_factor: Multiplier for the next increment following convergence.
+            maximum_cutbacks: Maximum number of retries with a smaller load
+                increment.
+            device: Device on which the native kernels execute.
+        """
+        self.device: str = str(torch.device(device))
+        self.maximum_iteration: int = maximum_iteration
+        self.tol_error: float = tol_error
         if (
             not 0 < initial_increment <= 1
             or not 0 < minimum_increment <= maximum_increment <= 1
@@ -44,20 +127,28 @@ class StaticImplicitSolver(BaseSolver):
             raise ValueError("Invalid load increment limits")
         if not 0 < cutback_factor < 1 or growth_factor < 1 or maximum_cutbacks < 0:
             raise ValueError("Invalid load cutback or growth controls")
-        self.initial_increment = initial_increment
-        self.maximum_increment = maximum_increment
-        self.minimum_increment = minimum_increment
-        self.cutback_factor = cutback_factor
-        self.growth_factor = growth_factor
-        self.maximum_cutbacks = maximum_cutbacks
+        self.initial_increment: float = initial_increment
+        self.maximum_increment: float = maximum_increment
+        self.minimum_increment: float = minimum_increment
+        self.cutback_factor: float = cutback_factor
+        self.growth_factor: float = growth_factor
+        self.maximum_cutbacks: int = maximum_cutbacks
         self.assembly: Assembly | None = None
 
     @classmethod
-    def _deserialize(cls, data):
-        """Deserialize a solver and migrate archives without continuation fields."""
-        solver = super()._deserialize(data)
+    def _deserialize(cls, data: tuple[Any, Any]) -> Self:
+        """
+        Deserialize a solver and migrate archives without continuation fields.
+
+        Args:
+            data: Data to parse or restore in the current record.
+
+        Returns:
+            An instance of this class with the requested state.
+        """
+        solver: Self = super()._deserialize(data)
         solver.device = "cpu"
-        defaults = {
+        defaults: dict[str, Any] = {
             "initial_increment": 1.0,
             "maximum_increment": 1.0,
             "minimum_increment": 1e-4,
@@ -70,12 +161,22 @@ class StaticImplicitSolver(BaseSolver):
                 setattr(solver, name, value)
         return solver
 
-    def _set_device(self, model):
-        """Selects the execution device independently of the model's serialized definition."""
+    def _set_device(self, model: ModelHandle) -> None:
+        """
+        Selects the execution device independently of the model's serialized definition.
+
+        Args:
+            model: Handle to the native model definition.
+        """
         check(lib.torchfea_set_solver_device(model.ptr, str(self.device).encode()))
 
     def _configure(self) -> Assembly:
-        """Transfers the solver settings and returns the bound assembly."""
+        """
+        Transfers the solver settings and returns the bound assembly.
+
+        Returns:
+            Configure.
+        """
         if self.assembly is None:
             raise ValueError("Assign this solver to an FEAController before solving")
         self.assembly._ensure_model()
@@ -85,7 +186,7 @@ class StaticImplicitSolver(BaseSolver):
                 self.assembly._model.ptr, self.tol_error, self.maximum_iteration
             )
         )
-        controls = Continuation(
+        controls: Continuation = Continuation(
             *(getattr(self, name) for name, _ in Continuation._fields_)
         )
         check(
@@ -100,12 +201,24 @@ class StaticImplicitSolver(BaseSolver):
         *,
         tolerance: float | None = None,
     ) -> StaticResult:
-        """Solves from GC0. An explicit tolerance requests strict residual convergence."""
-        assembly = self._configure()
+        """
+        Solves from GC0. An explicit tolerance requests strict residual convergence.
+
+        Args:
+            GC0: Initial generalized coordinates.
+            need_jacobian: Whether to compute equilibrium derivatives with respect to the active loads.
+            tolerance: Explicit residual tolerance for strict convergence.
+
+        Returns:
+            Saved equilibrium and its convergence diagnostics.
+        """
+        assembly: Assembly = self._configure()
+        nodes: torch.Tensor
+        loads: torch.Tensor
         nodes, loads = assembly._variables()
-        model = assembly._snapshot()
-        ptr = ct.c_void_p()
-        initial = None
+        model: ModelHandle = assembly._snapshot()
+        ptr: ct.c_void_p = ct.c_void_p()
+        initial: torch.Tensor | None = None
         if GC0 is None and assembly._authored:
             GC0 = assembly._GC
         if GC0 is not None:
@@ -121,7 +234,7 @@ class StaticImplicitSolver(BaseSolver):
                 ct.byref(ptr),
             )
         )
-        result = StaticResult._from_native(_ResultHandle(ptr))
+        result: StaticResult = StaticResult._from_native(_ResultHandle(ptr))
         result._model, result._owner = model, assembly
         if (
             result.converged
@@ -146,33 +259,64 @@ class StaticImplicitSolver(BaseSolver):
     def get_jacobian(
         self, result: StaticResult, load_names: list[str] | None = None
     ) -> dict[str, torch.Tensor]:
-        """Computes dGC/dp at the saved work conditions, grouped by load name."""
-        assembly = self._configure()
+        """
+        Computes dGC/dp at the saved work conditions, grouped by load name.
+
+        Args:
+            result: Saved equilibrium state.
+            load_names: Registered loads in the requested Jacobian column order.
+
+        Returns:
+            DGC/dp at the saved work conditions, grouped by load name.
+        """
+        assembly: Assembly = self._configure()
         if result._owner is not None and result._owner is not assembly:
             raise ValueError("The result belongs to a different model")
         assembly.set_work_conditions(result.work_conditions)
-        load_info = assembly.get_work_conditions().load_info
-        names = list(load_info)
-        selected = names if load_names is None else load_names
-        ranges = {}
-        offset = 0
+        load_info: dict[str, torch.Tensor] = assembly.get_work_conditions().load_info
+        names: list[str] = list(load_info)
+        selected: list[str] = names if load_names is None else load_names
+        ranges: dict[str, range] = {}
+        offset: int = 0
         for name in names:
-            count = load_info[name].numel()
+            count: int = load_info[name].numel()
             ranges[name] = range(offset, offset + count)
             offset += count
-        columns = [col for name in selected for col in ranges[name]]
-        model = result._model or assembly._snapshot()
-        with model.tensor_assembly() as snapshot:
-            jacobian = torch.ops.torchfea.get_jacobian(snapshot, result.GC, columns)
-        widths = [len(ranges[name]) for name in selected]
+        columns: list[int] = [col for name in selected for col in ranges[name]]
+        model: ModelHandle = result._model or assembly._snapshot()
+        if not result.if_factorized:
+            result.factorize_stiffness_matrix(assembly)
+        with model.tensor_assembly() as snapshot, _use_result_factor(result):
+            jacobian: torch.Tensor = torch.ops.torchfea.get_jacobian.factorized(
+                snapshot, result.GC, columns
+            )
+        widths: list[int] = [len(ranges[name]) for name in selected]
         return dict(zip(selected, jacobian.split(widths, dim=1)))
 
     def get_total_energy(self, GC_now: torch.Tensor) -> torch.Tensor:
-        """Evaluates the total potential on the current assembly."""
+        """
+        Evaluates the total potential on the current assembly.
+
+        Args:
+            GC_now: Current independent generalized coordinates.
+
+        Returns:
+            Total potential on the current assembly.
+        """
         return self._configure()._total_Potential_Energy(GC=GC_now)
 
-    def get_stiffness_matrix(self, GC_now: torch.Tensor):
-        """Returns the assembled residual and sparse tangent in reduced coordinates."""
+    def get_stiffness_matrix(
+        self, GC_now: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """
+        Returns the assembled residual and sparse tangent in reduced coordinates.
+
+        Args:
+            GC_now: Current independent generalized coordinates.
+
+        Returns:
+            Reduced residual, sparse tangent indices and tangent values.
+        """
         return self._configure().assemble_Stiffness_Matrix(GC=GC_now)
 
     @torch.enable_grad()
@@ -184,10 +328,23 @@ class StaticImplicitSolver(BaseSolver):
         apply_func: Callable[[Assembly, torch.Tensor], None],
         compute_objective_func: Callable[[StaticResult, Assembly], torch.Tensor],
     ) -> torch.Tensor:
-        """Differentiates J(GC, design) subject to the assembled equilibrium R(GC, design) = 0.
+        """
+        Differentiates J(GC, design) subject to the assembled equilibrium R(GC, design) = 0.
 
         apply_func(assembly, design) binds differentiable model data at the solved design.
         compute_objective_func(result, assembly) returns a scalar depending on the equilibrium.
+
+        Args:
+            fe_result: Equilibrium state at which to evaluate the derivative.
+            design_vars: Design tensor with respect to which the objective is
+                differentiated.
+            apply_func: Callback that applies the design tensor to the assembly.
+            compute_objective_func: Callback that evaluates a scalar objective from
+                the result and assembly.
+
+        Returns:
+            Total derivative of the scalar objective with respect to the design
+            tensor.
         """
         if self.assembly is None or (
             fe_result._owner is not None and fe_result._owner is not self.assembly
@@ -196,9 +353,9 @@ class StaticImplicitSolver(BaseSolver):
 
         # Restore the solved work conditions before factorizing, including for archive replay.
         if self.assembly._authored:
-            assembly = self.assembly.design_copy()
+            assembly: Assembly = self.assembly.design_copy()
             assembly.set_work_conditions(fe_result.work_conditions)
-            model = fe_result._model or assembly._snapshot()
+            model: ModelHandle | None = fe_result._model or assembly._snapshot()
         elif fe_result._model is None:
             assembly = Assembly(self.assembly._snapshot())
             assembly.set_work_conditions(fe_result.work_conditions)
@@ -208,15 +365,17 @@ class StaticImplicitSolver(BaseSolver):
             assembly = Assembly(model.clone())
         if fe_result._model is None:
             self._set_device(model)
-        result = copy(fe_result)
+        result: StaticResult = copy(fe_result)
         result.GC = fe_result.GC.detach().clone().requires_grad_(True)
-        design = design_vars.detach().to(device="cpu", copy=True).requires_grad_(True)
+        design: torch.Tensor = (
+            design_vars.detach().to(device="cpu", copy=True).requires_grad_(True)
+        )
 
         with model.tensor_assembly() as equilibrium:
             apply_func(assembly, design)
             result.displacement = assembly.displacement(result.GC)
-            objective = compute_objective_func(result, assembly)
-            applied_model = assembly._snapshot()
+            objective: torch.Tensor = compute_objective_func(result, assembly)
+            applied_model: ModelHandle = assembly._snapshot()
             self._set_device(applied_model)
             with applied_model.tensor_assembly() as applied:
                 return torch.ops.torchfea.get_sensitivity(
@@ -229,9 +388,29 @@ class StaticImplicitSolver(BaseSolver):
                 )
 
     def get_jacobian_sensitivity(
-        self, fe_result, design_vars, load_names, apply_func, compute_objective_func
-    ):
-        """Differentiates an objective of one equilibrium and its load Jacobian."""
+        self,
+        fe_result: StaticResult,
+        design_vars: torch.Tensor,
+        load_names: list[str],
+        apply_func: Callable[[Assembly, torch.Tensor], None],
+        compute_objective_func: Callable[[StaticResult, Assembly], torch.Tensor],
+    ) -> torch.Tensor:
+        """
+        Differentiates an objective of one equilibrium and its load Jacobian.
+
+        Args:
+            fe_result: Equilibrium state at which to evaluate the derivative.
+            design_vars: Design tensor with respect to which the objective is
+                differentiated.
+            load_names: Registered loads in the requested Jacobian column order.
+            apply_func: Callback that applies the design tensor to the assembly.
+            compute_objective_func: Callback that evaluates a scalar objective from
+                the result and assembly.
+
+        Returns:
+            Design derivative including the objective's dependence on the load
+            Jacobian.
+        """
         return self.get_jacobian_sensitivity_multistep(
             [fe_result],
             design_vars,
@@ -243,53 +422,71 @@ class StaticImplicitSolver(BaseSolver):
     @torch.enable_grad()
     @cpu_tensors()
     def get_jacobian_sensitivity_multistep(
-        self, fe_results, design_vars, load_names, apply_func, compute_objective_funcs
-    ):
-        """Applies the load-Jacobian adjoint at each result's saved working conditions."""
-        assembly = self.assembly
+        self,
+        fe_results: list[StaticResult],
+        design_vars: torch.Tensor,
+        load_names: list[str],
+        apply_func: Callable[[Assembly, torch.Tensor], None],
+        compute_objective_funcs: Callable[[list[StaticResult], Assembly], torch.Tensor],
+    ) -> torch.Tensor:
+        """
+        Applies the load-Jacobian adjoint at each result's saved working conditions.
+
+        Args:
+            fe_results: Equilibria in the order expected by the objective callback.
+            design_vars: Design tensor with respect to which the objective is
+                differentiated.
+            load_names: Registered loads in the requested Jacobian column order.
+            apply_func: Callback that applies the design tensor to the assembly.
+            compute_objective_funcs: Callback that evaluates the joint objective
+                from the ordered results and assembly.
+
+        Returns:
+            Design derivative accumulated across all supplied equilibria.
+        """
+        assembly: Assembly | None = self.assembly
         if assembly is None:
             raise ValueError("Assign an assembly before computing sensitivity")
-        native = isinstance(assembly, Assembly)
+        native: bool = isinstance(assembly, Assembly)
         if native:
             for result in fe_results:
                 if result._owner is not None and result._owner is not assembly:
                     raise ValueError("The result belongs to a different model")
             assembly = assembly.design_copy()
-        design = design_vars.detach().to(device="cpu", copy=True).requires_grad_(True)
+        design: torch.Tensor = (
+            design_vars.detach().to(device="cpu", copy=True).requires_grad_(True)
+        )
         apply_func(assembly, design)
         if not native:
             assembly.initialize()
-        results = [copy(result) for result in fe_results]
+        results: list[StaticResult] = [copy(result) for result in fe_results]
         try:
             for result in results:
                 assembly.set_work_conditions(result.work_conditions)
                 if not result.if_factorized:
                     result.factorize_stiffness_matrix(assembly)
-                columns = result.jacobian
-                if not columns.keys() >= set(load_names):
-                    columns = self.get_jacobian(result, load_names)
+                blocks: dict[str, torch.Tensor] = result.jacobian
+                if not blocks.keys() >= set(load_names):
+                    blocks = self.get_jacobian(result, load_names)
                 result.jacobian = {
                     key: value.detach().clone().requires_grad_(True)
-                    for key, value in columns.items()
+                    for key, value in blocks.items()
                 }
                 result.GC = result.GC.detach().clone().requires_grad_(True)
                 if native:
                     result.displacement = assembly.displacement(result.GC)
 
-            objective = compute_objective_funcs(results, assembly)
-            work = objective
+            objective: torch.Tensor = compute_objective_funcs(results, assembly)
+            step_work: list[torch.Tensor] = []
             logger.info("Computing Jacobian sensitivity for each step:")
             logger.info(" -Step 0/%d sensitivity computed.\r", len(results))
             for step, result in enumerate(results, start=1):
                 assembly.set_work_conditions(result.work_conditions)
-                columns = [result.jacobian[name] for name in load_names]
-                dx, dy = torch.ops.torchfea.objective_partials(
-                    objective, result.GC, columns
-                )
-                w0 = -result.K_solver.solve(dx)
-                jacobian = torch.cat(columns, dim=1).detach() if columns else dy
+                columns: list[torch.Tensor] = [
+                    result.jacobian[name] for name in load_names
+                ]
                 if native:
-                    parameters = [
+                    parameters: list[torch.Tensor] = [
                         assembly.get_load(name)._parameters.reshape(-1)
                         for name in load_names
                     ]
@@ -298,17 +495,19 @@ class StaticImplicitSolver(BaseSolver):
                         assembly._loads[name]._parameters.flatten()
                         for name in load_names
                     ]
-                loads = (
+                loads: torch.Tensor = (
                     (torch.cat(parameters) if parameters else result.GC.new_empty(0))
                     .detach()
                     .requires_grad_(True)
                 )
-                equilibrium_residual = assembly.assemble_force(GC=result.GC)
-                offset = 0
+                equilibrium_residual: torch.Tensor = assembly.assemble_force(
+                    GC=result.GC
+                )
+                offset: int = 0
                 for name, parameter in zip(load_names, parameters):
-                    value = loads.narrow(0, offset, parameter.numel())
+                    value: torch.Tensor = loads.narrow(0, offset, parameter.numel())
                     if native:
-                        load = assembly.get_load(name)
+                        load: BaseLoad = assembly.get_load(name)
                         if not isinstance(load, BodyForce):
                             load._parameters = value
                     else:
@@ -316,17 +515,24 @@ class StaticImplicitSolver(BaseSolver):
                             assembly._loads[name]._parameters
                         )
                     offset += parameter.numel()
-                residual = assembly.assemble_force(GC=result.GC)
-                w1 = result.K_solver.solve(dy)
-                load_work, rhs = torch.ops.torchfea.jacobian_work(
-                    residual, result.GC, loads, jacobian, w1
-                )
-                correction = result.K_solver.solve(rhs) if torch.any(rhs) else rhs
-                work = (
-                    work + load_work + torch.dot(w0 + correction, equilibrium_residual)
-                )
+                residual: torch.Tensor = assembly.assemble_force(GC=result.GC)
+                with _use_result_factor(result):
+                    step_work.append(
+                        torch.ops.torchfea.jacobian_adjoint_work(
+                            objective,
+                            result.GC,
+                            columns,
+                            loads,
+                            equilibrium_residual,
+                            residual,
+                        )
+                    )
                 logger.info(" -Step %d/%d sensitivity computed.", step, len(results))
-            sensitivity = torch.ops.torchfea.design_derivative(work, design)
+            sensitivity: torch.Tensor = (
+                torch.ops.torchfea.get_jacobian_sensitivity_multistep(
+                    objective, design, step_work
+                )
+            )
         finally:
             for result in results:
                 result.remove_stored_factorization()
@@ -336,16 +542,21 @@ class StaticImplicitSolver(BaseSolver):
         return sensitivity
 
     @classmethod
-    def _detach_recursive(cls, obj: object, visited: set = None):
+    def _detach_recursive(cls, obj: object, visited: set | None = None) -> None:
         """
         Recursively detach tensors to clean up the computation graph.
+
         For mutable containers (list, dict, objects), replaces tensors with detached versions.
         This avoids inplace detach_() errors on views.
+
+        Args:
+            obj: Object being inspected or serialized.
+            visited: Identities already visited while traversing the object graph.
         """
         if visited is None:
             visited = set()
 
-        obj_id = id(obj)
+        obj_id: int = id(obj)
         if obj_id in visited:
             return
         visited.add(obj_id)

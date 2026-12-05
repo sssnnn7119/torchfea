@@ -13,6 +13,8 @@ namespace torchfea
     {
       public:
         /// Returns the logger shared by the native library and its language bindings.
+        ///
+        /// @return Logger shared by the native library and its language bindings.
         static Logger &instance();
 
         /// Replaces both output destinations after successfully opening the requested file.
@@ -44,7 +46,13 @@ namespace torchfea
         }
 
       private:
+        /// Initializes the native logger.
         Logger() = default;
+        /// Writes a message to the enabled logging destinations.
+        ///
+        /// @param[in] p_level Severity of this log record.
+        /// @param[in] p_name Registered name used for lookup.
+        /// @param[in] p_message Text of the log record.
         void emit(int p_level, std::string_view p_name, std::string_view p_message);
         std::mutex m_mutex;
         std::atomic<int> m_minimum{INT32_MAX};

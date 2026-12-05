@@ -1,13 +1,18 @@
 """Owns a static equilibrium result and its equilibrium fields."""
 
+from __future__ import annotations
+
 import ctypes as ct
 import os
 import weakref
 import zipfile
-from typing import Self
+from collections.abc import Callable
+from os import PathLike
+from typing import TYPE_CHECKING, Any, Self
 
 import numpy as np
 import torch
+from scipy.sparse import csr_matrix
 
 from ..._native import ModelHandle, ResultInfo, check, lib
 from ...io.archive import staged_archive
@@ -16,29 +21,89 @@ from ...model.assembly import WorkCondition
 from ..baseresult import BaseResult
 from ..sparse_solver import SparseSolver
 
+if TYPE_CHECKING:
+    from torchfea.model.assembly import Assembly
+
 
 class _ResultHandle:
-    def __init__(self, ptr):
-        """Releases the native result when its final Python owner is gone."""
-        self.ptr = ptr
+    """
+    Own a native result handle and release it when the Python wrapper is collected.
+
+    Attributes:
+        ptr: Opaque native handle retained by this wrapper.
+    """
+
+    def __init__(self, ptr: ct.c_void_p) -> None:
+        """
+        Releases the native result when its final Python owner is gone.
+
+        Args:
+            ptr: Opaque native handle retained by this wrapper.
+        """
+        self.ptr: ct.c_void_p = ptr
         weakref.finalize(self, lib.torchfea_free_result, ptr)
 
 
 class StaticResult(BaseResult):
+    """
+    Retain an equilibrium state and the data needed for adjoint evaluation.
+
+    Attributes:
+        GC: Independent generalized coordinates in assembly order.
+        work_conditions: Active objects and load values for this solve.
+        jacobian: The Jacobian matrix (dGC/dLoadParams) of the static FEA result.
+        total_time: Total elapsed time for the analysis.
+        time_items: Elapsed times grouped by solver stage.
+        converged: Whether the equilibrium convergence criterion was satisfied.
+        model_hash: Fingerprint of the model definition used to produce the result.
+        compatibility_hash: Fingerprint used to check result and model
+            compatibility.
+        _model: Handle retaining the compiled native model.
+        _owner: Assembly to which the saved equilibrium belongs.
+        _handle: Handle that owns the native result.
+        displacement: Nodal displacements in global Cartesian coordinates.
+        load_factor: Fraction of the prescribed load reached by the solve.
+        K_solver: Reusable solver for the factorized equilibrium tangent.
+        K_sp: Sparse equilibrium tangent at the saved solution.
+        if_factorized: Flag indicating whether the stiffness matrix has been
+            factorized
+    """
+
+    displacement: torch.Tensor
+    _model: ModelHandle | None
+    _owner: Assembly | None
+    load_factor: float
+    _handle: _ResultHandle | None
+
     def __init__(
         self,
-        GC,
-        work_conditions,
-        jacobian=None,
-        total_time=0.0,
-        time_items=None,
-        converged=True,
-        model_hash=None,
-        compatibility_hash=None,
-    ):
-        self.GC = GC.detach().to(device="cpu", copy=True)
-        self.work_conditions = work_conditions
-        self.jacobian = (
+        GC: torch.Tensor,
+        work_conditions: WorkCondition | None,
+        jacobian: dict[str, torch.Tensor] | None = None,
+        total_time: float = 0.0,
+        time_items: dict[str, list[float]] | None = None,
+        converged: bool = True,
+        model_hash: str | None = None,
+        compatibility_hash: str | None = None,
+    ) -> None:
+        """
+        Initialize Static Result with the supplied configuration.
+
+        Args:
+            GC: Independent generalized coordinates in assembly order.
+            work_conditions: Active objects and load values for this solve.
+            jacobian: Equilibrium coordinate derivatives keyed by load name.
+            total_time: Total elapsed time for the analysis.
+            time_items: Elapsed times grouped by solver stage.
+            converged: Whether the equilibrium convergence criterion was satisfied.
+            model_hash: Fingerprint of the model definition used to produce the
+                result.
+            compatibility_hash: Fingerprint used to check result and model
+                compatibility.
+        """
+        self.GC: torch.Tensor = GC.detach().to(device="cpu", copy=True)
+        self.work_conditions: WorkCondition = work_conditions
+        self.jacobian: dict[str, torch.Tensor] = (
             {}
             if jacobian is None
             else {
@@ -46,26 +111,37 @@ class StaticResult(BaseResult):
                 for name, value in jacobian.items()
             }
         )
-        self.total_time = total_time
-        self.time_items = {} if time_items is None else time_items
-        self.converged = converged
-        self.model_hash = model_hash
-        self.compatibility_hash = compatibility_hash
+        self.total_time: float = total_time
+        self.time_items: dict[str, list[float]] = (
+            {} if time_items is None else time_items
+        )
+        self.converged: bool = converged
+        self.model_hash: str | None = model_hash
+        self.compatibility_hash: str | None = compatibility_hash
         self._model = self._owner = self._handle = None
         self.remove_stored_factorization()
 
     @classmethod
-    def _from_native(cls, handle):
-        self = cls.__new__(cls)
+    def _from_native(cls, handle: _ResultHandle) -> Self:
+        """
+        From native.
+
+        Args:
+            handle: Owner of the native resource being wrapped.
+
+        Returns:
+            An instance of this class with the requested state.
+        """
+        self: Self = cls.__new__(cls)
         self.remove_stored_factorization()
         self.model_hash = self.compatibility_hash = None
         self.jacobian = {}
         self._handle = handle
-        self._model: ModelHandle | None = None
-        self._owner: ModelHandle | None = None
-        info = ResultInfo()
+        self._model = None
+        self._owner = None
+        info: ResultInfo = ResultInfo()
         check(lib.torchfea_get_result_info(handle.ptr, ct.byref(info)))
-        self.displacement: torch.Tensor = torch.empty(
+        self.displacement = torch.empty(
             (info.node_count, 3), dtype=torch.float64, device="cpu"
         )
         check(
@@ -74,6 +150,8 @@ class StaticResult(BaseResult):
             )
         )
         self.GC = self._read_vector(lib.torchfea_coordinates)
+        converged: ct.c_bool
+        factor: ct.c_double
         converged, factor = ct.c_bool(), ct.c_double()
         check(
             lib.torchfea_result_convergence(
@@ -84,11 +162,11 @@ class StaticResult(BaseResult):
         self.load_factor = factor.value
         self.time_items = {}
         for stage, name in enumerate(("assemble", "linear", "line_search", "step")):
-            count = ct.c_size_t()
+            count: ct.c_size_t = ct.c_size_t()
             check(
                 lib.torchfea_result_timings(handle.ptr, stage, None, 0, ct.byref(count))
             )
-            values = (ct.c_double * count.value)()
+            values: ct.Array[ct.c_double] | torch.Tensor = (ct.c_double * count.value)()
             check(
                 lib.torchfea_result_timings(
                     handle.ptr, stage, values, count.value, ct.byref(count)
@@ -98,7 +176,7 @@ class StaticResult(BaseResult):
         self.work_conditions = WorkCondition()
         values = self._read_vector(lib.torchfea_result_loads)
         for index, value in enumerate(values):
-            name = ct.c_char_p()
+            name: str | ct.c_char_p = ct.c_char_p()
             check(lib.torchfea_result_load_name(handle.ptr, index, ct.byref(name)))
             if name.value is None:
                 self.work_conditions._unnamed_values = values
@@ -109,32 +187,60 @@ class StaticResult(BaseResult):
         for name, components in self.work_conditions.load_info.items():
             self.work_conditions.load_info[name] = torch.stack(components)
 
-        value = ct.c_double()
+        value: ct.c_double = ct.c_double()
         check(lib.torchfea_result_time(handle.ptr, ct.byref(value)))
         self.total_time = value.value
         return self
 
-    def __getstate__(self):
-        state = self.__dict__.copy()
+    def __getstate__(self) -> dict[str, Any]:
+        """
+        Exclude non-pickle-able objects (K_solver/K_sp) from serialized state.
+
+        Returns:
+            Getstate.
+        """
+        state: dict[str, Any] = self.__dict__.copy()
         for name in ("_handle", "_model", "_owner", "K_solver", "K_sp"):
             state.pop(name, None)
         return state
 
-    def __setstate__(self, state):
+    def __setstate__(self, state: Any) -> None:
+        """
+        Restore state and reset K_solver/K_sp to None after deserialization.
+
+        Args:
+            state: State retained for restoration or objective evaluation.
+        """
         self.__dict__.update(state)
         self._handle = self._model = self._owner = None
         self.remove_stored_factorization()
 
-    def __copy__(self):
-        result = type(self).__new__(type(self))
+    def __copy__(self) -> Self:
+        """
+        Copy.
+
+        Returns:
+            An instance of this class with the requested state.
+        """
+        result: Self = type(self).__new__(type(self))
         result.__dict__ = self.__dict__.copy()
         return result
 
-    def _read_vector(self, function) -> torch.Tensor:
-        """Copies a variable-length vector from the native result."""
-        size = ct.c_size_t()
+    def _read_vector(self, function: Callable[..., Any]) -> torch.Tensor:
+        """
+        Copies a variable-length vector from the native result.
+
+        Args:
+            function: Native entry point to invoke.
+
+        Returns:
+            Independent copy of the native double array on the CPU.
+        """
+        size: ct.c_size_t = ct.c_size_t()
         check(function(self._handle.ptr, None, 0, ct.byref(size)))
-        values = torch.empty(size.value, dtype=torch.float64, device="cpu")
+        values: torch.Tensor = torch.empty(
+            size.value, dtype=torch.float64, device="cpu"
+        )
         check(
             function(
                 self._handle.ptr, values.data_ptr(), values.numel(), ct.byref(size)
@@ -144,11 +250,19 @@ class StaticResult(BaseResult):
 
     @classmethod
     def load(cls, path: str | os.PathLike[str]) -> Self:
-        """Restores fields from a native result archive for postprocessing."""
+        """
+        Restores fields from a native result archive for postprocessing.
+
+        Args:
+            path: Filesystem path to the input or output file.
+
+        Returns:
+            An instance of this class with the requested state.
+        """
         with np.load(path, allow_pickle=False) as archive:
             if "work_conditions" in archive.files:
-                fields = read_object(path, "work_conditions")
-                conditions = (
+                fields: Any = read_object(path, "work_conditions")
+                conditions: WorkCondition | None = (
                     WorkCondition._deserialize(fields) if fields is not None else None
                 )
                 return cls(
@@ -162,9 +276,9 @@ class StaticResult(BaseResult):
                     if "compatibility_hash" in archive.files
                     else None,
                 )
-        ptr = ct.c_void_p()
+        ptr: ct.c_void_p = ct.c_void_p()
         check(lib.torchfea_load_result(os.fsencode(path), ct.byref(ptr)))
-        result = cls._from_native(_ResultHandle(ptr))
+        result: Self = cls._from_native(_ResultHandle(ptr))
         with np.load(path, allow_pickle=False) as archive:
             for attr in ("model_hash", "compatibility_hash"):
                 if attr in archive.files:
@@ -175,8 +289,13 @@ class StaticResult(BaseResult):
                 )
         return result
 
-    def save(self, path):
-        """Writes the native result, including GC and displacement, to an NPZ file."""
+    def save(self, path: str | PathLike[str]) -> None:
+        """
+        Writes the native result, including GC and displacement, to an NPZ file.
+
+        Args:
+            path: Filesystem path to the input or output file.
+        """
         if self._handle is None:
             return self._save_fields(path)
         with staged_archive(path) as temporary:
@@ -185,35 +304,42 @@ class StaticResult(BaseResult):
                 temporary, "a", compression=zipfile.ZIP_DEFLATED
             ) as archive:
                 for attr in ("model_hash", "compatibility_hash"):
-                    value = getattr(self, attr, None)
+                    value: Any | None = getattr(self, attr, None)
                     if value:
                         with archive.open(attr + ".npy", "w") as stream:
                             np.save(stream, np.array(value))
                 if self.work_conditions.ins_enabled:
-                    record = np.empty((), dtype=object)
+                    record: np.ndarray = np.empty((), dtype=object)
                     record[()] = self.work_conditions._definition_record()
                     with archive.open("assembly_work_conditions.npy", "w") as stream:
                         np.save(stream, record)
 
-    def factorize_stiffness_matrix(self, assembly):
-        """Factorize the reduced stiffness matrix for repeated sensitivity solves."""
-        assembly.set_work_conditions(self.work_conditions)
-        K_indices, K_values = assembly.assemble_Stiffness_Matrix(GC=self.GC)[1:]
-        solver = SparseSolver.from_coo(K_indices, K_values, self.GC.numel())
-        solver.factorize()
-        self.K_solver = solver
-        self.K_sp = solver.matrix
-        self.if_factorized = True
+    def factorize_stiffness_matrix(self, assembly: Assembly) -> None:
+        """
+        Factorize the reduced stiffness matrix for repeated sensitivity solves.
 
-    def remove_stored_factorization(self):
+        Args:
+            assembly: Assembly providing the model geometry and registered objects.
         """
-        Remove the stored factorization of the stiffness matrix to free up memory.
-        """
+        assembly.set_work_conditions(self.work_conditions)
+        K_indices: torch.Tensor
+        K_values: torch.Tensor
+        K_indices, K_values = assembly.assemble_Stiffness_Matrix(GC=self.GC)[1:]
+        solver: SparseSolver = SparseSolver.from_coo(
+            K_indices, K_values, self.GC.numel()
+        )
+        solver.factorize()
+        self.K_solver: SparseSolver | None = solver
+        self.K_sp: csr_matrix | None = solver.matrix
+        self.if_factorized: bool = True
+
+    def remove_stored_factorization(self) -> None:
+        """Remove the stored factorization of the stiffness matrix to free up memory."""
         self.K_solver = None
         self.K_sp = None
         self.if_factorized = False
 
-    def _save_fields(self, path: str):
+    def _save_fields(self, path: str | PathLike[str]) -> None:
         """
         Save the static FEA result to a file.
 
@@ -222,10 +348,10 @@ class StaticResult(BaseResult):
         """
         if not self.model_hash:
             raise ValueError("Cannot save a result without a model hash.")
-        serialized_work_conditions = np.empty((), dtype=object)
+        serialized_work_conditions: np.ndarray = np.empty((), dtype=object)
         serialized_work_conditions[()] = self.work_conditions._serialize()
 
-        archive = dict(
+        archive: dict[Any, Any] = dict(
             GC=self.GC.cpu().numpy(),
             work_conditions=serialized_work_conditions,
             total_time=self.total_time,

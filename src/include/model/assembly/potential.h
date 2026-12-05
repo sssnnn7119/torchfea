@@ -35,7 +35,12 @@ namespace torchfea
         /// @return Reduced dimension.
         int size() const;
         /// Returns the device used to integrate and assemble the nodal equations.
+        ///
+        /// @return Device used to integrate and assemble the nodal equations.
         at::Device device() const { return m_device; }
+        /// Scales the applied loads for a continuation increment.
+        ///
+        /// @param[in] p_factor Fraction of the prescribed load reached by the solve.
         void set_load_factor(double p_factor);
 
         /// Assembles the total potential and requested derivatives.
