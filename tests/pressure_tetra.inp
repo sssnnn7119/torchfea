@@ -1,0 +1,18 @@
+*Part, name=Tet
+*Node
+10, 0, 0, 0
+20, 1, 0, 0
+30, 0, 1, 0
+40, 0, 0, 1
+*Element, type=C3D4, elset=Solid
+5, 10, 20, 30, 40
+*Nset, nset=Fixed
+10, 20, 30
+*Surface, type=ELEMENT, name=Loaded
+5, S3
+*Solid Section, elset=Solid, material=Rubber
+,
+*End Part
+*Material, name=Rubber
+*Hyperelastic, neo hooke
+0.225, 0.444444

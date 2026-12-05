@@ -8,7 +8,7 @@ __pycache__/
 *.npz
 # paper
 latex/*.*
-
+.old/
 # Distribution / packaging
 .Python
 build/

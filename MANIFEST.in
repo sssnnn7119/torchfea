@@ -1,0 +1,7 @@
+include CMakeLists.txt
+recursive-include cmake *.in
+recursive-include include *.h *.hpp
+recursive-include src *.h *.cpp
+graft thirdparty/eigen
+recursive-include examples *.h *.cpp *.inp *.py
+include tests/native_abi.c tests/cell_derivatives.cpp tests/pressure_tetra.inp

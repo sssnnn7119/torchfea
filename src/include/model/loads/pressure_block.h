@@ -1,0 +1,15 @@
+#pragma once
+#include "model/energy_block.h"
+namespace torchfea
+{
+    class PressureBlock final : public EnergyBlock
+    {
+      public:
+        /// Builds pressure integration cells from the named surface.
+        /// @param[in] p_faces Oriented triangle indices into the instance mesh.
+        explicit PressureBlock(const std::vector<Face> &p_faces);
+        CellResponse evaluate(const Tensor &p_positions, int64_t p_first_cell,
+                              bool p_derivatives) const override;
+    };
+
+} // namespace torchfea

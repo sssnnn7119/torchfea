@@ -1,0 +1,9 @@
+#pragma once
+#include <string>
+/// Returns the kernel source snapshot embedded in this build.
+/// @return UTF-8 source text in deterministic file order.
+inline std::string kernel_source() {
+    std::string document;
+    @source_text@
+    return document;
+}
