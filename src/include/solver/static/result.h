@@ -1,16 +1,17 @@
 #pragma once
+#include "solver/baseresult.h"
 #include "types/coordinates.h"
 #include "model/work_condition.h"
 #include <filesystem>
 #include <vector>
 namespace torchfea
 {
-    class StaticResult
+    class StaticResult : public BaseResult
     {
       public:
         std::vector<double> m_generalized_coordinates;
         std::vector<Point> m_displacement;
-        double m_energy, m_residual, m_total_time;
+        double m_energy, m_residual;
         WorkCondition m_work_conditions;
         int m_iterations = 0;
         bool m_converged = true;

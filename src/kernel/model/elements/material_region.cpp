@@ -34,7 +34,7 @@ namespace torchfea
                                    const c10::IValue &p_nu)
     {
         const auto young = material_parameter(p_young), poisson = material_parameter(p_nu);
-        const auto [lambda, mu] = lame_parameters(young, poisson);
+        const auto [lambda, mu] = LinearElastic::lame_parameters(young, poisson);
         p_fields.write(&MaterialMembers::m_type, 2);
         p_fields.write(&MaterialMembers::m_e, young);
         p_fields.write(&MaterialMembers::m_nu, poisson);

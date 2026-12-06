@@ -110,7 +110,7 @@ namespace torchfea
                 if (auto nodes = instance.node_set(name))
                 {
                     names.push_back(name);
-                    rows.push_back(at::tensor(*nodes, at::kLong));
+                    rows.push_back(at::tensor(nodes->get(), at::kLong));
                 }
             };
             for (const auto &[name, _] : instance.m_part->m_node_sets)
@@ -280,12 +280,15 @@ namespace torchfea
         /// @param[in] p_storage Time interval for recording state histories.
         /// @param[in] p_next Next.
         /// @return Sample times and corresponding coordinate, velocity and acceleration histories.
-        ExplicitHistory integrate_explicit(int64_t p_id, const Tensor &p_gc, const Tensor &p_velocity,
+        std::tuple<std::vector<Tensor>, std::vector<Tensor>, std::vector<Tensor>, std::vector<double>, double>
+        integrate_explicit(int64_t p_id, const Tensor &p_gc, const Tensor &p_velocity,
                                           const Tensor &p_inverse, double p_step, double p_end,
                                           double p_storage, double p_next)
         {
-            return explicit_dynamics(*get_tensor_assembly(p_id), p_gc, p_velocity, p_inverse, p_step, p_end, p_storage,
-                                     p_next);
+            const DynamicExplicitSolver solver(p_step, p_end, p_storage);
+            auto [history, next_storage] = solver.solve(*get_tensor_assembly(p_id), p_gc, p_velocity, p_inverse, p_next);
+            return {std::move(history.m_coordinates), std::move(history.m_velocities),
+                    std::move(history.m_accelerations), std::move(history.m_times), next_storage};
         }
 
         /// Advances the assembly using implicit time integration.
@@ -303,11 +306,15 @@ namespace torchfea
         /// @param[in] tol Tol.
         /// @param[in] p_assembly_gc Generalized coordinates of the assembly.
         /// @return Sample times and corresponding coordinate, velocity and acceleration histories.
-        DynamicHistory integrate_implicit(int64_t p_id, const Tensor &gc, const Tensor &v, const Tensor &i,
+        std::tuple<std::vector<Tensor>, std::vector<Tensor>, std::vector<Tensor>, std::vector<double>>
+        integrate_implicit(int64_t p_id, const Tensor &gc, const Tensor &v, const Tensor &i,
                                           const Tensor &m, double dt, double end, double beta, double gamma,
                                           int64_t iterations, double tol, const std::optional<Tensor> &p_assembly_gc)
         {
-            return implicit_dynamics(*get_tensor_assembly(p_id), gc, v, i, m, dt, end, beta, gamma, iterations, tol, p_assembly_gc);
+            const DynamicImplicitSolver solver(dt, end, beta, gamma, iterations, tol);
+            auto history = solver.solve(*get_tensor_assembly(p_id), gc, v, i, m, p_assembly_gc);
+            return {std::move(history.m_coordinates), std::move(history.m_velocities),
+                    std::move(history.m_accelerations), std::move(history.m_times)};
         }
 
         /// Creates an initial field directly from the size of the active coordinate reduction.
@@ -352,11 +359,11 @@ namespace torchfea
                   "float _6, float _7, float _8, int _9, float _10, Tensor? assembly_gc=None) "
                   "-> (Tensor[], Tensor[], Tensor[], float[])",
                   torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(integrate_implicit)));
-            m.def("critical_timestep", TORCH_FN(critical_timestep));
+            m.def("critical_timestep", TORCH_FN(DynamicExplicitSolver::critical_timestep));
             m.def("explicit_dynamics",
                   torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(integrate_explicit)));
             m.def("inverse_lumped_mass", torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd,
-                                                         TORCH_FN(inverse_lumped_mass)));
+                                                         TORCH_FN(DynamicExplicitSolver::inverse_lumped_mass)));
             m.def("node_sets",
                   torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(node_sets)));
             m.def("disabled_instances", torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(disabled_instances)));

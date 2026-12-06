@@ -5,10 +5,12 @@
 #include "model/loads/load.h"
 #include "model/constraints/couple.h"
 #include "model/reference_points.h"
-#include "model/boundarys/boundary_condition.h"
+#include "model/boundarys/base.h"
 
 namespace torchfea
 {
+    class Potential;
+
     class Assembly
     {
         /// Resolves a node set used by a boundary or coupling on this instance.
@@ -29,9 +31,15 @@ namespace torchfea
         bool block_enabled(const std::string &p_block) const;
         std::map<std::string, std::vector<MaterialRegion>> m_material_overrides;
         std::vector<Load> m_loads;
-        std::vector<BoundaryCondition> m_boundaries;
+        std::vector<BoundaryDefinition> m_boundaries;
         std::vector<ReferencePoint> m_reference_points;
         std::vector<Couple> m_constraints;
+
+        /// Prepares the assembled potential for the active loads, materials and constraints.
+        /// @return Evaluation state borrowing this assembly for the duration of the solve.
+        Potential prepare_potential() const &;
+        /// Prevents preparation from borrowing a temporary assembly.
+        Potential prepare_potential() const && = delete;
 
         /// Assembles the reduced analytic cell forces with a differentiable coordinate map.
         ///
@@ -57,7 +65,7 @@ namespace torchfea
         std::vector<double> load_parameters() const;
         /// Fixes the Cartesian coordinates of a node set.
         /// @param[in] p_boundary Instance and node set to fix.
-        void add_boundary(BoundaryCondition p_boundary);
+        void add_boundary(BoundaryDefinition p_boundary);
         /// Adds a reference point in the undeformed configuration.
         /// @param[in] p_reference Reference point in model coordinates.
         /// @return Zero-based reference point index.

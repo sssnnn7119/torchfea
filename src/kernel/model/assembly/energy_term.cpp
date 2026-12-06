@@ -1,11 +1,8 @@
 #include "model/assembly/energy_term.h"
 #include "model/assembly.h"
 #include "model/elements/factory.h"
-#include "model/elements/dimension3/isoparametric.h"
 #include "model/elements/reference_cell.h"
-#include "model/loads/pressure_block.h"
-#include "model/loads/body_force.h"
-#include "model/loads/isoparametric_pressure.h"
+#include "model/loads/base.h"
 
 namespace torchfea
 {
@@ -37,41 +34,14 @@ namespace torchfea
                         block.m_indices.insert(block.m_indices.end(), first, first + width);
                     }
                 if (!block.m_indices.empty())
-                    terms.push_back(
-                        {std::make_unique<IsoparametricSolid>(block, p_reference, region), 1, {}});
+                    terms.push_back({make_element(block, p_reference, region), 1, {}});
             }
         }
-        int64_t load_index = 0;
+        int64_t parameter_offset = 0;
         for (const auto &load : p_assembly.m_loads)
         {
-            if (load.m_kind != LoadKind::pressure)
-            {
-                if (load.m_kind == LoadKind::body_force)
-                {
-                    const auto key = part.table_name(load.m_instance, load.m_set);
-                    for (int axis = 0; axis < 3; ++axis)
-                        terms.push_back({std::make_unique<BodyForceBlock>(
-                                             part.block_type(key), part.m_cells.at(key), p_reference, axis),
-                                         load.values()[axis],
-                                         {},
-                                         load_index + axis});
-                }
-                load_index += load.values().size();
-                continue;
-            }
-            const auto &faces = part.m_surface_cells.at(part.table_name(load.m_instance, load.m_set));
-            for (const auto &[width, indices] : faces)
-            {
-                if (width == 3)
-                    terms.push_back(
-                        {std::make_unique<PressureBlock>(indices), load.values()[0], {}, load_index});
-                else
-                    terms.push_back({std::make_unique<IsoparametricPressure>(width, indices, p_reference.device()),
-                                     load.values()[0],
-                                     {},
-                                     load_index});
-            }
-            ++load_index;
+            load_model(load.m_kind).append_energy_terms(load, part, p_reference, parameter_offset, terms);
+            parameter_offset += load.values().size();
         }
         for (auto &term : terms)
             term.m_block->m_nodes = term.m_block->m_nodes.to(p_reference.device());

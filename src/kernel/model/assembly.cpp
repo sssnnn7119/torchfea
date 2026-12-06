@@ -1,6 +1,8 @@
 #include "model/assembly.h"
 #include "model/assembly/reduced_coordinates.h"
 #include "model/assembly/energy_term.h"
+#include "model/assembly/potential.h"
+#include "model/loads/base.h"
 #include <torch/csrc/autograd/autograd.h>
 #include <algorithm>
 #include <cmath>
@@ -9,6 +11,11 @@
 
 namespace torchfea
 {
+    Potential Assembly::prepare_potential() const &
+    {
+        return Potential(*this);
+    }
+
     bool Assembly::block_enabled(const std::string &p_block) const
     {
         const auto &owners = m_instance.m_part->m_block_instances;
@@ -68,36 +75,21 @@ namespace torchfea
     }
     void Assembly::add_load(Load p_load)
     {
-        if (!m_instance.m_part ||
-            p_load.values().size() != (p_load.m_kind == LoadKind::pressure ? 1 : 3) ||
+        const auto &model = load_model(p_load.m_kind);
+        if (!m_instance.m_part || p_load.values().size() != model.parameter_count() ||
             !std::all_of(p_load.values().begin(), p_load.values().end(),
-                         [](double value) { return std::isfinite(value); }))
+                         [](double p_value) { return std::isfinite(p_value); }))
             throw std::invalid_argument("Invalid load parameters");
-        if (p_load.m_kind == LoadKind::body_force || p_load.m_kind == LoadKind::pressure)
-        {
-            const auto target = m_instance.m_part->table_name(p_load.m_instance, p_load.m_set);
-            if ((p_load.m_kind == LoadKind::body_force
-                     ? !m_instance.m_part->m_cells.contains(target)
-                     : !m_instance.m_part->m_surfaces.contains(target)))
-                throw std::invalid_argument("Unknown load target " + p_load.m_set);
-        }
-        else if (p_load.m_reference < 0 ||
-                 static_cast<size_t>(p_load.m_reference) >= m_reference_points.size())
-            throw std::invalid_argument("Unknown load reference point");
+        model.validate_target(p_load, *m_instance.m_part, m_reference_points.size());
         if (p_load.m_name.empty() || std::any_of(m_loads.begin(), m_loads.end(), [&](const Load &other) {
                 return other.m_name == p_load.m_name;
             }))
             throw std::invalid_argument("Empty or duplicate load name");
         m_loads.push_back(std::move(p_load));
     }
-    void Assembly::add_boundary(BoundaryCondition p_boundary)
+    void Assembly::add_boundary(BoundaryDefinition p_boundary)
     {
-        if (p_boundary.m_reference < 0)
-            require_node_set(p_boundary.m_instance, p_boundary.m_node_set);
-        else if (static_cast<size_t>(p_boundary.m_reference) >= m_reference_points.size())
-            throw std::invalid_argument("Unknown boundary reference point");
-        if (p_boundary.m_axes < 0 || p_boundary.m_axes > (p_boundary.m_reference < 0 ? 7 : 63))
-            throw std::invalid_argument("Invalid constrained components");
+        boundary_model(p_boundary).validate(p_boundary, m_instance, m_reference_points.size());
         m_boundaries.push_back(std::move(p_boundary));
     }
     int Assembly::add_reference_point(ReferencePoint p_reference)

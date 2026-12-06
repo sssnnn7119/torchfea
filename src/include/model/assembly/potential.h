@@ -8,6 +8,7 @@ namespace torchfea
     // Assembly uses a fixed nodal sparsity pattern and the exact constrained tangent B' K B + R x''.
     class Potential
     {
+        friend class Assembly;
         ReducedCoordinates m_coordinates;
         at::Device m_device;
         Tensor m_column_starts, m_axes;
@@ -27,10 +28,11 @@ namespace torchfea
         void add_derivatives(size_t p_term_index, int64_t p_first_cell, const CellResponse &p_response,
                              Vector &p_force);
 
-      public:
         /// Prepares solid and surface integration kernels.
         /// @param[in] p_assembly Assembly containing the mesh and configured analysis objects.
         explicit Potential(const Assembly &p_assembly);
+
+      public:
         /// Counts coordinates in the reduced potential.
         /// @return Reduced dimension.
         int size() const;

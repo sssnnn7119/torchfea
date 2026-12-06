@@ -1,4 +1,5 @@
 #pragma once
+#include "solver/basesolver.h"
 #include <optional>
 #include <functional>
 #include "model/assembly.h"
@@ -19,7 +20,7 @@ namespace torchfea
         Tensor m_residual;             ///< Residual rebuilt with independent loads.
     };
 
-    class StaticImplicitSolver
+    class StaticImplicitSolver : public BaseSolver
     {
       public:
         double m_tolerance = 1e-5;

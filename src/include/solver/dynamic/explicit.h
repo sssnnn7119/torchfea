@@ -1,34 +1,40 @@
 #pragma once
-#include "model/assembly.h"
+#include "solver/basesolver.h"
+#include "solver/dynamic/result.h"
+
 namespace torchfea
 {
-    using DynamicHistory =
-        std::tuple<std::vector<Tensor>, std::vector<Tensor>, std::vector<Tensor>, std::vector<double>>;
-    using ExplicitHistory = std::tuple<std::vector<Tensor>, std::vector<Tensor>, std::vector<Tensor>,
-                                       std::vector<double>, double>;
-    /// Applies the original explicit solver's safety factor to its reference time step.
-    /// @param[in] p_safety_factor Multiplier of the reference step.
-    /// @return Estimated critical time step in seconds.
-    double critical_timestep(double p_safety_factor);
-    /// Advances the reference central-difference scheme and samples the three state histories.
-    ///
-    /// @param[in] p_model Native model handle used for this operation.
-    /// @param[in] p_gc Independent generalized coordinates.
-    /// @param[in] p_velocity Current generalized velocity vector.
-    /// @param[in] p_inverse_mass Reciprocal lumped mass entries.
-    /// @param[in] p_step Integration step size.
-    /// @param[in] p_end End time of integration.
-    /// @param[in] p_storage_interval Time between saved states.
-    /// @param[in] p_next_storage Next storage.
-    /// @return Coordinates, velocities, accelerations, sample times and the next storage time.
-    ExplicitHistory explicit_dynamics(const Assembly &p_model, const Tensor &p_gc, const Tensor &p_velocity,
-                                     const Tensor &p_inverse_mass, double p_step, double p_end,
-                                     double p_storage_interval, double p_next_storage);
-    /// Forms the reciprocal of the lumped reduced mass.
-    ///
-    /// @param[in] p_gc Independent generalized coordinates.
-    /// @param[in] p_indices Zero-based indices into the corresponding data.
-    /// @param[in] p_values Values corresponding to the entries in index order.
-    /// @return Inverse diagonal masses in reduced order.
-    Tensor inverse_lumped_mass(const Tensor &p_gc, const Tensor &p_indices, const Tensor &p_values);
+    /// Advances the model with the explicit central-difference scheme.
+    class DynamicExplicitSolver final : public BaseSolver
+    {
+      public:
+        /// Configures a time step and the sampling interval.
+        /// @param[in] p_step Integration step in seconds.
+        /// @param[in] p_end End time in seconds.
+        /// @param[in] p_storage_interval Time between saved states.
+        DynamicExplicitSolver(double p_step, double p_end, double p_storage_interval);
+        /// Advances the reduced coordinates and samples the dynamic state.
+        /// @param[in] p_assembly Model used to evaluate the nodal forces.
+        /// @param[in] p_gc Initial generalized coordinates.
+        /// @param[in] p_velocity Initial generalized velocity.
+        /// @param[in] p_inverse_mass Reciprocal lumped mass entries.
+        /// @param[in] p_next_storage Time of the next requested sample.
+        /// @return Sampled state and the next sampling time.
+        ExplicitResult solve(const Assembly &p_assembly, const Tensor &p_gc, const Tensor &p_velocity,
+                             const Tensor &p_inverse_mass, double p_next_storage) const;
+        /// Applies the safety factor to the reference time step.
+        /// @param[in] p_safety_factor Multiplier of the reference step.
+        /// @return Estimated critical time step in seconds.
+        static double critical_timestep(double p_safety_factor);
+        /// Forms the reciprocal of the lumped reduced mass.
+        /// @param[in] p_gc Independent generalized coordinates.
+        /// @param[in] p_indices Reduced mass matrix indices in COO order.
+        /// @param[in] p_values Reduced mass matrix entries in COO order.
+        /// @return Inverse diagonal masses in reduced order.
+        static Tensor inverse_lumped_mass(const Tensor &p_gc, const Tensor &p_indices,
+                                          const Tensor &p_values);
+
+      private:
+        double m_step, m_end, m_storage_interval;
+    };
 } // namespace torchfea

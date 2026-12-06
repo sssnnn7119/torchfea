@@ -2,13 +2,48 @@
 
 namespace torchfea
 {
-    std::tuple<Tensor,Tensor> lame_parameters(const Tensor &p_young, const Tensor &p_poisson)
+    LinearElastic::LinearElastic(const Tensor &p_first, const Tensor &p_second, Parameters p_parameters,
+                                 bool p_cell_parameters)
+        : BaseMaterial({p_first, p_second}, p_cell_parameters), m_parameterization(p_parameters)
     {
-        return {p_young*p_poisson/((1+p_poisson)*(1-2*p_poisson)), p_young/(2*(1+p_poisson))};
     }
 
-    MaterialResponse linear_elastic_response(const Tensor &p_gradient, const Tensor &p_lambda,
-                                             const Tensor &p_mu, bool p_derivatives, bool p_tangent)
+    MaterialResponse LinearElastic::evaluate_field(const Tensor &p_gradient, at::TensorList p_parameters,
+                                                   bool p_derivatives, bool p_tangent) const
+    {
+        TORCH_CHECK_VALUE(p_gradient.dim() == 4 && p_gradient.size(2) == 3 && p_gradient.size(3) == 3,
+                          "Expected deformation gradients [gauss, element, 3, 3]");
+        const auto [first, second] = m_parameterization == Parameters::lame
+                                         ? std::tuple{p_parameters[0], p_parameters[1]}
+                                         : lame_parameters(p_parameters[0], p_parameters[1]);
+        return response_kernel(p_gradient.transpose(-1, -2).reshape({-1, 3, 3}),
+                               parameter_field(first, p_gradient).reshape({-1}),
+                               parameter_field(second, p_gradient).reshape({-1}), p_derivatives, p_tangent);
+    }
+
+    Tensor LinearElastic::strain_energy_density(const Tensor &p_gradient) const
+    {
+        return evaluate_field(p_gradient, m_parameters, false, false)
+            .m_energy_density.view({p_gradient.size(0), p_gradient.size(1)});
+    }
+
+    std::tuple<Tensor, Tensor> LinearElastic::constitutive(const Tensor &p_gradient) const
+    {
+        const auto response = evaluate_field(p_gradient, m_parameters, true, true);
+        return {response.m_stress.reshape_as(p_gradient),
+                response.m_elasticity.transpose(-2, -1)
+                    .reshape({p_gradient.size(0), p_gradient.size(1), 3, 3, 3, 3})
+                    .contiguous()};
+    }
+
+    std::tuple<Tensor, Tensor> LinearElastic::lame_parameters(const Tensor &p_young, const Tensor &p_poisson)
+    {
+        return {p_young * p_poisson / ((1 + p_poisson) * (1 - 2 * p_poisson)),
+                p_young / (2 * (1 + p_poisson))};
+    }
+
+    MaterialResponse LinearElastic::response_kernel(const Tensor &p_gradient, const Tensor &p_lambda,
+                                                    const Tensor &p_mu, bool p_derivatives, bool p_tangent)
     {
         const auto identity = at::eye(3, p_gradient.options());
         const auto strain = (p_gradient.bmm(p_gradient.transpose(1, 2)) - identity) / 2;

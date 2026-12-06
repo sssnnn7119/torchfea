@@ -1,6 +1,8 @@
 #include "model/mesh_operations.h"
 #include "bindings/c_api.h"
 #include "model/loads/surface_pressure.h"
+#include "model/elements/dimension3/base.h"
+#include "model/elements/dimension3/surfaces/base_surface.h"
 #include "model/elements/reference_cell.h"
 #include <torch/library.h>
 #include <algorithm>
@@ -125,18 +127,10 @@ namespace torchfea
                                            const Tensor &p_weights)
         {
             const auto [values, first, second] = interpolate(p_local, p_shapes);
-            const auto vertices = p_nodes.index({p_cells});
-            const auto jacobian = at::einsum("gma,eai->geim", {first, vertices});
-            const auto inverse = jacobian.inverse();
-            const auto gradients = at::einsum("gemi,gma->geia", {inverse, first});
-            const auto weights = jacobian.det() * p_weights.unsqueeze(-1);
-            const auto curvature = at::einsum("gmna,eai->geimn", {second, vertices});
-            const auto inverse_curvature =
-                -at::einsum("gemj,gepk,genl,gejnp->gemlk", {inverse, inverse, inverse, curvature});
-            const auto hessian = at::einsum("gemi,genj,gmna->geija", {inverse, inverse, second}) +
-                                 at::einsum("gemij,gma->geija", {inverse_curvature, first});
-            return {values.unsqueeze(1), gradients, hessian, weights,
-                    gradients * weights.unsqueeze(-1).unsqueeze(-1)};
+            auto geometry = Element3D::quadrature_geometry(p_nodes, p_cells, values, first, second, p_weights);
+            return {std::move(geometry.m_values), std::move(geometry.m_gradients),
+                    std::move(geometry.m_hessians), std::move(geometry.m_weights),
+                    std::move(geometry.m_weighted_gradients)};
         }
 
         /// Collects the lexicographically ordered COO entries and the element-to-COO scatter map.
@@ -153,66 +147,6 @@ namespace torchfea
             auto [unique, scatter, counts] = at::_unique2(keys.flatten(), true, true, false);
             return {dofs.flatten(),
                     at::stack({at::floor_divide(unique, stride), at::remainder(unique, stride)}), scatter};
-        }
-
-        /// Contracts nodal displacement with material-coordinate gradients to form F.
-        ///
-        /// @param[in] p_displacement Displacement.
-        /// @param[in] p_cells Cell connectivity in mesh order.
-        /// @param[in] p_gradients Derivatives at the integration points.
-        /// @return Nodal displacement with material-coordinate gradients to form F.
-        Tensor deformation(const Tensor &p_displacement, const Tensor &p_cells, const Tensor &p_gradients)
-        {
-            return at::eye(3, p_displacement.options()) +
-                   at::einsum("eaj,geia->geji", {p_displacement.index({p_cells}), p_gradients});
-        }
-
-        /// Integrates the stress and, when requested, its closed-form tangent over a block.
-        ///
-        /// @param[in] p_stress First Piola stress in the element kernel convention.
-        /// @param[in] p_elasticity Analytic material derivative of the stress.
-        /// @param[in] p_gradients Derivatives at the integration points.
-        /// @param[in] p_weighted Weighted.
-        /// @param[in] p_force_only Whether to omit the tangent.
-        /// @return Response.
-        std::vector<Tensor> response(const Tensor &p_stress, const Tensor &p_elasticity,
-                                     const Tensor &p_gradients, const Tensor &p_weighted, bool p_force_only)
-        {
-            auto force = at::einsum("geij,geia->aje", {p_stress, p_weighted});
-            if (p_force_only)
-                return {force};
-            return {force, at::einsum("geijkl,gelb,geia->ajbke", {p_elasticity, p_gradients, p_weighted})};
-        }
-
-        /// Assembles the consistent vector mass matrix using the stiffness COO pattern.
-        ///
-        /// @param[in] p_values Values corresponding to the entries in index order.
-        /// @param[in] p_weights Weights.
-        /// @param[in] p_density Mass per unit reference volume.
-        /// @param[in] p_scatter Scatter.
-        /// @param[in] p_size Receives the number of entries required.
-        /// @param[in] p_rotation Rotation.
-        /// @return Consistent vector mass matrix using the stiffness COO pattern.
-        Tensor mass(const Tensor &p_values, const Tensor &p_weights, const Tensor &p_density,
-                    const Tensor &p_scatter, int64_t p_size, const OptionalTensor &p_rotation)
-        {
-            const auto entries = at::einsum("gea,geb,ge->abe", {p_values, p_values, p_weights * p_density});
-            const auto eye = at::eye(3, entries.options());
-            const auto metric = p_rotation ? p_rotation->matmul(p_rotation->transpose(0, 1)) : eye;
-            const auto full = at::einsum("abe,jk->ajbke", {entries, metric});
-            return at::zeros({p_size}, entries.options()).scatter_add(0, p_scatter, full.flatten());
-        }
-
-        /// Computes oriented, area-weighted normals at each face quadrature point.
-        ///
-        /// @param[in] p_nodes Nodal coordinates in mesh order.
-        /// @param[in] p_cells Cell connectivity in mesh order.
-        /// @param[in] p_gradient Gradient.
-        /// @return Oriented, area-weighted normals at each face quadrature point.
-        Tensor normal(const Tensor &p_nodes, const Tensor &p_cells, const Tensor &p_gradient)
-        {
-            const auto tangents = at::einsum("gma,eai->gemi", {p_gradient, p_nodes.index({p_cells})});
-            return at::cross(tangents.select(2, 0), tangents.select(2, 1), -1);
         }
 
         /// Maps reference shape values at quadrature points to physical coordinates.
@@ -243,13 +177,6 @@ namespace torchfea
             TORCH_CHECK_VALUE(!rows.numel() || ((rows >= 0) & (rows < p_count)).all().item<bool>(),
                               "Material '", p_name, "' contains an out-of-range element index.");
             return std::get<0>(at::_unique2(rows, true, false, false));
-        }
-
-        /// Evaluates the surface area factor from the metric at each quadrature point.
-        Tensor surface_jacobian(const Tensor &p_nodes, const Tensor &p_cells, const Tensor &p_gradients)
-        {
-            const auto tangents = at::einsum("gma,eai->geim", {p_gradients, p_nodes.index({p_cells})});
-            return tangents.transpose(-1, -2).matmul(tangents).det().sqrt();
         }
 
         /// Returns the deformation invariants consumed by editable material callbacks.
@@ -342,7 +269,7 @@ namespace torchfea
             const auto law = host_callback(TORCHFEA_EVALUATE_SOLID, local_displacement(p_field, p_rotation));
             const auto &pair = law.toTupleRef().elements();
             TORCH_CHECK_VALUE(pair.size() == 2, "Expected stress and analytic tangent from solid");
-            const auto local = response(pair[0].toTensor(), pair[1].toTensor(), p_gradients, p_weighted, p_force_only);
+            const auto local = Element3D::integrate_response(pair[0].toTensor(), pair[1].toTensor(), p_gradients, p_weighted, p_force_only);
             const auto global = global_response(local[0], p_force_only ? OptionalTensor{} : OptionalTensor{local[1]},
                                                 p_rotation, p_scatter, p_matrix_indices.size(1));
             if (p_force_only)
@@ -354,12 +281,6 @@ namespace torchfea
         Tensor integrate_field(const Tensor &p_weights, const OptionalTensor &p_field)
         {
             return p_field ? (p_weights * *p_field).sum() : p_weights.sum();
-        }
-
-        /// Integrates reference volume or deformed volume from the supplied deformation gradient.
-        Tensor solid_volume(const Tensor &p_weights, const OptionalTensor &p_gradient)
-        {
-            return p_gradient ? integrate_field(p_weights, p_gradient->det()) : p_weights.sum();
         }
 
         /// Collects indexed element responses into the sparse COO fields of a part or assembly.
@@ -435,7 +356,7 @@ namespace torchfea
             TORCHFEA_ELEMENT_OP("exterior_faces", exterior_faces);
             TORCHFEA_ELEMENT_OP("merge_surface_cells", merge_surface_cells);
             TORCHFEA_ELEMENT_OP("quadrature_positions", quadrature_positions);
-            TORCHFEA_ELEMENT_OP("surface_jacobian", surface_jacobian);
+            TORCHFEA_ELEMENT_OP("surface_jacobian", BaseSurface::area_jacobian);
             TORCHFEA_ELEMENT_OP("material_invariants", material_invariants);
             TORCHFEA_ELEMENT_OP("sum_regions", sum_regions);
             TORCHFEA_ELEMENT_OP("material_response", material_response);
@@ -448,17 +369,17 @@ namespace torchfea
             TORCHFEA_ELEMENT_OP("solid_positions", solid_positions);
             TORCHFEA_ELEMENT_OP("local_displacement", local_displacement);
             TORCHFEA_ELEMENT_OP("material_rows", material_rows);
-            TORCHFEA_ELEMENT_OP("solid_volume", solid_volume);
+            TORCHFEA_ELEMENT_OP("solid_volume", Element3D::volume);
             TORCHFEA_ELEMENT_OP("cell_data", cell_data);
             TORCHFEA_ELEMENT_OP("cell_derivative", differentiate);
             TORCHFEA_ELEMENT_OP("cell_coefficients", coefficients);
             TORCHFEA_ELEMENT_OP("cell_interpolate", interpolate);
             TORCHFEA_ELEMENT_OP("solid_geometry", solid_geometry);
             TORCHFEA_ELEMENT_OP("cell_indices", indices);
-            TORCHFEA_ELEMENT_OP("deformation_gradient", deformation);
-            TORCHFEA_ELEMENT_OP("solid_response", response);
-            TORCHFEA_ELEMENT_OP("solid_mass", mass);
-            TORCHFEA_ELEMENT_OP("surface_normal", normal);
+            TORCHFEA_ELEMENT_OP("deformation_gradient", Element3D::deformation_gradient);
+            TORCHFEA_ELEMENT_OP("solid_response", Element3D::integrate_response);
+            TORCHFEA_ELEMENT_OP("solid_mass", Element3D::mass_matrix);
+            TORCHFEA_ELEMENT_OP("surface_normal", BaseSurface::area_normals);
             TORCHFEA_ELEMENT_OP("surface_pressure", surface_pressure);
 #undef TORCHFEA_ELEMENT_OP
         }

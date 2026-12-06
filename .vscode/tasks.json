@@ -1,0 +1,14 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "TorchFEA: Refresh C++ IntelliSense",
+            "type": "shell",
+            "command": "${command:python.interpreterPath}",
+            "args": [
+                "${workspaceFolder}/.vscode/configure_intellisense.py"
+            ],
+            "problemMatcher": []
+        }
+    ]
+}

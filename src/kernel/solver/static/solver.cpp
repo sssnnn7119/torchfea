@@ -24,7 +24,7 @@ namespace torchfea
         /// @return Potential energy and the requested derivative fields.
         Evaluation evaluate_tangent(const Assembly &p_assembly, const Tensor &p_gc)
         {
-            Potential potential(p_assembly);
+            auto potential = p_assembly.prepare_potential();
             TORCH_CHECK_VALUE(p_gc.device().is_cpu() && p_gc.scalar_type() == at::kDouble &&
                                   p_gc.dim() == 1 && p_gc.numel() == potential.size(),
                               "Invalid equilibrium coordinates");
@@ -321,12 +321,12 @@ namespace torchfea
             m_max_iterations < 1)
             throw std::invalid_argument("Invalid static solve configuration");
         const auto started = SolverClock::now();
-        const int count = ReducedCoordinates(p_assembly).size();
+        const int count = reduced_size(p_assembly);
         if (count == 0 || (p_initial.size() && p_initial.size() != count))
             throw std::invalid_argument("Invalid initial equilibrium coordinate count");
         Vector accepted = p_initial.size() ? p_initial : Vector::Zero(count);
         const Assembly &assembly = p_assembly;
-        Potential potential(assembly);
+        auto potential = assembly.prepare_potential();
         StaticResult result{};
         double factor = 0, increment = std::min(m_continuation.m_initial, m_continuation.m_maximum);
         int cutbacks = 0;

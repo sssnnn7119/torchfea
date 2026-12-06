@@ -7,11 +7,13 @@ namespace torchfea
     /// Natural-coordinate polynomial coefficients, integration rule and local faces (or display triangles).
     struct ReferenceCell
     {
+        enum class Mapping { isoparametric, affine_tetrahedron };
         int m_dimension;
         std::vector<std::vector<double>> m_coefficients;
         std::vector<Point> m_points;
         std::vector<double> m_weights;
         std::vector<std::vector<int>> m_faces;
+        Mapping m_mapping = Mapping::isoparametric;
 
         /// Evaluates N and its natural-coordinate gradients at all Gauss points.
         ///

@@ -1,20 +1,27 @@
 #pragma once
-#include <string>
-#include <vector>
+#include "model/boundarys/base.h"
+
 namespace torchfea
 {
-    struct Instance;
-    struct BoundaryCondition
+    /// Fixes selected Cartesian components of a named node set.
+    class BoundaryCondition final : public BaseBoundary
     {
-        std::string m_instance, m_node_set, m_name;
-        int m_axes = 7;       // Bit positions match indexDoF.
-        int m_reference = -1; // Node set when negative, otherwise a six-component reference point.
+      public:
+        /// Adds the component mask to every node in the selected set.
+        /// @param[in] p_boundary Nodal boundary definition.
+        /// @param[in] p_instance Placed instance with named node sets.
+        /// @param[in,out] p_fixed Accumulated nodal and reference-point masks.
+        void apply(const BoundaryDefinition &p_boundary, const Instance &p_instance,
+                   FixedComponents &p_fixed) const override;
+
+      private:
+        /// Checks that the node set exists on the named instance.
+        /// @param[in] p_boundary Nodal boundary definition.
+        /// @param[in] p_instance Placed instance with named node sets.
+        /// @param[in] p_reference_count Number of registered reference points.
+        void validate_target(const BoundaryDefinition &p_boundary, const Instance &p_instance,
+                             size_t p_reference_count) const override;
+        /// Returns the mask for the three Cartesian node components.
+        int component_mask() const override;
     };
-    /// Collects the instance components fixed by active boundaries.
-    ///
-    /// @param[in] p_instance Instance.
-    /// @param[in] p_boundaries Boundary conditions registered on the assembly.
-    /// @return Instance components fixed by active boundaries.
-    std::vector<int> fixed_components(const Instance &p_instance,
-                                      const std::vector<BoundaryCondition> &p_boundaries);
 } // namespace torchfea

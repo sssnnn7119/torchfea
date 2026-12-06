@@ -5,15 +5,26 @@
 
 namespace torchfea
 {
-    std::vector<int> fixed_components(const Instance &p_instance,
-                                      const std::vector<BoundaryCondition> &p_boundaries)
+    void BoundaryCondition::apply(const BoundaryDefinition &p_boundary, const Instance &p_instance,
+                                  FixedComponents &p_fixed) const
     {
-        std::vector<int> fixed(p_instance.m_part->m_nodes.size());
-        for (const auto &bc : p_boundaries)
-            if (bc.m_reference < 0)
-                for (int node : p_instance.require_node_set(p_instance.m_part->table_name(bc.m_instance, bc.m_node_set)))
-                    fixed[node] |= bc.m_axes;
-        return fixed;
+        const auto key = p_instance.m_part->table_name(p_boundary.m_instance, p_boundary.m_node_set);
+        for (int node : p_instance.require_node_set(key))
+            p_fixed.m_nodes[node] |= p_boundary.m_axes;
+    }
+
+    void BoundaryCondition::validate_target(const BoundaryDefinition &p_boundary, const Instance &p_instance,
+                                            size_t) const
+    {
+        if (!p_instance.m_part ||
+            !p_instance.node_set(p_instance.m_part->table_name(p_boundary.m_instance, p_boundary.m_node_set)))
+            throw std::invalid_argument("Unknown instance or node set: " + p_boundary.m_instance + "/" +
+                                        p_boundary.m_node_set);
+    }
+
+    int BoundaryCondition::component_mask() const
+    {
+        return 7;
     }
 
         /// Projects the selected Cartesian node or reference-point components onto zero displacement.

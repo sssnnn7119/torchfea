@@ -1,5 +1,6 @@
 #include "model/assembly/reduced_coordinates.h"
 #include "utils/rotation.h"
+#include "model/loads/base.h"
 #include <torch/csrc/autograd/autograd.h>
 namespace torchfea
 {
@@ -18,20 +19,20 @@ namespace torchfea
     {
         const auto &instance = p_model.m_instance;
         auto count = instance.m_part->m_nodes.size();
-        m_fixed = fixed_components(instance, p_model.m_boundaries);
         const size_t references = p_model.m_reference_points.size();
-        if (references > (INT32_MAX - 3 * count) / 6)
+        const auto node_dofs = instance.redundant_dof_count();
+        const size_t reference_dofs = references ? p_model.m_reference_points.front().redundant_dof_count() : 0;
+        if (node_dofs > INT32_MAX || (references && references > (INT32_MAX - node_dofs) / reference_dofs))
             throw std::length_error("Reduced coordinate count exceeds 32-bit indexing");
+        auto fixed = fixed_components(instance, p_model.m_boundaries, references);
+        m_fixed = std::move(fixed.m_nodes);
         m_owner = coupled_node_owners(instance, p_model.m_constraints, references);
-        m_dof.assign(3 * count + 6 * references, -1);
-        std::vector<int> rp_fixed(references);
-        for (const auto &bc : p_model.m_boundaries)
-            if (bc.m_reference >= 0)
-                rp_fixed.at(bc.m_reference) |= bc.m_axes;
+        m_dof.assign(node_dofs + reference_dofs * references, -1);
+        const auto &rp_fixed = fixed.m_reference_points;
         std::vector<int> used(references);
         for (const auto &load : p_model.m_loads)
-            if (load.m_kind == LoadKind::concentrated_force || load.m_kind == LoadKind::moment)
-                used.at(load.m_reference) |= load.m_kind == LoadKind::moment ? 56 : 7;
+            if (const auto component = load_model(load.m_kind).reference_component())
+                used.at(load.m_reference) |= 7 << *component;
         const auto activate = [&](size_t full) {
             m_dof[full] = static_cast<int>(m_active.size());
             m_active.push_back(full);
@@ -46,13 +47,7 @@ namespace torchfea
             if (p_model.block_enabled(name))
                 activate_nodes(indices);
         for (const auto &load : p_model.m_loads)
-        {
-            if (load.m_kind == LoadKind::pressure)
-                for (const auto &[width, faces] : part.m_surface_cells.at(part.table_name(load.m_instance, load.m_set)))
-                    activate_nodes(faces);
-            if (load.m_kind == LoadKind::body_force)
-                activate_nodes(part.m_cells.at(part.table_name(load.m_instance, load.m_set)));
-        }
+            load_model(load.m_kind).mark_nodes(load, part, used_nodes);
         for (size_t node = 0; node < count; ++node)
         {
             if (m_owner[node] >= 0)
@@ -70,10 +65,9 @@ namespace torchfea
         int64_t offset = 0;
         for (const auto &load : p_model.m_loads)
         {
-            if (load.m_kind == LoadKind::concentrated_force || load.m_kind == LoadKind::moment)
+            if (const auto component = load_model(load.m_kind).reference_component())
             {
-                const size_t start =
-                    3 * count + 6 * load.m_reference + (load.m_kind == LoadKind::moment ? 3 : 0);
+                const size_t start = 3 * count + 6 * load.m_reference + *component;
                 for (int axis = 0; axis < 3; ++axis)
                     if (m_dof[start + axis] >= 0)
                     {

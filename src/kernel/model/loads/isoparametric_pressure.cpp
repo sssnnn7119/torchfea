@@ -1,5 +1,5 @@
 #include "model/loads/isoparametric_pressure.h"
-#include "model/elements/reference_cell.h"
+#include "model/elements/dimension3/surfaces/base_surface.h"
 
 namespace torchfea
 {
@@ -7,10 +7,10 @@ namespace torchfea
                                                  at::Device p_device)
     {
         m_nodes = at::tensor(p_indices, at::kLong).view({-1, p_width});
-        const auto &rule = reference_cell(surface_name(p_width));
-        const auto [n, dn] = rule.shape_functions();
+        const auto &surface = reference_surface(surface_name(p_width));
+        const auto [n, dn] = surface.shape_functions();
         m_mapping = at::cat({n.unsqueeze(1), dn}, 1).to(p_device);
-        m_weights = at::tensor(rule.m_weights, at::kDouble).to(p_device) / 3;
+        m_weights = at::tensor(surface.reference().m_weights, at::kDouble).to(p_device) / 3;
     }
 
     CellResponse IsoparametricPressure::evaluate(const Tensor &p_positions, int64_t, bool p_derivatives,

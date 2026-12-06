@@ -1,11 +1,19 @@
 #include "model/elements/dimension3/tetrahedral.h"
+#include "model/elements/factory.h"
+#include "model/elements/materials/hyperelastic.h"
+#include "model/elements/materials/isotropic.h"
 #include "model/loads/pressure_block.h"
+#include <concepts>
 #include <iostream>
 #include <stdexcept>
 
 namespace
 {
     using namespace torchfea;
+
+    static_assert(std::derived_from<C3D4, Element3D> && std::derived_from<Element3D, BaseElement>);
+    static_assert(std::derived_from<NeoHookeanLnJ, NeoHookean>);
+    static_assert(std::derived_from<MooneyRivlin, InvariantHyperelastic>);
 
     /// Checks all force components and tangent columns independently for every cell in a batch.
     ///
@@ -62,6 +70,11 @@ int main()
         linear.m_material = ElementBlock::Material::linear_elastic;
         const C3D4 elastic(linear, reference);
         check_derivatives(elastic, deformed.index({elastic.m_nodes}));
+        const MaterialRegion region{"invariant", "MooneyRivlin", {},
+                                    {at::tensor({0.2, 0.3}, at::kDouble), at::tensor(0.1, at::kDouble),
+                                     at::tensor(4.0, at::kDouble)}, true};
+        const auto assigned = make_element(solids, reference, region);
+        check_derivatives(*assigned, deformed.index({assigned->m_nodes}));
         // Include a face in a plane through the origin and both orientations of an off-plane face.
         const PressureBlock faces({{0, 1, 2}, {1, 2, 3}, {1, 3, 2}});
         const auto positions = deformed.index({faces.m_nodes});

@@ -460,7 +460,7 @@ namespace torchfea
             }
             else if (key == "boundary")
             {
-                BoundaryCondition boundary;
+                BoundaryDefinition boundary;
                 input_stream >> std::quoted(boundary.m_instance) >> std::quoted(boundary.m_node_set);
                 std::string suffix;
                 std::getline(input_stream, suffix);

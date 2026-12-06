@@ -1,7 +1,34 @@
 #pragma once
-#include "model/energy_block.h"
+#include "model/loads/base.h"
 namespace torchfea
 {
+    /// Integrates a uniform three-component force density over a solid block.
+    class BodyForce final : public ContinuousLoad
+    {
+      public:
+        /// Returns the number of Cartesian force density parameters.
+        size_t parameter_count() const override;
+        /// Checks that the selected solid block belongs to the placed mesh.
+        /// @param[in] p_load The load's stored definition.
+        /// @param[in] p_part Placed mesh with named element blocks.
+        /// @param[in] p_reference_count Number of reference points.
+        void validate_target(const Load &p_load, const Part &p_part, size_t p_reference_count) const override;
+        /// Marks the nodes belonging to the loaded block.
+        /// @param[in] p_load The load's stored definition.
+        /// @param[in] p_part Placed mesh with named element blocks.
+        /// @param[in,out] p_active Markers in global node order.
+        void mark_nodes(const Load &p_load, const Part &p_part, std::vector<bool> &p_active) const override;
+
+      private:
+        /// Builds one volume integration block per force component.
+        /// @param[in] p_load The load's stored definition.
+        /// @param[in] p_part Placed mesh with named element blocks.
+        /// @param[in] p_reference Undeformed Cartesian coordinates in mesh order.
+        /// @return Integration blocks in Cartesian component order.
+        std::vector<Component> integration_blocks(const Load &p_load, const Part &p_part,
+                                                   const Tensor &p_reference) const override;
+    };
+
     /// Integrates one Cartesian component of a uniform force density on a solid block.
     class BodyForceBlock final : public EnergyBlock
     {

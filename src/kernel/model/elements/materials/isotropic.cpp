@@ -8,27 +8,6 @@ namespace torchfea
     {
         using namespace at::indexing;
         using Pair = std::tuple<Tensor, Tensor>;
-        using Derivatives =
-            std::tuple<Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor>;
-        /// Broadcasts a material coefficient to the deformation-gradient batch.
-        ///
-        /// @param[in] value Value.
-        /// @param[in] F Deformation gradient at each integration point.
-        /// @return Field.
-        Tensor field(const Tensor &value, const Tensor &F)
-        {
-            const auto p = value.to(F.options());
-            const auto g = F.size(0), e = F.size(1);
-            if (p.numel() == 1)
-                return p.reshape({1, 1}).expand({g, e});
-            if (p.dim() == 1 && p.numel() == g)
-                return p.reshape({g, 1}).expand({g, e});
-            if (p.dim() == 1 && p.numel() == e)
-                return p.reshape({1, e}).expand({g, e});
-            TORCH_CHECK_VALUE(p.dim() == 2 && p.size(0) == g && p.size(1) == e,
-                              "Cannot broadcast parameter to deformation field");
-            return p;
-        }
         /// Looks up the relative precision of the tensor scalar type.
         ///
         /// @param[in] type Type.
@@ -46,107 +25,6 @@ namespace torchfea
         {
             return type == at::kDouble ? std::numeric_limits<double>::min()
                                        : std::numeric_limits<float>::min();
-        }
-        // W and its analytical first and second derivatives in the order (I1bar, I2bar, J).
-        /// Differentiates the strain energy with respect to the modified invariants.
-        ///
-        /// @param[in] law Selected isotropic constitutive law.
-        /// @param[in] parameters Parameters in the order required by the constitutive law.
-        /// @param[in] I1bar First modified invariant.
-        /// @param[in] I2bar Second modified invariant.
-        /// @param[in] J Determinant of the deformation gradient.
-        /// @return Energy density and derivatives with respect to the modified invariants and volume.
-        Derivatives derivatives(IsotropicLaw law, at::TensorList parameters, const Tensor &I1bar,
-                                const Tensor &I2bar, const Tensor &J)
-        {
-            switch (law)
-            {
-            case IsotropicLaw::MooneyRivlin: {
-                auto c10 = field(parameters[0], I1bar);
-                auto c01 = field(parameters[1], I1bar);
-                auto kappa = field(parameters[2], I1bar);
-                auto zero = at::zeros_like(I1bar);
-                return {(((c10 * (I1bar - 3.0)) + (c01 * (I2bar - 3.0))) +
-                         ((0.5 * kappa) * at::pow((J - 1.0), 2))),
-                        c10,
-                        c01,
-                        (kappa * (J - 1.0)),
-                        zero,
-                        zero,
-                        zero,
-                        zero,
-                        zero,
-                        kappa};
-            }
-            case IsotropicLaw::Yeoh: {
-                auto c1 = field(parameters[0], I1bar);
-                auto c2 = field(parameters[1], I1bar);
-                auto c3 = field(parameters[2], I1bar);
-                auto kappa = field(parameters[3], I1bar);
-                auto x = (I1bar - 3.0);
-                auto zero = at::zeros_like(I1bar);
-                return {((((c1 * x) + (c2 * at::pow(x, 2))) + (c3 * at::pow(x, 3))) +
-                         ((0.5 * kappa) * at::pow((J - 1.0), 2))),
-                        ((c1 + ((2.0 * c2) * x)) + ((3.0 * c3) * at::pow(x, 2))),
-                        zero,
-                        (kappa * (J - 1.0)),
-                        ((2.0 * c2) + ((6.0 * c3) * x)),
-                        zero,
-                        zero,
-                        zero,
-                        zero,
-                        kappa};
-            }
-            case IsotropicLaw::Gent: {
-                auto mu = field(parameters[0], I1bar);
-                auto Jm = field(parameters[1], I1bar);
-                auto kappa = field(parameters[2], I1bar);
-                auto x = (I1bar - 3.0);
-                auto remaining = (1.0 - (x / Jm));
-                auto zero = at::zeros_like(I1bar);
-                return {
-                    (((((-0.5) * mu) * Jm) * at::log(remaining)) + ((0.5 * kappa) * at::pow((J - 1.0), 2))),
-                    ((0.5 * mu) / remaining),
-                    zero,
-                    (kappa * (J - 1.0)),
-                    ((0.5 * mu) / (Jm * at::pow(remaining, 2))),
-                    zero,
-                    zero,
-                    zero,
-                    zero,
-                    kappa};
-            }
-            case IsotropicLaw::ArrudaBoyce: {
-                auto mu = field(parameters[0], I1bar);
-                auto N = field(parameters[1], I1bar);
-                auto kappa = field(parameters[2], I1bar);
-                const double c1 = 0.5;
-                auto c2 = 1.0 / (20 * N);
-                auto c3 = 11.0 / (1050 * at::pow(N, 2));
-                auto c4 = 19.0 / (7000 * at::pow(N, 3));
-                auto c5 = 519.0 / (673750 * at::pow(N, 4));
-                auto zero = at::zeros_like(I1bar);
-                return {((mu * (((((c1 * (I1bar - 3.0)) + (c2 * (at::pow(I1bar, 2) - 9.0))) +
-                                  (c3 * (at::pow(I1bar, 3) - 27.0))) +
-                                 (c4 * (at::pow(I1bar, 4) - 81.0))) +
-                                (c5 * (at::pow(I1bar, 5) - 243.0)))) +
-                         ((0.5 * kappa) * at::pow((J - 1.0), 2))),
-                        (mu * ((((c1 + ((2.0 * c2) * I1bar)) + ((3.0 * c3) * at::pow(I1bar, 2))) +
-                                ((4.0 * c4) * at::pow(I1bar, 3))) +
-                               ((5.0 * c5) * at::pow(I1bar, 4)))),
-                        zero,
-                        (kappa * (J - 1.0)),
-                        (mu * ((((2.0 * c2) + ((6.0 * c3) * I1bar)) + ((12.0 * c4) * at::pow(I1bar, 2))) +
-                               ((20.0 * c5) * at::pow(I1bar, 3)))),
-                        zero,
-                        zero,
-                        zero,
-                        zero,
-                        kappa};
-            }
-            default:
-                throw std::invalid_argument("Expected an invariant-based material");
-            }
         }
         /// Computes the eigenvalues of symmetric three-by-three tensors.
         ///
@@ -361,7 +239,7 @@ namespace torchfea
         /// @param[in] kappa_parameter Bulk modulus controlling the volumetric response.
         /// @return Ogden energy density from principal stretches.
         Tensor ogden_energy(const Tensor &F, const Tensor &J, const Tensor &mu_parameter,
-                            const Tensor &alpha_parameter, const Tensor &kappa_parameter)
+                            const Tensor &alpha_parameter, const Tensor &p_kappa)
         {
             auto C = at::matmul(F.transpose((-1), (-2)), F);
             auto eigenvalues = symmetric_eigenvalues_3x3(C);
@@ -371,32 +249,55 @@ namespace torchfea
             auto q = at::pow(J.index({Ellipsis, None}), ((-alpha.reshape({1, 1, (-1)})) / 3.0));
             auto mu = mu_parameter.to(F.options());
             auto coefficients = ((2.0 * mu) / at::pow(alpha, 2));
-            auto kappa = field(kappa_parameter, F);
             return ((coefficients.reshape({1, 1, (-1)}) * ((q * stretch_power_sum) - 3.0)).sum((-1)) +
-                    ((0.5 * kappa) * at::pow((J - 1.0), 2)));
+                    ((0.5 * p_kappa) * at::pow((J - 1.0), 2)));
         }
     } // namespace
-    Tensor isotropic_energy(IsotropicLaw law, at::TensorList parameters, const Tensor &F,
-                            const std::optional<Tensor> &det)
+
+    Tensor IsotropicMaterial::strain_energy_density(const Tensor &p_gradient,
+                                                     const std::optional<Tensor> &p_determinant) const
     {
-        const auto J = det ? *det : F.det();
-        if (law == IsotropicLaw::Ogden)
-            return ogden_energy(F, J, parameters[0], parameters[1], parameters[2]);
-        auto C = at::matmul(F.transpose((-1), (-2)), F);
+        return energy_field(m_parameters, p_gradient, p_determinant);
+    }
+
+    Pair IsotropicMaterial::constitutive(const Tensor &p_gradient, const std::optional<Tensor> &p_determinant,
+                                         const std::optional<Tensor> &p_inverse) const
+    {
+        return constitutive_field(m_parameters, p_gradient, p_determinant, p_inverse);
+    }
+
+    MaterialResponse IsotropicMaterial::evaluate_field(const Tensor &p_gradient, at::TensorList p_parameters,
+                                                        bool p_derivatives, bool p_tangent) const
+    {
+        MaterialResponse response;
+        response.m_energy_density = energy_field(p_parameters, p_gradient, {});
+        if (p_derivatives)
+        {
+            auto [stress, tangent] = constitutive_field(p_parameters, p_gradient, {}, {});
+            response.m_stress = std::move(stress);
+            if (p_tangent)
+                response.m_elasticity = tangent.transpose(-2, -1).contiguous();
+        }
+        return response;
+    }
+
+    Tensor InvariantHyperelastic::energy_field(at::TensorList p_parameters, const Tensor &p_gradient,
+                            const std::optional<Tensor> &p_determinant) const
+    {
+        const auto J = p_determinant ? *p_determinant : p_gradient.det();
+        auto C = at::matmul(p_gradient.transpose((-1), (-2)), p_gradient);
         auto trace_C = at::diagonal(C, 0, -2, -1).sum((-1));
         auto I2_C = (0.5 * (at::pow(trace_C, 2) - at::einsum("...ij,...ji->...", {C, C})));
         auto I1bar = (trace_C * at::pow(J, -0.6666666666666666));
         auto I2bar = (I2_C * at::pow(J, -1.3333333333333333));
-        return std::get<0>(derivatives(law, parameters, I1bar, I2bar, J));
+        return invariant_derivatives(p_parameters, I1bar, I2bar, J).m_energy;
     }
-    Pair isotropic_constitutive(IsotropicLaw law, at::TensorList parameters, const Tensor &F,
-                                const std::optional<Tensor> &det, const std::optional<Tensor> &inverse)
+    Pair InvariantHyperelastic::constitutive_field(at::TensorList p_parameters, const Tensor &p_gradient,
+                                const std::optional<Tensor> &p_determinant, const std::optional<Tensor> &p_inverse) const
     {
-        const auto J = det ? *det : F.det();
-        const auto invF = inverse ? *inverse : F.inverse();
-        if (law == IsotropicLaw::Ogden)
-            return ogden_response(F, J, invF, parameters[0], parameters[1], field(parameters[2], F));
-        auto C = at::matmul(F.transpose((-1), (-2)), F);
+        const auto J = p_determinant ? *p_determinant : p_gradient.det();
+        const auto invF = p_inverse ? *p_inverse : p_gradient.inverse();
+        auto C = at::matmul(p_gradient.transpose((-1), (-2)), p_gradient);
         auto Cinv = at::matmul(invF, invF.transpose((-1), (-2)));
         auto trace_C = at::diagonal(C, 0, -2, -1).sum((-1));
         auto I2_C = (0.5 * (at::pow(trace_C, 2) - at::einsum("...ij,...ji->...", {C, C})));
@@ -404,8 +305,8 @@ namespace torchfea
         auto q2 = at::pow(q, 2);
         auto I1bar = (trace_C * q);
         auto I2bar = (I2_C * q2);
-        auto [W, W1, W2, WJ, W11, W12, W22, W1J, W2J, WJJ] = derivatives(law, parameters, I1bar, I2bar, J);
-        auto eye = at::eye(3, F.options());
+        auto [W, W1, W2, WJ, W11, W12, W22, W1J, W2J, WJJ] = invariant_derivatives(p_parameters, I1bar, I2bar, J);
+        auto eye = at::eye(3, p_gradient.options());
         auto eye22 = eye.reshape({1, 1, 3, 3});
         auto I1_C = (q.index({Ellipsis, None, None}) *
                      (eye22 - ((trace_C.index({Ellipsis, None, None}) * Cinv) / 3.0)));
@@ -416,8 +317,8 @@ namespace torchfea
         auto A =
             (((W1.index({Ellipsis, None, None}) * I1_C) + (W2.index({Ellipsis, None, None}) * I2_C_tensor)) +
              (WJ.index({Ellipsis, None, None}) * J_C));
-        auto s = (2.0 * at::matmul(A, F.transpose((-1), (-2))));
-        auto dC = (at::einsum("al,gekb->geklab", {eye, F}) + at::einsum("geka,bl->geklab", {F, eye}));
+        auto s = (2.0 * at::matmul(A, p_gradient.transpose((-1), (-2))));
+        auto dC = (at::einsum("al,gekb->geklab", {eye, p_gradient}) + at::einsum("geka,bl->geklab", {p_gradient, eye}));
         auto dJ = (J.index({Ellipsis, None, None}) * invF.transpose((-1), (-2)));
         auto dtrace_C = at::diagonal(dC, 0, -2, -1).sum((-1));
         auto dI2_C =
@@ -467,10 +368,163 @@ namespace torchfea
                (W2.index({Ellipsis, None, None, None, None}) * dI2_C_tensor)) +
               (dWJ.index({Ellipsis, None, None}) * J_C.index({Ellipsis, None, None, Slice(), Slice()}))) +
              (WJ.index({Ellipsis, None, None, None, None}) * dJ_C));
-        auto dA_Ft = at::einsum("geklab,geib->geklai", {dA, F});
+        auto dA_Ft = at::einsum("geklab,geib->geklai", {dA, p_gradient});
         dA_Ft = dA_Ft.permute({0, 1, 4, 5, 2, 3});
         auto direct = at::einsum("geab,bl,ik->geaikl", {A, eye, eye});
         auto C_tangent = (2.0 * (dA_Ft + direct));
         return {s, C_tangent};
+    }
+
+    MooneyRivlin::MooneyRivlin(const Tensor &p_c10, const Tensor &p_c01, const Tensor &p_kappa)
+        : InvariantHyperelastic({p_c10, p_c01, p_kappa}) {}
+
+    InvariantHyperelastic::InvariantDerivatives MooneyRivlin::invariant_derivatives(
+        at::TensorList p_parameters, const Tensor &p_first, const Tensor &p_second, const Tensor &p_volume) const
+    {
+        auto c10 = parameter_field(p_parameters[0], p_first);
+        auto c01 = parameter_field(p_parameters[1], p_first);
+        auto kappa = parameter_field(p_parameters[2], p_first);
+        auto zero = at::zeros_like(p_first);
+        return {(((c10 * (p_first - 3.0)) + (c01 * (p_second - 3.0))) +
+                 ((0.5 * kappa) * at::pow((p_volume - 1.0), 2))),
+                c10,
+                c01,
+                (kappa * (p_volume - 1.0)),
+                zero,
+                zero,
+                zero,
+                zero,
+                zero,
+                kappa};
+    }
+
+    Yeoh::Yeoh(const Tensor &p_c1, const Tensor &p_c2, const Tensor &p_c3, const Tensor &p_kappa)
+        : InvariantHyperelastic({p_c1, p_c2, p_c3, p_kappa}) {}
+
+    InvariantHyperelastic::InvariantDerivatives Yeoh::invariant_derivatives(
+        at::TensorList p_parameters, const Tensor &p_first, const Tensor &, const Tensor &p_volume) const
+    {
+        auto c1 = parameter_field(p_parameters[0], p_first);
+        auto c2 = parameter_field(p_parameters[1], p_first);
+        auto c3 = parameter_field(p_parameters[2], p_first);
+        auto kappa = parameter_field(p_parameters[3], p_first);
+        auto x = (p_first - 3.0);
+        auto zero = at::zeros_like(p_first);
+        return {((((c1 * x) + (c2 * at::pow(x, 2))) + (c3 * at::pow(x, 3))) +
+                 ((0.5 * kappa) * at::pow((p_volume - 1.0), 2))),
+                ((c1 + ((2.0 * c2) * x)) + ((3.0 * c3) * at::pow(x, 2))),
+                zero,
+                (kappa * (p_volume - 1.0)),
+                ((2.0 * c2) + ((6.0 * c3) * x)),
+                zero,
+                zero,
+                zero,
+                zero,
+                kappa};
+    }
+
+    Gent::Gent(const Tensor &p_mu, const Tensor &p_limit, const Tensor &p_kappa)
+        : InvariantHyperelastic({p_mu, p_limit, p_kappa}) {}
+
+    InvariantHyperelastic::InvariantDerivatives Gent::invariant_derivatives(
+        at::TensorList p_parameters, const Tensor &p_first, const Tensor &, const Tensor &p_volume) const
+    {
+        auto mu = parameter_field(p_parameters[0], p_first);
+        auto Jm = parameter_field(p_parameters[1], p_first);
+        auto kappa = parameter_field(p_parameters[2], p_first);
+        auto x = (p_first - 3.0);
+        auto remaining = (1.0 - (x / Jm));
+        auto zero = at::zeros_like(p_first);
+        return {
+            (((((-0.5) * mu) * Jm) * at::log(remaining)) + ((0.5 * kappa) * at::pow((p_volume - 1.0), 2))),
+            ((0.5 * mu) / remaining),
+            zero,
+            (kappa * (p_volume - 1.0)),
+            ((0.5 * mu) / (Jm * at::pow(remaining, 2))),
+            zero,
+            zero,
+            zero,
+            zero,
+            kappa};
+    }
+
+    ArrudaBoyce::ArrudaBoyce(const Tensor &p_mu, const Tensor &p_chain_segments, const Tensor &p_kappa)
+        : InvariantHyperelastic({p_mu, p_chain_segments, p_kappa}) {}
+
+    InvariantHyperelastic::InvariantDerivatives ArrudaBoyce::invariant_derivatives(
+        at::TensorList p_parameters, const Tensor &p_first, const Tensor &, const Tensor &p_volume) const
+    {
+        auto mu = parameter_field(p_parameters[0], p_first);
+        auto N = parameter_field(p_parameters[1], p_first);
+        auto kappa = parameter_field(p_parameters[2], p_first);
+        const double c1 = 0.5;
+        auto c2 = 1.0 / (20 * N);
+        auto c3 = 11.0 / (1050 * at::pow(N, 2));
+        auto c4 = 19.0 / (7000 * at::pow(N, 3));
+        auto c5 = 519.0 / (673750 * at::pow(N, 4));
+        auto zero = at::zeros_like(p_first);
+        return {((mu * (((((c1 * (p_first - 3.0)) + (c2 * (at::pow(p_first, 2) - 9.0))) +
+                          (c3 * (at::pow(p_first, 3) - 27.0))) +
+                         (c4 * (at::pow(p_first, 4) - 81.0))) +
+                        (c5 * (at::pow(p_first, 5) - 243.0)))) +
+                 ((0.5 * kappa) * at::pow((p_volume - 1.0), 2))),
+                (mu * ((((c1 + ((2.0 * c2) * p_first)) + ((3.0 * c3) * at::pow(p_first, 2))) +
+                        ((4.0 * c4) * at::pow(p_first, 3))) +
+                       ((5.0 * c5) * at::pow(p_first, 4)))),
+                zero,
+                (kappa * (p_volume - 1.0)),
+                (mu * ((((2.0 * c2) + ((6.0 * c3) * p_first)) + ((12.0 * c4) * at::pow(p_first, 2))) +
+                       ((20.0 * c5) * at::pow(p_first, 3)))),
+                zero,
+                zero,
+                zero,
+                zero,
+                kappa};
+    }
+
+    Ogden::Ogden(const Tensor &p_mu, const Tensor &p_alpha, const Tensor &p_kappa)
+        : IsotropicMaterial({p_mu, p_alpha, p_kappa}) {}
+
+    bool Ogden::coefficient_list(size_t p_index) const
+    {
+        return p_index < 2;
+    }
+
+    Tensor Ogden::energy_field(at::TensorList p_parameters, const Tensor &p_gradient,
+                               const std::optional<Tensor> &p_determinant) const
+    {
+        const auto determinant = p_determinant ? *p_determinant : p_gradient.det();
+        return ogden_energy(p_gradient, determinant, p_parameters[0], p_parameters[1],
+                            parameter_field(p_parameters[2], p_gradient));
+    }
+
+    Pair Ogden::constitutive_field(at::TensorList p_parameters, const Tensor &p_gradient,
+                                   const std::optional<Tensor> &p_determinant,
+                                   const std::optional<Tensor> &p_inverse) const
+    {
+        const auto determinant = p_determinant ? *p_determinant : p_gradient.det();
+        const auto inverse = p_inverse ? *p_inverse : p_gradient.inverse();
+        return ogden_response(p_gradient, determinant, inverse, p_parameters[0], p_parameters[1],
+                              parameter_field(p_parameters[2], p_gradient));
+    }
+
+    std::unique_ptr<IsotropicMaterial> make_isotropic_material(IsotropicLaw p_law, at::TensorList p_parameters)
+    {
+        TORCH_CHECK_VALUE(p_parameters.size() == (p_law == IsotropicLaw::Yeoh ? 4 : 3),
+                          "Wrong number of material parameters");
+        switch (p_law)
+        {
+        case IsotropicLaw::MooneyRivlin:
+            return std::make_unique<MooneyRivlin>(p_parameters[0], p_parameters[1], p_parameters[2]);
+        case IsotropicLaw::Yeoh:
+            return std::make_unique<Yeoh>(p_parameters[0], p_parameters[1], p_parameters[2], p_parameters[3]);
+        case IsotropicLaw::Gent:
+            return std::make_unique<Gent>(p_parameters[0], p_parameters[1], p_parameters[2]);
+        case IsotropicLaw::ArrudaBoyce:
+            return std::make_unique<ArrudaBoyce>(p_parameters[0], p_parameters[1], p_parameters[2]);
+        case IsotropicLaw::Ogden:
+            return std::make_unique<Ogden>(p_parameters[0], p_parameters[1], p_parameters[2]);
+        }
+        throw std::invalid_argument("Unknown isotropic material law");
     }
 } // namespace torchfea

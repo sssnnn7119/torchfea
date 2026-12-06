@@ -811,7 +811,7 @@ torchfea_status torchfea_assembly_set_node_set(torchfea_model *p_model, const ch
         auto &instance = p_model->m_model.m_assembly.m_instance;
         if (p_delete)
         {
-            require(instance.node_set(p_name));
+            require(instance.node_set(p_name).has_value());
             instance.m_node_set_changes[p_name] = std::nullopt;
         }
         else
