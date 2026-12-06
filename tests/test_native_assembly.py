@@ -465,6 +465,15 @@ def test_body_force_native_construction_and_element_binding(
         torch.ones_like(design),
     )
 
+    load.parameters = design
+    residual = model.assembly.assemble_force(GC=state).reshape(4, 3)
+    torch.testing.assert_close(
+        residual, -design.detach().to(state).expand_as(residual) / 24
+    )
+    weights = state.new_tensor([1.0, 2.0, 4.0])
+    (gradient,) = torch.autograd.grad((residual * weights).sum(), design)
+    torch.testing.assert_close(gradient, -weights.to(design) / 6)
+
 
 def test_native_initialization_preserves_registered_state_on_error() -> None:
     """A failed constructor call on a registered handle leaves the prior definition intact."""

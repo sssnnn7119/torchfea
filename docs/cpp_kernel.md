@@ -6,7 +6,7 @@
 
 - `BaseElement` 持有连接表和材料，`Element3D` 负责参考几何、变形梯度、质量以及能量、残差和切线的积分。具体实体单元按 `tetrahedral`、`wedge`、`brick` 分组，各自定义形函数、Gauss 规则和面编号。`BaseSurface` 及其三角形和四边形子类提供对应的面规则和几何运算。[三维基类](../src/include/model/elements/dimension3/base.h) · [四面体规则](../src/kernel/model/elements/dimension3/tetrahedral.cpp)
 - `BaseMaterial` 对单元批次选择材料参数，具体模型负责本构响应。`NeoHookeanLnJ` 继承 `NeoHookean`，Mooney–Rivlin、Yeoh、Gent 和 Arruda–Boyce 在 `InvariantHyperelastic` 中共享从不变量导数到应力和切线的计算，Ogden 在同一 `IsotropicMaterial` 接口下实现主伸长谱响应。`MaterialRegion` 用于描述分配范围和参数，构建单元时据此创建材料对象。[材料基类](../src/include/model/elements/materials/base.h) · [各向同性材料](../src/include/model/elements/materials/isotropic.h)
-- `BaseObject` 提供冗余自由度计数。`BaseLoad` 和 `ContinuousLoad` 负责载荷目标及其势能项，`BaseBoundary` 负责节点和参考点的固定掩码，`BaseConstraint` 负责从属坐标归属。`Assembly` 直接管理可编辑对象和 RGC 布局。求解时从它创建 `AssemblySnapshot`，再构建 `Potential` 以组装和约化残差、切线。[装配](../src/include/model/assembly.h) · [求解快照](../src/include/model/assembly/snapshot.h) · [载荷](../src/include/model/loads/base.h) · [边界](../src/include/model/boundarys/base.h) · [约束](../src/include/model/constraints/base.h)
+- `BaseObject` 提供冗余自由度计数。载荷类负责解析施加目标并计算各自的势能贡献，`BaseBoundary` 负责节点和参考点的固定掩码，`BaseConstraint` 负责从属坐标归属。`Assembly` 直接管理可编辑对象和 RGC 布局。求解时从它创建 `AssemblySnapshot`，再构建 `Potential` 以组装和约化残差、切线。[装配](../src/include/model/assembly.h) · [求解快照](../src/include/model/assembly/snapshot.h) · [载荷](../src/include/model/loads/base.h) · [边界](../src/include/model/boundarys/base.h) · [约束](../src/include/model/constraints/base.h)
 - `BaseSolver` 提供约化坐标布局的共同入口，静力、显式动力学和隐式动力学类各自管理求解过程，静力和动力学返回各自的结果类型。原生模型描述、归档和 LibTorch 操作由 C ABI 适配，动态历史在绑定边界按 Python 现有顺序传出。[求解器基类](../src/include/solver/basesolver.h) · [动力学结果](../src/include/solver/dynamic/result.h)
 
 | 旧 Python 模块 | C++ 模块入口 | 职责 |
@@ -29,7 +29,7 @@
 
 Python 装配入口直接调用 C++ 的 `Assembly::initialize()`。装配先为实例、参考点及其他对象分配 RGC 和偏移量，再准备部件的参考几何、绑定实例、初始化载荷及条件。约束依赖检查完成后，装配生成保留 DOF 索引，供 GC 和 RGC 双向转换。工况启用状态变化时重建索引，并将已有 RGC 投影到新的 GC 布局。[原生装配初始化](../src/kernel/model/assembly.cpp) · [原生坐标布局](../src/kernel/model/assembly/reduced_coordinates.cpp)
 
-原生控制器在进入 Newton 迭代前初始化装配。单元块持有连接表、参考节点、积分几何和材料。求解器在每次迭代传入当前状态，复用已初始化的单元、载荷块和稀疏切线结构。显式动力学复用同一阶段生成的力装配数据。[原生控制器](../src/kernel/controller.cpp) · [单元初始化](../src/kernel/model/elements/dimension3/base.cpp) · [静力求解](../src/kernel/solver/static/solver.cpp)
+原生控制器在进入 Newton 迭代前初始化装配。三维单元持有连接表、参考节点、积分几何和材料。`BodyForce` 保存参考体积积分权重，`Pressure` 按面类型保存连接表和积分规则。装配直接调用单元和载荷计算局部势能、残差和切线，再累加到全局向量和稀疏矩阵并约化自由度。显式动力学复用同一批已初始化的对象装配力。[单元初始化](../src/kernel/model/elements/dimension3/base.cpp) · [体力](../src/kernel/model/loads/body_force.cpp) · [压力](../src/kernel/model/loads/pressure.cpp) · [装配](../src/kernel/model/assembly/potential.cpp)
 
 可编辑 INP 与求解器共享 C++ 关键字和网格转换。`FEA_INP` 持有可编辑的记录，`to_controller()` 将文档转换为模型，`from_part()` 创建包含部件网格和集合的文档。编辑器按字节偏移保留原文，修改记录时由原生格式化器重建。通过 C 接口取得的文档缓冲区使用返回的长度读取，并由调用方调用 `torchfea_library_free_bytes` 释放。[Python 文档](../python/torchfea/io/inp.py) · [INP 文档内核](../src/kernel/io/inp_document.cpp)
 

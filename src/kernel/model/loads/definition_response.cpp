@@ -155,7 +155,7 @@ namespace torchfea
                 const auto nodes =
                     reference + p_fields.at(instance->read(&ObjectMembers::m_rgc_index).toInt());
                 if (pressure)
-                    return surface_pressure(
+                    return Pressure::surface_response(
                         nodes, part->named_surface(p_load->read(&LoadMembers::m_surface_set).toStringRef()),
                         parameters.reshape({}), instance->read(&ObjectMembers::m_index_start).toInt(),
                         p_order);

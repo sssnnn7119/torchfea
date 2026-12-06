@@ -32,10 +32,15 @@ namespace torchfea
     ReducedCoordinates::ReducedCoordinates(const AssemblySnapshot &p_model)
         : ReducedCoordinates(p_model.m_instance, p_model.m_reference_points)
     {
-        define_required_dofs(p_model);
+        std::vector<std::unique_ptr<BaseLoad>> loads;
+        loads.reserve(p_model.m_loads.size());
+        for (const auto &load : p_model.m_loads)
+            loads.push_back(make_load(load.m_kind));
+        define_required_dofs(p_model, loads);
     }
 
-    void ReducedCoordinates::define_required_dofs(const AssemblySnapshot &p_assembly)
+    void ReducedCoordinates::define_required_dofs(const AssemblySnapshot &p_assembly,
+                                                  const std::vector<std::unique_ptr<BaseLoad>> &p_loads)
     {
         const auto &instance = p_assembly.m_instance;
         const auto count = m_part->m_nodes.size();
@@ -45,9 +50,6 @@ namespace torchfea
         m_owner = coupled_node_owners(instance, p_assembly.m_constraints, references);
         const auto &rp_fixed = fixed.m_reference_points;
         std::vector<int> used(references);
-        for (const auto &load : p_assembly.m_loads)
-            if (const auto component = load_model(load.m_kind).reference_component())
-                used.at(load.m_reference) |= 7 << *component;
         const auto activate = [&](size_t p_full) {
             m_dof[p_full] = static_cast<int>(m_rgc_remain.size());
             m_rgc_remain.push_back(p_full);
@@ -61,8 +63,14 @@ namespace torchfea
         for (const auto &[name, indices] : part.m_cells)
             if (p_assembly.block_enabled(name))
                 activate_nodes(indices);
-        for (const auto &load : p_assembly.m_loads)
-            load_model(load.m_kind).mark_nodes(load, part, used_nodes);
+        for (size_t index = 0; index < p_loads.size(); ++index)
+        {
+            const auto &load = p_assembly.m_loads[index];
+            const auto &model = *p_loads[index];
+            if (const auto component = model.reference_component())
+                used.at(load.m_reference) |= 7 << *component;
+            model.mark_nodes(load, part, used_nodes);
+        }
         std::vector<std::vector<int64_t>> coupled(references);
         std::vector<int64_t> fixed_coupled_dofs;
         for (size_t node = 0; node < count; ++node)
@@ -93,9 +101,10 @@ namespace torchfea
         m_fixed_coupled_dofs = at::tensor(fixed_coupled_dofs, at::kLong);
         int64_t offset = 0;
         std::vector<int64_t> reference_rows, reference_load_columns;
-        for (const auto &load : p_assembly.m_loads)
+        for (size_t index = 0; index < p_assembly.m_loads.size(); ++index)
         {
-            if (const auto component = load_model(load.m_kind).reference_component())
+            const auto &load = p_assembly.m_loads[index];
+            if (const auto component = p_loads[index]->reference_component())
             {
                 const size_t start = 3 * count + 6 * load.m_reference + *component;
                 for (int axis = 0; axis < 3; ++axis)

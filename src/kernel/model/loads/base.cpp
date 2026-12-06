@@ -13,42 +13,25 @@ namespace torchfea
         return std::nullopt;
     }
 
-    std::vector<ContinuousLoad::Component> ContinuousLoad::integration_blocks(const Load &, const Part &,
-                                                                              const Tensor &) const
+    void BaseLoad::initialize(const Load &, const Part &, const Tensor &) {}
+
+    EnergyEvaluation BaseLoad::evaluate(const Tensor &, size_t, int64_t, const Tensor &, bool, bool) const
     {
-        return {};
+        throw std::logic_error("This load has no nodal potential");
     }
 
-    void ContinuousLoad::append_energy_terms(const Load &p_load, const Part &p_part,
-                                             const Tensor &p_reference, int64_t p_parameter_offset,
-                                             std::vector<EnergyTerm> &p_terms) const
+    std::unique_ptr<BaseLoad> make_load(LoadKind p_kind)
     {
-        for (auto &component : integration_blocks(p_load, p_part, p_reference))
-        {
-            const auto parameter = component.m_parameter;
-            p_terms.push_back({std::move(component.m_block),
-                               p_load.values()[parameter],
-                               {},
-                               p_parameter_offset + parameter});
-        }
-    }
-
-    const BaseLoad &load_model(LoadKind p_kind)
-    {
-        static const Pressure pressure;
-        static const BodyForce body_force;
-        static const ConcentrateForce force;
-        static const Moment moment;
         switch (p_kind)
         {
         case LoadKind::pressure:
-            return pressure;
+            return std::make_unique<Pressure>();
         case LoadKind::body_force:
-            return body_force;
+            return std::make_unique<BodyForce>();
         case LoadKind::concentrated_force:
-            return force;
+            return std::make_unique<ConcentrateForce>();
         case LoadKind::moment:
-            return moment;
+            return std::make_unique<Moment>();
         }
         throw std::invalid_argument("Unknown load kind");
     }

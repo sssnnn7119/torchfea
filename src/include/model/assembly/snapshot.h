@@ -1,5 +1,4 @@
 #pragma once
-#include "model/energy_block.h"
 #include "model/instance.h"
 #include <ATen/core/Tensor.h>
 #include <set>
@@ -10,21 +9,28 @@
 
 namespace torchfea
 {
+    class BaseElement;
     class Potential;
 
     /// Stores placed mesh geometry and conditions for one numerical analysis.
     class AssemblySnapshot
     {
+        friend class Potential;
+
         /// Resolves a node set used by a boundary or coupling on this instance.
         ///
         /// @param[in] p_instance Registered name of the placed instance.
         /// @param[in] p_node_set Registered name of the nodal set.
         void require_node_set(const std::string &p_instance, const std::string &p_node_set) const;
-        /// Initializes integration blocks on an optional differentiable reference mesh.
+        /// Initializes the analysis objects on an optional differentiable reference mesh.
         /// @param[in] p_reference Reference nodes, or an undefined tensor for the configured mesh.
         /// @param[in] p_with_tangent Whether to prepare the sparse nodal tangent.
         /// @return Owned analysis state.
         Potential initialize_analysis(const at::Tensor &p_reference, bool p_with_tangent) const;
+        /// Initializes the active solid elements with their assigned materials.
+        /// @param[in] p_reference Undeformed coordinates in mesh node order.
+        /// @return Initialized solid elements with their own connectivity and integration data.
+        std::vector<std::unique_ptr<BaseElement>> initialize_elements(const at::Tensor &p_reference) const;
 
       public:
         // Execution device for element integration and nodal assembly. ABI arrays remain host-owned.
@@ -42,11 +48,6 @@ namespace torchfea
         std::vector<ReferencePoint> m_reference_points;
         std::vector<Couple> m_constraints;
 
-        /// Builds the active element and load blocks for the supplied reference mesh.
-        /// @param[in] p_reference Undeformed coordinates in mesh node order.
-        /// @return Owned blocks and their weights in numerical assembly order.
-        std::vector<EnergyTerm> energy_terms(const Tensor &p_reference) const;
-
         /// Allocates RGC, initializes the integration objects and builds the retained DOF map.
         /// @return Independently owned evaluation state for the current analysis.
         Potential initialize() const;
@@ -62,6 +63,13 @@ namespace torchfea
         /// @return Reduced analytic cell forces with a differentiable coordinate map.
         at::Tensor assemble_force(const at::Tensor &p_gc, const at::Tensor &p_reference,
                                   const at::Tensor &p_loads) const;
+        /// Assembles the differentiable total potential of the elements and loads.
+        /// @param[in] p_gc Independent generalized coordinates.
+        /// @param[in] p_reference Differentiable reference coordinates of shape [node_count, 3].
+        /// @param[in] p_loads Load parameters in native assembly order.
+        /// @return Scalar total potential energy.
+        at::Tensor potential_energy(const at::Tensor &p_gc, const at::Tensor &p_reference,
+                                    const at::Tensor &p_loads) const;
         /// Registers a load in assembly order.
         ///
         /// @param[in] p_load Load definition moved into the snapshot.

@@ -50,18 +50,7 @@ namespace torchfea
         {
             const auto assembly = get_tensor_assembly(p_id);
             check_assembly_inputs(*assembly, p_gc, p_nodes, p_loads);
-            const ReducedCoordinates coordinates(*assembly);
-            const auto positions = (p_nodes + coordinates.displacement(p_gc, p_nodes)).to(assembly->m_device);
-            auto total = p_gc.dot(coordinates.reference_load_residual(p_loads));
-            for (const auto &term : assembly->energy_terms(p_nodes.to(assembly->m_device)))
-            {
-                const auto &block = *term.m_block;
-                const auto cell_energy =
-                    block.evaluate_nodes(positions, 0, block.cells().size(0), false, false).m_energy.sum().to(p_gc.device());
-                total =
-                    total + (term.m_load_index < 0 ? cell_energy : p_loads[term.m_load_index] * cell_energy);
-            }
-            return total;
+            return assembly->potential_energy(p_gc, p_nodes, p_loads);
         }
 
         /// Expands a reduced vector into per-object fields.

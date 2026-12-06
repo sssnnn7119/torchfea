@@ -88,8 +88,8 @@ namespace torchfea
                 at::stack({at::floor_divide(unique, stride), at::remainder(unique, stride)}), coalesce};
     }
 
-    CellResponse Element3D::evaluate(const Tensor &p_positions, int64_t p_first_cell, bool p_derivatives,
-                                     bool p_tangent) const
+    EnergyEvaluation Element3D::evaluate(const Tensor &p_positions, int64_t p_first_cell, bool p_derivatives,
+                                              bool p_tangent) const
     {
         if (m_reference.m_inverse.defined())
             return evaluate_constant_gradient(p_positions, p_first_cell, p_derivatives, p_tangent);
@@ -100,7 +100,7 @@ namespace torchfea
         const auto gradient = shape.matmul(p_positions).transpose(-1, -2);
         const auto material =
             m_material->evaluate(gradient, p_first_cell, cells().size(0), p_derivatives, p_tangent);
-        CellResponse result;
+        EnergyEvaluation result;
         result.m_energy = (material.m_energy_density.view_as(volume) * volume).sum(0);
         if (p_derivatives)
         {
@@ -118,8 +118,8 @@ namespace torchfea
         return result;
     }
 
-    CellResponse Element3D::evaluate_constant_gradient(const Tensor &p_positions, int64_t p_first_cell,
-                                                       bool p_derivatives, bool p_tangent) const
+    EnergyEvaluation Element3D::evaluate_constant_gradient(const Tensor &p_positions, int64_t p_first_cell,
+                                                                bool p_derivatives, bool p_tangent) const
     {
         const auto count = p_positions.size(0);
         const auto gradient =
@@ -127,7 +127,7 @@ namespace torchfea
         const auto material = m_material->evaluate(gradient.unsqueeze(0).transpose(-1, -2), p_first_cell,
                                                    cells().size(0), p_derivatives, p_tangent);
         const auto volume = m_reference.m_volume.narrow(0, p_first_cell, count);
-        CellResponse response;
+        EnergyEvaluation response;
         response.m_energy = volume * material.m_energy_density;
         if (p_derivatives)
         {

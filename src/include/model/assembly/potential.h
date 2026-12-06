@@ -1,6 +1,7 @@
 #pragma once
 #include "model/assembly/reduced_coordinates.h"
-#include "model/energy_block.h"
+#include "model/elements/base.h"
+#include "model/loads/base.h"
 #include "model/work_condition.h"
 #include "types/sparse.h"
 namespace torchfea
@@ -13,40 +14,51 @@ namespace torchfea
         Sparse m_tangent;
     };
 
-    // AssemblySnapshot uses a fixed nodal sparsity pattern and the exact constrained tangent B' K B + R x''.
+    /// Assembles element and load contributions with a fixed nodal sparsity pattern.
     class Potential
     {
         friend class AssemblySnapshot;
+
         ReducedCoordinates m_coordinates;
         at::Device m_device;
         Tensor m_column_starts, m_axes;
-        Tensor m_reference, m_device_reference, m_load_parameters;
-        std::vector<EnergyTerm> m_terms;
+        Tensor m_reference, m_device_reference, m_load_parameters, m_device_load_parameters;
+        std::vector<std::unique_ptr<BaseElement>> m_elements;
+        std::vector<std::unique_ptr<BaseLoad>> m_loads;
+        /// Stores compressed row offsets per connectivity group in assembly order.
+        std::vector<Tensor> m_row_offsets;
         WorkCondition m_work_conditions;
         Sparse m_full_tangent;
         Vector m_reference_force;
         double m_load_factor = 1;
 
+        /// Visits each solid element and each load's nodal groups in sparse assembly order.
+        /// @param[in] p_visit Function receiving connectivity, its group index and a local evaluation function.
+        template <typename Visitor> void visit_nodal_groups(Visitor p_visit) const;
+
         /// Builds the compressed nodal matrix and maps local Hessian columns to its values.
         /// @param[in] p_node_count Total mesh nodes, including fixed and coupled nodes.
         void prepare_tangent(size_t p_node_count);
         /// Adds a batch of analytic nodal derivatives to the global residual and tangent.
-        /// @param[in] p_term_index Solid or pressure term in assembly order.
+        /// @param[in] p_nodes Global node indices of the cells in this batch.
+        /// @param[in] p_group Connectivity group in numerical assembly order.
         /// @param[in] p_first_cell First connectivity row of this batch.
         /// @param[in] p_response Local residuals and tangents.
         /// @param[in,out] p_force Global nodal residual.
-        void add_derivatives(size_t p_term_index, int64_t p_first_cell, const CellResponse &p_response,
-                             Vector &p_force);
+        void add_derivatives(const Tensor &p_nodes, size_t p_group, int64_t p_first_cell,
+                             const EnergyEvaluation &p_response, Vector &p_force);
 
-        /// Binds the initialized assembly and prepares its sparse tangent.
-        /// @param[in] p_coordinates Owned RGC layout and retained DOF map.
+        /// Sums element and load potentials on the differentiable assembly state.
+        /// @param[in] p_gc Independent generalized coordinates.
+        /// @param[in] p_loads Current load parameters in assembly order.
+        /// @return Scalar total potential energy.
+        Tensor potential_energy(const Tensor &p_gc, const Tensor &p_loads) const;
+
+        /// Allocates RGC, initializes elements and loads, and determines the retained DOFs.
         /// @param[in] p_assembly AssemblySnapshot providing the execution device and load values.
         /// @param[in] p_reference Undeformed coordinates in mesh order.
-        /// @param[in] p_device_reference Reference coordinates on the execution device.
-        /// @param[in] p_terms Initialized solid and load blocks.
         /// @param[in] p_with_tangent Whether to prepare the sparse nodal tangent.
-        Potential(ReducedCoordinates p_coordinates, const AssemblySnapshot &p_assembly, Tensor p_reference,
-                  Tensor p_device_reference, std::vector<EnergyTerm> p_terms, bool p_with_tangent);
+        Potential(const AssemblySnapshot &p_assembly, Tensor p_reference, bool p_with_tangent);
 
       public:
         /// Counts coordinates in the reduced potential.

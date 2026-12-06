@@ -23,22 +23,16 @@ namespace torchfea
 
     Potential AssemblySnapshot::initialize_analysis(const Tensor &p_reference, bool p_with_tangent) const
     {
-        ReducedCoordinates coordinates(m_instance, m_reference_points);
-        auto reference = p_reference.defined() ? p_reference : points(m_instance.m_part->m_nodes);
-        auto device_reference = reference.to(m_device);
-        auto terms = energy_terms(device_reference);
-        coordinates.define_required_dofs(*this);
-        return Potential(std::move(coordinates), *this, std::move(reference), std::move(device_reference),
-                         std::move(terms), p_with_tangent);
+        return Potential(*this, p_reference, p_with_tangent);
     }
 
-    std::vector<EnergyTerm> AssemblySnapshot::energy_terms(const Tensor &p_reference) const
+    std::vector<std::unique_ptr<BaseElement>> AssemblySnapshot::initialize_elements(const Tensor &p_reference) const
     {
-        std::vector<EnergyTerm> terms;
+        std::vector<std::unique_ptr<BaseElement>> elements;
         const auto &part = *m_instance.m_part;
         for (const auto &block : part.m_element_blocks)
             if (block_enabled(block.m_type) && !m_material_overrides.contains(block.m_type))
-                terms.push_back({make_element(block, p_reference), 1, {}});
+                elements.push_back(make_element(block, p_reference));
         for (const auto &[block_name, regions] : m_material_overrides)
         {
             if (!block_enabled(block_name))
@@ -60,16 +54,10 @@ namespace torchfea
                         block.m_indices.insert(block.m_indices.end(), first, first + width);
                     }
                 if (!block.m_indices.empty())
-                    terms.push_back({make_element(block, p_reference, region), 1, {}});
+                    elements.push_back(make_element(block, p_reference, region));
             }
         }
-        int64_t parameter_offset = 0;
-        for (const auto &load : m_loads)
-        {
-            load_model(load.m_kind).append_energy_terms(load, part, p_reference, parameter_offset, terms);
-            parameter_offset += load.values().size();
-        }
-        return terms;
+        return elements;
     }
 
     bool AssemblySnapshot::block_enabled(const std::string &p_block) const
@@ -83,6 +71,12 @@ namespace torchfea
                                     const Tensor &p_loads) const
     {
         return initialize_analysis(p_reference, false).assemble_force(p_gc, p_loads);
+    }
+
+    Tensor AssemblySnapshot::potential_energy(const Tensor &p_gc, const Tensor &p_reference,
+                                              const Tensor &p_loads) const
+    {
+        return initialize_analysis(p_reference, false).potential_energy(p_gc, p_loads);
     }
 
     void AssemblySnapshot::require_node_set(const std::string &p_instance, const std::string &p_node_set) const
@@ -113,12 +107,12 @@ namespace torchfea
     }
     void AssemblySnapshot::add_load(Load p_load)
     {
-        const auto &model = load_model(p_load.m_kind);
-        if (!m_instance.m_part || p_load.values().size() != model.parameter_count() ||
+        const auto model = make_load(p_load.m_kind);
+        if (!m_instance.m_part || p_load.values().size() != model->parameter_count() ||
             !std::all_of(p_load.values().begin(), p_load.values().end(),
                          [](double p_value) { return std::isfinite(p_value); }))
             throw std::invalid_argument("Invalid load parameters");
-        model.validate_target(p_load, *m_instance.m_part, m_reference_points.size());
+        model->validate_target(p_load, *m_instance.m_part, m_reference_points.size());
         if (p_load.m_name.empty() || std::any_of(m_loads.begin(), m_loads.end(), [&](const Load &other) {
                 return other.m_name == p_load.m_name;
             }))

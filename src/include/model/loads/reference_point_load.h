@@ -4,7 +4,7 @@
 namespace torchfea
 {
     /// Applies a three-component load to a reference point's translation or rotation.
-    class ReferencePointLoad : public ContinuousLoad
+    class ReferencePointLoad : public BaseLoad
     {
       public:
         /// Returns the number of applied Cartesian components.

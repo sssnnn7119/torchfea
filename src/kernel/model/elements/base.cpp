@@ -12,7 +12,7 @@ namespace torchfea
                                        const std::optional<MaterialRegion> &p_region)
     {
         m_material = make_material(p_block, p_region, p_nodes.device());
-        initialize_connectivity(std::move(p_cells));
+        m_cells = std::move(p_cells);
     }
 
     namespace

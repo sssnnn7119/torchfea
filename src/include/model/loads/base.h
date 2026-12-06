@@ -1,7 +1,8 @@
 #pragma once
-#include "model/energy_block.h"
+#include "model/energy_evaluation.h"
 #include "model/loads/load.h"
 #include "model/obj_base.h"
+#include <memory>
 
 namespace torchfea
 {
@@ -26,49 +27,34 @@ namespace torchfea
         virtual void mark_nodes(const Load &p_load, const Part &p_part, std::vector<bool> &p_active) const;
         /// Returns the first affected reference-point component, if the load acts on one.
         virtual std::optional<int> reference_component() const;
-        /// Adds the nodal potential terms for the load.
+        /// Initializes the integration data for a registered load.
         /// @param[in] p_load The load's stored definition.
         /// @param[in] p_part Placed mesh with named tables.
         /// @param[in] p_reference Undeformed Cartesian coordinates in mesh order.
-        /// @param[in] p_parameter_offset First parameter of this load in the assembly.
-        /// @param[in,out] p_terms Accumulated nodal potential terms in assembly order.
-        virtual void append_energy_terms(const Load &p_load, const Part &p_part, const Tensor &p_reference,
-                                         int64_t p_parameter_offset,
-                                         std::vector<EnergyTerm> &p_terms) const = 0;
+        virtual void initialize(const Load &p_load, const Part &p_part, const Tensor &p_reference);
+        /// Returns the nodal connectivity groups of this load.
+        /// @return One connectivity tensor per integration group, empty for a reference-point load.
+        const std::vector<Tensor> &nodal_cells() const { return m_nodal_cells; }
+        /// Evaluates the load on a batch of cells or faces from one connectivity group.
+        /// @param[in] p_positions Current coordinates in [cell, node, axis] order.
+        /// @param[in] p_group Index of the connectivity group.
+        /// @param[in] p_first_cell First row of the batch in the group.
+        /// @param[in] p_parameters Current parameters of this load.
+        /// @param[in] p_derivatives Requests the nodal residual.
+        /// @param[in] p_tangent Requests the local tangent with the residual.
+        /// @return Local energy and requested derivatives in node-major order.
+        virtual EnergyEvaluation evaluate(const Tensor &p_positions, size_t p_group, int64_t p_first_cell,
+                                          const Tensor &p_parameters, bool p_derivatives, bool p_tangent) const;
         /// Releases an owned load implementation.
         ~BaseLoad() override = default;
-    };
-
-    /// Associates each integration block with a parameter scaled by load continuation.
-    class ContinuousLoad : public BaseLoad
-    {
-      public:
-        /// Adds parameter-scaled nodal potential terms.
-        /// @param[in] p_load The load's stored definition.
-        /// @param[in] p_part Placed mesh with named tables.
-        /// @param[in] p_reference Undeformed Cartesian coordinates in mesh order.
-        /// @param[in] p_parameter_offset First parameter of this load in the assembly.
-        /// @param[in,out] p_terms Accumulated nodal potential terms in assembly order.
-        void append_energy_terms(const Load &p_load, const Part &p_part, const Tensor &p_reference,
-                                 int64_t p_parameter_offset, std::vector<EnergyTerm> &p_terms) const final;
 
       protected:
-        struct Component
-        {
-            std::unique_ptr<EnergyBlock> m_block;
-            int m_parameter;
-        };
-        /// Creates the nodal blocks and parameter indices owned by this load type.
-        /// @param[in] p_load The load's stored definition.
-        /// @param[in] p_part Placed mesh with named tables.
-        /// @param[in] p_reference Undeformed Cartesian coordinates in mesh order.
-        /// @return Integration blocks in assembly order.
-        virtual std::vector<Component> integration_blocks(const Load &p_load, const Part &p_part,
-                                                          const Tensor &p_reference) const;
+        /// Stores initialized nodal connectivity in mesh order, grouped by integration rule.
+        std::vector<Tensor> m_nodal_cells;
     };
 
-    /// Returns the load implementation for a persisted or ABI load kind.
+    /// Constructs a concrete load for a persisted or ABI load kind.
     /// @param[in] p_kind Supported load kind.
-    /// @return Program-lifetime load implementation.
-    const BaseLoad &load_model(LoadKind p_kind);
+    /// @return Owned load implementation.
+    std::unique_ptr<BaseLoad> make_load(LoadKind p_kind);
 } // namespace torchfea

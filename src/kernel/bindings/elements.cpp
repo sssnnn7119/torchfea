@@ -297,7 +297,7 @@ namespace torchfea
             TORCHFEA_ELEMENT_OP("solid_response", solid_response);
             TORCHFEA_ELEMENT_OP("solid_mass", solid_mass);
             TORCHFEA_ELEMENT_OP("surface_normal", BaseSurface::area_normals);
-            TORCHFEA_ELEMENT_OP("surface_pressure", surface_pressure);
+            TORCHFEA_ELEMENT_OP("surface_pressure", Pressure::surface_response);
 #undef TORCHFEA_ELEMENT_OP
         }
     } // namespace

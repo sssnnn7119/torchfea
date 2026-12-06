@@ -4,6 +4,8 @@
 #include <array>
 namespace torchfea
 {
+    class BaseLoad;
+
     /// Stores expanded nodal positions and the derivatives of the coordinate map.
     struct Kinematics
     {
@@ -16,7 +18,7 @@ namespace torchfea
 
     class ReducedCoordinates
     {
-        friend class AssemblySnapshot;
+        friend class Potential;
         std::shared_ptr<const Part> m_part;
         std::vector<ReferencePoint> m_reference_points;
         std::vector<int> m_owner, m_fixed, m_dof;
@@ -30,7 +32,9 @@ namespace torchfea
         ReducedCoordinates(const Instance &p_instance, const std::vector<ReferencePoint> &p_references);
         /// Resolves active objects and builds the gather and scatter maps for the independent DOFs.
         /// @param[in] p_assembly AssemblySnapshot whose objects have been initialized.
-        void define_required_dofs(const AssemblySnapshot &p_assembly);
+        /// @param[in] p_loads Concrete load objects in assembly order.
+        void define_required_dofs(const AssemblySnapshot &p_assembly,
+                                  const std::vector<std::unique_ptr<BaseLoad>> &p_loads);
         /// Expands independent coordinates into the full coordinate vector.
         ///
         /// @param[in] p_gc Independent generalized coordinates.
