@@ -3,14 +3,10 @@
 from __future__ import annotations
 
 from enum import IntEnum
-from typing import TYPE_CHECKING
 
 import torch
 
-from torchfea import _capi
-
-if TYPE_CHECKING:
-    from torchfea._native import ModelHandle
+from torchfea import _native
 
 
 class Field(IntEnum):
@@ -28,7 +24,7 @@ class Field(IntEnum):
 
 def evaluate_field(
     field: Field,
-    model: ModelHandle,
+    model: _native.ModelHandle,
     gc: torch.Tensor,
     nodes: torch.Tensor,
     loads: torch.Tensor,
@@ -47,4 +43,4 @@ def evaluate_field(
         LibTorch field on the caller's tensors and returns its graph.
     """
     with model.tensor_assembly() as snapshot:
-        return _capi.assembly_field(snapshot, field == Field.FORCE, gc, nodes, loads)
+        return _native.assembly_field(snapshot, field == Field.FORCE, gc, nodes, loads)

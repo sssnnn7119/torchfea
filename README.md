@@ -106,7 +106,7 @@ print(pressure.grad)
 - `src/include/` 存放内核的私有声明，`src/kernel/` 以相同相对路径和文件名存放实现。内部模块沿用旧 Python 包的分工。
 - `model/elements/dimension3/` 放实体单元，`model/elements/materials/` 放本构，`model/loads/`、`model/boundarys/` 和 `model/constraints/` 分别管理载荷、边界和约束。
 - `model/assembly/` 负责能量、切线装配和自由度约化，`solver/static/` 负责 Newton 迭代、静力结果与伴随，`solver/sparse_solver` 封装稀疏直接求解。
-- `python/torchfea/` 管理模型句柄，通过 ctypes 调用 C ABI。Python 张量桥使用项目锁定的 PyTorch 版本提供的私有 `torch._C._aoti` 接口交换同一个 LibTorch 张量，保留稀疏布局和计算图。其他语言可以使用 DLPack 交换张量存储，通过 C ABI 的伴随接口使用求解导数。
+- `python/torchfea/_native.py` 集中加载原生库，声明 ctypes 接口，并处理句柄、张量、回调和日志转发。`_binding.py` 负责可编辑模型的包装器身份和所有权，`_records.py` 将 Python 对象和数组交给原生归档。张量桥使用锁定版 PyTorch 的私有 `torch._C._aoti` 接口交换同一个 LibTorch 张量，保留稀疏布局和计算图。其他语言可以通过 DLPack 交换张量存储，并通过 C ABI 的伴随接口使用求解导数。
 - `examples/pressure_test/` 包含 C++ 压力算例和 Python 压力梯度算例，`tests/` 包含小型非连续编号网格、归档往返和有限差分梯度回归。
 
 代码规范沿用 [cpgeo 编码规范原文](docs/CODING_RULES.md)。其中的曲面重建和网格拓扑算法描述属于 cpgeo，TorchFEA 的数值模块见 [内核模块说明](docs/cpp_kernel.md)。

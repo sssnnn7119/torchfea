@@ -4,7 +4,7 @@ from collections.abc import Sequence
 
 import torch
 
-from torchfea import _capi
+from torchfea import _native
 
 from .obj_base import _CoordinateObject
 
@@ -24,7 +24,7 @@ class ReferencePoint(_CoordinateObject):
     @property
     def node(self) -> torch.Tensor | None:
         """Return the reference position shared with the native assembly."""
-        return _capi.reference_point_get_node(self._definition_fields)
+        return _native.reference_point_get_node(self._definition_fields)
 
     @node.setter
     def node(self, value: Sequence[float] | torch.Tensor | None) -> None:
@@ -33,7 +33,7 @@ class ReferencePoint(_CoordinateObject):
         Args:
             value: Three Cartesian coordinates on the public CPU device.
         """
-        _capi.reference_point_set_node(self._definition_fields, value)
+        _native.reference_point_set_node(self._definition_fields, value)
 
     def __init__(self, node: Sequence[float] | torch.Tensor | None = None) -> None:
         """
@@ -43,4 +43,4 @@ class ReferencePoint(_CoordinateObject):
         Args:
             node: Cartesian coordinates of the reference point.
         """
-        _capi.reference_point_init(self._definition_fields, node)
+        _native.reference_point_init(self._definition_fields, node)

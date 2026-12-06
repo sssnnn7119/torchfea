@@ -12,9 +12,8 @@ from typing import TYPE_CHECKING, Any, Self
 import torch
 from scipy.sparse import csr_matrix
 
-from torchfea import _capi
+from torchfea import _native
 
-from ..._native import ModelHandle, ResultInfo, check, lib
 from ...io import legacy
 from ...io.archive import read_record, write_record
 from ...model.assembly import WorkCondition
@@ -41,7 +40,7 @@ class _ResultHandle:
             ptr: Opaque native handle retained by this wrapper.
         """
         self.ptr: ct.c_void_p = ptr
-        weakref.finalize(self, lib.torchfea_result_free, ptr)
+        weakref.finalize(self, _native.lib.torchfea_result_free, ptr)
 
 
 class StaticResult(BaseResult):
@@ -71,7 +70,7 @@ class StaticResult(BaseResult):
 
     _handle: _ResultHandle | None
     _owner: Assembly | None
-    _model: ModelHandle | None
+    _model: _native.ModelHandle | None
     K_solver: SparseSolver | None
     K_sp: csr_matrix | None
     load_factor: float
@@ -144,22 +143,22 @@ class StaticResult(BaseResult):
         self._handle = handle
         self._model = None
         self._owner = None
-        info: ResultInfo = ResultInfo()
-        check(lib.torchfea_result_get_info(handle.ptr, ct.byref(info)))
+        info: _native.ResultInfo = _native.ResultInfo()
+        _native.check(_native.lib.torchfea_result_get_info(handle.ptr, ct.byref(info)))
         self.displacement = torch.empty(
             (info.node_count, 3), dtype=torch.float64, device="cpu"
         )
-        check(
-            lib.torchfea_result_displacement(
+        _native.check(
+            _native.lib.torchfea_result_displacement(
                 handle.ptr, self.displacement.data_ptr(), self.displacement.numel()
             )
         )
-        self.GC = self._read_vector(lib.torchfea_result_coordinates)
+        self.GC = self._read_vector(_native.lib.torchfea_result_coordinates)
         converged: ct.c_bool
         factor: ct.c_double
         converged, factor = ct.c_bool(), ct.c_double()
-        check(
-            lib.torchfea_result_convergence(
+        _native.check(
+            _native.lib.torchfea_result_convergence(
                 handle.ptr, ct.byref(converged), ct.byref(factor)
             )
         )
@@ -168,21 +167,25 @@ class StaticResult(BaseResult):
         self.time_items = {}
         for stage, name in enumerate(("assemble", "linear", "line_search", "step")):
             count: ct.c_size_t = ct.c_size_t()
-            check(
-                lib.torchfea_result_timings(handle.ptr, stage, None, 0, ct.byref(count))
+            _native.check(
+                _native.lib.torchfea_result_timings(
+                    handle.ptr, stage, None, 0, ct.byref(count)
+                )
             )
             values: ct.Array[ct.c_double] | torch.Tensor = (ct.c_double * count.value)()
-            check(
-                lib.torchfea_result_timings(
+            _native.check(
+                _native.lib.torchfea_result_timings(
                     handle.ptr, stage, values, count.value, ct.byref(count)
                 )
             )
             self.time_items[name] = list(values)
         self.work_conditions = WorkCondition()
-        values = self._read_vector(lib.torchfea_result_loads)
+        values = self._read_vector(_native.lib.torchfea_result_loads)
         for index, value in enumerate(values):
             name: str | ct.c_char_p = ct.c_char_p()
-            check(lib.torchfea_result_load_name(handle.ptr, index, ct.byref(name)))
+            _native.check(
+                _native.lib.torchfea_result_load_name(handle.ptr, index, ct.byref(name))
+            )
             if name.value is None:
                 self.work_conditions._unnamed_values = values
                 break
@@ -193,7 +196,7 @@ class StaticResult(BaseResult):
             self.work_conditions.load_info[name] = torch.stack(components)
 
         value: ct.c_double = ct.c_double()
-        check(lib.torchfea_result_time(handle.ptr, ct.byref(value)))
+        _native.check(_native.lib.torchfea_result_time(handle.ptr, ct.byref(value)))
         self.total_time = value.value
         return self
 
@@ -241,11 +244,11 @@ class StaticResult(BaseResult):
             Independent copy of the native double array on the CPU.
         """
         size: ct.c_size_t = ct.c_size_t()
-        check(function(self._handle.ptr, None, 0, ct.byref(size)))
+        _native.check(function(self._handle.ptr, None, 0, ct.byref(size)))
         values: torch.Tensor = torch.empty(
             size.value, dtype=torch.float64, device="cpu"
         )
-        check(
+        _native.check(
             function(
                 self._handle.ptr, values.data_ptr(), values.numel(), ct.byref(size)
             )
@@ -286,7 +289,9 @@ class StaticResult(BaseResult):
                 compatibility_hash=fields.get("compatibility_hash"),
             )
         ptr: ct.c_void_p = ct.c_void_p()
-        check(lib.torchfea_result_load(os.fsencode(path), ct.byref(ptr)))
+        _native.check(
+            _native.lib.torchfea_result_load(os.fsencode(path), ct.byref(ptr))
+        )
         result: Self = cls._from_native(_ResultHandle(ptr))
         if conditions is not None:
             result.work_conditions = conditions
@@ -335,7 +340,7 @@ class StaticResult(BaseResult):
         K_values: torch.Tensor
         if self._model is not None and self._owner is assembly:
             with self._model.tensor_assembly() as snapshot:
-                _, K_indices, K_values = _capi.get_stiffness_matrix(snapshot, self.GC)
+                _, K_indices, K_values = _native.get_stiffness_matrix(snapshot, self.GC)
         else:
             K_indices, K_values = assembly.assemble_Stiffness_Matrix(GC=self.GC)[1:]
         solver: SparseSolver = SparseSolver.from_coo(

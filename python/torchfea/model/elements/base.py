@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import torch
 
-from torchfea import _capi
+from torchfea import _native
 from torchfea.model._registry import _index_tensors
 
 from ..._binding import BindingOwner
@@ -33,7 +33,7 @@ class BaseElement(BindingOwner):
         Returns:
             Elems.
         """
-        return _capi.base_element_get_elems(self._definition_fields)
+        return _native.base_element_get_elems(self._definition_fields)
 
     @_elems.setter
     def _elems(self, value: torch.Tensor) -> None:
@@ -42,7 +42,7 @@ class BaseElement(BindingOwner):
         Args:
             value: Elems.
         """
-        _capi.base_element_set_elems(self._definition_fields, value)
+        _native.base_element_set_elems(self._definition_fields, value)
 
     @property
     def _elems_index(self) -> torch.Tensor:
@@ -51,7 +51,7 @@ class BaseElement(BindingOwner):
         Returns:
             Elems index.
         """
-        return _capi.base_element_get_elems_index(self._definition_fields)
+        return _native.base_element_get_elems_index(self._definition_fields)
 
     @_elems_index.setter
     def _elems_index(self, value: torch.Tensor) -> None:
@@ -60,7 +60,7 @@ class BaseElement(BindingOwner):
         Args:
             value: Elems index.
         """
-        _capi.base_element_set_elems_index(self._definition_fields, value)
+        _native.base_element_set_elems_index(self._definition_fields, value)
 
     @property
     def _density(self) -> torch.Tensor | float | int | None:
@@ -69,7 +69,7 @@ class BaseElement(BindingOwner):
         Returns:
             Density.
         """
-        return _capi.base_element_get_density(self._definition_fields)
+        return _native.base_element_get_density(self._definition_fields)
 
     @_density.setter
     def _density(self, value: torch.Tensor | float | None) -> None:
@@ -78,7 +78,7 @@ class BaseElement(BindingOwner):
         Args:
             value: Density.
         """
-        _capi.base_element_set_density(self._definition_fields, value)
+        _native.base_element_set_density(self._definition_fields, value)
 
     @property
     def gaussian_weight(self) -> torch.Tensor:
@@ -87,7 +87,7 @@ class BaseElement(BindingOwner):
         Returns:
             Gaussian weight.
         """
-        return _capi.base_element_get_gaussian_weight(self._definition_fields)
+        return _native.base_element_get_gaussian_weight(self._definition_fields)
 
     @gaussian_weight.setter
     def gaussian_weight(self, value: torch.Tensor) -> None:
@@ -96,7 +96,7 @@ class BaseElement(BindingOwner):
         Args:
             value: Gaussian weight.
         """
-        _capi.base_element_set_gaussian_weight(self._definition_fields, value)
+        _native.base_element_set_gaussian_weight(self._definition_fields, value)
 
     @property
     def _indices_force(self) -> torch.Tensor:
@@ -105,7 +105,7 @@ class BaseElement(BindingOwner):
         Returns:
             Indices force.
         """
-        return _capi.base_element_get_indices_force(self._definition_fields)
+        return _native.base_element_get_indices_force(self._definition_fields)
 
     @_indices_force.setter
     def _indices_force(self, value: torch.Tensor) -> None:
@@ -114,7 +114,7 @@ class BaseElement(BindingOwner):
         Args:
             value: Indices force.
         """
-        _capi.base_element_set_indices_force(self._definition_fields, value)
+        _native.base_element_set_indices_force(self._definition_fields, value)
 
     @property
     def _indices_matrix(self) -> torch.Tensor:
@@ -123,7 +123,7 @@ class BaseElement(BindingOwner):
         Returns:
             Indices matrix.
         """
-        return _capi.base_element_get_indices_matrix(self._definition_fields)
+        return _native.base_element_get_indices_matrix(self._definition_fields)
 
     @_indices_matrix.setter
     def _indices_matrix(self, value: torch.Tensor) -> None:
@@ -132,7 +132,7 @@ class BaseElement(BindingOwner):
         Args:
             value: Indices matrix.
         """
-        _capi.base_element_set_indices_matrix(self._definition_fields, value)
+        _native.base_element_set_indices_matrix(self._definition_fields, value)
 
     @property
     def _index_matrix_coalesce(self) -> torch.Tensor:
@@ -141,7 +141,7 @@ class BaseElement(BindingOwner):
         Returns:
             Index matrix coalesce.
         """
-        return _capi.base_element_get_index_matrix_coalesce(self._definition_fields)
+        return _native.base_element_get_index_matrix_coalesce(self._definition_fields)
 
     @_index_matrix_coalesce.setter
     def _index_matrix_coalesce(self, value: torch.Tensor) -> None:
@@ -150,7 +150,7 @@ class BaseElement(BindingOwner):
         Args:
             value: Index matrix coalesce.
         """
-        _capi.base_element_set_index_matrix_coalesce(self._definition_fields, value)
+        _native.base_element_set_index_matrix_coalesce(self._definition_fields, value)
 
     shape_function_gaussian: list[torch.Tensor]
 
@@ -159,8 +159,8 @@ class BaseElement(BindingOwner):
         """Return the live materials collection on the native definition."""
         return registry_view(
             self,
-            _capi.base_element_get_materials,
-            _capi.base_element_get_materials(self._definition_fields),
+            _native.base_element_get_materials,
+            _native.base_element_get_materials(self._definition_fields),
         )
 
     @materials.setter
@@ -170,10 +170,10 @@ class BaseElement(BindingOwner):
         Args:
             values: Child objects keyed by registration name.
         """
-        registry = Registry(_capi.DefinitionRegistry())
+        registry = Registry(_native.DefinitionRegistry())
         registry.replace(values)
-        _capi.base_element_set_materials(self._definition_fields, registry._native)
-        self._registry_wrappers[_capi.base_element_get_materials] = registry._bindings
+        _native.base_element_set_materials(self._definition_fields, registry._native)
+        self._registry_wrappers[_native.base_element_get_materials] = registry._bindings
 
     shape_function: list[torch.Tensor]
     """
@@ -204,7 +204,7 @@ class BaseElement(BindingOwner):
             elems_index: Element indices within the parent part.
             elems: Zero-based element connectivity in node order.
         """
-        _capi.base_element_init(
+        _native.base_element_init(
             self._definition_fields,
             torch.as_tensor(elems_index, device="cpu"),
             torch.as_tensor(elems, device="cpu"),
@@ -324,7 +324,7 @@ class BaseElement(BindingOwner):
         Args:
             tables: Local element rows for each material.
         """
-        _capi.base_element_replace_material_element_indices(
+        _native.base_element_replace_material_element_indices(
             self._definition_fields, _index_tensors(tables)
         )
 
@@ -360,7 +360,7 @@ class BaseElement(BindingOwner):
 
         if element_indices is not None:
             indices: torch.Tensor = torch.as_tensor(element_indices, device="cpu")
-            self.material_element_indices[name] = _capi.material_rows(
+            self.material_element_indices[name] = _native.material_rows(
                 indices, len(self._elems), name
             ).numpy()
         self.materials[name] = mat

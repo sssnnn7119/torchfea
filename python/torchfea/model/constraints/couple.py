@@ -6,7 +6,7 @@ import numpy as np
 import torch
 from numpy.typing import NDArray
 
-from torchfea import _capi
+from torchfea import _native
 from torchfea.model.obj_base import _modify_coordinates, _modify_masks
 
 from .base import BaseConstraint
@@ -39,7 +39,7 @@ class Couple(BaseConstraint):
         Returns:
             Assembly name of the reference point.
         """
-        return _capi.couple_get_rp_name(self._definition_fields)
+        return _native.couple_get_rp_name(self._definition_fields)
 
     @rp_name.setter
     def rp_name(self, value: str) -> None:
@@ -48,7 +48,7 @@ class Couple(BaseConstraint):
         Args:
             value: Assembly name of the reference point.
         """
-        _capi.couple_set_rp_name(self._definition_fields, value)
+        _native.couple_set_rp_name(self._definition_fields, value)
 
     @property
     def instance_name(self) -> str:
@@ -57,7 +57,7 @@ class Couple(BaseConstraint):
         Returns:
             Name of the placed part in the assembly.
         """
-        return _capi.couple_get_instance_name(self._definition_fields)
+        return _native.couple_get_instance_name(self._definition_fields)
 
     @instance_name.setter
     def instance_name(self, value: str) -> None:
@@ -66,7 +66,7 @@ class Couple(BaseConstraint):
         Args:
             value: Name of the placed part in the assembly.
         """
-        _capi.couple_set_instance_name(self._definition_fields, value)
+        _native.couple_set_instance_name(self._definition_fields, value)
 
     @property
     def set_nodes_name(self) -> str:
@@ -75,7 +75,7 @@ class Couple(BaseConstraint):
         Returns:
             Name of the participating nodal set.
         """
-        return _capi.couple_get_set_nodes_name(self._definition_fields)
+        return _native.couple_get_set_nodes_name(self._definition_fields)
 
     @set_nodes_name.setter
     def set_nodes_name(self, value: str) -> None:
@@ -84,7 +84,7 @@ class Couple(BaseConstraint):
         Args:
             value: Name of the participating nodal set.
         """
-        _capi.couple_set_set_nodes_name(self._definition_fields, value)
+        _native.couple_set_set_nodes_name(self._definition_fields, value)
 
     @property
     def _couple_index(self) -> int:
@@ -93,7 +93,7 @@ class Couple(BaseConstraint):
         Returns:
             Index of the coordinate block of the coupled instance.
         """
-        return _capi.couple_get_couple_index(self._definition_fields)
+        return _native.couple_get_couple_index(self._definition_fields)
 
     @_couple_index.setter
     def _couple_index(self, value: int) -> None:
@@ -102,7 +102,7 @@ class Couple(BaseConstraint):
         Args:
             value: Index of the coordinate block of the coupled instance.
         """
-        _capi.couple_set_couple_index(self._definition_fields, value)
+        _native.couple_set_couple_index(self._definition_fields, value)
 
     @property
     def _rp_index(self) -> int:
@@ -111,7 +111,7 @@ class Couple(BaseConstraint):
         Returns:
             Coordinate block of the associated reference point.
         """
-        return _capi.couple_get_rp_index(self._definition_fields)
+        return _native.couple_get_rp_index(self._definition_fields)
 
     @_rp_index.setter
     def _rp_index(self, value: int) -> None:
@@ -120,7 +120,7 @@ class Couple(BaseConstraint):
         Args:
             value: Coordinate block of the associated reference point.
         """
-        _capi.couple_set_rp_index(self._definition_fields, value)
+        _native.couple_set_rp_index(self._definition_fields, value)
 
     @property
     def _indexNodes(self) -> np.ndarray | None:
@@ -129,7 +129,7 @@ class Couple(BaseConstraint):
         Returns:
             Local node indices participating in the coupling.
         """
-        value = _capi.couple_get_index_nodes(self._definition_fields)
+        value = _native.couple_get_index_nodes(self._definition_fields)
         return value.numpy() if value is not None else None
 
     @_indexNodes.setter
@@ -139,7 +139,7 @@ class Couple(BaseConstraint):
         Args:
             value: Local node indices participating in the coupling.
         """
-        _capi.couple_set_index_nodes(
+        _native.couple_set_index_nodes(
             self._definition_fields,
             torch.as_tensor(value, device="cpu") if value is not None else None,
         )
@@ -151,7 +151,7 @@ class Couple(BaseConstraint):
         Returns:
             Position of the instance in the redundant coordinate fields.
         """
-        return _capi.couple_get_instance_rgc_index(self._definition_fields)
+        return _native.couple_get_instance_rgc_index(self._definition_fields)
 
     @_instance_RGC_index.setter
     def _instance_RGC_index(self, value: int) -> None:
@@ -160,7 +160,7 @@ class Couple(BaseConstraint):
         Args:
             value: Position of the instance in the redundant coordinate fields.
         """
-        _capi.couple_set_instance_rgc_index(self._definition_fields, value)
+        _native.couple_set_instance_rgc_index(self._definition_fields, value)
 
     @property
     def _node_lookup(self) -> torch.Tensor | None:
@@ -169,7 +169,7 @@ class Couple(BaseConstraint):
         Returns:
             Map from source node labels to local rows.
         """
-        return _capi.couple_get_node_lookup(self._definition_fields)
+        return _native.couple_get_node_lookup(self._definition_fields)
 
     @_node_lookup.setter
     def _node_lookup(self, value: torch.Tensor | None) -> None:
@@ -178,7 +178,7 @@ class Couple(BaseConstraint):
         Args:
             value: Map from source node labels to local rows.
         """
-        _capi.couple_set_node_lookup(self._definition_fields, value)
+        _native.couple_set_node_lookup(self._definition_fields, value)
 
     @property
     def _ref_location(self) -> torch.Tensor:
@@ -187,7 +187,7 @@ class Couple(BaseConstraint):
         Returns:
             Reference offset from the coupling point to the selected.
         """
-        return _capi.couple_get_ref_location(self._definition_fields)
+        return _native.couple_get_ref_location(self._definition_fields)
 
     @_ref_location.setter
     def _ref_location(self, value: torch.Tensor) -> None:
@@ -196,7 +196,7 @@ class Couple(BaseConstraint):
         Args:
             value: Reference offset from the coupling point to the selected.
         """
-        _capi.couple_set_ref_location(self._definition_fields, value)
+        _native.couple_set_ref_location(self._definition_fields, value)
 
     def __init__(self, instance_name: str, set_nodes_name: str, rp_name: str) -> None:
         """
@@ -207,7 +207,7 @@ class Couple(BaseConstraint):
             set_nodes_name: Name of the participating nodal set.
             rp_name: Assembly name of the reference point.
         """
-        _capi.couple_init(
+        _native.couple_init(
             self._definition_fields, instance_name, set_nodes_name, rp_name
         )
 
@@ -219,7 +219,7 @@ class Couple(BaseConstraint):
             assembly: Assembly providing the model geometry and registered objects.
         """
         super().initialize(assembly)
-        _capi.initialize_condition(self._definition_fields, assembly._definition)
+        _native.initialize_condition(self._definition_fields, assembly._definition)
 
     def get_input_dofs(self) -> NDArray[np.int64]:
         """
@@ -228,7 +228,7 @@ class Couple(BaseConstraint):
         Returns:
             Get input dofs.
         """
-        return _capi.couple_dofs(
+        return _native.couple_dofs(
             self._definition_fields, self._assembly._RGC_list_indexStart, True
         ).numpy()
 
@@ -239,7 +239,7 @@ class Couple(BaseConstraint):
         Returns:
             Get output dofs.
         """
-        return _capi.couple_dofs(
+        return _native.couple_dofs(
             self._definition_fields, self._assembly._RGC_list_indexStart, False
         ).numpy()
 
@@ -317,7 +317,7 @@ class Couple(BaseConstraint):
         Returns:
             Additive residual and COO tangent contributions for elimination.
         """
-        return _capi.couple_response(
+        return _native.couple_response(
             self._definition_fields,
             self._assembly._RGC_list_indexStart,
             RGC,

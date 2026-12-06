@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Self
 import numpy as np
 import torch
 
-from torchfea import _capi
+from torchfea import _native
 from torchfea.model._registry import _IndexList
 
 from .._binding import NativeBinding
@@ -26,7 +26,7 @@ class BaseObj(NativeBinding):
         Returns:
             Enabled.
         """
-        return _capi.base_obj_get_enabled(self._definition_fields)
+        return _native.base_obj_get_enabled(self._definition_fields)
 
     @enabled.setter
     def enabled(self, value: bool | None) -> None:
@@ -35,11 +35,11 @@ class BaseObj(NativeBinding):
         Args:
             value: Enabled.
         """
-        _capi.base_obj_set_enabled(self._definition_fields, value)
+        _native.base_obj_set_enabled(self._definition_fields, value)
 
     def __init__(self) -> None:
         """Initialize Base Obj with the supplied configuration."""
-        _capi.base_obj_init(self._definition_fields)
+        _native.base_obj_init(self._definition_fields)
 
 
 class _CoordinateObject(BaseObj, archive=False):
@@ -52,7 +52,7 @@ class _CoordinateObject(BaseObj, archive=False):
         Returns:
             Index start.
         """
-        return _capi.base_obj_get_index_start(self._definition_fields)
+        return _native.base_obj_get_index_start(self._definition_fields)
 
     @_index_start.setter
     def _index_start(self, value: int | None) -> None:
@@ -61,7 +61,7 @@ class _CoordinateObject(BaseObj, archive=False):
         Args:
             value: Index start.
         """
-        _capi.base_obj_set_index_start(self._definition_fields, value)
+        _native.base_obj_set_index_start(self._definition_fields, value)
 
     @property
     def _RGC_requirements(self) -> int | _IndexList | tuple[int, ...]:
@@ -70,12 +70,12 @@ class _CoordinateObject(BaseObj, archive=False):
         Returns:
             RGC requirements.
         """
-        value = _capi.base_obj_get_rgc_requirements(self._definition_fields)
+        value = _native.base_obj_get_rgc_requirements(self._definition_fields)
         if isinstance(value, list):
             return _IndexList(
                 self._definition_fields,
-                _capi.base_obj_get_rgc_requirements,
-                _capi.base_obj_set_rgc_requirements,
+                _native.base_obj_get_rgc_requirements,
+                _native.base_obj_set_rgc_requirements,
             )
         return value
 
@@ -88,7 +88,7 @@ class _CoordinateObject(BaseObj, archive=False):
         Args:
             value: RGC requirements.
         """
-        _capi.base_obj_set_rgc_requirements(
+        _native.base_obj_set_rgc_requirements(
             self._definition_fields,
             list(value) if isinstance(value, _IndexList) else value,
         )
@@ -100,7 +100,7 @@ class _CoordinateObject(BaseObj, archive=False):
         Returns:
             RGC index.
         """
-        return _capi.base_obj_get_rgc_index(self._definition_fields)
+        return _native.base_obj_get_rgc_index(self._definition_fields)
 
     @_RGC_index.setter
     def _RGC_index(self, value: int | None) -> None:
@@ -109,7 +109,7 @@ class _CoordinateObject(BaseObj, archive=False):
         Args:
             value: RGC index.
         """
-        _capi.base_obj_set_rgc_index(self._definition_fields, value)
+        _native.base_obj_set_rgc_index(self._definition_fields, value)
 
     __slots__ = ("_assembly",)
     _assembly: Assembly | None
@@ -195,7 +195,7 @@ class _CoordinateObject(BaseObj, archive=False):
 
 
 def _modify_coordinates(
-    fields: _capi.DefinitionFields, coordinates: list[torch.Tensor], /
+    fields: _native.DefinitionFields, coordinates: list[torch.Tensor], /
 ) -> list[torch.Tensor]:
     """Apply a native coordinate projection.
 
@@ -206,13 +206,13 @@ def _modify_coordinates(
     Returns:
         The updated per-instance coordinates.
     """
-    index, field = _capi.condition_coordinate(fields, coordinates)
+    index, field = _native.condition_coordinate(fields, coordinates)
     coordinates[index] = field
     return coordinates
 
 
 def _modify_masks(
-    fields: _capi.DefinitionFields, masks: list[np.ndarray], /
+    fields: _native.DefinitionFields, masks: list[np.ndarray], /
 ) -> list[np.ndarray]:
     """Apply native DOF masks.
 
@@ -223,7 +223,7 @@ def _modify_masks(
     Returns:
         The updated per-instance masks.
     """
-    _capi.condition_masks(
+    _native.condition_masks(
         fields,
         [m if isinstance(m, torch.Tensor) else torch.from_numpy(m) for m in masks],
     )

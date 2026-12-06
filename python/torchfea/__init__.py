@@ -5,7 +5,7 @@ import logging as __logging  # noqa: F401 - compatibility with the original pres
 import torch as _torch
 
 from . import solver
-from ._logging import disable_logging, enable_logging
+from ._native import disable_logging, enable_logging
 from .controller import FEAController, load_model, retrieve_source_code
 from .converters import inp_to_controller as from_inp
 from .inp import FEA_INP

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import torch
 
-from torchfea import _capi
+from torchfea import _native
 
 from .base import ContinuousLoad
 
@@ -23,6 +23,6 @@ class Pressure(ContinuousLoad):
             surface_set: Name of the oriented surface set in the instance.
             pressure: Pressure applied in the oriented face-normal direction.
         """
-        _capi.pressure_init(
+        _native.pressure_init(
             self._definition_fields, instance_name, surface_set, pressure
         )

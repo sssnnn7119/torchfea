@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import torch
 
-from torchfea import _capi
+from torchfea import _native
 
 from .base import ContinuousLoad
 
@@ -20,4 +20,4 @@ class Concentrate_Force(ContinuousLoad):
             rp_name: Assembly name of the reference point.
             force: Applied force components along the global axes.
         """
-        _capi.concentrate_force_init(self._definition_fields, rp_name, force)
+        _native.concentrate_force_init(self._definition_fields, rp_name, force)

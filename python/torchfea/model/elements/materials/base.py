@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import torch
 
-from torchfea import _capi
+from torchfea import _native
 
 from ...._binding import NativeBinding
 
@@ -17,7 +17,7 @@ class Materials_Base(NativeBinding):
         Returns:
             Type.
         """
-        return _capi.materials_base_get_type(self._definition_fields)
+        return _native.materials_base_get_type(self._definition_fields)
 
     @type.setter
     def type(self, value: int) -> None:
@@ -26,7 +26,7 @@ class Materials_Base(NativeBinding):
         Args:
             value: Type.
         """
-        _capi.materials_base_set_type(self._definition_fields, value)
+        _native.materials_base_set_type(self._definition_fields, value)
 
     def material_Constitutive_C3(
         self,

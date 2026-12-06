@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 import torch
 import torchfea as fe
-from torchfea import _capi
+from torchfea import _native
 from torchfea.model.assembly import Assembly
 from torchfea.utils.rotation import Rotation
 
@@ -247,7 +247,6 @@ def test_part_properties_share_native_state_across_import_and_restore(
     """
     import os
 
-    from torchfea._native import check, lib
     from torchfea.model.part import Part
 
     model: FEAController = fe.FEAController.from_inp(
@@ -280,7 +279,7 @@ def test_part_properties_share_native_state_across_import_and_restore(
     assembly.initialize()
     saved: Path = tmp_path / "native-only.npz"
     snapshot = assembly._snapshot()
-    check(lib.torchfea_model_save(snapshot.ptr, os.fsencode(saved)))
+    _native.check(_native.lib.torchfea_model_save(snapshot.ptr, os.fsencode(saved)))
     restored: Part = fe.load_model(saved).assembly.get_part("Tet")
     assert type(restored) is Part
     torch.testing.assert_close(restored.nodes, part.nodes)
@@ -392,8 +391,8 @@ def test_named_accessors_preserve_graph_and_validate_child_types(
         pytest.fail("Fixed properties must call the named C ABI")
 
     for method in ("get", "set", "children", "set_children", "table", "set_tables"):
-        monkeypatch.setattr(_capi.DefinitionFields, method, generic_access)
-    monkeypatch.setattr(_capi.AssemblyDefinition, "registry", generic_access)
+        monkeypatch.setattr(_native.DefinitionFields, method, generic_access)
+    monkeypatch.setattr(_native.AssemblyDefinition, "registry", generic_access)
 
     block = fe.elements.C3D4(torch.tensor([1]), torch.tensor([[0, 1, 2, 3]]))
     nodes = torch.arange(12, dtype=torch.float64, requires_grad=True)
@@ -401,10 +400,10 @@ def test_named_accessors_preserve_graph_and_validate_child_types(
     instance = fe.Instance("mesh")
     instance.part = part
     with pytest.raises(ValueError, match="child definition"):
-        _capi.instance_set_part(instance._definition_fields, block._definition_fields)
+        _native.instance_set_part(instance._definition_fields, block._definition_fields)
     assert instance.part is part
     with pytest.raises(ValueError, match="definition class"):
-        _capi.instance_get_part(block._definition_fields)
+        _native.instance_get_part(block._definition_fields)
     instance.part = None
     assert instance.part is None
 
@@ -452,7 +451,7 @@ def test_native_initialization_preserves_registered_state_on_error() -> None:
     assembly = fe.Assembly()
     assembly.add_load(load, "p")
     with pytest.raises((ValueError, RuntimeError)):
-        _capi.pressure_init(
+        _native.pressure_init(
             load._definition_fields, "different", "replacement", [1.0, 2.0]
         )
     registered = assembly.get_load("p")

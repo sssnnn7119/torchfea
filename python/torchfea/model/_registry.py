@@ -15,7 +15,7 @@ from typing import Any
 import numpy as np
 import torch
 
-from torchfea import _capi
+from torchfea import _native
 
 from .._binding import BindingOwner, NativeBinding
 
@@ -24,7 +24,7 @@ class _IndexList(MutableSequence[int]):
     """List view forwarding edits of component indices to a native object field."""
 
     def __init__(
-        self, fields: _capi.DefinitionFields, read: Callable, write: Callable
+        self, fields: _native.DefinitionFields, read: Callable, write: Callable
     ) -> None:
         """Bind the live sequence to its owner's declared accessors.
 
@@ -33,7 +33,7 @@ class _IndexList(MutableSequence[int]):
             read: Getter for the selected indices.
             write: Setter for the selected indices.
         """
-        self._fields: _capi.DefinitionFields = fields
+        self._fields: _native.DefinitionFields = fields
         self._read: Callable = read
         self._write: Callable = write
 
@@ -99,12 +99,12 @@ class _IndexList(MutableSequence[int]):
 class Registry[Item: NativeBinding](MutableMapping[str, Item]):
     """Expose one native namespace while retaining the associated Python method wrappers."""
 
-    _native: _capi.DefinitionRegistry
+    _native: _native.DefinitionRegistry
     _bindings: dict[int, Item]
 
     def __init__(
         self,
-        namespace: _capi.DefinitionRegistry,
+        namespace: _native.DefinitionRegistry,
         bindings: dict[int, Item] | None = None,
         changed: Callable[[], None] | None = None,
     ) -> None:
@@ -131,7 +131,7 @@ class Registry[Item: NativeBinding](MutableMapping[str, Item]):
         Returns:
             Registered name.
         """
-        fields: _capi.DefinitionFields = value._definition_fields
+        fields: _native.DefinitionFields = value._definition_fields
         try:
             key: str = self._native.add(name, prefix, fields)
         except RuntimeError as error:
@@ -244,7 +244,7 @@ class Registry[Item: NativeBinding](MutableMapping[str, Item]):
 def registry_view(
     owner: BindingOwner,
     getter: Callable,
-    native: _capi.DefinitionRegistry,
+    native: _native.DefinitionRegistry,
     changed: Callable[[], None] | None = None,
 ) -> Registry:
     """Expose a native namespace and retain its application-defined callback wrappers.
@@ -265,13 +265,13 @@ def registry_view(
 class IndexSets(MutableMapping[str, np.ndarray]):
     """NumPy views of node or element sets retained by a native part definition."""
 
-    def __init__(self, fields: _capi.DefinitionFields) -> None:
+    def __init__(self, fields: _native.DefinitionFields) -> None:
         """Bind the live set view to the parent definition.
 
         Args:
             fields: Parent definition retaining the named sets.
         """
-        self._fields: _capi.DefinitionFields = fields
+        self._fields: _native.DefinitionFields = fields
 
     def __getitem__(self, key: str) -> np.ndarray:
         """Read a named index set.
@@ -320,36 +320,36 @@ class IndexSets(MutableMapping[str, np.ndarray]):
 class NodeSets(IndexSets):
     """Edit set_nodes through the declared part accessors."""
 
-    _read = staticmethod(_capi.part_get_node_set)
-    _write = staticmethod(_capi.part_set_node_set)
-    _names = staticmethod(_capi.part_list_node_set_names)
-    _erase = staticmethod(_capi.part_erase_node_set)
+    _read = staticmethod(_native.part_get_node_set)
+    _write = staticmethod(_native.part_set_node_set)
+    _names = staticmethod(_native.part_list_node_set_names)
+    _erase = staticmethod(_native.part_erase_node_set)
 
 
 class ElementSets(IndexSets):
     """Edit set_elements through the declared part accessors."""
 
-    _read = staticmethod(_capi.part_get_element_set)
-    _write = staticmethod(_capi.part_set_element_set)
-    _names = staticmethod(_capi.part_list_element_set_names)
-    _erase = staticmethod(_capi.part_erase_element_set)
+    _read = staticmethod(_native.part_get_element_set)
+    _write = staticmethod(_native.part_set_element_set)
+    _names = staticmethod(_native.part_list_element_set_names)
+    _erase = staticmethod(_native.part_erase_element_set)
 
 
 class MaterialRows(IndexSets):
     """Edit material_element_indices through the declared base_element accessors."""
 
-    _read = staticmethod(_capi.base_element_get_material_rows)
-    _write = staticmethod(_capi.base_element_set_material_rows)
-    _names = staticmethod(_capi.base_element_list_material_rows_names)
-    _erase = staticmethod(_capi.base_element_erase_material_rows)
+    _read = staticmethod(_native.base_element_get_material_rows)
+    _write = staticmethod(_native.base_element_set_material_rows)
+    _names = staticmethod(_native.base_element_list_material_rows_names)
+    _erase = staticmethod(_native.base_element_erase_material_rows)
 
 
 class Midpoints(MutableMapping[tuple[int, int], int]):
     """Writable view over the directed edge indices held by a native part."""
 
-    _fields: _capi.DefinitionFields
+    _fields: _native.DefinitionFields
 
-    def __init__(self, fields: _capi.DefinitionFields) -> None:
+    def __init__(self, fields: _native.DefinitionFields) -> None:
         """Bind the native part owning these edges.
 
         Args:
@@ -366,7 +366,7 @@ class Midpoints(MutableMapping[tuple[int, int], int]):
         Returns:
             Midpoint node index.
         """
-        node: int | None = _capi.part_get_midpoint(self._fields, edge)
+        node: int | None = _native.part_get_midpoint(self._fields, edge)
         if node is None:
             raise KeyError(edge)
         return node
@@ -378,7 +378,7 @@ class Midpoints(MutableMapping[tuple[int, int], int]):
             edge: Directed node pair.
             node: Midpoint node index.
         """
-        _capi.part_set_midpoint(self._fields, edge, node)
+        _native.part_set_midpoint(self._fields, edge, node)
 
     def __delitem__(self, edge: tuple[int, int]) -> None:
         """Remove a directed edge.
@@ -387,26 +387,26 @@ class Midpoints(MutableMapping[tuple[int, int], int]):
             edge: Directed node pair.
         """
         try:
-            _capi.part_set_midpoint(self._fields, edge, None)
+            _native.part_set_midpoint(self._fields, edge, None)
         except IndexError as error:
             raise KeyError(edge) from error
 
     def __iter__(self) -> Iterator[tuple[int, int]]:
         """Iterate over native directed edges."""
-        return iter(_capi.part_list_midpoints(self._fields))
+        return iter(_native.part_list_midpoints(self._fields))
 
     def __len__(self) -> int:
         """Return the number of directed edges."""
-        return len(_capi.part_list_midpoints(self._fields))
+        return len(_native.part_list_midpoints(self._fields))
 
 
 class FaceRows(MutableSequence[tuple[np.ndarray, int]]):
     """Mutable sequence of element labels and side numbers for a native surface."""
 
     _name: str
-    _fields: _capi.DefinitionFields
+    _fields: _native.DefinitionFields
 
-    def __init__(self, fields: _capi.DefinitionFields, name: str) -> None:
+    def __init__(self, fields: _native.DefinitionFields, name: str) -> None:
         """Bind one surface selection.
 
         Args:
@@ -418,13 +418,13 @@ class FaceRows(MutableSequence[tuple[np.ndarray, int]]):
 
     def __len__(self) -> int:
         """Return the number of face selections."""
-        return len(_capi.surfaces_get_face(self._fields, self._name))
+        return len(_native.surfaces_get_face(self._fields, self._name))
 
     def __iter__(self) -> Iterator[tuple[np.ndarray, int]]:
         """Lend NumPy views of the native element-label tensors."""
         return (
             (rows.numpy(), side)
-            for rows, side in _capi.surfaces_get_face(self._fields, self._name)
+            for rows, side in _native.surfaces_get_face(self._fields, self._name)
         )
 
     def __getitem__(self, index: int | slice) -> Any:
@@ -454,9 +454,9 @@ class FaceRows(MutableSequence[tuple[np.ndarray, int]]):
         Args:
             index: Position or slice in the surface.
         """
-        rows = _capi.surfaces_get_face(self._fields, self._name)
+        rows = _native.surfaces_get_face(self._fields, self._name)
         del rows[index]
-        _capi.surfaces_set_face(self._fields, self._name, rows)
+        _native.surfaces_set_face(self._fields, self._name, rows)
 
     def insert(self, index: int, value: tuple[np.ndarray, int]) -> None:
         """Insert an oriented group of faces.
@@ -465,17 +465,17 @@ class FaceRows(MutableSequence[tuple[np.ndarray, int]]):
             index: Insertion position.
             value: Element labels and side number.
         """
-        rows = _capi.surfaces_get_face(self._fields, self._name)
+        rows = _native.surfaces_get_face(self._fields, self._name)
         rows.insert(index, (torch.as_tensor(value[0], device="cpu"), value[1]))
-        _capi.surfaces_set_face(self._fields, self._name, rows)
+        _native.surfaces_set_face(self._fields, self._name, rows)
 
 
 class FaceSets(MutableMapping[str, FaceRows]):
     """Mapping of oriented face selections owned by a native surface definition."""
 
-    _fields: _capi.DefinitionFields
+    _fields: _native.DefinitionFields
 
-    def __init__(self, fields: _capi.DefinitionFields) -> None:
+    def __init__(self, fields: _native.DefinitionFields) -> None:
         """Bind the owner of the face selections.
 
         Args:
@@ -491,7 +491,7 @@ class FaceSets(MutableMapping[str, FaceRows]):
         Returns:
             Native face sequence.
         """
-        if key not in _capi.surfaces_list_names(self._fields):
+        if key not in _native.surfaces_list_names(self._fields):
             raise KeyError(key)
         return FaceRows(self._fields, key)
 
@@ -502,7 +502,7 @@ class FaceSets(MutableMapping[str, FaceRows]):
             key: Surface name.
             faces: Element label arrays and side numbers.
         """
-        _capi.surfaces_set_face(
+        _native.surfaces_set_face(
             self._fields,
             key,
             [
@@ -518,17 +518,17 @@ class FaceSets(MutableMapping[str, FaceRows]):
             key: Surface name.
         """
         try:
-            _capi.surfaces_erase(self._fields, key)
+            _native.surfaces_erase(self._fields, key)
         except IndexError as error:
             raise KeyError(key) from error
 
     def __iter__(self) -> Iterator[str]:
         """Iterate over the registered surface names."""
-        return iter(_capi.surfaces_list_names(self._fields))
+        return iter(_native.surfaces_list_names(self._fields))
 
     def __len__(self) -> int:
         """Return the number of named surfaces."""
-        return len(_capi.surfaces_list_names(self._fields))
+        return len(_native.surfaces_list_names(self._fields))
 
 
 def _index_tensors(tables: Mapping[str, np.ndarray], /) -> dict[str, torch.Tensor]:

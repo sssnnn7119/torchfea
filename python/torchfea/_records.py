@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import torch
 
-from . import _capi
+from . import _native
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -181,7 +181,7 @@ class _RecordHost:
         else:
             codec = source._serialize_obj
             custom = codec is not Serializable._serialize_obj
-            members = _capi.archive_native_members(source._get_obj_name())
+            members = _native.archive_native_members(source._get_obj_name())
             values = []
             for name in names:
                 member = members.get(name)
@@ -230,7 +230,7 @@ class _RecordHost:
                     if slot == 0 and self.target is not None
                     else cls.__new__(cls)
                 )
-                members = _capi.archive_native_members(tag)
+                members = _native.archive_native_members(tag)
                 for name, child in fields.items():
                     if name not in members:
                         setattr(value, name, child)
@@ -283,7 +283,7 @@ class _RecordHost:
         Returns:
             Root Python value produced by the native codec.
         """
-        slot = _capi.archive_traverse(
+        slot = _native.archive_traverse(
             self.reading, self.full, root_object, callback=self.callback
         )
         return self.values[slot]
@@ -417,7 +417,7 @@ def write_document(value: Any, arrays: list[np.ndarray], archive: bool, /) -> st
             repr(item),
         )
 
-    return _capi.archive_encode_document(callback=source)
+    return _native.archive_encode_document(callback=source)
 
 
 def read_document(document: str, read: Callable[[int], object], /) -> Any:
@@ -486,7 +486,7 @@ def read_document(document: str, read: Callable[[int], object], /) -> Any:
         slots.append(value)
         return len(slots) - 1
 
-    slot = _capi.archive_decode_document(document, callback=build)
+    slot = _native.archive_decode_document(document, callback=build)
     return slots[slot]
 
 

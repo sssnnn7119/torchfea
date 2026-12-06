@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import torch
 
-from torchfea import _capi
+from torchfea import _native
 
 from .basesurface import BaseSurface
 from .quadrilateral import Q4, Q8
@@ -56,5 +56,7 @@ def merge_surfaces(surfaces: list[T3 | T6 | Q4 | Q8]) -> list[T3 | T6 | Q4 | Q8]
 
     return [
         initialize_surfaces(rows)
-        for rows in _capi.merge_surface_cells([surface._elems for surface in surfaces])
+        for rows in _native.merge_surface_cells(
+            [surface._elems for surface in surfaces]
+        )
     ]

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import torch
 
-from torchfea import _capi
+from torchfea import _native
 
 from .base import Materials_Base
 
@@ -29,7 +29,7 @@ class NeoHookean(Materials_Base):
         Returns:
             Shear modulus retained by the material.
         """
-        return _capi.neo_hookean_get_mu(self._definition_fields)
+        return _native.neo_hookean_get_mu(self._definition_fields)
 
     @_mu.setter
     def _mu(self, value: torch.Tensor | float) -> None:
@@ -38,7 +38,7 @@ class NeoHookean(Materials_Base):
         Args:
             value: Shear modulus retained by the material.
         """
-        _capi.neo_hookean_set_mu(self._definition_fields, value)
+        _native.neo_hookean_set_mu(self._definition_fields, value)
 
     @property
     def _kappa(self) -> torch.Tensor | float | int:
@@ -47,7 +47,7 @@ class NeoHookean(Materials_Base):
         Returns:
             Bulk modulus retained by the material.
         """
-        return _capi.neo_hookean_get_kappa(self._definition_fields)
+        return _native.neo_hookean_get_kappa(self._definition_fields)
 
     @_kappa.setter
     def _kappa(self, value: torch.Tensor | float) -> None:
@@ -56,7 +56,7 @@ class NeoHookean(Materials_Base):
         Args:
             value: Bulk modulus retained by the material.
         """
-        _capi.neo_hookean_set_kappa(self._definition_fields, value)
+        _native.neo_hookean_set_kappa(self._definition_fields, value)
 
     _log_volume: bool = False
 
@@ -68,7 +68,7 @@ class NeoHookean(Materials_Base):
             mu: Shear modulus or Ogden coefficients for the selected material law.
             kappa: Bulk modulus controlling the volumetric response.
         """
-        _capi.neo_hookean_init(self._definition_fields, mu, kappa)
+        _native.neo_hookean_init(self._definition_fields, mu, kappa)
 
     @property
     def mu(self) -> torch.Tensor | float:
@@ -88,7 +88,7 @@ class NeoHookean(Materials_Base):
         Args:
             value: Shear modulus used by the constitutive law.
         """
-        _capi.neo_hookean_set_shear_modulus(self._definition_fields, value)
+        _native.neo_hookean_set_shear_modulus(self._definition_fields, value)
 
     @property
     def kappa(self) -> torch.Tensor | float:
@@ -108,7 +108,7 @@ class NeoHookean(Materials_Base):
         Args:
             value: Bulk modulus used by the constitutive law.
         """
-        _capi.neo_hookean_set_bulk_modulus(self._definition_fields, value)
+        _native.neo_hookean_set_bulk_modulus(self._definition_fields, value)
 
     def strain_energy_density_C3(self, F: torch.Tensor | None = None) -> torch.Tensor:
         """
@@ -120,7 +120,7 @@ class NeoHookean(Materials_Base):
         Returns:
             Energy per unit reference volume at each integration point.
         """
-        return _capi.neo_energy(F, self.mu, self.kappa, self._log_volume)
+        return _native.neo_energy(F, self.mu, self.kappa, self._log_volume)
 
     def material_Constitutive_C3(
         self,
@@ -144,7 +144,7 @@ class NeoHookean(Materials_Base):
             Stress in the element kernel's convention and its derivative with
             respect to F.
         """
-        return _capi.neo_constitutive(
+        return _native.neo_constitutive(
             F, self.mu, self.kappa, self._log_volume, J, Jneg, invF, I1
         )
 
@@ -177,7 +177,7 @@ class _InvariantHyperelastic(Materials_Base):
         Returns:
             Parameter values in the order expected by the native kernel.
         """
-        return _capi.materials_base_get_parameters(self._definition_fields)
+        return _native.materials_base_get_parameters(self._definition_fields)
 
     def strain_energy_density_C3(
         self,
@@ -196,7 +196,7 @@ class _InvariantHyperelastic(Materials_Base):
         Returns:
             Energy per unit reference volume at each integration point.
         """
-        return _capi.isotropic_energy(F, self._parameters(), self._law, J)
+        return _native.isotropic_energy(F, self._parameters(), self._law, J)
 
     def material_Constitutive_C3(
         self,
@@ -220,7 +220,7 @@ class _InvariantHyperelastic(Materials_Base):
             Stress in the element kernel's convention and its derivative with
             respect to F.
         """
-        return _capi.isotropic_constitutive(F, self._parameters(), self._law, J, invF)
+        return _native.isotropic_constitutive(F, self._parameters(), self._law, J, invF)
 
 
 class MooneyRivlin(_InvariantHyperelastic):
@@ -247,7 +247,7 @@ class MooneyRivlin(_InvariantHyperelastic):
         Returns:
             Coefficient of the first invariant in the Mooney–Rivlin energy.
         """
-        return _capi.mooney_rivlin_get_c10(self._definition_fields)
+        return _native.mooney_rivlin_get_c10(self._definition_fields)
 
     @c10.setter
     def c10(self, value: torch.Tensor) -> None:
@@ -256,7 +256,7 @@ class MooneyRivlin(_InvariantHyperelastic):
         Args:
             value: Coefficient of the first invariant in the Mooney–Rivlin energy.
         """
-        _capi.mooney_rivlin_set_c10(self._definition_fields, value)
+        _native.mooney_rivlin_set_c10(self._definition_fields, value)
 
     @property
     def c01(self) -> torch.Tensor:
@@ -265,7 +265,7 @@ class MooneyRivlin(_InvariantHyperelastic):
         Returns:
             Coefficient of the second invariant in the Mooney–Rivlin energy.
         """
-        return _capi.mooney_rivlin_get_c01(self._definition_fields)
+        return _native.mooney_rivlin_get_c01(self._definition_fields)
 
     @c01.setter
     def c01(self, value: torch.Tensor) -> None:
@@ -274,7 +274,7 @@ class MooneyRivlin(_InvariantHyperelastic):
         Args:
             value: Coefficient of the second invariant in the Mooney–Rivlin energy.
         """
-        _capi.mooney_rivlin_set_c01(self._definition_fields, value)
+        _native.mooney_rivlin_set_c01(self._definition_fields, value)
 
     @property
     def kappa(self) -> torch.Tensor:
@@ -283,7 +283,7 @@ class MooneyRivlin(_InvariantHyperelastic):
         Returns:
             Bulk modulus controlling the volumetric response.
         """
-        return _capi.mooney_rivlin_get_kappa(self._definition_fields)
+        return _native.mooney_rivlin_get_kappa(self._definition_fields)
 
     @kappa.setter
     def kappa(self, value: torch.Tensor) -> None:
@@ -292,7 +292,7 @@ class MooneyRivlin(_InvariantHyperelastic):
         Args:
             value: Bulk modulus controlling the volumetric response.
         """
-        _capi.mooney_rivlin_set_kappa(self._definition_fields, value)
+        _native.mooney_rivlin_set_kappa(self._definition_fields, value)
 
     _law: int = 0
 
@@ -310,7 +310,7 @@ class MooneyRivlin(_InvariantHyperelastic):
             c01: Coefficient of the second invariant in the Mooney–Rivlin energy.
             kappa: Bulk modulus controlling the volumetric response.
         """
-        _capi.mooney_rivlin_init(self._definition_fields, c10, c01, kappa)
+        _native.mooney_rivlin_init(self._definition_fields, c10, c01, kappa)
 
 
 class Yeoh(_InvariantHyperelastic):
@@ -335,7 +335,7 @@ class Yeoh(_InvariantHyperelastic):
         Returns:
             Coefficient of the linear invariant term in the Yeoh energy.
         """
-        return _capi.yeoh_get_c1(self._definition_fields)
+        return _native.yeoh_get_c1(self._definition_fields)
 
     @c1.setter
     def c1(self, value: torch.Tensor) -> None:
@@ -344,7 +344,7 @@ class Yeoh(_InvariantHyperelastic):
         Args:
             value: Coefficient of the linear invariant term in the Yeoh energy.
         """
-        _capi.yeoh_set_c1(self._definition_fields, value)
+        _native.yeoh_set_c1(self._definition_fields, value)
 
     @property
     def c2(self) -> torch.Tensor:
@@ -353,7 +353,7 @@ class Yeoh(_InvariantHyperelastic):
         Returns:
             Coefficient of the quadratic invariant term in the Yeoh energy.
         """
-        return _capi.yeoh_get_c2(self._definition_fields)
+        return _native.yeoh_get_c2(self._definition_fields)
 
     @c2.setter
     def c2(self, value: torch.Tensor) -> None:
@@ -362,7 +362,7 @@ class Yeoh(_InvariantHyperelastic):
         Args:
             value: Coefficient of the quadratic invariant term in the Yeoh energy.
         """
-        _capi.yeoh_set_c2(self._definition_fields, value)
+        _native.yeoh_set_c2(self._definition_fields, value)
 
     @property
     def c3(self) -> torch.Tensor:
@@ -371,7 +371,7 @@ class Yeoh(_InvariantHyperelastic):
         Returns:
             Coefficient of the cubic invariant term in the Yeoh energy.
         """
-        return _capi.yeoh_get_c3(self._definition_fields)
+        return _native.yeoh_get_c3(self._definition_fields)
 
     @c3.setter
     def c3(self, value: torch.Tensor) -> None:
@@ -380,7 +380,7 @@ class Yeoh(_InvariantHyperelastic):
         Args:
             value: Coefficient of the cubic invariant term in the Yeoh energy.
         """
-        _capi.yeoh_set_c3(self._definition_fields, value)
+        _native.yeoh_set_c3(self._definition_fields, value)
 
     @property
     def kappa(self) -> torch.Tensor:
@@ -389,7 +389,7 @@ class Yeoh(_InvariantHyperelastic):
         Returns:
             Bulk modulus controlling the volumetric response.
         """
-        return _capi.yeoh_get_kappa(self._definition_fields)
+        return _native.yeoh_get_kappa(self._definition_fields)
 
     @kappa.setter
     def kappa(self, value: torch.Tensor) -> None:
@@ -398,7 +398,7 @@ class Yeoh(_InvariantHyperelastic):
         Args:
             value: Bulk modulus controlling the volumetric response.
         """
-        _capi.yeoh_set_kappa(self._definition_fields, value)
+        _native.yeoh_set_kappa(self._definition_fields, value)
 
     _law: int = 1
 
@@ -418,7 +418,7 @@ class Yeoh(_InvariantHyperelastic):
             c3: Coefficient of the cubic invariant term in the Yeoh energy.
             kappa: Bulk modulus controlling the volumetric response.
         """
-        _capi.yeoh_init(self._definition_fields, c1, c2, c3, kappa)
+        _native.yeoh_init(self._definition_fields, c1, c2, c3, kappa)
 
 
 class Gent(_InvariantHyperelastic):
@@ -439,7 +439,7 @@ class Gent(_InvariantHyperelastic):
         Returns:
             Shear modulus or Ogden coefficients for the selected material law.
         """
-        return _capi.gent_get_mu(self._definition_fields)
+        return _native.gent_get_mu(self._definition_fields)
 
     @mu.setter
     def mu(self, value: torch.Tensor) -> None:
@@ -448,7 +448,7 @@ class Gent(_InvariantHyperelastic):
         Args:
             value: Shear modulus or Ogden coefficients for the selected material law.
         """
-        _capi.gent_set_mu(self._definition_fields, value)
+        _native.gent_set_mu(self._definition_fields, value)
 
     @property
     def Jm(self) -> torch.Tensor:
@@ -457,7 +457,7 @@ class Gent(_InvariantHyperelastic):
         Returns:
             Limiting extensibility parameter of the Gent law.
         """
-        return _capi.gent_get_jm(self._definition_fields)
+        return _native.gent_get_jm(self._definition_fields)
 
     @Jm.setter
     def Jm(self, value: torch.Tensor) -> None:
@@ -466,7 +466,7 @@ class Gent(_InvariantHyperelastic):
         Args:
             value: Limiting extensibility parameter of the Gent law.
         """
-        _capi.gent_set_jm(self._definition_fields, value)
+        _native.gent_set_jm(self._definition_fields, value)
 
     @property
     def kappa(self) -> torch.Tensor:
@@ -475,7 +475,7 @@ class Gent(_InvariantHyperelastic):
         Returns:
             Bulk modulus controlling the volumetric response.
         """
-        return _capi.gent_get_kappa(self._definition_fields)
+        return _native.gent_get_kappa(self._definition_fields)
 
     @kappa.setter
     def kappa(self, value: torch.Tensor) -> None:
@@ -484,7 +484,7 @@ class Gent(_InvariantHyperelastic):
         Args:
             value: Bulk modulus controlling the volumetric response.
         """
-        _capi.gent_set_kappa(self._definition_fields, value)
+        _native.gent_set_kappa(self._definition_fields, value)
 
     _law: int = 2
 
@@ -502,7 +502,7 @@ class Gent(_InvariantHyperelastic):
             Jm: Limiting extensibility parameter of the Gent law.
             kappa: Bulk modulus controlling the volumetric response.
         """
-        _capi.gent_init(self._definition_fields, mu, Jm, kappa)
+        _native.gent_init(self._definition_fields, mu, Jm, kappa)
 
 
 class ArrudaBoyce(_InvariantHyperelastic):
@@ -527,7 +527,7 @@ class ArrudaBoyce(_InvariantHyperelastic):
         Returns:
             Shear modulus or Ogden coefficients for the selected material law.
         """
-        return _capi.arruda_boyce_get_mu(self._definition_fields)
+        return _native.arruda_boyce_get_mu(self._definition_fields)
 
     @mu.setter
     def mu(self, value: torch.Tensor) -> None:
@@ -536,7 +536,7 @@ class ArrudaBoyce(_InvariantHyperelastic):
         Args:
             value: Shear modulus or Ogden coefficients for the selected material law.
         """
-        _capi.arruda_boyce_set_mu(self._definition_fields, value)
+        _native.arruda_boyce_set_mu(self._definition_fields, value)
 
     @property
     def N(self) -> torch.Tensor:
@@ -545,7 +545,7 @@ class ArrudaBoyce(_InvariantHyperelastic):
         Returns:
             Chain extensibility parameter of the Arruda–Boyce law.
         """
-        return _capi.arruda_boyce_get_n(self._definition_fields)
+        return _native.arruda_boyce_get_n(self._definition_fields)
 
     @N.setter
     def N(self, value: torch.Tensor) -> None:
@@ -554,7 +554,7 @@ class ArrudaBoyce(_InvariantHyperelastic):
         Args:
             value: Chain extensibility parameter of the Arruda–Boyce law.
         """
-        _capi.arruda_boyce_set_n(self._definition_fields, value)
+        _native.arruda_boyce_set_n(self._definition_fields, value)
 
     @property
     def kappa(self) -> torch.Tensor:
@@ -563,7 +563,7 @@ class ArrudaBoyce(_InvariantHyperelastic):
         Returns:
             Bulk modulus controlling the volumetric response.
         """
-        return _capi.arruda_boyce_get_kappa(self._definition_fields)
+        return _native.arruda_boyce_get_kappa(self._definition_fields)
 
     @kappa.setter
     def kappa(self, value: torch.Tensor) -> None:
@@ -572,7 +572,7 @@ class ArrudaBoyce(_InvariantHyperelastic):
         Args:
             value: Bulk modulus controlling the volumetric response.
         """
-        _capi.arruda_boyce_set_kappa(self._definition_fields, value)
+        _native.arruda_boyce_set_kappa(self._definition_fields, value)
 
     _law: int = 3
 
@@ -590,7 +590,7 @@ class ArrudaBoyce(_InvariantHyperelastic):
             N: Chain extensibility parameter of the Arruda–Boyce law.
             kappa: Bulk modulus controlling the volumetric response.
         """
-        _capi.arruda_boyce_init(self._definition_fields, mu, N, kappa)
+        _native.arruda_boyce_init(self._definition_fields, mu, N, kappa)
 
 
 class Ogden(_InvariantHyperelastic):
@@ -621,7 +621,7 @@ class Ogden(_InvariantHyperelastic):
         Returns:
             Shear modulus or Ogden coefficients for the selected material law.
         """
-        return _capi.ogden_get_mu(self._definition_fields)
+        return _native.ogden_get_mu(self._definition_fields)
 
     @mu.setter
     def mu(self, value: torch.Tensor) -> None:
@@ -630,7 +630,7 @@ class Ogden(_InvariantHyperelastic):
         Args:
             value: Shear modulus or Ogden coefficients for the selected material law.
         """
-        _capi.ogden_set_mu(self._definition_fields, value)
+        _native.ogden_set_mu(self._definition_fields, value)
 
     @property
     def alpha(self) -> torch.Tensor:
@@ -639,7 +639,7 @@ class Ogden(_InvariantHyperelastic):
         Returns:
             Ogden stretch exponents.
         """
-        return _capi.ogden_get_alpha(self._definition_fields)
+        return _native.ogden_get_alpha(self._definition_fields)
 
     @alpha.setter
     def alpha(self, value: torch.Tensor) -> None:
@@ -648,7 +648,7 @@ class Ogden(_InvariantHyperelastic):
         Args:
             value: Ogden stretch exponents.
         """
-        _capi.ogden_set_alpha(self._definition_fields, value)
+        _native.ogden_set_alpha(self._definition_fields, value)
 
     @property
     def kappa(self) -> torch.Tensor:
@@ -657,7 +657,7 @@ class Ogden(_InvariantHyperelastic):
         Returns:
             Bulk modulus controlling the volumetric response.
         """
-        return _capi.ogden_get_kappa(self._definition_fields)
+        return _native.ogden_get_kappa(self._definition_fields)
 
     @kappa.setter
     def kappa(self, value: torch.Tensor) -> None:
@@ -666,7 +666,7 @@ class Ogden(_InvariantHyperelastic):
         Args:
             value: Bulk modulus controlling the volumetric response.
         """
-        _capi.ogden_set_kappa(self._definition_fields, value)
+        _native.ogden_set_kappa(self._definition_fields, value)
 
     _law: int = 4
 
@@ -684,4 +684,4 @@ class Ogden(_InvariantHyperelastic):
             alpha: Ogden stretch exponents.
             kappa: Bulk modulus controlling the volumetric response.
         """
-        _capi.ogden_init(self._definition_fields, mu, alpha, kappa)
+        _native.ogden_init(self._definition_fields, mu, alpha, kappa)

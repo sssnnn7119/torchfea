@@ -15,7 +15,7 @@ import torch
 from scipy.sparse import csr_matrix
 from scipy.sparse.linalg import SuperLU
 
-from torchfea import _capi
+from torchfea import _native
 
 logger: logging.Logger = logging.getLogger(__name__)
 Backend = Literal["auto", "pardiso", "scipy", "cg"]
@@ -42,7 +42,7 @@ class _Pardiso:
         if not matrix.has_canonical_format:
             matrix = matrix.copy()
             matrix.sum_duplicates()
-        self._factors = _capi.PardisoLU(
+        self._factors = _native.PardisoLU(
             torch.from_numpy(matrix.indptr),
             torch.from_numpy(matrix.indices),
             torch.from_numpy(matrix.data),
@@ -79,7 +79,7 @@ def _pardiso_solver_class() -> type[_Pardiso] | None:
     Returns:
         Pardiso solver class.
     """
-    return _Pardiso if _capi.lib.torchfea_pardiso_lu_available() else None
+    return _Pardiso if _native.lib.torchfea_pardiso_lu_available() else None
 
 
 class SparseSolver:
@@ -260,7 +260,7 @@ class SparseSolver:
             Solution in the ordering of the right-hand side.
         """
         tensor_rhs: bool = isinstance(rhs, torch.Tensor)
-        solution: torch.Tensor = _capi.solve_cg(
+        solution: torch.Tensor = _native.solve_cg(
             self.matrix,
             torch.as_tensor(rhs),
             None if x0 is None else torch.as_tensor(x0),

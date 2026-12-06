@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 import torch
 
-from torchfea import _capi
+from torchfea import _native
 from torchfea.model._registry import _IndexList
 from torchfea.model.obj_base import _modify_coordinates, _modify_masks
 
@@ -34,7 +34,7 @@ class Boundary_Condition(BaseBoundary):
         Returns:
             Name of the placed part in the assembly.
         """
-        return _capi.boundary_condition_get_instance_name(self._definition_fields)
+        return _native.boundary_condition_get_instance_name(self._definition_fields)
 
     @instance_name.setter
     def instance_name(self, value: str) -> None:
@@ -43,7 +43,7 @@ class Boundary_Condition(BaseBoundary):
         Args:
             value: Name of the placed part in the assembly.
         """
-        _capi.boundary_condition_set_instance_name(self._definition_fields, value)
+        _native.boundary_condition_set_instance_name(self._definition_fields, value)
 
     @property
     def indexDoF(self) -> _IndexList | tuple[int, ...]:
@@ -52,12 +52,12 @@ class Boundary_Condition(BaseBoundary):
         Returns:
             Component indices for the constrained degrees of freedom.
         """
-        value = _capi.boundary_condition_get_index_do_f(self._definition_fields)
+        value = _native.boundary_condition_get_index_do_f(self._definition_fields)
         if isinstance(value, list):
             return _IndexList(
                 self._definition_fields,
-                _capi.boundary_condition_get_index_do_f,
-                _capi.boundary_condition_set_index_do_f,
+                _native.boundary_condition_get_index_do_f,
+                _native.boundary_condition_set_index_do_f,
             )
         return value
 
@@ -68,7 +68,7 @@ class Boundary_Condition(BaseBoundary):
         Args:
             value: Component indices for the constrained degrees of freedom.
         """
-        _capi.boundary_condition_set_index_do_f(
+        _native.boundary_condition_set_index_do_f(
             self._definition_fields,
             list(value) if isinstance(value, _IndexList) else value,
         )
@@ -80,7 +80,7 @@ class Boundary_Condition(BaseBoundary):
         Returns:
             Name of the participating nodal set.
         """
-        return _capi.boundary_condition_get_set_nodes_name(self._definition_fields)
+        return _native.boundary_condition_get_set_nodes_name(self._definition_fields)
 
     @set_nodes_name.setter
     def set_nodes_name(self, value: str) -> None:
@@ -89,7 +89,7 @@ class Boundary_Condition(BaseBoundary):
         Args:
             value: Name of the participating nodal set.
         """
-        _capi.boundary_condition_set_set_nodes_name(self._definition_fields, value)
+        _native.boundary_condition_set_set_nodes_name(self._definition_fields, value)
 
     @property
     def _constraint_index(self) -> int:
@@ -98,7 +98,7 @@ class Boundary_Condition(BaseBoundary):
         Returns:
             Coordinate block to which the constraint applies.
         """
-        return _capi.boundary_condition_get_constraint_index(self._definition_fields)
+        return _native.boundary_condition_get_constraint_index(self._definition_fields)
 
     @_constraint_index.setter
     def _constraint_index(self, value: int) -> None:
@@ -107,7 +107,7 @@ class Boundary_Condition(BaseBoundary):
         Args:
             value: Coordinate block to which the constraint applies.
         """
-        _capi.boundary_condition_set_constraint_index(self._definition_fields, value)
+        _native.boundary_condition_set_constraint_index(self._definition_fields, value)
 
     @property
     def index_nodes(self) -> np.ndarray | None:
@@ -116,7 +116,7 @@ class Boundary_Condition(BaseBoundary):
         Returns:
             Local node indices affected by the condition.
         """
-        value = _capi.boundary_condition_get_index_nodes(self._definition_fields)
+        value = _native.boundary_condition_get_index_nodes(self._definition_fields)
         return value.numpy() if value is not None else None
 
     @index_nodes.setter
@@ -126,7 +126,7 @@ class Boundary_Condition(BaseBoundary):
         Args:
             value: Local node indices affected by the condition.
         """
-        _capi.boundary_condition_set_index_nodes(
+        _native.boundary_condition_set_index_nodes(
             self._definition_fields,
             torch.as_tensor(value, device="cpu") if value is not None else None,
         )
@@ -145,7 +145,7 @@ class Boundary_Condition(BaseBoundary):
             set_nodes_name: Name of the participating nodal set.
             indexDoF: Component indices for the constrained degrees of freedom.
         """
-        _capi.boundary_condition_init(
+        _native.boundary_condition_init(
             self._definition_fields, instance_name, set_nodes_name, indexDoF
         )
 
@@ -174,7 +174,7 @@ class Boundary_Condition(BaseBoundary):
             assembly: Assembly providing the model geometry and registered objects.
         """
         super().initialize(assembly)
-        _capi.initialize_condition(self._definition_fields, assembly._definition)
+        _native.initialize_condition(self._definition_fields, assembly._definition)
 
     def modify_RGC(self, RGC: list[torch.Tensor]) -> list[torch.Tensor]:
         """

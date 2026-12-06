@@ -7,7 +7,7 @@ from functools import cached_property
 from typing import ClassVar, Self
 from weakref import WeakValueDictionary
 
-from . import _capi
+from . import _native
 from .interfaces import Serializable
 
 
@@ -15,7 +15,7 @@ class NativeBinding(Serializable, archive=False):
     """Retain a native definition and resolve live wrappers returned by the C ABI."""
 
     __slots__ = ("__weakref__", "_fields_handle")
-    _fields_handle: _capi.DefinitionFields
+    _fields_handle: _native.DefinitionFields
     """Owned native definition shared by this wrapper and its assembly."""
 
     _live_wrappers: ClassVar[WeakValueDictionary[int, NativeBinding]] = (
@@ -24,7 +24,7 @@ class NativeBinding(Serializable, archive=False):
     """Python callback objects indexed by the identity of their native definition."""
 
     @staticmethod
-    def _wrap_fields(fields: _capi.DefinitionFields) -> NativeBinding:
+    def _wrap_fields(fields: _native.DefinitionFields) -> NativeBinding:
         """Resolve the Python methods associated with a native definition.
 
         Args:
@@ -44,15 +44,15 @@ class NativeBinding(Serializable, archive=False):
         return obj
 
     @property
-    def _definition_fields(self) -> _capi.DefinitionFields:
+    def _definition_fields(self) -> _native.DefinitionFields:
         """Return native storage shared with the assembly registry.
 
         Returns:
             Native object retaining the current field values.
         """
-        fields: _capi.DefinitionFields | None = getattr(self, "_fields_handle", None)
+        fields: _native.DefinitionFields | None = getattr(self, "_fields_handle", None)
         if fields is None:
-            fields = _capi.DefinitionFields(self._get_obj_name())
+            fields = _native.DefinitionFields(self._get_obj_name())
             self._fields_handle = fields
             self._live_wrappers[fields.identity()] = self
         return fields

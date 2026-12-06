@@ -4,7 +4,7 @@ import inspect
 from contextvars import ContextVar
 from typing import Any, ClassVar, Self
 
-from torchfea import _capi
+from torchfea import _native
 
 from . import _records
 
@@ -63,7 +63,7 @@ class Serializable:
         Returns:
             List of attributes to be serialized.
         """
-        return _capi.archive_fields(
+        return _native.archive_fields(
             self._get_obj_name(),
             self._attribute_names(),
             *_records.class_options(type(self)),

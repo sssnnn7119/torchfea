@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import torch
 
-from torchfea import _capi
+from torchfea import _native
 
 from .base import ContinuousLoad
 
@@ -20,4 +20,4 @@ class Moment(ContinuousLoad):
             rp_name: Assembly name of the reference point.
             moment: Applied moment components about the global axes.
         """
-        _capi.moment_init(self._definition_fields, rp_name, moment)
+        _native.moment_init(self._definition_fields, rp_name, moment)

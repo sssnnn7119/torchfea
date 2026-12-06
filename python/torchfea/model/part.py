@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any, Self
 import numpy as np
 import torch
 
-from torchfea import _capi
+from torchfea import _native
 from torchfea.model._registry import _index_tensors
 
 from .._binding import BindingOwner, NativeBinding
@@ -46,7 +46,7 @@ class _Surfaces(NativeBinding):
         Returns:
             Whether the model's transient data have been initialized.
         """
-        return _capi.surfaces_get_initialized(self._definition_fields)
+        return _native.surfaces_get_initialized(self._definition_fields)
 
     @_initialized.setter
     def _initialized(self, value: bool) -> None:
@@ -55,7 +55,7 @@ class _Surfaces(NativeBinding):
         Args:
             value: Whether the model's transient data have been initialized.
         """
-        _capi.surfaces_set_initialized(self._definition_fields, value)
+        _native.surfaces_set_initialized(self._definition_fields, value)
 
     _surface_elements: dict[str, list[BaseSurface]]
 
@@ -73,7 +73,7 @@ class _Surfaces(NativeBinding):
         Args:
             selections: Element labels and side numbers in each surface.
         """
-        _capi.surfaces_replace_faces(
+        _native.surfaces_replace_faces(
             self._definition_fields,
             {
                 name: [
@@ -88,7 +88,7 @@ class _Surfaces(NativeBinding):
     def _connectivity(self) -> dict[str, list[torch.Tensor]]:
         """Read explicit face blocks from a native archive."""
         try:
-            return _capi.surfaces_get_connectivity(self._definition_fields)
+            return _native.surfaces_get_connectivity(self._definition_fields)
         except (IndexError, RuntimeError) as error:
             raise AttributeError("_connectivity") from error
 
@@ -99,7 +99,7 @@ class _Surfaces(NativeBinding):
         Args:
             cells: Face blocks grouped by surface name.
         """
-        _capi.surfaces_set_connectivity(self._definition_fields, cells)
+        _native.surfaces_set_connectivity(self._definition_fields, cells)
 
     def __new__(cls) -> Self:
         """Allocate a wrapper with a cache for Python integration-face objects."""
@@ -109,7 +109,7 @@ class _Surfaces(NativeBinding):
 
     def __init__(self) -> None:
         """Initialize Surfaces with the supplied configuration."""
-        _capi.surfaces_init(self._definition_fields)
+        _native.surfaces_init(self._definition_fields)
 
     def initialize(self, part: Part) -> None:
         """
@@ -228,7 +228,7 @@ class Part(BindingOwner):
         Returns:
             Nodes.
         """
-        return _capi.part_get_nodes(self._definition_fields)
+        return _native.part_get_nodes(self._definition_fields)
 
     @nodes.setter
     def nodes(self, value: torch.Tensor) -> None:
@@ -237,7 +237,7 @@ class Part(BindingOwner):
         Args:
             value: Nodes.
         """
-        _capi.part_set_nodes(self._definition_fields, value)
+        _native.part_set_nodes(self._definition_fields, value)
 
     @property
     def exterior_surface(self) -> str:
@@ -246,7 +246,7 @@ class Part(BindingOwner):
         Returns:
             Exterior surface.
         """
-        return _capi.part_get_exterior_surface(self._definition_fields)
+        return _native.part_get_exterior_surface(self._definition_fields)
 
     @exterior_surface.setter
     def exterior_surface(self, value: str) -> None:
@@ -255,7 +255,7 @@ class Part(BindingOwner):
         Args:
             value: Exterior surface.
         """
-        _capi.part_set_exterior_surface(self._definition_fields, value)
+        _native.part_set_exterior_surface(self._definition_fields, value)
 
     @property
     def mass_matrix_indices(self) -> torch.Tensor | None:
@@ -264,7 +264,7 @@ class Part(BindingOwner):
         Returns:
             Mass matrix indices.
         """
-        return _capi.part_get_mass_matrix_indices(self._definition_fields)
+        return _native.part_get_mass_matrix_indices(self._definition_fields)
 
     @mass_matrix_indices.setter
     def mass_matrix_indices(self, value: torch.Tensor | None) -> None:
@@ -273,7 +273,7 @@ class Part(BindingOwner):
         Args:
             value: Mass matrix indices.
         """
-        _capi.part_set_mass_matrix_indices(self._definition_fields, value)
+        _native.part_set_mass_matrix_indices(self._definition_fields, value)
 
     @property
     def mass_matrix_values(self) -> torch.Tensor | None:
@@ -282,7 +282,7 @@ class Part(BindingOwner):
         Returns:
             Mass matrix values.
         """
-        return _capi.part_get_mass_matrix_values(self._definition_fields)
+        return _native.part_get_mass_matrix_values(self._definition_fields)
 
     @mass_matrix_values.setter
     def mass_matrix_values(self, value: torch.Tensor | None) -> None:
@@ -291,7 +291,7 @@ class Part(BindingOwner):
         Args:
             value: Mass matrix values.
         """
-        _capi.part_set_mass_matrix_values(self._definition_fields, value)
+        _native.part_set_mass_matrix_values(self._definition_fields, value)
 
     @property
     def mid_pt_idxmap_torch(self) -> torch.Tensor | None:
@@ -300,7 +300,7 @@ class Part(BindingOwner):
         Returns:
             Mid pt idxmap torch.
         """
-        return _capi.part_get_mid_pt_idxmap_torch(self._definition_fields)
+        return _native.part_get_mid_pt_idxmap_torch(self._definition_fields)
 
     @mid_pt_idxmap_torch.setter
     def mid_pt_idxmap_torch(self, value: torch.Tensor | None) -> None:
@@ -309,7 +309,7 @@ class Part(BindingOwner):
         Args:
             value: Mid pt idxmap torch.
         """
-        _capi.part_set_mid_pt_idxmap_torch(self._definition_fields, value)
+        _native.part_set_mid_pt_idxmap_torch(self._definition_fields, value)
 
     @property
     def set_elements(self) -> IndexSets:
@@ -327,7 +327,9 @@ class Part(BindingOwner):
         Args:
             tables: Named local index arrays.
         """
-        _capi.part_replace_set_elements(self._definition_fields, _index_tensors(tables))
+        _native.part_replace_set_elements(
+            self._definition_fields, _index_tensors(tables)
+        )
 
     @property
     def set_nodes(self) -> IndexSets:
@@ -345,14 +347,14 @@ class Part(BindingOwner):
         Args:
             tables: Named local index arrays.
         """
-        _capi.part_replace_set_nodes(self._definition_fields, _index_tensors(tables))
+        _native.part_replace_set_nodes(self._definition_fields, _index_tensors(tables))
 
     @property
     def surfaces(self) -> _Surfaces | None:
         """Resolve the surfaces from the native definition."""
-        fields = _capi.part_get_surfaces(self._definition_fields)
+        fields = _native.part_get_surfaces(self._definition_fields)
         surface = None if fields is None else self._wrap_fields(fields)
-        self._child_wrappers[_capi.part_get_surfaces] = surface
+        self._child_wrappers[_native.part_get_surfaces] = surface
         return surface
 
     @surfaces.setter
@@ -362,10 +364,10 @@ class Part(BindingOwner):
         Args:
             value: Child wrapper or None to clear the field.
         """
-        _capi.part_set_surfaces(
+        _native.part_set_surfaces(
             self._definition_fields, None if value is None else value._definition_fields
         )
-        self._child_wrappers[_capi.part_get_surfaces] = value
+        self._child_wrappers[_native.part_get_surfaces] = value
 
     @property
     def mid_pt_idxmap(self) -> Midpoints:
@@ -379,7 +381,7 @@ class Part(BindingOwner):
         Args:
             mapping: Directed edge keys and midpoint node indices.
         """
-        _capi.part_replace_midpoints(
+        _native.part_replace_midpoints(
             self._definition_fields,
             torch.from_numpy(
                 np.asarray(
@@ -392,7 +394,9 @@ class Part(BindingOwner):
     def elems(self) -> Registry[Element_3D]:
         """Return the live elems collection on the native definition."""
         return registry_view(
-            self, _capi.part_get_elems, _capi.part_get_elems(self._definition_fields)
+            self,
+            _native.part_get_elems,
+            _native.part_get_elems(self._definition_fields),
         )
 
     @elems.setter
@@ -402,10 +406,10 @@ class Part(BindingOwner):
         Args:
             values: Child objects keyed by registration name.
         """
-        registry = Registry(_capi.DefinitionRegistry())
+        registry = Registry(_native.DefinitionRegistry())
         registry.replace(values)
-        _capi.part_set_elems(self._definition_fields, registry._native)
-        self._registry_wrappers[_capi.part_get_elems] = registry._bindings
+        _native.part_set_elems(self._definition_fields, registry._native)
+        self._registry_wrappers[_native.part_get_elems] = registry._bindings
 
     def __init__(self, nodes: torch.Tensor) -> None:
         """
@@ -414,7 +418,7 @@ class Part(BindingOwner):
         Args:
             nodes: Nodal coordinates in connectivity order.
         """
-        _capi.part_init(self._definition_fields, nodes)
+        _native.part_init(self._definition_fields, nodes)
 
     def initialize(self) -> None:
         """Bind model data and prepare the cached quantities used during assembly."""
@@ -621,7 +625,7 @@ class Part(BindingOwner):
         for n, b in zip(new_element_name_list, new):
             self.add_element(b, n)
         self.mid_pt_idxmap_torch = midpoints
-        _capi.part_replace_midpoints(self._definition_fields, midpoints)
+        _native.part_replace_midpoints(self._definition_fields, midpoints)
         for name, rows in zip(keys, sets):
             self.set_nodes[name] = rows.numpy()
 
@@ -642,7 +646,7 @@ class Part(BindingOwner):
             raise KeyError(name)
         return [
             surfaces.initialize_surfaces(cells)
-            for cells in _capi.part_get_named_surface(self._definition_fields, name)
+            for cells in _native.part_get_named_surface(self._definition_fields, name)
         ]
 
     def export_inp(self, file_path: str, part_name: str = "Part-1") -> None:
@@ -662,12 +666,11 @@ class Part(BindingOwner):
         """
         from pathlib import Path
 
-        from .._native import lib
         from ..inp import _document_result, _encode_fields
 
         tables = _part_export_fields(self, part_name)
         source: str = _document_result(
-            lib.torchfea_inp_export_part, _encode_fields(tables)
+            _native.lib.torchfea_inp_export_part, _encode_fields(tables)
         )
         Path(file_path).write_bytes(source.encode("utf-8", "surrogateescape"))
 
@@ -776,7 +779,7 @@ class Instance(_CoordinateObject, BindingOwner):
         Returns:
             Name of the part definition used by this instance.
         """
-        return _capi.instance_get_part_name(self._definition_fields)
+        return _native.instance_get_part_name(self._definition_fields)
 
     @part_name.setter
     def part_name(self, value: str) -> None:
@@ -785,7 +788,7 @@ class Instance(_CoordinateObject, BindingOwner):
         Args:
             value: Name of the part definition used by this instance.
         """
-        _capi.instance_set_part_name(self._definition_fields, value)
+        _native.instance_set_part_name(self._definition_fields, value)
 
     @property
     def _translation(self) -> torch.Tensor:
@@ -794,7 +797,7 @@ class Instance(_CoordinateObject, BindingOwner):
         Returns:
             Translation from part to assembly coordinates.
         """
-        return _capi.instance_get_translation(self._definition_fields)
+        return _native.instance_get_translation(self._definition_fields)
 
     @_translation.setter
     def _translation(self, value: torch.Tensor) -> None:
@@ -803,7 +806,7 @@ class Instance(_CoordinateObject, BindingOwner):
         Args:
             value: Translation from part to assembly coordinates.
         """
-        _capi.instance_set_translation(self._definition_fields, value)
+        _native.instance_set_translation(self._definition_fields, value)
 
     @property
     def _rotation(self) -> torch.Tensor:
@@ -812,7 +815,7 @@ class Instance(_CoordinateObject, BindingOwner):
         Returns:
             Rotation vector placing the part in global axes.
         """
-        return _capi.instance_get_rotation(self._definition_fields)
+        return _native.instance_get_rotation(self._definition_fields)
 
     @_rotation.setter
     def _rotation(self, value: torch.Tensor) -> None:
@@ -821,7 +824,7 @@ class Instance(_CoordinateObject, BindingOwner):
         Args:
             value: Rotation vector placing the part in global axes.
         """
-        _capi.instance_set_rotation(self._definition_fields, value)
+        _native.instance_set_rotation(self._definition_fields, value)
 
     @property
     def rotation_matrix(self) -> torch.Tensor | None:
@@ -830,7 +833,7 @@ class Instance(_CoordinateObject, BindingOwner):
         Returns:
             Rotation mapping local vector components into the global.
         """
-        return _capi.instance_get_rotation_matrix(self._definition_fields)
+        return _native.instance_get_rotation_matrix(self._definition_fields)
 
     @rotation_matrix.setter
     def rotation_matrix(self, value: torch.Tensor | None) -> None:
@@ -839,12 +842,12 @@ class Instance(_CoordinateObject, BindingOwner):
         Args:
             value: Rotation mapping local vector components into the global.
         """
-        _capi.instance_set_rotation_matrix(self._definition_fields, value)
+        _native.instance_set_rotation_matrix(self._definition_fields, value)
 
     @property
     def part(self) -> Part | None:
         """Resolve the part from the native definition."""
-        fields = _capi.instance_get_part(self._definition_fields)
+        fields = _native.instance_get_part(self._definition_fields)
         return self._wrap_fields(fields) if fields is not None else None
 
     @part.setter
@@ -854,10 +857,10 @@ class Instance(_CoordinateObject, BindingOwner):
         Args:
             value: Child wrapper or None to clear the field.
         """
-        _capi.instance_set_part(
+        _native.instance_set_part(
             self._definition_fields, None if value is None else value._definition_fields
         )
-        self._child_wrappers[_capi.instance_get_part] = value
+        self._child_wrappers[_native.instance_get_part] = value
 
     def __init__(
         self,
@@ -873,7 +876,7 @@ class Instance(_CoordinateObject, BindingOwner):
             translation: Optional instance translation vector.
             rotation: Optional instance rotation vector.
         """
-        _capi.instance_init(self._definition_fields, part_name, translation, rotation)
+        _native.instance_init(self._definition_fields, part_name, translation, rotation)
 
     @property
     def exterior_surface(self) -> str | None:
@@ -923,7 +926,7 @@ class Instance(_CoordinateObject, BindingOwner):
         Returns:
             Nodes.
         """
-        return _capi.placed_nodes(self.part.nodes, self._rotation, self._translation)
+        return _native.placed_nodes(self.part.nodes, self._rotation, self._translation)
 
     @property
     def surfaces(self) -> _Surfaces:
@@ -1159,9 +1162,9 @@ def _part_response(
             )
         entries.append(entry)
     return (
-        _capi.part_energy(rgc, entries)
+        _native.part_energy(rgc, entries)
         if mode == "energy"
-        else tuple(_capi.collect_entries(entries, []))
+        else tuple(_native.collect_entries(entries, []))
     )
 
 

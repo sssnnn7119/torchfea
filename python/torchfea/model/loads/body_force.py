@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import torch
 
-from torchfea import _capi
+from torchfea import _native
 
 from .base import ContinuousLoad
 
@@ -27,6 +27,6 @@ class BodyForce(ContinuousLoad):
             force_density: The body force density vector [fx, fy, fz]. (unit: force
                 per unit volume)
         """
-        _capi.body_force_init(
+        _native.body_force_init(
             self._definition_fields, instance_name, element_name, force_density
         )

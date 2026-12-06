@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import torch
 
-from torchfea import _capi
+from torchfea import _native
 
 from ..obj_base import BaseObj
 
@@ -14,7 +14,7 @@ class BaseLoad(BaseObj):
 
     def __init__(self) -> None:
         """Create an empty native load definition."""
-        _capi.base_load_init(self._definition_fields)
+        _native.base_load_init(self._definition_fields)
 
     @property
     def parameters(self) -> torch.Tensor:
@@ -23,7 +23,7 @@ class BaseLoad(BaseObj):
         Returns:
             CPU tensor containing a scalar pressure or a three-component vector.
         """
-        return _capi.base_load_get_parameters(self._definition_fields)
+        return _native.base_load_get_parameters(self._definition_fields)
 
     @parameters.setter
     def parameters(self, value: float | list[float] | torch.Tensor) -> None:
@@ -32,7 +32,7 @@ class BaseLoad(BaseObj):
         Args:
             value: Scalar pressure, body force density, concentrated force or moment.
         """
-        _capi.base_load_set_parameters(self._definition_fields, value)
+        _native.base_load_set_parameters(self._definition_fields, value)
 
 
 class ContinuousLoad(BaseLoad):
@@ -42,7 +42,7 @@ class ContinuousLoad(BaseLoad):
 
     def __init__(self) -> None:
         """Create an empty native continuous load definition."""
-        _capi.continuous_load_init(self._definition_fields)
+        _native.continuous_load_init(self._definition_fields)
 
 
 ContinuationLoad = ContinuousLoad

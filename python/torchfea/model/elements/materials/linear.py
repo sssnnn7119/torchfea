@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import torch
 
-from torchfea import _capi
+from torchfea import _native
 
 from .base import Materials_Base
 
@@ -28,7 +28,7 @@ class LinearElastic(Materials_Base):
         Returns:
             Young's modulus.
         """
-        return _capi.linear_elastic_get_e(self._definition_fields)
+        return _native.linear_elastic_get_e(self._definition_fields)
 
     @E.setter
     def E(self, value: torch.Tensor) -> None:
@@ -37,7 +37,7 @@ class LinearElastic(Materials_Base):
         Args:
             value: Young's modulus.
         """
-        _capi.linear_elastic_set_e(self._definition_fields, value)
+        _native.linear_elastic_set_e(self._definition_fields, value)
 
     @property
     def nu(self) -> torch.Tensor:
@@ -46,7 +46,7 @@ class LinearElastic(Materials_Base):
         Returns:
             Poisson's ratio.
         """
-        return _capi.linear_elastic_get_nu(self._definition_fields)
+        return _native.linear_elastic_get_nu(self._definition_fields)
 
     @nu.setter
     def nu(self, value: torch.Tensor) -> None:
@@ -55,7 +55,7 @@ class LinearElastic(Materials_Base):
         Args:
             value: Poisson's ratio.
         """
-        _capi.linear_elastic_set_nu(self._definition_fields, value)
+        _native.linear_elastic_set_nu(self._definition_fields, value)
 
     @property
     def lambda_(self) -> torch.Tensor:
@@ -64,7 +64,7 @@ class LinearElastic(Materials_Base):
         Returns:
             First Lamé parameter of the elastic material.
         """
-        return _capi.linear_elastic_get_lambda(self._definition_fields)
+        return _native.linear_elastic_get_lambda(self._definition_fields)
 
     @lambda_.setter
     def lambda_(self, value: torch.Tensor) -> None:
@@ -73,7 +73,7 @@ class LinearElastic(Materials_Base):
         Args:
             value: First Lamé parameter of the elastic material.
         """
-        _capi.linear_elastic_set_lambda(self._definition_fields, value)
+        _native.linear_elastic_set_lambda(self._definition_fields, value)
 
     @property
     def mu(self) -> torch.Tensor:
@@ -82,7 +82,7 @@ class LinearElastic(Materials_Base):
         Returns:
             Shear modulus or Ogden coefficients for the selected material law.
         """
-        return _capi.linear_elastic_get_mu(self._definition_fields)
+        return _native.linear_elastic_get_mu(self._definition_fields)
 
     @mu.setter
     def mu(self, value: torch.Tensor) -> None:
@@ -91,7 +91,7 @@ class LinearElastic(Materials_Base):
         Args:
             value: Shear modulus or Ogden coefficients for the selected material law.
         """
-        _capi.linear_elastic_set_mu(self._definition_fields, value)
+        _native.linear_elastic_set_mu(self._definition_fields, value)
 
     def __init__(self, E: torch.Tensor | float, nu: torch.Tensor | float) -> None:
         """
@@ -101,7 +101,7 @@ class LinearElastic(Materials_Base):
             E: Young's modulus.
             nu: Poisson's ratio.
         """
-        _capi.linear_elastic_init(self._definition_fields, E, nu)
+        _native.linear_elastic_init(self._definition_fields, E, nu)
 
     def strain_energy_density_C3(
         self,
@@ -120,7 +120,7 @@ class LinearElastic(Materials_Base):
         Returns:
             Energy per unit reference volume at each integration point.
         """
-        return _capi.linear_elastic_energy(F, self.lambda_, self.mu)
+        return _native.linear_elastic_energy(F, self.lambda_, self.mu)
 
     def material_Constitutive_C3(
         self,
@@ -144,4 +144,4 @@ class LinearElastic(Materials_Base):
             Stress in the element kernel's convention and its derivative with
             respect to F.
         """
-        return _capi.linear_elastic_constitutive(F, self.lambda_, self.mu)
+        return _native.linear_elastic_constitutive(F, self.lambda_, self.mu)

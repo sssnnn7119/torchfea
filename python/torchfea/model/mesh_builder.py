@@ -6,9 +6,7 @@ from typing import TYPE_CHECKING
 
 import torch
 
-from torchfea import _capi
-
-from .._native import ModelHandle
+from torchfea import _native
 
 if TYPE_CHECKING:
     from typing import Any
@@ -17,7 +15,9 @@ if TYPE_CHECKING:
     from torchfea.model.part import Part
 
 
-def restore_parts(model: ModelHandle, source: bytes, instance: str) -> dict[str, Part]:
+def restore_parts(
+    model: _native.ModelHandle, source: bytes, instance: str
+) -> dict[str, Part]:
     """Bind native geometry and material snapshots to ordinary editable parts.
 
     Args:
@@ -33,16 +33,16 @@ def restore_parts(model: ModelHandle, source: bytes, instance: str) -> dict[str,
     from .part import Part
 
     with model.tensor_assembly() as handle:
-        nodes: torch.Tensor = _capi.archived_nodes(handle)
+        nodes: torch.Tensor = _native.archived_nodes(handle)
         if source:
             parts_by_name: dict[str, Part] = _editable_parts(source)
             if instance:
                 part: Part = parts_by_name[instance]
                 part.nodes = nodes
-                keys, rows = _capi.node_sets(handle)
+                keys, rows = _native.node_sets(handle)
                 part.set_nodes = {key: row.numpy() for key, row in zip(keys, rows)}
                 for key in part.elems:
-                    labels, cells, *material = _capi.element_data(handle, key)
+                    labels, cells, *material = _native.element_data(handle, key)
                     block = elements.initialize_element(key, labels, cells)
                     _restore_material(block, *material)
                     part.elems[key] = block
@@ -53,7 +53,7 @@ def restore_parts(model: ModelHandle, source: bytes, instance: str) -> dict[str,
         keys: Any
         types: Any
         tables: Any
-        names, sizes, owners, keys, types, tables = _capi.placed_tables(handle)
+        names, sizes, owners, keys, types, tables = _native.placed_tables(handle)
         parts: list[Part] = [Part(points.clone()) for points in nodes.split(sizes)]
         next_label: list[int] = [0] * len(names)
         for owner, key, cell_type, table in zip(owners, keys, types, tables):
@@ -63,7 +63,7 @@ def restore_parts(model: ModelHandle, source: bytes, instance: str) -> dict[str,
             elif cell_type in ("T3", "T6", "Q4", "Q8"):
                 if key not in part.surfaces:
                     part.surfaces[key] = []
-                _capi.surfaces_append_connectivity(
+                _native.surfaces_append_connectivity(
                     part.surfaces._definition_fields, key, table
                 )
             else:
@@ -82,8 +82,8 @@ def restore_parts(model: ModelHandle, source: bytes, instance: str) -> dict[str,
                 rows: Any
                 counts: Any
                 params: Any
-                _, _, density, regions, laws, rows, counts, params = _capi.element_data(
-                    handle, qualified
+                _, _, density, regions, laws, rows, counts, params = (
+                    _native.element_data(handle, qualified)
                 )
                 _restore_material(block, density, regions, laws, rows, counts, params)
                 part.add_element(block, key)

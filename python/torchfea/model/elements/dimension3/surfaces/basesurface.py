@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, ClassVar
 import numpy as np
 import torch
 
-from torchfea import _capi
+from torchfea import _native
 
 if TYPE_CHECKING:
     from torchfea.model.part import Part
@@ -58,15 +58,15 @@ class BaseSurface:
             part: Part definition providing local geometry and element blocks.
         """
         self._part = part
-        coeff, local, self.gaussian_weight, _ = _capi.cell_data(
+        coeff, local, self.gaussian_weight, _ = _native.cell_data(
             part.nodes, type(self).__name__
         )
         self.num_nodes_per_elem = coeff.shape[0]
         self._num_gaussian = len(local)
-        self.shape_function = _capi.cell_coefficients(coeff, 2)[:2]
+        self.shape_function = _native.cell_coefficients(coeff, 2)[:2]
         values, gradients, _ = self.evaluate_shape_functions(local)
         self.shape_function_gaussian = [values, gradients]
-        self.det_Jacobian = _capi.surface_jacobian(part.nodes, self._elems, gradients)
+        self.det_Jacobian = _native.surface_jacobian(part.nodes, self._elems, gradients)
 
     def evaluate_shape_functions(
         self, local_coordinates: torch.Tensor
@@ -82,10 +82,10 @@ class BaseSurface:
         """
         if local_coordinates.shape[-1] != 2:
             raise ValueError("Surface local coordinates must have two components.")
-        coefficients: list[torch.Tensor] = _capi.cell_coefficients(
+        coefficients: list[torch.Tensor] = _native.cell_coefficients(
             self.shape_function[0].to(local_coordinates), 2
         )
-        return _capi.cell_interpolate(local_coordinates, coefficients)
+        return _native.cell_interpolate(local_coordinates, coefficients)
 
     def gaussian_points_position(self, nodes: torch.Tensor) -> torch.Tensor:
         """
@@ -97,7 +97,7 @@ class BaseSurface:
         Returns:
             Positions of the Gaussian points on the surface.
         """
-        return _capi.quadrature_positions(
+        return _native.quadrature_positions(
             nodes, self._elems, self.shape_function_gaussian[0]
         )
 
@@ -111,7 +111,9 @@ class BaseSurface:
         Returns:
             Normals of the Gaussian points on the surface.
         """
-        return _capi.surface_normal(nodes, self._elems, self.shape_function_gaussian[1])
+        return _native.surface_normal(
+            nodes, self._elems, self.shape_function_gaussian[1]
+        )
 
     @property
     def surf_elems_circ(self) -> torch.Tensor:

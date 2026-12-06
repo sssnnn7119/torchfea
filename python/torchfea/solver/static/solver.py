@@ -12,16 +12,14 @@ from typing import TYPE_CHECKING, Any, Self
 
 import torch
 
-from torchfea import _capi
+from torchfea import _native
 
-from ..._native import Continuation, check, cpu_tensors, lib
 from ...model.assembly import Assembly
 from ...model.fields import Field, evaluate_field
 from ..basesolver import BaseSolver
 from .result import StaticResult, _ResultHandle
 
 if TYPE_CHECKING:
-    from torchfea._native import ModelHandle
     from torchfea.solver.sparse_solver import SparseSolver
 
 
@@ -109,7 +107,7 @@ class StaticImplicitSolver(BaseSolver):
         Returns:
             Maximum nonlinear iterations allowed per solve increment.
         """
-        return _capi.static_implicit_solver_get_maximum_iteration(
+        return _native.static_implicit_solver_get_maximum_iteration(
             self._definition_fields
         )
 
@@ -120,7 +118,7 @@ class StaticImplicitSolver(BaseSolver):
         Args:
             value: Maximum nonlinear iterations allowed per solve increment.
         """
-        _capi.static_implicit_solver_set_maximum_iteration(
+        _native.static_implicit_solver_set_maximum_iteration(
             self._definition_fields, value
         )
 
@@ -131,7 +129,7 @@ class StaticImplicitSolver(BaseSolver):
         Returns:
             Residual tolerance for the legacy convergence criterion.
         """
-        return _capi.static_implicit_solver_get_tol_error(self._definition_fields)
+        return _native.static_implicit_solver_get_tol_error(self._definition_fields)
 
     @tol_error.setter
     def tol_error(self, value: float) -> None:
@@ -140,7 +138,7 @@ class StaticImplicitSolver(BaseSolver):
         Args:
             value: Residual tolerance for the legacy convergence criterion.
         """
-        _capi.static_implicit_solver_set_tol_error(self._definition_fields, value)
+        _native.static_implicit_solver_set_tol_error(self._definition_fields, value)
 
     @property
     def initial_increment(self) -> float:
@@ -149,7 +147,7 @@ class StaticImplicitSolver(BaseSolver):
         Returns:
             Load-factor increment attempted at the first continuation.
         """
-        return _capi.static_implicit_solver_get_initial_increment(
+        return _native.static_implicit_solver_get_initial_increment(
             self._definition_fields
         )
 
@@ -160,7 +158,7 @@ class StaticImplicitSolver(BaseSolver):
         Args:
             value: Load-factor increment attempted at the first continuation.
         """
-        _capi.static_implicit_solver_set_initial_increment(
+        _native.static_implicit_solver_set_initial_increment(
             self._definition_fields, value
         )
 
@@ -171,7 +169,7 @@ class StaticImplicitSolver(BaseSolver):
         Returns:
             Largest permitted load-factor increment.
         """
-        return _capi.static_implicit_solver_get_maximum_increment(
+        return _native.static_implicit_solver_get_maximum_increment(
             self._definition_fields
         )
 
@@ -182,7 +180,7 @@ class StaticImplicitSolver(BaseSolver):
         Args:
             value: Largest permitted load-factor increment.
         """
-        _capi.static_implicit_solver_set_maximum_increment(
+        _native.static_implicit_solver_set_maximum_increment(
             self._definition_fields, value
         )
 
@@ -193,7 +191,7 @@ class StaticImplicitSolver(BaseSolver):
         Returns:
             Smallest permitted load-factor increment after cutback.
         """
-        return _capi.static_implicit_solver_get_minimum_increment(
+        return _native.static_implicit_solver_get_minimum_increment(
             self._definition_fields
         )
 
@@ -204,7 +202,7 @@ class StaticImplicitSolver(BaseSolver):
         Args:
             value: Smallest permitted load-factor increment after cutback.
         """
-        _capi.static_implicit_solver_set_minimum_increment(
+        _native.static_implicit_solver_set_minimum_increment(
             self._definition_fields, value
         )
 
@@ -215,7 +213,7 @@ class StaticImplicitSolver(BaseSolver):
         Returns:
             Maximum number of retries with a smaller load increment.
         """
-        return _capi.static_implicit_solver_get_maximum_cutbacks(
+        return _native.static_implicit_solver_get_maximum_cutbacks(
             self._definition_fields
         )
 
@@ -226,7 +224,7 @@ class StaticImplicitSolver(BaseSolver):
         Args:
             value: Maximum number of retries with a smaller load increment.
         """
-        _capi.static_implicit_solver_set_maximum_cutbacks(
+        _native.static_implicit_solver_set_maximum_cutbacks(
             self._definition_fields, value
         )
 
@@ -237,7 +235,9 @@ class StaticImplicitSolver(BaseSolver):
         Returns:
             Multiplier applied to an increment after a failed solve.
         """
-        return _capi.static_implicit_solver_get_cutback_factor(self._definition_fields)
+        return _native.static_implicit_solver_get_cutback_factor(
+            self._definition_fields
+        )
 
     @cutback_factor.setter
     def cutback_factor(self, value: float) -> None:
@@ -246,7 +246,9 @@ class StaticImplicitSolver(BaseSolver):
         Args:
             value: Multiplier applied to an increment after a failed solve.
         """
-        _capi.static_implicit_solver_set_cutback_factor(self._definition_fields, value)
+        _native.static_implicit_solver_set_cutback_factor(
+            self._definition_fields, value
+        )
 
     @property
     def growth_factor(self) -> float:
@@ -255,7 +257,7 @@ class StaticImplicitSolver(BaseSolver):
         Returns:
             Multiplier for the next increment following convergence.
         """
-        return _capi.static_implicit_solver_get_growth_factor(self._definition_fields)
+        return _native.static_implicit_solver_get_growth_factor(self._definition_fields)
 
     @growth_factor.setter
     def growth_factor(self, value: float) -> None:
@@ -264,7 +266,7 @@ class StaticImplicitSolver(BaseSolver):
         Args:
             value: Multiplier for the next increment following convergence.
         """
-        _capi.static_implicit_solver_set_growth_factor(self._definition_fields, value)
+        _native.static_implicit_solver_set_growth_factor(self._definition_fields, value)
 
     @property
     def device(self) -> str:
@@ -273,7 +275,7 @@ class StaticImplicitSolver(BaseSolver):
         Returns:
             Device on which the native kernels execute.
         """
-        return _capi.static_implicit_solver_get_device(self._definition_fields)
+        return _native.static_implicit_solver_get_device(self._definition_fields)
 
     @device.setter
     def device(self, value: str) -> None:
@@ -282,7 +284,7 @@ class StaticImplicitSolver(BaseSolver):
         Args:
             value: Device on which the native kernels execute.
         """
-        _capi.static_implicit_solver_set_device(self._definition_fields, value)
+        _native.static_implicit_solver_set_device(self._definition_fields, value)
 
     def __init__(
         self,
@@ -316,7 +318,7 @@ class StaticImplicitSolver(BaseSolver):
             device: Device on which the native kernels execute.
         """
         super().__init__()
-        _capi.static_implicit_solver_init(
+        _native.static_implicit_solver_init(
             self._definition_fields,
             maximum_iteration,
             tol_error,
@@ -355,15 +357,17 @@ class StaticImplicitSolver(BaseSolver):
                 setattr(solver, name, value)
         return solver
 
-    def _set_device(self, model: ModelHandle) -> None:
+    def _set_device(self, model: _native.ModelHandle) -> None:
         """
         Selects the execution device independently of the model's serialized definition.
 
         Args:
             model: Handle to the native model definition.
         """
-        check(
-            lib.torchfea_static_solver_set_device(model.ptr, str(self.device).encode())
+        _native.check(
+            _native.lib.torchfea_static_solver_set_device(
+                model.ptr, str(self.device).encode()
+            )
         )
 
     def _configure(self) -> Assembly:
@@ -377,12 +381,12 @@ class StaticImplicitSolver(BaseSolver):
             raise ValueError("Assign this solver to an FEAController before solving")
         self.assembly._ensure_model()
         self._set_device(self.assembly._model)
-        check(
-            lib.torchfea_static_solver_set_options(
+        _native.check(
+            _native.lib.torchfea_static_solver_set_options(
                 self.assembly._model.ptr, self.tol_error, self.maximum_iteration
             )
         )
-        controls: Continuation = Continuation(
+        controls: _native.Continuation = _native.Continuation(
             initial_increment=self.initial_increment,
             maximum_increment=self.maximum_increment,
             minimum_increment=self.minimum_increment,
@@ -390,8 +394,8 @@ class StaticImplicitSolver(BaseSolver):
             growth_factor=self.growth_factor,
             maximum_cutbacks=self.maximum_cutbacks,
         )
-        check(
-            lib.torchfea_static_solver_set_continuation(
+        _native.check(
+            _native.lib.torchfea_static_solver_set_continuation(
                 self.assembly._model.ptr, ct.byref(controls)
             )
         )
@@ -419,7 +423,7 @@ class StaticImplicitSolver(BaseSolver):
         nodes: torch.Tensor
         loads: torch.Tensor
         nodes, loads = assembly._variables()
-        model: ModelHandle = assembly._snapshot()
+        model: _native.ModelHandle = assembly._snapshot()
         ptr: ct.c_void_p = ct.c_void_p()
         initial: torch.Tensor | None = None
         if GC0 is None:
@@ -428,8 +432,8 @@ class StaticImplicitSolver(BaseSolver):
             if GC0.ndim != 1 or GC0.dtype != torch.float64:
                 raise ValueError("Expected a float64 initial coordinate vector")
             initial = GC0.cpu().contiguous()
-        check(
-            lib.torchfea_static_solver_solve_equilibrium(
+        _native.check(
+            _native.lib.torchfea_static_solver_solve_equilibrium(
                 model.ptr,
                 initial.data_ptr() if initial is not None else None,
                 initial.numel() if initial is not None else 0,
@@ -445,7 +449,7 @@ class StaticImplicitSolver(BaseSolver):
             and (nodes.requires_grad or loads.requires_grad)
         ):
             with model.tensor_assembly() as snapshot:
-                result.GC = _capi.equilibrium(snapshot, result.GC, nodes, loads)
+                result.GC = _native.equilibrium(snapshot, result.GC, nodes, loads)
             result.displacement = evaluate_field(
                 Field.DISPLACEMENT, model, result.GC, nodes, loads
             )
@@ -473,11 +477,11 @@ class StaticImplicitSolver(BaseSolver):
         if result._owner is not None and result._owner is not assembly:
             raise ValueError("The result belongs to a different model")
         assembly.set_work_conditions(result.work_conditions)
-        model: ModelHandle = result._model or assembly._snapshot()
+        model: _native.ModelHandle = result._model or assembly._snapshot()
         if not result.if_factorized:
             result.factorize_stiffness_matrix(assembly)
         with model.tensor_assembly() as snapshot, _use_result_factor(result):
-            return _capi.named_load_jacobian(
+            return _native.named_load_jacobian(
                 snapshot, result.GC, load_names, callback=_adjoint_callback
             )
 
@@ -508,7 +512,7 @@ class StaticImplicitSolver(BaseSolver):
         return self._configure().assemble_Stiffness_Matrix(GC=GC_now)
 
     @torch.enable_grad()
-    @cpu_tensors()
+    @_native.cpu_tensors()
     def get_sensitivity(
         self,
         fe_result: StaticResult,
@@ -542,7 +546,7 @@ class StaticImplicitSolver(BaseSolver):
         # Restore the solved work conditions before factorizing, including for archive replay.
         assembly: Assembly = self.assembly.design_copy()
         assembly.set_work_conditions(fe_result.work_conditions)
-        model: ModelHandle = fe_result._model or assembly._snapshot()
+        model: _native.ModelHandle = fe_result._model or assembly._snapshot()
         if fe_result._model is None:
             self._set_device(model)
         result: StaticResult = copy(fe_result)
@@ -555,10 +559,10 @@ class StaticImplicitSolver(BaseSolver):
             apply_func(assembly, design)
             result.displacement = assembly.displacement(result.GC)
             objective: torch.Tensor = compute_objective_func(result, assembly)
-            applied_model: ModelHandle = assembly._snapshot()
+            applied_model: _native.ModelHandle = assembly._snapshot()
             self._set_device(applied_model)
             with applied_model.tensor_assembly() as applied:
-                return _capi.get_sensitivity(
+                return _native.get_sensitivity(
                     equilibrium,
                     applied,
                     result.GC,
@@ -600,7 +604,7 @@ class StaticImplicitSolver(BaseSolver):
         )
 
     @torch.enable_grad()
-    @cpu_tensors()
+    @_native.cpu_tensors()
     def get_jacobian_sensitivity_multistep(
         self,
         fe_results: list[StaticResult],
@@ -649,7 +653,7 @@ class StaticImplicitSolver(BaseSolver):
                 token: Token = _step_fields.set(steps)
                 try:
                     sensitivity: torch.Tensor = (
-                        _capi.get_jacobian_sensitivity_multistep(
+                        _native.get_jacobian_sensitivity_multistep(
                             objective, design, len(results), callback=_adjoint_callback
                         )
                     )
@@ -777,7 +781,7 @@ def _jacobian_step_fields(
     assembly.set_work_conditions(result.work_conditions)
     columns = [result.jacobian[n] for n in names]
     bindings = [assembly.get_load(n) if native else assembly._loads[n] for n in names]
-    loads, views = _capi.adjoint_load_views(
+    loads, views = _native.adjoint_load_views(
         [b.parameters if native else b._parameters for b in bindings], result.GC
     )
     equilibrium = assembly.assemble_force(GC=result.GC)

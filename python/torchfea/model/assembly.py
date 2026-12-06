@@ -8,10 +8,9 @@ from typing import TYPE_CHECKING, Any, Self
 
 import torch
 
-from torchfea import _capi, _records
+from torchfea import _native, _records
 
 from .._binding import BindingOwner
-from .._native import Array, ItemInfo, ModelHandle, check, cpu_tensors, lib
 from ..interfaces import Serializable
 from ._registry import Registry, registry_view
 from .boundarys import Boundary_Condition, Boundary_Condition_RP
@@ -98,7 +97,7 @@ class Assembly(BindingOwner):
         Returns:
             Initial reduced coordinate vector cached after.
         """
-        return _capi.assembly_get_initial_coordinates(self._definition_fields)
+        return _native.assembly_get_initial_coordinates(self._definition_fields)
 
     @_initial_coordinates.setter
     def _initial_coordinates(self, value: torch.Tensor | None) -> None:
@@ -107,7 +106,7 @@ class Assembly(BindingOwner):
         Args:
             value: Initial reduced coordinate vector cached after.
         """
-        _capi.assembly_set_initial_coordinates(self._definition_fields, value)
+        _native.assembly_set_initial_coordinates(self._definition_fields, value)
 
     @property
     def _mass_matrix_indices(self) -> torch.Tensor | None:
@@ -116,7 +115,7 @@ class Assembly(BindingOwner):
         Returns:
             The indices of the mass matrix.
         """
-        return _capi.assembly_get_mass_matrix_indices(self._definition_fields)
+        return _native.assembly_get_mass_matrix_indices(self._definition_fields)
 
     @_mass_matrix_indices.setter
     def _mass_matrix_indices(self, value: torch.Tensor | None) -> None:
@@ -125,7 +124,7 @@ class Assembly(BindingOwner):
         Args:
             value: The indices of the mass matrix.
         """
-        _capi.assembly_set_mass_matrix_indices(self._definition_fields, value)
+        _native.assembly_set_mass_matrix_indices(self._definition_fields, value)
 
     @property
     def _mass_matrix_values(self) -> torch.Tensor | None:
@@ -134,7 +133,7 @@ class Assembly(BindingOwner):
         Returns:
             The values of the mass matrix.
         """
-        return _capi.assembly_get_mass_matrix_values(self._definition_fields)
+        return _native.assembly_get_mass_matrix_values(self._definition_fields)
 
     @_mass_matrix_values.setter
     def _mass_matrix_values(self, value: torch.Tensor | None) -> None:
@@ -143,10 +142,10 @@ class Assembly(BindingOwner):
         Args:
             value: The values of the mass matrix.
         """
-        _capi.assembly_set_mass_matrix_values(self._definition_fields, value)
+        _native.assembly_set_mass_matrix_values(self._definition_fields, value)
 
-    _model: ModelHandle | None
-    _definition: _capi.AssemblyDefinition
+    _model: _native.ModelHandle | None
+    _definition: _native.AssemblyDefinition
     device: torch.device
 
     def _invalidate_model(self) -> None:
@@ -159,8 +158,8 @@ class Assembly(BindingOwner):
         """Return the live part registry owned by the native assembly."""
         return registry_view(
             self,
-            _capi.assembly_get_parts,
-            _capi.assembly_get_parts(self._definition),
+            _native.assembly_get_parts,
+            _native.assembly_get_parts(self._definition),
             self._invalidate_model,
         )
 
@@ -172,7 +171,7 @@ class Assembly(BindingOwner):
             values: Objects keyed by registration name.
         """
         self._parts._replace(
-            values, partial(_capi.assembly_set_parts, self._definition)
+            values, partial(_native.assembly_set_parts, self._definition)
         )
 
     @property
@@ -180,8 +179,8 @@ class Assembly(BindingOwner):
         """Return the live instance registry owned by the native assembly."""
         return registry_view(
             self,
-            _capi.assembly_get_instances,
-            _capi.assembly_get_instances(self._definition),
+            _native.assembly_get_instances,
+            _native.assembly_get_instances(self._definition),
             self._invalidate_model,
         )
 
@@ -193,7 +192,7 @@ class Assembly(BindingOwner):
             values: Objects keyed by registration name.
         """
         self._instances._replace(
-            values, partial(_capi.assembly_set_instances, self._definition)
+            values, partial(_native.assembly_set_instances, self._definition)
         )
 
     @property
@@ -201,8 +200,8 @@ class Assembly(BindingOwner):
         """Return the live load registry owned by the native assembly."""
         return registry_view(
             self,
-            _capi.assembly_get_loads,
-            _capi.assembly_get_loads(self._definition),
+            _native.assembly_get_loads,
+            _native.assembly_get_loads(self._definition),
             self._invalidate_model,
         )
 
@@ -214,7 +213,7 @@ class Assembly(BindingOwner):
             values: Objects keyed by registration name.
         """
         self._loads._replace(
-            values, partial(_capi.assembly_set_loads, self._definition)
+            values, partial(_native.assembly_set_loads, self._definition)
         )
 
     @property
@@ -222,8 +221,8 @@ class Assembly(BindingOwner):
         """Return the live boundary registry owned by the native assembly."""
         return registry_view(
             self,
-            _capi.assembly_get_boundaries,
-            _capi.assembly_get_boundaries(self._definition),
+            _native.assembly_get_boundaries,
+            _native.assembly_get_boundaries(self._definition),
             self._invalidate_model,
         )
 
@@ -235,7 +234,7 @@ class Assembly(BindingOwner):
             values: Objects keyed by registration name.
         """
         self._boundarys._replace(
-            values, partial(_capi.assembly_set_boundaries, self._definition)
+            values, partial(_native.assembly_set_boundaries, self._definition)
         )
 
     @property
@@ -243,8 +242,8 @@ class Assembly(BindingOwner):
         """Return the live constraint registry owned by the native assembly."""
         return registry_view(
             self,
-            _capi.assembly_get_constraints,
-            _capi.assembly_get_constraints(self._definition),
+            _native.assembly_get_constraints,
+            _native.assembly_get_constraints(self._definition),
             self._invalidate_model,
         )
 
@@ -256,7 +255,7 @@ class Assembly(BindingOwner):
             values: Objects keyed by registration name.
         """
         self._constraints._replace(
-            values, partial(_capi.assembly_set_constraints, self._definition)
+            values, partial(_native.assembly_set_constraints, self._definition)
         )
 
     @property
@@ -264,8 +263,8 @@ class Assembly(BindingOwner):
         """Return the live rp registry owned by the native assembly."""
         return registry_view(
             self,
-            _capi.assembly_get_reference_points,
-            _capi.assembly_get_reference_points(self._definition),
+            _native.assembly_get_reference_points,
+            _native.assembly_get_reference_points(self._definition),
             self._invalidate_model,
         )
 
@@ -277,10 +276,10 @@ class Assembly(BindingOwner):
             values: Objects keyed by registration name.
         """
         self._reference_points._replace(
-            values, partial(_capi.assembly_set_reference_points, self._definition)
+            values, partial(_native.assembly_set_reference_points, self._definition)
         )
 
-    def __init__(self, model: ModelHandle | None = None) -> None:
+    def __init__(self, model: _native.ModelHandle | None = None) -> None:
         """
         Create binding views over the native definition and optional compiled model.
 
@@ -289,7 +288,7 @@ class Assembly(BindingOwner):
         """
         self.device = torch.device("cpu")
         self._model = model
-        self._definition = _capi.AssemblyDefinition()
+        self._definition = _native.AssemblyDefinition()
         if model is not None:
             self._restore_model(model)
 
@@ -359,7 +358,7 @@ class Assembly(BindingOwner):
         self._register(self._instances, instance, name)
         instance.part = self._parts.get(instance.part_name)
 
-    def _restore_model(self, model: ModelHandle) -> None:
+    def _restore_model(self, model: _native.ModelHandle) -> None:
         """Populate the normal part and object registries from an archived native model.
 
         Args:
@@ -368,10 +367,14 @@ class Assembly(BindingOwner):
         from .mesh_builder import restore_parts
 
         address, size, instance = ct.c_void_p(), ct.c_size_t(), ct.c_char_p()
-        check(
-            lib.torchfea_model_input_text(model.ptr, ct.byref(address), ct.byref(size))
+        _native.check(
+            _native.lib.torchfea_model_input_text(
+                model.ptr, ct.byref(address), ct.byref(size)
+            )
         )
-        check(lib.torchfea_assembly_instance_name(model.ptr, ct.byref(instance)))
+        _native.check(
+            _native.lib.torchfea_assembly_instance_name(model.ptr, ct.byref(instance))
+        )
         parts: dict[str, Part] = restore_parts(
             model, ct.string_at(address, size.value), (instance.value or b"").decode()
         )
@@ -392,7 +395,7 @@ class Assembly(BindingOwner):
             placement.part = part
             self._instances[name] = placement
         with model.tensor_assembly() as snapshot:
-            for name in _capi.disabled_instances(snapshot):
+            for name in _native.disabled_instances(snapshot):
                 self._instances[name].enabled = False
         for registry, name, item in items:
             registry[name] = item
@@ -408,23 +411,25 @@ class Assembly(BindingOwner):
         """
         return dict(sorted(self._instances.items()))
 
-    @cpu_tensors()
+    @_native.cpu_tensors()
     def _compile(self) -> None:
         """Builds a single native equilibrium assembly in legacy coordinate order."""
         for instance in self._instances.values():
             instance.part = self.get_part(instance.part_name)
         definition: int = self._definition.compile()
         try:
-            self._model = ModelHandle(lib.torchfea_model_from_definition, definition)
+            self._model = _native.ModelHandle(
+                _native.lib.torchfea_model_from_definition, definition
+            )
         finally:
-            lib.torchfea_assembly_release_snapshot(definition)
+            _native.lib.torchfea_assembly_release_snapshot(definition)
 
     def _ensure_model(self) -> None:
         """Compile the assembly if its native model is stale."""
         if self._model is None:
             self._compile()
 
-    @cpu_tensors()
+    @_native.cpu_tensors()
     def initialize(self, *args: Any, **kwargs: Any) -> None:
         """
         Initializes part quadrature and compiles the active assembly definition.
@@ -543,8 +548,8 @@ class Assembly(BindingOwner):
         if changed:
             self.define_required_DoFs()
 
-    @cpu_tensors()
-    def _snapshot(self, loads: torch.Tensor | None = None) -> ModelHandle:
+    @_native.cpu_tensors()
+    def _snapshot(self, loads: torch.Tensor | None = None) -> _native.ModelHandle:
         """
         Freezes geometry, boundary conditions and load values for a numerical solve.
 
@@ -556,22 +561,28 @@ class Assembly(BindingOwner):
         """
         self._ensure_model()
         nodes: torch.Tensor = self._definition.nodes()
-        model: ModelHandle = ModelHandle(
-            lib.torchfea_assembly_with_nodes, self._model.ptr, Array.borrow(nodes)
+        model: _native.ModelHandle = _native.ModelHandle(
+            _native.lib.torchfea_assembly_with_nodes,
+            self._model.ptr,
+            _native.Array.borrow(nodes),
         )
         values: torch.Tensor = self._definition.parameters() if loads is None else loads
         values = values.detach().contiguous()
-        check(
-            lib.torchfea_assembly_set_all_load_parameters(
-                model.ptr, Array.borrow(values)
+        _native.check(
+            _native.lib.torchfea_assembly_set_all_load_parameters(
+                model.ptr, _native.Array.borrow(values)
             )
         )
         with model.tensor_assembly() as source:
             updated: int = self._definition.material_snapshot(source)
         try:
-            check(lib.torchfea_assembly_apply_material_snapshot(model.ptr, updated))
+            _native.check(
+                _native.lib.torchfea_assembly_apply_material_snapshot(
+                    model.ptr, updated
+                )
+            )
         finally:
-            lib.torchfea_assembly_release_snapshot(updated)
+            _native.lib.torchfea_assembly_release_snapshot(updated)
         return model
 
     @property
@@ -586,7 +597,7 @@ class Assembly(BindingOwner):
             return self._initial_coordinates
         self._ensure_model()
         with self._model.tensor_assembly() as model:
-            return _capi.zero_coordinates(model, self._definition.nodes())
+            return _native.zero_coordinates(model, self._definition.nodes())
 
     def initialize_dynamic(self) -> None:
         """Prepare transient fields for time integration."""
@@ -595,7 +606,7 @@ class Assembly(BindingOwner):
             i.part.get_mass_matrix(i.rotation_matrix) if i.enabled is not False else ()
             for i in instances
         ]
-        self._mass_matrix_indices, self._mass_matrix_values = _capi.collect_entries(
+        self._mass_matrix_indices, self._mass_matrix_values = _native.collect_entries(
             entries, [i.nodes.numel() for i in instances]
         )
 
@@ -612,7 +623,7 @@ class Assembly(BindingOwner):
             Sparse mass indices and values in reduced coordinates.
         """
         with self._model.tensor_assembly() as model:
-            return _capi.reduced_mass(
+            return _native.reduced_mass(
                 model, self._mass_matrix_indices, self._mass_matrix_values
             )
 
@@ -681,7 +692,7 @@ class Assembly(BindingOwner):
         if GC is None:
             raise ValueError("Either RGC or GC must be provided.")
         with self._snapshot().tensor_assembly() as snapshot:
-            return _capi.potential_energy(snapshot, GC, *self._variables())
+            return _native.potential_energy(snapshot, GC, *self._variables())
 
     def assemble_Stiffness_Matrix(
         self, RGC: list[torch.Tensor] | None = None, GC: torch.Tensor | None = None
@@ -701,7 +712,7 @@ class Assembly(BindingOwner):
         if GC is None:
             raise ValueError("Either RGC or GC must be provided.")
         with self._snapshot().tensor_assembly() as snapshot:
-            return _capi.get_stiffness_matrix(snapshot, GC)
+            return _native.get_stiffness_matrix(snapshot, GC)
 
     def displacement(self, GC: torch.Tensor) -> torch.Tensor:
         """
@@ -781,10 +792,14 @@ class Assembly(BindingOwner):
         """
         self._ensure_model()
         count: ct.c_size_t = ct.c_size_t()
-        check(lib.torchfea_assembly_item_count(self._model.ptr, kind, ct.byref(count)))
+        _native.check(
+            _native.lib.torchfea_assembly_item_count(
+                self._model.ptr, kind, ct.byref(count)
+            )
+        )
         return count.value
 
-    def _info(self, kind: int, index: int) -> ItemInfo:
+    def _info(self, kind: int, index: int) -> _native.ItemInfo:
         """
         Reads the named object's native registration.
 
@@ -795,9 +810,9 @@ class Assembly(BindingOwner):
         Returns:
             Named object's native registration.
         """
-        info: ItemInfo = ItemInfo()
-        check(
-            lib.torchfea_assembly_get_item_info(
+        info: _native.ItemInfo = _native.ItemInfo()
+        _native.check(
+            _native.lib.torchfea_assembly_get_item_info(
                 self._model.ptr, kind, index, ct.byref(info)
             )
         )
@@ -827,7 +842,11 @@ class Assembly(BindingOwner):
             Load kind.
         """
         kind: ct.c_int32 = ct.c_int32()
-        check(lib.torchfea_assembly_load_kind(self._model.ptr, index, ct.byref(kind)))
+        _native.check(
+            _native.lib.torchfea_assembly_load_kind(
+                self._model.ptr, index, ct.byref(kind)
+            )
+        )
         return kind.value
 
     def _read_item(self, kind: int, index: int) -> BaseObj:
@@ -840,7 +859,7 @@ class Assembly(BindingOwner):
         Returns:
             Model object with its native definition fields.
         """
-        info: ItemInfo = self._info(kind, index)
+        info: _native.ItemInfo = self._info(kind, index)
         if kind == _REFERENCE:
             return ReferencePoint(tuple(info.location))
         if kind == _COUPLE:
@@ -862,12 +881,12 @@ class Assembly(BindingOwner):
             )
         load_type: int = self._load_kind(index)
         tensor: ct.c_void_p = ct.c_void_p()
-        check(
-            lib.torchfea_assembly_get_load_tensor(
+        _native.check(
+            _native.lib.torchfea_assembly_get_load_tensor(
                 self._model.ptr, index, ct.byref(tensor)
             )
         )
-        value: torch.Tensor = _capi.take_tensor(tensor.value)
+        value: torch.Tensor = _native.take_tensor(tensor.value)
         if load_type == 0:
             return Pressure(info.instance.decode(), info.set_name.decode(), value)
         if load_type == 1:
