@@ -4,6 +4,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <utility>
 namespace torchfea
 {
     struct Instance : BaseObject
@@ -13,9 +14,10 @@ namespace torchfea
         /// Creates a placement that owns a reference to its immutable part geometry.
         /// @param[in] p_name Instance name.
         /// @param[in] p_part Part shared by this placement.
-        Instance(std::string p_name, std::shared_ptr<const Part> p_part);
+        Instance(std::string p_name, std::shared_ptr<const Part> p_part)
+            : m_name(std::move(p_name)), m_part(std::move(p_part)) {}
         /// Returns the number of Cartesian nodal components in the placement.
-        size_t redundant_dof_count() const override;
+        size_t redundant_dof_count() const override { return m_part ? 3 * m_part->m_nodes.size() : 0; }
 
         std::string m_name;
         std::shared_ptr<const Part> m_part;

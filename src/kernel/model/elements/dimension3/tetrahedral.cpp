@@ -2,9 +2,7 @@
 
 namespace torchfea
 {
-    C3D4::C3D4(const ElementBlock &p_block, const Tensor &p_reference,
-               const std::optional<MaterialRegion> &p_region)
-        : Element3D(rule(), p_block, p_reference, p_region)
+    C3D4::C3D4() : Element3D(rule())
     {
     }
 
@@ -19,9 +17,7 @@ namespace torchfea
         return cell;
     }
 
-    C3D10::C3D10(const ElementBlock &p_block, const Tensor &p_reference,
-                 const std::optional<MaterialRegion> &p_region)
-        : Element3D(rule(), p_block, p_reference, p_region)
+    C3D10::C3D10() : Element3D(rule())
     {
     }
 

@@ -172,16 +172,6 @@ class _CoordinateObject(BaseObj, archive=False):
         """
         return RGC
 
-    def initialize(self, assembly: Assembly) -> None:
-        """
-        Bind model data and prepare the cached quantities used during assembly.
-
-        Args:
-            assembly: Assembly providing the model geometry and registered objects.
-        """
-        self._assembly = assembly
-        self._index_start = assembly._RGC_list_indexStart[self._RGC_index]
-
     def initialize_dynamic(self) -> None:
         """Prepare transient fields for time integration."""
 

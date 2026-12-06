@@ -1,12 +1,17 @@
-#include "converters/inp.h"
+#include "io/inp.h"
 #include "io/inp_document.h"
-#include "io/inp_records.h"
 #include "io/inp_views.h"
+#include "controller.h"
+#include "model/assembly/mesh_builder.h"
 #include "model/elements/reference_cell.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <cmath>
+#include <fstream>
+#include <functional>
+#include <iterator>
 #include <optional>
+#include <stdexcept>
 #include <unordered_map>
 
 namespace torchfea
@@ -105,7 +110,8 @@ namespace torchfea
 
         /// Resolves connectivity, surfaces and solid sections to the solver's part storage.
         void finish_part(PartInput &input, const std::map<std::string, Material> &materials,
-                         std::map<std::string, double> &densities, Json *editable)
+                         std::map<std::string, double> &densities,
+                         std::optional<std::reference_wrapper<Json>> p_editable)
         {
             auto &part = input.m_part;
             const auto &cells = input.m_cells;
@@ -153,7 +159,7 @@ namespace torchfea
                                                              indices[start + face[tri[2]]]});
                         --id;
                     }
-                    if (editable)
+                    if (p_editable)
                         faces[name].push_back({std::move(ids), side});
                 }
             }
@@ -211,7 +217,7 @@ namespace torchfea
                 block.m_second_parameter.push_back(law.m_second);
             }
 
-            if (editable)
+            if (p_editable)
             {
                 for (auto &[name, ids] : elsets)
                     for (auto &id : ids)
@@ -227,34 +233,37 @@ namespace torchfea
                                       reference_cell(type).m_coefficients.size(), part.m_densities.at(type),
                                       std::move(regions)});
                 }
-                editable->push_back({part.m_name, part.m_nodes, part.m_node_sets, std::move(elsets),
-                                     std::move(faces), std::move(blocks)});
+                p_editable->get().push_back({part.m_name, part.m_nodes, part.m_node_sets, std::move(elsets),
+                                             std::move(faces), std::move(blocks)});
             }
         }
 
         /// Imports material declarations and typed part records for native and language-binding callers.
-        std::vector<Part> convert(const FeaInp &input, Json *editable)
+        /// @param[in] p_text Source INP bytes.
+        /// @param[in,out] p_editable Optional array for the editable part definitions.
+        /// @return Mesh parts in name order.
+        std::vector<Part> import_parts(std::string_view p_text, std::optional<std::reference_wrapper<Json>> p_editable)
         {
             std::vector<PartInput> inputs;
             std::map<std::string, Material> materials;
             std::map<std::string, double> densities;
             std::string material;
-            PartInput *active = nullptr;
-            for (const auto &[begin, middle, end] : inp_records(input.m_text))
+            std::optional<std::reference_wrapper<PartInput>> active;
+            for (const auto &[begin, middle, end] : inp_records(p_text))
             {
-                const std::string_view source = input.m_text;
                 const auto r =
-                    inp_keyword(source.substr(begin, middle - begin), source.substr(middle, end - middle));
+                    inp_keyword(p_text.substr(begin, middle - begin), p_text.substr(middle, end - middle));
                 const auto &word = r.at(0), &type = r.at(1), &a = r.at(2);
                 if (type == "PartDefinition")
                 {
                     if (active)
                         throw std::invalid_argument("Nested INP parts");
-                    active = &inputs.emplace_back();
-                    active->m_part.m_name = a.at(0);
+                    auto &part = inputs.emplace_back();
+                    part.m_part.m_name = a.at(0);
+                    active = part;
                 }
                 else if (word == "END PART")
-                    active = nullptr;
+                    active.reset();
                 else if (type == "MaterialDefinition")
                     material = a.at(0);
                 else if (type == "Elastic")
@@ -278,8 +287,8 @@ namespace torchfea
                 {
                     if (type == "RawRecord" && (word == "NODE" || word == "ELEMENT"))
                         throw std::invalid_argument("Unsupported numerical data in " +
-                                                    word.get<std::string>() + " in " + active->m_part.m_name);
-                    add_record(*active, type.get_ref<const std::string &>(), a);
+                                                    word.get<std::string>() + " in " + active->get().m_part.m_name);
+                    add_record(active->get(), type.get_ref<const std::string &>(), a);
                 }
             }
             if (inputs.empty())
@@ -287,29 +296,62 @@ namespace torchfea
             std::vector<Part> parts;
             for (auto &input_part : inputs)
             {
-                finish_part(input_part, materials, densities, editable);
+                finish_part(input_part, materials, densities, p_editable);
                 parts.push_back(std::move(input_part.m_part));
             }
             std::sort(parts.begin(), parts.end(),
-                      [](const Part &a, const Part &b) { return a.m_name < b.m_name; });
+                      [](const Part &a, const Part &b)
+                      { return a.m_name < b.m_name; });
             return parts;
         }
     } // namespace
-    std::vector<Part> parts_from_inp(const FeaInp &p_input)
+    FeaInp FeaInp::read(const std::filesystem::path &p_path)
     {
-        return convert(p_input, nullptr);
+        std::ifstream stream(p_path, std::ios::binary);
+        if (!stream)
+            throw std::runtime_error("Cannot read " + p_path.string());
+        return {std::string(std::istreambuf_iterator<char>(stream), {})};
     }
-    Part part_from_inp(const FeaInp &p_input)
+
+    FEAController FeaInp::to_controller() &&
     {
-        auto parts = parts_from_inp(p_input);
-        if (parts.size() != 1)
-            throw std::invalid_argument("Expected a single INP part");
-        return std::move(parts.front());
+        auto parts = import_parts(m_text, std::nullopt);
+        FEAController controller;
+        controller.m_input = std::move(*this);
+        if (parts.size() == 1)
+        {
+            auto part = std::make_shared<Part>(std::move(parts.front()));
+            controller.m_assembly.m_instance = {part->m_name, std::move(part)};
+            return controller;
+        }
+        MeshBuilder builder;
+        for (size_t index = 0; index < parts.size(); ++index)
+        {
+            const auto &part = parts[index];
+            std::vector<double> coordinates;
+            coordinates.reserve(3 * part.m_nodes.size());
+            for (const auto &point : part.m_nodes)
+                coordinates.insert(coordinates.end(), point.begin(), point.end());
+            builder.add_instance(part.m_name, coordinates);
+            for (const auto &[type, cells] : part.m_cells)
+                builder.add_table(index, type, type, cells);
+            for (const auto &[name, nodes] : part.m_node_sets)
+                builder.add_table(index, name, "", nodes);
+            for (const auto &[name, faces] : part.m_surface_cells)
+                for (const auto &[width, indices] : faces)
+                    builder.add_table(index, name, surface_name(width), indices);
+        }
+        auto mesh = std::make_shared<Part>(std::move(builder).finish());
+        for (auto &part : parts)
+            for (auto &[type, regions] : part.m_regions)
+                controller.m_assembly.m_material_overrides.emplace(mesh->table_name(part.m_name, type), std::move(regions));
+        controller.m_assembly.m_instance.m_part = std::move(mesh);
+        return controller;
     }
-    std::string editable_inp_parts(const FeaInp &p_input)
+    std::string FeaInp::editable_parts() const
     {
         auto parts = Json::array();
-        convert(p_input, &parts);
+        import_parts(m_text, std::ref(parts));
         return parts.dump();
     }
 } // namespace torchfea

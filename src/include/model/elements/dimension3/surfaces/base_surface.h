@@ -39,4 +39,48 @@ namespace torchfea
     /// @param[in] p_name T3, T6, Q4 or Q8.
     /// @return Program-lifetime surface element type.
     const BaseSurface &reference_surface(const std::string &p_name);
+
+    /// Supplies the reference interpolation and quadrature for the T3 surface.
+    class T3 final : public BaseSurface
+    {
+      public:
+        /// Constructs the T3 reference surface.
+        T3();
+        /// Returns the reference rule in T3 node and quadrature order.
+        /// @return Interpolation coefficients, quadrature and local faces.
+        static const ReferenceCell &rule();
+    };
+
+    /// Supplies the reference interpolation and quadrature for the T6 surface.
+    class T6 final : public BaseSurface
+    {
+      public:
+        /// Constructs the T6 reference surface.
+        T6();
+        /// Returns the reference rule in T6 node and quadrature order.
+        /// @return Interpolation coefficients, quadrature and local faces.
+        static const ReferenceCell &rule();
+    };
+
+    /// Supplies the reference interpolation and quadrature for the Q4 surface.
+    class Q4 final : public BaseSurface
+    {
+      public:
+        /// Constructs the Q4 reference surface.
+        Q4();
+        /// Returns the reference rule in Q4 node and quadrature order.
+        /// @return Interpolation coefficients, quadrature and local faces.
+        static const ReferenceCell &rule();
+    };
+
+    /// Supplies the reference interpolation and quadrature for the Q8 surface.
+    class Q8 final : public BaseSurface
+    {
+      public:
+        /// Constructs the Q8 reference surface.
+        Q8();
+        /// Returns the reference rule in Q8 node and quadrature order.
+        /// @return Interpolation coefficients, quadrature and local faces.
+        static const ReferenceCell &rule();
+    };
 } // namespace torchfea

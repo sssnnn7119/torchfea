@@ -4,12 +4,11 @@ import logging as __logging  # noqa: F401 - compatibility with the original pres
 
 import torch as _torch
 
-from . import solver
+from . import inp, solver
 from ._native import disable_logging, enable_logging
-from .controller import FEAController, load_model, retrieve_source_code
-from .converters import inp_to_controller as from_inp
-from .inp import FEA_INP
+from .controller import FEAController, load_model
 from .interfaces import Serializable
+from .io import FEA_INP, from_inp, retrieve_source_code
 from .model import (
     Assembly,
     Instance,
@@ -41,6 +40,7 @@ __all__: list[str] = [
     "elements",
     "enable_logging",
     "from_inp",
+    "inp",
     "load_model",
     "loads",
     "materials",

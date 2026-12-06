@@ -13,7 +13,6 @@ namespace torchfea
     enum class DefinitionClass
     {
         ArrudaBoyce,
-        Assembly,
         BaseElement,
         BaseLoad,
         BaseObj,
@@ -87,14 +86,6 @@ namespace torchfea
         DefinitionMember<int64_t> m_rgc_index;
     };
 
-    /// Editable assembly properties.
-    struct AssemblyMembers
-    {
-        DefinitionMember<at::Tensor> m_initial_coordinates;
-        DefinitionMember<at::Tensor> m_mass_matrix_indices;
-        DefinitionMember<at::Tensor> m_mass_matrix_values;
-    };
-
     /// Editable part properties.
     struct PartMembers
     {
@@ -120,7 +111,6 @@ namespace torchfea
     {
         DefinitionMember<FaceTables> m_surface_dict;
         DefinitionMember<SurfaceConnectivity> m_connectivity;
-        DefinitionMember<bool> m_initialized;
     };
 
     /// Editable instance properties.
@@ -273,7 +263,6 @@ namespace torchfea
     };
 
     class DefinitionMembers : private MemberGroup<ObjectMembers>,
-                              private MemberGroup<AssemblyMembers>,
                               private MemberGroup<PartMembers>,
                               private MemberGroup<MeshSetsMembers>,
                               private MemberGroup<SurfaceMembers>,

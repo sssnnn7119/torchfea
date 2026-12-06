@@ -1,7 +1,6 @@
 #include "model/mesh_operations.h"
 #include "bindings/c_api.h"
-#include "model/loads/surface_pressure.h"
-#include "model/elements/dimension3/base.h"
+#include "model/loads/pressure.h"
 #include "model/elements/dimension3/surfaces/base_surface.h"
 #include "model/elements/reference_cell.h"
 #include <torch/library.h>
@@ -11,142 +10,62 @@ namespace torchfea
 {
     namespace
     {
-        using Triple = std::tuple<Tensor, Tensor, Tensor>;
         using OptionalTensor = std::optional<Tensor>;
 
-        /// Differentiates the ordered interpolation polynomial coefficients along one local axis.
-        ///
-        /// @param[in] p_coefficients Coefficients of the reference shape polynomial.
-        /// @param[in] p_dimension Number of reference-coordinate components.
-        /// @param[in] p_axis Coordinate axis used for this rotation.
-        /// @return Ordered interpolation polynomial coefficients along one local axis.
-        Tensor differentiate(const Tensor &p_coefficients, int64_t p_dimension, int64_t p_axis)
+        /// Computes the deformation gradient from nodal displacements.
+        /// @param[in] p_displacement Nodal displacements in mesh order.
+        /// @param[in] p_cells Cell connectivity in local node order.
+        /// @param[in] p_gradients Reference shape gradients at the integration points.
+        /// @return Deformation gradient in quadrature and cell order.
+        Tensor solid_deformation_gradient(const Tensor &p_displacement, const Tensor &p_cells,
+                                          const Tensor &p_gradients)
         {
-            const auto powers = polynomial_powers(p_dimension);
-            TORCH_CHECK_VALUE(p_axis >= 0 && p_axis < p_dimension &&
-                                  p_coefficients.size(-1) <= static_cast<int64_t>(powers.size()),
-                              "Invalid polynomial derivative");
-            auto result = at::zeros_like(p_coefficients);
-            for (int term = 0; term < p_coefficients.size(-1); ++term)
-            {
-                auto derivative = powers[term];
-                const int factor = derivative[p_axis]--;
-                if (factor == 0)
-                    continue;
-                const auto target = std::find(powers.begin(), powers.end(), derivative) - powers.begin();
-                result.select(-1, target).copy_(factor * p_coefficients.select(-1, term));
-            }
-            return result;
+            return at::eye(3, p_displacement.options()) +
+                   at::einsum("eaj,geia->geji", {p_displacement.index({p_cells}), p_gradients});
         }
 
-        /// Evaluates monomials in the original element family's interpolation order.
-        ///
-        /// @param[in] p_local Coordinates in the reference cell.
-        /// @param[in] p_terms Terms.
-        /// @return Monomials in the original element family's interpolation order.
-        Tensor basis(const Tensor &p_local, int64_t p_terms)
+        /// Integrates constitutive fields into local force and stiffness.
+        /// @param[in] p_stress Transposed first Piola stress.
+        /// @param[in] p_elasticity Consistent derivative of the stress.
+        /// @param[in] p_gradients Reference shape gradients.
+        /// @param[in] p_weighted Reference shape gradients multiplied by integration weights.
+        /// @param[in] p_force_only Whether to omit the tangent.
+        /// @return Local forces and, when requested, the local tangent.
+        std::vector<Tensor> solid_response(const Tensor &p_stress, const Tensor &p_elasticity,
+                                          const Tensor &p_gradients, const Tensor &p_weighted,
+                                          bool p_force_only)
         {
-            const int dimension = p_local.size(-1);
-            const auto powers = polynomial_powers(dimension);
-            TORCH_CHECK_VALUE((dimension == 2 || dimension == 3) && p_terms > 0 &&
-                                  p_terms <= static_cast<int64_t>(powers.size()),
-                              "Invalid interpolation coordinate shape");
-            std::vector<Tensor> monomials;
-            for (int term = 0; term < p_terms; ++term)
-            {
-                auto value = at::ones_like(p_local.select(-1, 0));
-                for (int axis = 0; axis < dimension; ++axis)
-                    if (powers[term][axis])
-                        value = value * p_local.select(-1, axis).pow(powers[term][axis]);
-                monomials.push_back(value);
-            }
-            return at::stack(monomials, -1);
+            auto force = at::einsum("geij,geia->aje", {p_stress, p_weighted});
+            if (p_force_only)
+                return {force};
+            return {force, at::einsum("geijkl,gelb,geia->ajbke", {p_elasticity, p_gradients, p_weighted})};
         }
 
-        /// Returns the reference polynomial, quadrature locations, weights and boundary topology.
-        ///
-        /// @param[in] p_like Reference tensor supplying dtype and device.
-        /// @param[in] p_type Type.
-        /// @return Reference polynomial, quadrature locations, weights and boundary topology.
-        std::tuple<Tensor, Tensor, Tensor, std::vector<Tensor>> cell_data(const Tensor &p_like,
-                                                                          const std::string &p_type)
+        /// Assembles the consistent vector mass matrix using the element scatter map.
+        /// @param[in] p_values Shape function values at quadrature points.
+        /// @param[in] p_weights Physical quadrature weights.
+        /// @param[in] p_density Mass per unit reference volume.
+        /// @param[in] p_scatter Sparse destination of each local mass entry.
+        /// @param[in] p_size Number of entries in the assembled result.
+        /// @param[in] p_rotation Optional rotation of the element coordinates.
+        /// @return Mass values in the assembly's sparse storage order.
+        Tensor solid_mass(const Tensor &p_values, const Tensor &p_weights, const Tensor &p_density,
+                          const Tensor &p_scatter, int64_t p_size, const OptionalTensor &p_rotation)
         {
-            const auto &cell = reference_cell(p_type);
-            std::vector<Tensor> rows, faces;
-            for (const auto &row : cell.m_coefficients)
-                rows.push_back(at::tensor(row, at::kDouble));
-            for (const auto &face : cell.m_faces)
-                faces.push_back(at::tensor(face, at::kLong));
-            return {at::stack(rows).to(p_like.options()),
-                    points(cell.m_points).slice(1, 0, cell.m_dimension).to(p_like.options()),
-                    at::tensor(cell.m_weights, at::kDouble).to(p_like.options()), faces};
+            const auto entries = at::einsum("gea,geb,ge->abe", {p_values, p_values, p_weights * p_density});
+            const auto eye = at::eye(3, entries.options());
+            const auto metric = p_rotation ? p_rotation->matmul(p_rotation->transpose(0, 1)) : eye;
+            const auto full = at::einsum("abe,jk->ajbke", {entries, metric});
+            return at::zeros({p_size}, entries.options()).scatter_add(0, p_scatter, full.flatten());
         }
 
-        /// Builds coefficient tensors through polynomial degree two.
-        ///
-        /// @param[in] p_value Value.
-        /// @param[in] p_dimension Number of reference-coordinate components.
-        /// @return Coefficient tensors through polynomial degree two.
-        std::vector<Tensor> coefficients(const Tensor &p_value, int64_t p_dimension)
+        /// Computes reference or current volume over the element block.
+        /// @param[in] p_weights Physical quadrature weights in the reference geometry.
+        /// @param[in] p_gradient Optional deformation gradient at the quadrature points.
+        /// @return Integrated volume in the requested configuration.
+        Tensor solid_volume(const Tensor &p_weights, const std::optional<Tensor> &p_gradient)
         {
-            std::vector<Tensor> first, second;
-            for (int axis = 0; axis < p_dimension; ++axis)
-            {
-                first.push_back(differentiate(p_value, p_dimension, axis));
-                std::vector<Tensor> row;
-                for (int other = 0; other < p_dimension; ++other)
-                    row.push_back(differentiate(first.back(), p_dimension, other));
-                second.push_back(at::stack(row));
-            }
-            return {p_value, at::stack(first), at::stack(second)};
-        }
-
-        /// Evaluates shape functions and the first two natural derivatives.
-        ///
-        /// @param[in] p_local Coordinates in the reference cell.
-        /// @param[in] p_shapes Shapes.
-        /// @return Shape functions and the first two natural derivatives.
-        Triple interpolate(const Tensor &p_local, at::TensorList p_shapes)
-        {
-            const auto terms = basis(p_local, p_shapes[0].size(-1));
-            return {at::einsum("am,...m->...a", {p_shapes[0], terms}),
-                    at::einsum("iam,...m->...ia", {p_shapes[1], terms}),
-                    at::einsum("ijam,...m->...ija", {p_shapes[2], terms})};
-        }
-
-        /// Pushes the quadrature weights, gradients and Hessians into physical space.
-        ///
-        /// @param[in] p_nodes Nodal coordinates in mesh order.
-        /// @param[in] p_cells Cell connectivity in mesh order.
-        /// @param[in] p_local Coordinates in the reference cell.
-        /// @param[in] p_shapes Shapes.
-        /// @param[in] p_weights Weights.
-        /// @return Solid geometry.
-        std::vector<Tensor> solid_geometry(const Tensor &p_nodes, const Tensor &p_cells,
-                                           const Tensor &p_local, at::TensorList p_shapes,
-                                           const Tensor &p_weights)
-        {
-            const auto [values, first, second] = interpolate(p_local, p_shapes);
-            auto geometry = Element3D::quadrature_geometry(p_nodes, p_cells, values, first, second, p_weights);
-            return {std::move(geometry.m_values), std::move(geometry.m_gradients),
-                    std::move(geometry.m_hessians), std::move(geometry.m_weights),
-                    std::move(geometry.m_weighted_gradients)};
-        }
-
-        /// Collects the lexicographically ordered COO entries and the element-to-COO scatter map.
-        ///
-        /// @param[in] p_cells Cell connectivity in mesh order.
-        /// @return Lexicographically ordered COO entries and the element-to-COO scatter map.
-        Triple indices(const Tensor &p_cells)
-        {
-            const auto width = p_cells.size(1), count = p_cells.size(0);
-            auto dofs =
-                3 * p_cells.transpose(0, 1).unsqueeze(1) + at::arange(3, p_cells.options()).view({1, 3, 1});
-            const auto stride = dofs.max().item<int64_t>() + 1;
-            auto keys = dofs.reshape({width * 3, 1, count}) * stride + dofs.reshape({1, width * 3, count});
-            auto [unique, scatter, counts] = at::_unique2(keys.flatten(), true, true, false);
-            return {dofs.flatten(),
-                    at::stack({at::floor_divide(unique, stride), at::remainder(unique, stride)}), scatter};
+            return p_gradient ? (p_weights * p_gradient->det()).sum() : p_weights.sum();
         }
 
         /// Maps reference shape values at quadrature points to physical coordinates.
@@ -161,7 +80,7 @@ namespace torchfea
         {
             auto coefficients = p_coefficients.to(p_nodes);
             return quadrature_positions(
-                p_nodes, p_cells, basis(p_local.to(p_nodes), coefficients.size(-1)).matmul(coefficients.t()));
+                p_nodes, p_cells, polynomial_basis(p_local.to(p_nodes), coefficients.size(-1)).matmul(coefficients.t()));
         }
 
         /// Maps global displacements to the material frame before invoking the material callback.
@@ -269,7 +188,7 @@ namespace torchfea
             const auto law = host_callback(TORCHFEA_EVALUATE_SOLID, local_displacement(p_field, p_rotation));
             const auto &pair = law.toTupleRef().elements();
             TORCH_CHECK_VALUE(pair.size() == 2, "Expected stress and analytic tangent from solid");
-            const auto local = Element3D::integrate_response(pair[0].toTensor(), pair[1].toTensor(), p_gradients, p_weighted, p_force_only);
+            const auto local = solid_response(pair[0].toTensor(), pair[1].toTensor(), p_gradients, p_weighted, p_force_only);
             const auto global = global_response(local[0], p_force_only ? OptionalTensor{} : OptionalTensor{local[1]},
                                                 p_rotation, p_scatter, p_matrix_indices.size(1));
             if (p_force_only)
@@ -369,16 +288,14 @@ namespace torchfea
             TORCHFEA_ELEMENT_OP("solid_positions", solid_positions);
             TORCHFEA_ELEMENT_OP("local_displacement", local_displacement);
             TORCHFEA_ELEMENT_OP("material_rows", material_rows);
-            TORCHFEA_ELEMENT_OP("solid_volume", Element3D::volume);
-            TORCHFEA_ELEMENT_OP("cell_data", cell_data);
-            TORCHFEA_ELEMENT_OP("cell_derivative", differentiate);
-            TORCHFEA_ELEMENT_OP("cell_coefficients", coefficients);
-            TORCHFEA_ELEMENT_OP("cell_interpolate", interpolate);
-            TORCHFEA_ELEMENT_OP("solid_geometry", solid_geometry);
-            TORCHFEA_ELEMENT_OP("cell_indices", indices);
-            TORCHFEA_ELEMENT_OP("deformation_gradient", Element3D::deformation_gradient);
-            TORCHFEA_ELEMENT_OP("solid_response", Element3D::integrate_response);
-            TORCHFEA_ELEMENT_OP("solid_mass", Element3D::mass_matrix);
+            TORCHFEA_ELEMENT_OP("solid_volume", solid_volume);
+            TORCHFEA_ELEMENT_OP("cell_data", reference_cell_data);
+            TORCHFEA_ELEMENT_OP("cell_derivative", differentiate_polynomial);
+            TORCHFEA_ELEMENT_OP("cell_coefficients", shape_coefficients);
+            TORCHFEA_ELEMENT_OP("cell_interpolate", interpolate_shapes);
+            TORCHFEA_ELEMENT_OP("deformation_gradient", solid_deformation_gradient);
+            TORCHFEA_ELEMENT_OP("solid_response", solid_response);
+            TORCHFEA_ELEMENT_OP("solid_mass", solid_mass);
             TORCHFEA_ELEMENT_OP("surface_normal", BaseSurface::area_normals);
             TORCHFEA_ELEMENT_OP("surface_pressure", surface_pressure);
 #undef TORCHFEA_ELEMENT_OP

@@ -1,6 +1,6 @@
 #include "model/loads/definition_response.h"
 #include "model/definition_initialization.h"
-#include "model/loads/surface_pressure.h"
+#include "model/loads/pressure.h"
 #include "utils/rotation.h"
 #include <torch/library.h>
 
@@ -55,12 +55,12 @@ namespace torchfea
     }
 
     /// Binds a load to its reference block or instance and builds its reusable indices.
-    void initialize_load(const c10::intrusive_ptr<DefinitionFields> &p_load, const AssemblyDefinition &p_assembly)
+    void initialize_load(const c10::intrusive_ptr<DefinitionFields> &p_load, const Assembly &p_assembly)
     {
         if (p_load->supports(DefinitionClass::Moment) ||
             p_load->supports(DefinitionClass::ConcentrateForce))
         {
-            const auto rp = p_assembly.reference_points()->get(
+            const auto rp = p_assembly.registry("rp")->get(
                 p_load->read(&SelectionMembers::m_rp_name).toStringRef());
             const auto index = rp->read(&ObjectMembers::m_rgc_index).toInt();
             const auto start =
@@ -72,11 +72,11 @@ namespace torchfea
         }
         const bool pressure = p_load->supports(DefinitionClass::Pressure);
         const auto instance =
-            p_assembly.instances()->get((pressure ? p_load->read(&SelectionMembers::m_instance_name)
+            p_assembly.registry("instance")->get((pressure ? p_load->read(&SelectionMembers::m_instance_name)
                                                    : p_load->read(&BodyForceMembers::m_instance_name))
                                              .toStringRef());
         const auto part =
-            p_assembly.parts()->get(instance->read(&InstanceMembers::m_part_name).toStringRef());
+            p_assembly.registry("part")->get(instance->read(&InstanceMembers::m_part_name).toStringRef());
         if (pressure)
             p_load->write(&LoadMembers::m_load_index, instance->read(&ObjectMembers::m_rgc_index));
         else
@@ -103,7 +103,34 @@ namespace torchfea
     namespace
     {
         using Fields = c10::intrusive_ptr<DefinitionFields>;
-        using Definition = c10::intrusive_ptr<AssemblyDefinition>;
+        using Definition = c10::intrusive_ptr<Assembly>;
+
+        /// Computes the signed work of a force or moment in reference-point coordinates.
+        /// @param[in] p_coordinates Reference-point translation followed by rotation.
+        /// @param[in] p_components Three components in global axes.
+        /// @param[in] p_moment Selects the rotational components for an applied moment.
+        /// @return Scalar potential in the editable load convention.
+        Tensor reference_work(const Tensor &p_coordinates, const Tensor &p_components, bool p_moment)
+        {
+            return (p_coordinates.narrow(0, p_moment ? 3 : 0, 3) * p_components).sum();
+        }
+        /// Scales a scalar load potential or the value fields of an indexed force and optional tangent.
+        /// @param[in] p_fields Potential alone or alternating indices and values.
+        /// @param[in] p_load Load definition storing the current scalar continuation factor.
+        /// @return Scaled fields in the original order.
+        std::vector<Tensor> scale_load(at::TensorList p_fields, const c10::intrusive_ptr<DefinitionFields> &p_load)
+        {
+            auto result = p_fields.vec();
+            TORCH_CHECK_VALUE(result.size() == 1 || result.size() == 2 || result.size() == 4,
+                              "Invalid load fields");
+            const size_t first = result.size() == 1 ? 0 : 1;
+            const auto value = p_load->read(&LoadMembers::m_continuation_factor);
+            const auto factor = value.isTensor() ? value.toTensor().to(result[first])
+                                                  : at::scalar_tensor(value.toScalar(), result[first].options());
+            for (size_t i = first; i < result.size(); i += 2)
+                result[i] = result[i] * factor;
+            return result;
+        }
 
         /// Evaluates the public load energy, force or tangent using the native definition and current
         /// coordinates.
@@ -116,11 +143,11 @@ namespace torchfea
             if (pressure || (body && !p_order))
             {
                 const auto instance =
-                    p_assembly->instances()->get((pressure ? p_load->read(&SelectionMembers::m_instance_name)
+                    p_assembly->registry("instance")->get((pressure ? p_load->read(&SelectionMembers::m_instance_name)
                                                            : p_load->read(&BodyForceMembers::m_instance_name))
                                                      .toStringRef());
                 const auto part =
-                    p_assembly->parts()->get(instance->read(&InstanceMembers::m_part_name).toStringRef());
+                    p_assembly->registry("part")->get(instance->read(&InstanceMembers::m_part_name).toStringRef());
                 const auto reference =
                     placed_nodes(part->read(&PartMembers::m_nodes).toTensor(),
                                  instance->read(&InstanceMembers::m_rotation).toOptional<Tensor>(),
@@ -158,10 +185,9 @@ namespace torchfea
         }
         TORCH_LIBRARY_FRAGMENT(torchfea, m)
         {
-            m.def("initialize_load_definition", [](const Fields &load, const Definition &assembly) {
-                initialize_load(load, *assembly);
-            });
             m.def("load_definition_response", TORCH_FN(load_response));
+            m.def("scale_load",
+                  torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(scale_load)));
         }
     } // namespace
 } // namespace torchfea

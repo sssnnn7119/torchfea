@@ -17,10 +17,7 @@ namespace torchfea
 
         const std::map<std::string, DefinitionSchema> model_classes{
             {"ArrudaBoyce", {{"mu", "N", "kappa"}, {}, {}}},
-            {"Assembly",
-             {{"_initial_coordinates", "_mass_matrix_indices", "_mass_matrix_values"},
-              {"_parts", "_instances", "_loads", "_boundarys", "_constraints", "_reference_points"},
-              {}}},
+            {"Assembly", {{}, {"parts", "instances", "loads", "boundaries", "constraints", "reference_points"}, {}}},
             {"BaseBoundary", {{}, {}, {"index_nodes", "_constraint_index"}}},
             {"BaseElement",
              {{"_elems", "_elems_index", "_density", "gaussian_weight", "_indices_force", "_indices_matrix",
@@ -88,7 +85,6 @@ namespace torchfea
               {"device"}}},
             {"WorkCondition", {{}, {}, {"_unnamed_values"}}},
             {"Yeoh", {{"c1", "c2", "c3", "kappa"}, {}, {}}},
-            {"_Surfaces", {{"_initialized"}, {}, {"_surface_elements", "_initialized"}}},
         };
 
         /// Tests membership in a class's short ordered field list.

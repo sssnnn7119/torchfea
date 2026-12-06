@@ -1,8 +1,8 @@
 #include "model/loads/base.h"
 #include "model/loads/body_force.h"
-#include "model/loads/concentrate_force.h"
-#include "model/loads/moment.h"
+#include "model/loads/reference_point_load.h"
 #include "model/loads/pressure.h"
+#include <stdexcept>
 
 namespace torchfea
 {
@@ -52,4 +52,26 @@ namespace torchfea
         }
         throw std::invalid_argument("Unknown load kind");
     }
+
+    ReferencePointLoad::ReferencePointLoad(int p_component) : m_component(p_component) {}
+
+    size_t ReferencePointLoad::parameter_count() const
+    {
+        return 3;
+    }
+
+    void ReferencePointLoad::validate_target(const Load &p_load, const Part &, size_t p_reference_count) const
+    {
+        if (p_load.m_reference < 0 || static_cast<size_t>(p_load.m_reference) >= p_reference_count)
+            throw std::invalid_argument("Unknown load reference point");
+    }
+
+    std::optional<int> ReferencePointLoad::reference_component() const
+    {
+        return m_component;
+    }
+
+    ConcentrateForce::ConcentrateForce() : ReferencePointLoad(0) {}
+
+    Moment::Moment() : ReferencePointLoad(3) {}
 } // namespace torchfea

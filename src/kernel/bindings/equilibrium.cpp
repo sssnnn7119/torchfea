@@ -32,14 +32,14 @@ namespace torchfea
             return gradients;
         }
 
-        struct AssemblySnapshot : torch::CustomClassHolder
+        struct SavedAssembly : torch::CustomClassHolder
         {
             /// Retains an immutable assembly for the autograd context.
             ///
             /// @param[in] p_assembly Geometry, constraints and loads of the analysis.
-            explicit AssemblySnapshot(std::shared_ptr<const Assembly> p_assembly)
+            explicit SavedAssembly(std::shared_ptr<const AssemblySnapshot> p_assembly)
                 : m_assembly(std::move(p_assembly)) {}
-            std::shared_ptr<const Assembly> m_assembly;
+            std::shared_ptr<const AssemblySnapshot> m_assembly;
         };
 
         class Equilibrium : public torch::autograd::Function<Equilibrium>
@@ -53,11 +53,11 @@ namespace torchfea
             /// @param[in] p_nodes Nodal coordinates in mesh order.
             /// @param[in] p_loads Load parameters in native assembly order.
             /// @return Equilibrium coordinates attached to the autograd graph.
-            static Tensor forward(AutogradContext *p_ctx, std::shared_ptr<const Assembly> p_assembly,
+            static Tensor forward(AutogradContext *p_ctx, std::shared_ptr<const AssemblySnapshot> p_assembly,
                                   const Tensor &p_gc, const Tensor &p_nodes, const Tensor &p_loads)
             {
                 p_ctx->saved_data["assembly"] = at::IValue::make_capsule(
-                    c10::make_intrusive<AssemblySnapshot>(std::move(p_assembly)));
+                    c10::make_intrusive<SavedAssembly>(std::move(p_assembly)));
                 p_ctx->save_for_backward({p_gc, p_nodes, p_loads});
                 return p_gc.view_as(p_gc);
             }
@@ -71,7 +71,7 @@ namespace torchfea
             {
                 at::AutoGradMode grad(true);
                 const auto snapshot = p_ctx->saved_data.at("assembly").toCapsule();
-                const auto &assembly = *static_cast<AssemblySnapshot &>(*snapshot).m_assembly;
+                const auto &assembly = *static_cast<SavedAssembly &>(*snapshot).m_assembly;
                 const auto saved = p_ctx->get_saved_variables();
                 const auto gc = saved[0].detach().set_requires_grad(true);
                 variable_list inputs, result(4);

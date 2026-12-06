@@ -214,7 +214,7 @@ class DynamicExplicitSolver(BaseSolver):
         """
         started: float = perf_counter()
         if GC0 is None:
-            GC0 = self.assembly._GC
+            GC0 = self.assembly.get_GC()
         if GV0 is None:
             GV0 = torch.zeros_like(GC0)
         inverse: torch.Tensor = self.get_lumped_mass_inv(GC0)

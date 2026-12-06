@@ -2,17 +2,25 @@
 
 #include "model/assembly/potential.h"
 #include "solver/sparse_solver.h"
-#include "solver/iteration_output.h"
 #include "utils/logger.h"
 #include <torch/csrc/autograd/autograd.h>
 #include "model/assembly/reduced_coordinates.h"
 #include <cmath>
 #include <cstring>
-#include <chrono>
 #include <iomanip>
+#include <sstream>
+#include <stdexcept>
+#include <utility>
 
 namespace torchfea
 {
+    void Continuation::validate() const
+    {
+        if (!(m_initial > 0 && m_initial <= 1 && m_minimum > 0 && m_minimum <= m_maximum && m_maximum <= 1 &&
+              m_cutback > 0 && m_cutback < 1 && m_growth >= 1 && m_max_cutbacks >= 0))
+            throw std::invalid_argument("Invalid load continuation options");
+    }
+
     namespace
     {
         constexpr auto log_name = "torchfea.solver.static.solver";
@@ -22,9 +30,9 @@ namespace torchfea
         /// @param[in] p_assembly Geometry, constraints and loads of the analysis.
         /// @param[in] p_gc Independent generalized coordinates.
         /// @return Potential energy and the requested derivative fields.
-        Evaluation evaluate_tangent(const Assembly &p_assembly, const Tensor &p_gc)
+        Evaluation evaluate_tangent(const AssemblySnapshot &p_assembly, const Tensor &p_gc)
         {
-            auto potential = p_assembly.prepare_potential();
+            auto potential = p_assembly.initialize();
             TORCH_CHECK_VALUE(p_gc.device().is_cpu() && p_gc.scalar_type() == at::kDouble &&
                                   p_gc.dim() == 1 && p_gc.numel() == potential.size(),
                               "Invalid equilibrium coordinates");
@@ -56,7 +64,7 @@ namespace torchfea
         }
     } // namespace
 
-    std::tuple<Tensor, Tensor, Tensor> StaticImplicitSolver::get_stiffness_matrix(const Assembly &p_assembly,
+    std::tuple<Tensor, Tensor, Tensor> StaticImplicitSolver::get_stiffness_matrix(const AssemblySnapshot &p_assembly,
                                                                                   const Tensor &p_gc) const
     {
         const auto state = evaluate_tangent(p_assembly, p_gc);
@@ -75,12 +83,12 @@ namespace torchfea
             indices, at::tensor(at::ArrayRef<double>(matrix.valuePtr(), matrix.nonZeros()), at::kDouble)};
     }
 
-    Tensor StaticImplicitSolver::get_jacobian(const Assembly &p_assembly, const Tensor &p_gc,
+    Tensor StaticImplicitSolver::get_jacobian(const AssemblySnapshot &p_assembly, const Tensor &p_gc,
                                               at::IntArrayRef p_columns,
                                               const std::function<Tensor(const Tensor &)> &p_solve) const
     {
         TORCH_CHECK_VALUE(p_gc.device().is_cpu() && p_gc.scalar_type() == at::kDouble && p_gc.dim() == 1 &&
-                              p_gc.numel() == ReducedCoordinates(p_assembly).size(),
+                              p_gc.numel() == reduced_size(p_assembly),
                           "Invalid equilibrium coordinates");
         at::AutoGradMode grad(true);
         auto result = at::empty({p_gc.numel(), static_cast<int64_t>(p_columns.size())}, p_gc.options());
@@ -200,7 +208,7 @@ namespace torchfea
         return design_derivative(work, p_design);
     }
 
-    Tensor StaticImplicitSolver::solve_adjoint(const Assembly &p_assembly, const Tensor &p_gc,
+    Tensor StaticImplicitSolver::solve_adjoint(const AssemblySnapshot &p_assembly, const Tensor &p_gc,
                                                const Tensor &p_objective_gc) const
     {
         if (p_objective_gc.numel() != p_gc.numel())
@@ -214,7 +222,7 @@ namespace torchfea
     }
 
     Tensor StaticImplicitSolver::get_sensitivity(
-        const Assembly &p_assembly, const Tensor &p_gc, const Tensor &p_objective_gc,
+        const AssemblySnapshot &p_assembly, const Tensor &p_gc, const Tensor &p_objective_gc,
         const Tensor &p_objective_design,
         const std::function<Tensor(const Tensor &)> &p_work_derivative) const
     {
@@ -227,106 +235,111 @@ namespace torchfea
         return work_design + p_objective_design;
     }
 
-    namespace
+    void StaticImplicitSolver::print_iteration(int64_t p_iteration, double p_alpha, double p_total, double p_energy,
+                                               double p_delta_energy, double p_error,
+                                               const std::array<double, 4> &p_times)
     {
-        /// Attempts a Newton solve at the current load factor.
-        ///
-        /// @param[in,out] p_potential Assembly potential supplying energy, residual and tangent.
-        /// @param[in] p_options Solver or continuation settings.
-        /// @param[in,out] p_gc Independent generalized coordinates.
-        /// @param[in,out] p_trial State and diagnostics for this trial increment.
-        /// @param[in] p_log Optional stream for iteration diagnostics.
-        /// @return True when the increment converged.
-        bool solve_increment(Potential &p_potential, const StaticImplicitSolver &p_options, Vector &p_gc,
-                             StaticResult &p_trial, std::optional<std::reference_wrapper<std::ostream>> p_log)
+        const auto alpha = fixed_decimal(p_alpha), total = fixed_decimal(p_total);
+        const auto energy = scientific_decimal(p_energy), delta = scientific_decimal(p_delta_energy);
+        const auto error = scientific_decimal(p_error);
+        const auto assemble = fixed_decimal(p_times[0]), linear = fixed_decimal(p_times[1]);
+        const auto search = fixed_decimal(p_times[2]), step = fixed_decimal(p_times[3]);
+        print_iteration_row(p_iteration, {
+            {"iter", std::to_string(p_iteration), 8}, {"alpha", alpha, 8}, {"total", total, 8},
+            {"energy", energy, 15}, {"delta_energy", delta, 15}, {"error", error, 15},
+            {"Ktime", assemble, 10}, {"linear", linear, 10}, {"search", search, 10}, {"step", step, 10}});
+        Logger::instance().write(
+            TORCHFEA_LOG_DEBUG, log_name, "iter:", p_iteration, ", alpha:", alpha,
+            ", total_time:", total, ", energy:", energy, ", delta_energy:", delta, ", error:", error,
+            ", Ktime:", assemble, ", linear:", linear, ", search:", search, ", step:", step);
+    }
+
+    bool StaticImplicitSolver::solve_increment(Potential &p_potential, Vector &p_gc, StaticResult &p_trial,
+                                                    std::optional<std::reference_wrapper<std::ostream>> p_log) const
+    {
+        auto &logger = Logger::instance();
+        SparseSolver linear_solver;
+        int small_steps = 0;
+        double previous_alpha = 0;
+        const auto started = SolverClock::now();
+        for (int iteration = 0; iteration <= m_max_iterations; ++iteration)
         {
-            auto &logger = Logger::instance();
-            SparseSolver linear_solver;
-            int small_steps = 0;
-            double previous_alpha = 0;
-            const auto started = SolverClock::now();
-            for (int iteration = 0; iteration <= p_options.m_max_iterations; ++iteration)
+            const auto step_start = SolverClock::now();
+            auto state = p_potential.evaluate(p_gc, true);
+            const auto assembled = SolverClock::now();
+            const double error = state.m_residual.lpNorm<Eigen::Infinity>();
+            p_trial.m_iterations = iteration + 1;
+            if (p_log)
+                p_log->get() << std::setprecision(12) << "iteration " << iteration << "  energy "
+                             << state.m_energy << "  max|R| " << error << std::endl;
+            if (!state.m_residual.allFinite() || !std::isfinite(state.m_energy))
+                throw std::runtime_error("Nonfinite equilibrium state");
+
+            if (m_strict_tolerance && error <= m_tolerance)
+                return true;
+
+            Vector direction = linear_solver.newton_step(state.m_tangent, state.m_residual,
+                                                          p_potential.device(), previous_alpha);
+            const auto solved = SolverClock::now();
+            const double step_length = direction.lpNorm<Eigen::Infinity>();
+            double slope = direction.dot(state.m_residual);
+            if (slope > 0)
             {
-                const auto step_start = SolverClock::now();
-                auto state = p_potential.evaluate(p_gc, true);
-                const auto assembled = SolverClock::now();
-                const double error = state.m_residual.lpNorm<Eigen::Infinity>();
-                p_trial.m_iterations = iteration + 1;
-                if (p_log)
-                    p_log->get() << std::setprecision(12) << "iteration " << iteration << "  energy "
-                                 << state.m_energy << "  max|R| " << error << std::endl;
-                if (!state.m_residual.allFinite() || !std::isfinite(state.m_energy))
-                    throw std::runtime_error("Nonfinite equilibrium state");
-
-                if (p_options.m_strict_tolerance && error <= p_options.m_tolerance)
-                    return true;
-
-                Vector direction = linear_solver.newton_step(state.m_tangent, state.m_residual,
-                                                              p_potential.device(), previous_alpha);
-                const auto solved = SolverClock::now();
-                const double step_length = direction.lpNorm<Eigen::Infinity>();
-                double slope = direction.dot(state.m_residual);
-                if (slope > 0)
-                {
-                    logger.write(TORCHFEA_LOG_WARNING, log_name,
-                                 "the newton dirction is not the decrease direction");
-                    direction = -direction;
-                    slope = -slope;
-                }
-                double alpha = 1, energy = state.m_energy;
-                Vector trial;
-                const double roundoff =
-                    p_options.m_strict_tolerance
-                        ? 32 * std::numeric_limits<double>::epsilon() * (1 + std::abs(state.m_energy))
-                        : 0.;
-                for (; alpha >= 1e-12; alpha *= 0.5)
-                {
-                    trial = p_gc + alpha * direction;
-                    energy = p_potential.evaluate(trial, false).m_energy;
-                    if (std::isfinite(energy) && energy <= state.m_energy + 0.3 * slope * alpha + roundoff &&
-                        alpha * step_length <= 1e10)
-                        break;
-                }
-                if (alpha < 1e-12)
-                    return error <= p_options.m_tolerance;
-                previous_alpha = alpha;
-                small_steps = alpha < 0.1 ? small_steps + 1 : std::max(0, small_steps - 5);
-                if (small_steps > 10)
-                    return false;
-                p_gc = std::move(trial);
-                const auto finished = SolverClock::now();
-                const std::array times{elapsed(step_start, assembled), elapsed(assembled, solved),
-                                       elapsed(solved, finished), elapsed(step_start, finished)};
-                for (size_t i = 0; i < times.size(); ++i)
-                    p_trial.m_time_items[i].push_back(times[i]);
-                print_iteration(iteration + 1, alpha, elapsed(started, finished), energy,
-                                energy - state.m_energy, error, times);
-                if (!p_options.m_strict_tolerance &&
-                    ((step_length < p_options.m_tolerance && error < p_options.m_tolerance) || error < 1e-6))
-                    return true;
+                logger.write(TORCHFEA_LOG_WARNING, log_name,
+                             "the newton dirction is not the decrease direction");
+                direction = -direction;
+                slope = -slope;
             }
-            logger.write(TORCHFEA_LOG_WARNING, log_name, "maximum iteration reached");
-            return false;
+            double alpha = 1, energy = state.m_energy;
+            Vector trial;
+            const double roundoff =
+                m_strict_tolerance
+                    ? 32 * std::numeric_limits<double>::epsilon() * (1 + std::abs(state.m_energy))
+                    : 0.;
+            for (; alpha >= 1e-12; alpha *= 0.5)
+            {
+                trial = p_gc + alpha * direction;
+                energy = p_potential.evaluate(trial, false).m_energy;
+                if (std::isfinite(energy) && energy <= state.m_energy + 0.3 * slope * alpha + roundoff &&
+                    alpha * step_length <= 1e10)
+                    break;
+            }
+            if (alpha < 1e-12)
+                return error <= m_tolerance;
+            previous_alpha = alpha;
+            small_steps = alpha < 0.1 ? small_steps + 1 : std::max(0, small_steps - 5);
+            if (small_steps > 10)
+                return false;
+            p_gc = std::move(trial);
+            const auto finished = SolverClock::now();
+            const std::array times{elapsed(step_start, assembled), elapsed(assembled, solved),
+                                   elapsed(solved, finished), elapsed(step_start, finished)};
+            for (size_t i = 0; i < times.size(); ++i)
+                p_trial.m_time_items[i].push_back(times[i]);
+            print_iteration(iteration + 1, alpha, elapsed(started, finished), energy,
+                            energy - state.m_energy, error, times);
+            if (!m_strict_tolerance &&
+                ((step_length < m_tolerance && error < m_tolerance) || error < 1e-6))
+                return true;
         }
-    } // namespace
+        logger.write(TORCHFEA_LOG_WARNING, log_name, "maximum iteration reached");
+        return false;
+    }
 
-    StaticResult StaticImplicitSolver::solve(const Assembly &p_assembly,
+    StaticResult StaticImplicitSolver::solve(Potential &p_potential,
                                              std::optional<std::reference_wrapper<std::ostream>> p_log,
                                              const Vector &p_initial) const
     {
         auto &logger = Logger::instance();
         logger.write(TORCHFEA_LOG_INFO, log_name, "------------------------ FEA Start ------------------------");
         m_continuation.validate();
-        if (!p_assembly.m_instance.m_part || !std::isfinite(m_tolerance) || m_tolerance <= 0 ||
-            m_max_iterations < 1)
+        if (!std::isfinite(m_tolerance) || m_tolerance <= 0 || m_max_iterations < 1)
             throw std::invalid_argument("Invalid static solve configuration");
         const auto started = SolverClock::now();
-        const int count = reduced_size(p_assembly);
+        const int count = p_potential.size();
         if (count == 0 || (p_initial.size() && p_initial.size() != count))
             throw std::invalid_argument("Invalid initial equilibrium coordinate count");
         Vector accepted = p_initial.size() ? p_initial : Vector::Zero(count);
-        const Assembly &assembly = p_assembly;
-        auto potential = assembly.prepare_potential();
         StaticResult result{};
         double factor = 0, increment = std::min(m_continuation.m_initial, m_continuation.m_maximum);
         int cutbacks = 0;
@@ -335,13 +348,13 @@ namespace torchfea
         {
             const double trial_increment = std::min(increment, 1 - factor);
             const double target = factor + trial_increment;
-            potential.set_load_factor(target);
+            p_potential.set_load_factor(target);
             Vector trial = accepted;
             StaticResult step{};
             bool success = false;
             try
             {
-                success = solve_increment(potential, *this, trial, step, p_log);
+                success = solve_increment(p_potential, trial, step, p_log);
             }
             catch (const std::runtime_error &error)
             {
@@ -366,31 +379,87 @@ namespace torchfea
             }
             increment = std::max(m_continuation.m_minimum, trial_increment * m_continuation.m_cutback);
         }
-        potential.set_load_factor(factor);
+        p_potential.set_load_factor(factor);
         logger.write(TORCHFEA_LOG_INFO, log_name, "total_iter:", result.m_iterations,
                      ", total_time:", fixed_decimal(elapsed(started, SolverClock::now())));
-        auto state = potential.evaluate(accepted, true);
+        auto state = p_potential.evaluate(accepted, true);
         result.m_energy = state.m_energy;
         result.m_residual = state.m_residual.lpNorm<Eigen::Infinity>();
         result.m_generalized_coordinates.assign(accepted.begin(), accepted.end());
-        const auto displacement =
-            (potential.positions(accepted) - points(assembly.m_instance.m_part->m_nodes)).contiguous();
+        const auto displacement = p_potential.displacement(accepted).contiguous();
         result.m_displacement.resize(displacement.size(0));
         std::memcpy(result.m_displacement.data(), displacement.const_data_ptr<double>(),
                     displacement.nbytes());
-        for (const auto &load : assembly.m_loads)
-        {
-            for (double value : load.values())
-            {
-                result.m_work_conditions.m_load_names.push_back(load.m_name);
-                result.m_work_conditions.m_load_values.push_back(value);
-            }
-        }
+        result.m_work_conditions = p_potential.work_conditions();
         result.m_total_time = elapsed(started, SolverClock::now());
         result.m_converged = factor >= 1 - 1e-14;
         result.m_load_factor = factor;
         logger.write(TORCHFEA_LOG_INFO, log_name, "max_error:", scientific_decimal(result.m_residual));
         logger.write(TORCHFEA_LOG_INFO, log_name, "------------------------ FEA Finished ------------------------");
         return result;
+    }
+
+    StaticResult StaticResult::load(const std::filesystem::path &p_path)
+    {
+        const Archive archive(p_path);
+        StaticResult result{};
+        result.m_generalized_coordinates = archive.read_array<double>("GC");
+        result.m_displacement = archive.read_array<Point>("displacement");
+        result.m_work_conditions.m_load_values = archive.read_array<double>("pressures");
+        if (archive.contains("load_names"))
+        {
+            std::istringstream names(archive.read_bytes("load_names"));
+            for (std::string name; names >> std::quoted(name);)
+                result.m_work_conditions.m_load_names.push_back(name);
+            if (result.m_work_conditions.m_load_names.size() != result.m_work_conditions.m_load_values.size())
+                throw std::runtime_error("Invalid archived load names");
+        }
+        result.m_energy = archive.read_scalar<double>("energy");
+        result.m_residual = archive.read_scalar<double>("residual");
+        result.m_total_time = archive.read_scalar<double>("total_time");
+        const auto converged = archive.read_bytes("converged");
+        if (result.m_displacement.empty() || result.m_generalized_coordinates.empty() ||
+            (converged != std::string(1, 1) && converged != std::string(1, 0)))
+            throw std::runtime_error("Invalid native static result");
+        result.m_converged = converged[0] != 0;
+        if (archive.contains("load_factor"))
+            result.m_load_factor = archive.read_scalar<double>("load_factor");
+        for (size_t i = 0; i < result.m_time_items.size(); ++i)
+        {
+            const auto name = "timing_" + std::to_string(i);
+            if (archive.contains(name))
+                result.m_time_items[i] = archive.read_array<double>(name);
+        }
+        result.m_iterations = -1; // Earlier archives omitted the iteration count.
+        if (archive.contains("iterations"))
+        {
+            result.m_iterations = archive.read_scalar<int32_t>("iterations");
+        }
+        return result;
+    }
+
+    void StaticResult::save(const std::filesystem::path &p_path,
+                            const std::optional<ArchiveRecordInput> &p_record) const
+    {
+        Archive::Fields fields{
+            {"GC", Archive::encode_array(std::span(m_generalized_coordinates))},
+            {"displacement", Archive::encode_array(std::span(m_displacement))},
+            {"iterations", Archive::encode_scalar(static_cast<int32_t>(m_iterations))},
+            {"energy", Archive::encode_scalar(m_energy)},
+            {"residual", Archive::encode_scalar(m_residual)},
+            {"pressures", Archive::encode_array(std::span(m_work_conditions.m_load_values))},
+            {"total_time", Archive::encode_scalar(m_total_time)},
+            {"load_factor", Archive::encode_scalar(m_load_factor)},
+            {"converged", Archive::encode_scalar(m_converged)}};
+        for (size_t index = 0; index < m_time_items.size(); ++index)
+            fields["timing_" + std::to_string(index)] = Archive::encode_array(std::span(m_time_items[index]));
+        if (!m_work_conditions.m_load_names.empty())
+        {
+            std::ostringstream names;
+            for (const auto &name : m_work_conditions.m_load_names)
+                names << std::quoted(name) << '\n';
+            fields["load_names"] = Archive::encode_bytes(names.str());
+        }
+        Archive::write(p_path, std::move(fields), p_record);
     }
 } // namespace torchfea

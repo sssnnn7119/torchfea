@@ -1,14 +1,13 @@
-"""Forwards registration and lookup of assembly objects to the native model."""
+"""Editable finite element assemblies and their public modeling operations."""
 
 from __future__ import annotations
 
 import ctypes as ct
-from functools import partial
-from typing import TYPE_CHECKING, Any, Self
+from typing import TYPE_CHECKING, Any, ClassVar, Self
 
 import torch
 
-from torchfea import _native, _records
+from torchfea import _native
 
 from .._binding import BindingOwner
 from ..interfaces import Serializable
@@ -17,12 +16,11 @@ from .boundarys import Boundary_Condition, Boundary_Condition_RP
 from .constraints import Couple
 from .fields import Field, evaluate_field
 from .loads import BaseLoad, BodyForce, Concentrate_Force, Moment, Pressure
+from .obj_base import _CoordinateObject
 from .part import Instance, Part
 from .reference_points import ReferencePoint
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
-
     import pyvista as pv
 
     from torchfea.model.boundarys.base import BaseBoundary
@@ -69,245 +67,75 @@ class WorkCondition(Serializable):
 
 
 class Assembly(BindingOwner):
-    """
-    Manage the parts, placed instances, boundary conditions, constraints and loads of a model.
+    """Manage the parts, instances, conditions and loads of a finite element model."""
 
-    Attributes:
-        device: CPU device used for the assembly’s public coordinate and load tensors.
-        _model: Handle retaining the compiled native model.
-        _parts: Reusable part definitions keyed by name.
-        _instances: Placed instances keyed by their assembly names.
-        _reference_points: Reference points keyed by their assembly names.
-        _loads: Dictionary to store loads with load names as keys and Load objects
-            as values.
-        _constraints: Constraints keyed by their registered names.
-        _boundarys: Boundary conditions keyed by their registered names.
-        _initial_coordinates: Initial reduced coordinate vector cached after
-            initialization.
-        _RGC_list_indexStart: Record the start index of the RGC
-        _RGC: record the redundant generalized coordinates
-        _mass_matrix_indices: The indices of the mass matrix
-        _mass_matrix_values: The values of the mass matrix
-    """
+    _archive_namespaces: ClassVar[dict[str, str]] = {
+        "parts": "part",
+        "instances": "instance",
+        "loads": "load",
+        "boundaries": "boundary",
+        "constraints": "constraint",
+        "reference_points": "rp",
+    }
 
-    @property
-    def _initial_coordinates(self) -> torch.Tensor | None:
-        """Return the native initial_coordinates value.
-
-        Returns:
-            Initial reduced coordinate vector cached after.
-        """
-        return _native.assembly_get_initial_coordinates(self._definition_fields)
-
-    @_initial_coordinates.setter
-    def _initial_coordinates(self, value: torch.Tensor | None) -> None:
-        """Update the native initial_coordinates value.
-
-        Args:
-            value: Initial reduced coordinate vector cached after.
-        """
-        _native.assembly_set_initial_coordinates(self._definition_fields, value)
-
-    @property
-    def _mass_matrix_indices(self) -> torch.Tensor | None:
-        """Return the native mass_matrix_indices value.
-
-        Returns:
-            The indices of the mass matrix.
-        """
-        return _native.assembly_get_mass_matrix_indices(self._definition_fields)
-
-    @_mass_matrix_indices.setter
-    def _mass_matrix_indices(self, value: torch.Tensor | None) -> None:
-        """Update the native mass_matrix_indices value.
-
-        Args:
-            value: The indices of the mass matrix.
-        """
-        _native.assembly_set_mass_matrix_indices(self._definition_fields, value)
-
-    @property
-    def _mass_matrix_values(self) -> torch.Tensor | None:
-        """Return the native mass_matrix_values value.
-
-        Returns:
-            The values of the mass matrix.
-        """
-        return _native.assembly_get_mass_matrix_values(self._definition_fields)
-
-    @_mass_matrix_values.setter
-    def _mass_matrix_values(self, value: torch.Tensor | None) -> None:
-        """Update the native mass_matrix_values value.
-
-        Args:
-            value: The values of the mass matrix.
-        """
-        _native.assembly_set_mass_matrix_values(self._definition_fields, value)
-
-    _model: _native.ModelHandle | None
-    _definition: _native.AssemblyDefinition
-    device: torch.device
+    def _attribute_names(self) -> list[str]:
+        """List the editable namespaces stored in a model archive."""
+        return list(self._archive_namespaces)
 
     def _invalidate_model(self) -> None:
-        """Discard the numerical snapshot and reduced state after a registry edit."""
+        """Discard numerical state after a registry edit."""
         self._model = None
-        self._initial_coordinates = None
+        self._mass_entries = None
 
-    @property
-    def _parts(self) -> Registry[Part]:
-        """Return the live part registry owned by the native assembly."""
-        return registry_view(
-            self,
-            _native.assembly_get_parts,
-            _native.assembly_get_parts(self._definition),
-            self._invalidate_model,
-        )
-
-    @_parts.setter
-    def _parts(self, values: Mapping[str, Part]) -> None:
-        """Replace the registered part definitions and invalidate the compiled model.
+    def _registry(self, kind: str) -> Registry:
+        """Bind a native registry to the Python objects used by initialization and callbacks.
 
         Args:
-            values: Objects keyed by registration name.
-        """
-        self._parts._replace(
-            values, partial(_native.assembly_set_parts, self._definition)
-        )
+            kind: Native namespace identifying the class of objects.
 
-    @property
-    def _instances(self) -> Registry[Instance]:
-        """Return the live instance registry owned by the native assembly."""
+        Returns:
+            A registry view retaining the associated Python objects.
+        """
         return registry_view(
-            self,
-            _native.assembly_get_instances,
-            _native.assembly_get_instances(self._definition),
-            self._invalidate_model,
+            self, kind, self._kernel.registry(kind), self._invalidate_model
         )
 
-    @_instances.setter
-    def _instances(self, values: Mapping[str, Instance]) -> None:
-        """Replace the registered instance definitions and invalidate the compiled model.
+    def get_parts(self) -> dict[str, Part]:
+        """Return the registered parts keyed by name."""
+        return dict(self._registry("part"))
 
-        Args:
-            values: Objects keyed by registration name.
-        """
-        self._instances._replace(
-            values, partial(_native.assembly_set_instances, self._definition)
-        )
+    def get_instances(self) -> dict[str, Instance]:
+        """Return the placed instances keyed by name."""
+        return dict(self._registry("instance"))
 
-    @property
-    def _loads(self) -> Registry[BaseLoad]:
-        """Return the live load registry owned by the native assembly."""
-        return registry_view(
-            self,
-            _native.assembly_get_loads,
-            _native.assembly_get_loads(self._definition),
-            self._invalidate_model,
-        )
+    def get_loads(self) -> dict[str, BaseLoad]:
+        """Return the loads keyed by name."""
+        return dict(self._registry("load"))
 
-    @_loads.setter
-    def _loads(self, values: Mapping[str, BaseLoad]) -> None:
-        """Replace the registered load definitions and invalidate the compiled model.
+    def get_boundaries(self) -> dict[str, BaseBoundary]:
+        """Return the boundary conditions keyed by name."""
+        return dict(self._registry("boundary"))
 
-        Args:
-            values: Objects keyed by registration name.
-        """
-        self._loads._replace(
-            values, partial(_native.assembly_set_loads, self._definition)
-        )
+    def get_constraints(self) -> dict[str, BaseConstraint]:
+        """Return the constraints keyed by name."""
+        return dict(self._registry("constraint"))
 
-    @property
-    def _boundarys(self) -> Registry[BaseBoundary]:
-        """Return the live boundary registry owned by the native assembly."""
-        return registry_view(
-            self,
-            _native.assembly_get_boundaries,
-            _native.assembly_get_boundaries(self._definition),
-            self._invalidate_model,
-        )
-
-    @_boundarys.setter
-    def _boundarys(self, values: Mapping[str, BaseBoundary]) -> None:
-        """Replace the registered boundary definitions and invalidate the compiled model.
-
-        Args:
-            values: Objects keyed by registration name.
-        """
-        self._boundarys._replace(
-            values, partial(_native.assembly_set_boundaries, self._definition)
-        )
-
-    @property
-    def _constraints(self) -> Registry[BaseConstraint]:
-        """Return the live constraint registry owned by the native assembly."""
-        return registry_view(
-            self,
-            _native.assembly_get_constraints,
-            _native.assembly_get_constraints(self._definition),
-            self._invalidate_model,
-        )
-
-    @_constraints.setter
-    def _constraints(self, values: Mapping[str, BaseConstraint]) -> None:
-        """Replace the registered constraint definitions and invalidate the compiled model.
-
-        Args:
-            values: Objects keyed by registration name.
-        """
-        self._constraints._replace(
-            values, partial(_native.assembly_set_constraints, self._definition)
-        )
-
-    @property
-    def _reference_points(self) -> Registry[ReferencePoint]:
-        """Return the live rp registry owned by the native assembly."""
-        return registry_view(
-            self,
-            _native.assembly_get_reference_points,
-            _native.assembly_get_reference_points(self._definition),
-            self._invalidate_model,
-        )
-
-    @_reference_points.setter
-    def _reference_points(self, values: Mapping[str, ReferencePoint]) -> None:
-        """Replace the registered rp definitions and invalidate the compiled model.
-
-        Args:
-            values: Objects keyed by registration name.
-        """
-        self._reference_points._replace(
-            values, partial(_native.assembly_set_reference_points, self._definition)
-        )
+    def get_reference_points(self) -> dict[str, ReferencePoint]:
+        """Return the reference points keyed by name."""
+        return dict(self._registry("rp"))
 
     def __init__(self, model: _native.ModelHandle | None = None) -> None:
         """
-        Create binding views over the native definition and optional compiled model.
+        Create an editable native assembly.
 
         Args:
-            model: Handle to the native model definition.
+            model: Optional numerical model to import.
         """
-        self.device = torch.device("cpu")
         self._model = model
-        self._definition = _native.AssemblyDefinition()
+        self._kernel = _native.Assembly()
+        self._mass_entries: tuple[torch.Tensor, torch.Tensor] | None = None
         if model is not None:
             self._restore_model(model)
-
-    @classmethod
-    def _deserialize(cls, data: tuple[Any, Any]) -> Self:
-        """
-        Restores the editable definitions and rebuilds transient native handles on demand.
-
-        Args:
-            data: Data to parse or restore in the current record.
-
-        Returns:
-            An instance of this class with the requested state.
-        """
-        assembly: Self = cls()
-        _records.deserialize(cls, data, assembly)
-        for instance in assembly._instances.values():
-            instance.part = assembly._parts.get(instance.part_name)
-        return assembly
 
     def design_copy(self) -> Assembly:
         """
@@ -335,7 +163,10 @@ class Assembly(BindingOwner):
         prefix: str = (
             "rp" if isinstance(value, ReferencePoint) else type(value).__name__
         )
-        return registry.add(name, value, prefix)
+        registered_name = registry.add(name, value, prefix)
+        if isinstance(value, _CoordinateObject):
+            value._assembly = self
+        return registered_name
 
     def add_part(self, part: Part, name: str | None = None) -> None:
         """
@@ -345,7 +176,7 @@ class Assembly(BindingOwner):
             part: Part definition providing local geometry and element blocks.
             name: Name used for registration or lookup.
         """
-        self._register(self._parts, part, name)
+        self._register(self._registry("part"), part, name)
 
     def add_instance(self, instance: Instance, name: str | None = None) -> None:
         """
@@ -355,8 +186,8 @@ class Assembly(BindingOwner):
             instance: Instance that owns the selected mesh region.
             name: Name used for registration or lookup.
         """
-        self._register(self._instances, instance, name)
-        instance.part = self._parts.get(instance.part_name)
+        self._register(self._registry("instance"), instance, name)
+        instance.part = self._registry("part").get(instance.part_name)
 
     def _restore_model(self, model: _native.ModelHandle) -> None:
         """Populate the normal part and object registries from an archived native model.
@@ -382,24 +213,24 @@ class Assembly(BindingOwner):
         items = [
             (registry, self._name(kind, index), self._read_item(kind, index))
             for kind, registry in (
-                (_REFERENCE, self._reference_points),
-                (_BOUNDARY, self._boundarys),
-                (_COUPLE, self._constraints),
-                (_LOAD, self._loads),
+                (_REFERENCE, self._registry("rp")),
+                (_BOUNDARY, self._registry("boundary")),
+                (_COUPLE, self._registry("constraint")),
+                (_LOAD, self._registry("load")),
             )
             for index in range(self._count(kind))
         ]
         for name, part in parts.items():
-            self._parts[name] = part
+            self._registry("part")[name] = part
             placement: Instance = Instance(name)
             placement.part = part
-            self._instances[name] = placement
+            self._register(self._registry("instance"), placement, name)
         with model.tensor_assembly() as snapshot:
             for name in _native.disabled_instances(snapshot):
-                self._instances[name].enabled = False
+                self._registry("instance")[name].enabled = False
         for registry, name, item in items:
-            registry[name] = item
-        # Recompile the same editable definition used for all other models on demand.
+            self._register(registry, item, name)
+        # Recompile the editable assembly used for all other models on demand.
         self._model = None
 
     def _placed_instances(self) -> dict[str, Instance]:
@@ -409,98 +240,86 @@ class Assembly(BindingOwner):
         Returns:
             Instances ordered by their assembly names.
         """
-        return dict(sorted(self._instances.items()))
+        return dict(sorted(self._registry("instance").items()))
 
-    @_native.cpu_tensors()
-    def _compile(self) -> None:
-        """Builds a single native equilibrium assembly in legacy coordinate order."""
-        for instance in self._instances.values():
-            instance.part = self.get_part(instance.part_name)
-        definition: int = self._definition.compile()
+    @staticmethod
+    def _model_from_snapshot(
+        snapshot: int, settings: _native.ModelHandle | None = None
+    ) -> _native.ModelHandle:
+        """Transfer a native snapshot into an owned numerical model.
+
+        Args:
+            snapshot: Native snapshot ID to release after transferring the numerical data.
+            settings: Optional model supplying solver options and the execution device.
+
+        Returns:
+            An independently owned numerical model.
+        """
         try:
-            self._model = _native.ModelHandle(
-                _native.lib.torchfea_model_from_definition, definition
+            return _native.ModelHandle(
+                _native.lib.torchfea_model_from_snapshot,
+                snapshot,
+                None if settings is None else settings.ptr,
             )
         finally:
-            _native.lib.torchfea_assembly_release_snapshot(definition)
+            _native.lib.torchfea_assembly_release_snapshot(snapshot)
 
     def _ensure_model(self) -> None:
-        """Compile the assembly if its native model is stale."""
+        """Initialize the assembly when it needs a numerical model."""
         if self._model is None:
-            self._compile()
+            self.initialize()
 
     @_native.cpu_tensors()
-    def initialize(self, *args: Any, **kwargs: Any) -> None:
-        """
-        Initializes part quadrature and compiles the active assembly definition.
+    def initialize(self) -> None:
+        """Initialize the native model objects and build their active coordinate map."""
+        self._invalidate_model()
+        self._model = self._model_from_snapshot(self._kernel.initialize())
+
+    def get_RGC_offsets(self) -> list[int]:
+        """Return the prefix sums of the redundant coordinate counts."""
+        return self._kernel.offsets()
+
+    def get_retained_dofs(self) -> list[torch.Tensor]:
+        """Return the retained-coordinate mask for each initialized object."""
+        self._ensure_model()
+        return self._kernel.retained_dofs()
+
+    def get_RGC(self, GC: torch.Tensor | None = None) -> list[torch.Tensor]:
+        """Return redundant coordinates in assembly layout order.
 
         Args:
-            *args: Additional positional arguments accepted by the underlying
-                implementation.
-            **kwargs: Additional keyword arguments accepted by the underlying
-                implementation.
-        """
-        for part in self._parts.values():
-            part.initialize()
-        self._compile()
-        self._definition.initialize_layout()
-        for group in (self._constraints, self._boundarys):
-            for item in group.values():
-                if item.enabled is not False:
-                    item.initialize(self)
-        active = [
-            (name, c) for name, c in self._constraints.items() if c.enabled is not False
-        ]
-        self._definition.plan_constraints(
-            [name for name, c in active],
-            [torch.as_tensor(c.get_input_dofs()) for name, c in active],
-            [torch.as_tensor(c.get_output_dofs()) for name, c in active],
-        )
-        self._initial_coordinates = self._RGC2GC(self._RGC)
-
-    @property
-    def _RGC_list_indexStart(self) -> list[int]:
-        """Return the native offsets of the redundant coordinate blocks.
+            GC: Optional independent coordinates to expand. Omit to read the current state.
 
         Returns:
-            Prefix sums in assembly order.
+            One coordinate tensor per registered object in layout order.
         """
-        return self._definition.offsets()
+        if GC is None:
+            return self._kernel.coordinates()
+        self._ensure_model()
+        return self._kernel.expand(GC)
 
-    @property
-    def _RGC(self) -> list[torch.Tensor]:
-        """Read the current redundant coordinates.
-
-        Returns:
-            CPU tensor views of the native coordinate blocks.
-        """
-        return self._definition.coordinates()
-
-    @_RGC.setter
-    def _RGC(self, fields: list[torch.Tensor]) -> None:
-        """Replace the redundant coordinate blocks after a solve.
+    def get_GC(self, RGC: list[torch.Tensor] | None = None) -> torch.Tensor:
+        """Return the independent generalized coordinates in solver order.
 
         Args:
-            fields: Current coordinates in assembly order.
-        """
-        self._definition.set_coordinates(fields)
+            RGC: Optional redundant coordinate tensors in assembly layout order.
 
+        Returns:
+            The reduced state for the supplied fields or for the current assembly.
+        """
+        self._ensure_model()
+        if RGC is None:
+            return self._kernel.generalized_coordinates()
+        return self._kernel.reduce(RGC)
+
+    @_native.cpu_tensors()
     def define_required_DoFs(self) -> None:
         """Rebuilds the active map after work conditions change and projects the last state."""
-        if not self._definition.offsets():
+        if self._model is None or not self._kernel.offsets():
             self.initialize()
             return
-        self._compile()
-        self._initial_coordinates = self._RGC2GC(self._RGC)
-
-    def _variables(self) -> tuple[torch.Tensor, torch.Tensor]:
-        """
-        Collects the continuous inputs of the currently implemented assembly blocks.
-
-        Returns:
-            Variables.
-        """
-        return self._definition.nodes(), self._definition.parameters()
+        self._invalidate_model()
+        self._model = self._model_from_snapshot(self._kernel.refresh_coordinates())
 
     def get_work_conditions(self) -> WorkCondition:
         """
@@ -516,7 +335,7 @@ class Assembly(BindingOwner):
             conditions.constraint_enabled,
             conditions.boundary_enabled,
             conditions.load_info,
-        ) = self._definition.work_conditions()
+        ) = self._kernel.work_conditions()
         return conditions
 
     def set_work_conditions(self, conditions: WorkCondition) -> None:
@@ -536,7 +355,7 @@ class Assembly(BindingOwner):
             values = dict(zip(names, conditions._unnamed_values))
         else:
             values = conditions.load_info
-        changed: bool = self._definition.set_work_conditions(
+        changed: bool = self._kernel.set_work_conditions(
             (
                 conditions.ins_enabled,
                 conditions.load_enabled,
@@ -560,44 +379,7 @@ class Assembly(BindingOwner):
             Snapshot.
         """
         self._ensure_model()
-        nodes: torch.Tensor = self._definition.nodes()
-        model: _native.ModelHandle = _native.ModelHandle(
-            _native.lib.torchfea_assembly_with_nodes,
-            self._model.ptr,
-            _native.Array.borrow(nodes),
-        )
-        values: torch.Tensor = self._definition.parameters() if loads is None else loads
-        values = values.detach().contiguous()
-        _native.check(
-            _native.lib.torchfea_assembly_set_all_load_parameters(
-                model.ptr, _native.Array.borrow(values)
-            )
-        )
-        with model.tensor_assembly() as source:
-            updated: int = self._definition.material_snapshot(source)
-        try:
-            _native.check(
-                _native.lib.torchfea_assembly_apply_material_snapshot(
-                    model.ptr, updated
-                )
-            )
-        finally:
-            _native.lib.torchfea_assembly_release_snapshot(updated)
-        return model
-
-    @property
-    def _GC(self) -> torch.Tensor:
-        """
-        Return the initial generalized coordinates for the current reduction.
-
-        Returns:
-            Initial generalized coordinates for the current reduction.
-        """
-        if getattr(self, "_initial_coordinates", None) is not None:
-            return self._initial_coordinates
-        self._ensure_model()
-        with self._model.tensor_assembly() as model:
-            return _native.zero_coordinates(model, self._definition.nodes())
+        return self._model_from_snapshot(self._kernel.snapshot(loads), self._model)
 
     def initialize_dynamic(self) -> None:
         """Prepare transient fields for time integration."""
@@ -606,7 +388,7 @@ class Assembly(BindingOwner):
             i.part.get_mass_matrix(i.rotation_matrix) if i.enabled is not False else ()
             for i in instances
         ]
-        self._mass_matrix_indices, self._mass_matrix_values = _native.collect_entries(
+        self._mass_entries = _native.collect_entries(
             entries, [i.nodes.numel() for i in instances]
         )
 
@@ -622,10 +404,11 @@ class Assembly(BindingOwner):
         Returns:
             Sparse mass indices and values in reduced coordinates.
         """
+        if self._mass_entries is None:
+            self.initialize_dynamic()
+        self._ensure_model()
         with self._model.tensor_assembly() as model:
-            return _native.reduced_mass(
-                model, self._mass_matrix_indices, self._mass_matrix_values
-            )
+            return _native.reduced_mass(model, *self._mass_entries)
 
     def assemble_force(
         self, RGC: list[torch.Tensor] | None = None, GC: torch.Tensor | None = None
@@ -641,40 +424,14 @@ class Assembly(BindingOwner):
             Reduced residual at the supplied redundant or generalized coordinates.
         """
         if RGC is not None:
-            GC = RGC if isinstance(RGC, torch.Tensor) else self._RGC2GC(RGC)
+            GC = RGC if isinstance(RGC, torch.Tensor) else self.get_GC(RGC)
         if GC is None:
             raise ValueError("Either RGC or GC must be provided.")
-        return evaluate_field(Field.FORCE, self._snapshot(), GC, *self._variables())
+        return evaluate_field(
+            Field.FORCE, self._snapshot(), GC, *self._kernel.variables()
+        )
 
-    def _GC2RGC(self, GC: torch.Tensor) -> list[torch.Tensor]:
-        """
-        Expands independent coordinates into the instance and reference-point fields.
-
-        Args:
-            GC: Independent generalized coordinates in assembly order.
-
-        Returns:
-            GC2RGC.
-        """
-        self._ensure_model()
-        with self._model.tensor_assembly() as snapshot:
-            return self._definition.expand(snapshot, GC)
-
-    def _RGC2GC(self, RGC: list[torch.Tensor]) -> torch.Tensor:
-        """
-        Collects active DOFs from instance and reference-point fields in solver order.
-
-        Args:
-            RGC: Per-object redundant coordinate fields before reduction.
-
-        Returns:
-            RGC2GC.
-        """
-        self._ensure_model()
-        with self._model.tensor_assembly() as snapshot:
-            return self._definition.reduce(snapshot, RGC)
-
-    def _total_Potential_Energy(
+    def get_potential_energy(
         self, RGC: list[torch.Tensor] | None = None, GC: torch.Tensor | None = None
     ) -> torch.Tensor:
         """
@@ -688,11 +445,11 @@ class Assembly(BindingOwner):
             Differentiable assembled potential in reduced coordinates.
         """
         if RGC is not None:
-            GC = self._RGC2GC(RGC)
+            GC = self.get_GC(RGC)
         if GC is None:
             raise ValueError("Either RGC or GC must be provided.")
         with self._snapshot().tensor_assembly() as snapshot:
-            return _native.potential_energy(snapshot, GC, *self._variables())
+            return _native.potential_energy(snapshot, GC, *self._kernel.variables())
 
     def assemble_Stiffness_Matrix(
         self, RGC: list[torch.Tensor] | None = None, GC: torch.Tensor | None = None
@@ -708,7 +465,7 @@ class Assembly(BindingOwner):
             Reduced residual, sparse tangent indices and tangent values.
         """
         if RGC is not None:
-            GC = self._RGC2GC(RGC)
+            GC = self.get_GC(RGC)
         if GC is None:
             raise ValueError("Either RGC or GC must be provided.")
         with self._snapshot().tensor_assembly() as snapshot:
@@ -725,7 +482,9 @@ class Assembly(BindingOwner):
             Displacement.
         """
         self._ensure_model()
-        return evaluate_field(Field.DISPLACEMENT, self._model, GC, *self._variables())
+        return evaluate_field(
+            Field.DISPLACEMENT, self._model, GC, *self._kernel.variables()
+        )
 
     def get_part(self, name: str) -> Part:
         """
@@ -737,7 +496,7 @@ class Assembly(BindingOwner):
         Returns:
             Native solid part with the specified name.
         """
-        return self._parts[name]
+        return self._registry("part")[name]
 
     def get_instance(self, name: str) -> Instance:
         """
@@ -749,7 +508,7 @@ class Assembly(BindingOwner):
         Returns:
             Placed instance by its assembly name.
         """
-        return self._instances[name]
+        return self._registry("instance")[name]
 
     def get_meshes(self, GC: torch.Tensor | None = None) -> dict[str, pv.DataSet]:
         """
@@ -907,7 +666,7 @@ class Assembly(BindingOwner):
         Returns:
             Name under which the object was registered.
         """
-        return self._register(self._loads, load, name)
+        return self._register(self._registry("load"), load, name)
 
     def get_load(self, name: str) -> BaseLoad:
         """
@@ -919,7 +678,7 @@ class Assembly(BindingOwner):
         Returns:
             Load from the FEA model.
         """
-        return self._loads[name]
+        return self._registry("load")[name]
 
     def add_boundary(self, boundary: BaseBoundary, name: str | None = None) -> str:
         """
@@ -932,7 +691,7 @@ class Assembly(BindingOwner):
         Returns:
             Name under which the object was registered.
         """
-        return self._register(self._boundarys, boundary, name)
+        return self._register(self._registry("boundary"), boundary, name)
 
     def get_boundary(self, name: str) -> BaseBoundary:
         """
@@ -944,7 +703,7 @@ class Assembly(BindingOwner):
         Returns:
             Boundary with its registered degrees of freedom.
         """
-        return self._boundarys[name]
+        return self._registry("boundary")[name]
 
     def add_reference_point(self, rp: ReferencePoint, name: str | None = None) -> str:
         """
@@ -957,7 +716,7 @@ class Assembly(BindingOwner):
         Returns:
             Name under which the object was registered.
         """
-        return self._register(self._reference_points, rp, name)
+        return self._register(self._registry("rp"), rp, name)
 
     def get_reference_point(self, name: str) -> ReferencePoint:
         """
@@ -969,7 +728,7 @@ class Assembly(BindingOwner):
         Returns:
             Reference position from the native assembly.
         """
-        return self._reference_points[name]
+        return self._registry("rp")[name]
 
     def add_constraint(
         self, constraint: BaseConstraint, name: str | None = None
@@ -984,7 +743,7 @@ class Assembly(BindingOwner):
         Returns:
             Name under which the object was registered.
         """
-        return self._register(self._constraints, constraint, name)
+        return self._register(self._registry("constraint"), constraint, name)
 
     def get_constraint(self, name: str) -> BaseConstraint:
         """
@@ -996,7 +755,7 @@ class Assembly(BindingOwner):
         Returns:
             Node set and controlling reference point for a coupling.
         """
-        return self._constraints[name]
+        return self._registry("constraint")[name]
 
     def delete_part(self, name: str) -> None:
         """
@@ -1005,7 +764,7 @@ class Assembly(BindingOwner):
         Args:
             name: Name used for registration or lookup.
         """
-        self._delete(self._parts, name)
+        self._delete(self._registry("part"), name)
 
     def delete_instance(self, name: str) -> None:
         """
@@ -1014,7 +773,7 @@ class Assembly(BindingOwner):
         Args:
             name: Name used for registration or lookup.
         """
-        self._delete(self._instances, name)
+        self._delete(self._registry("instance"), name)
 
     def delete_load(self, name: str) -> None:
         """
@@ -1023,7 +782,7 @@ class Assembly(BindingOwner):
         Args:
             name: Name used for registration or lookup.
         """
-        self._delete(self._loads, name)
+        self._delete(self._registry("load"), name)
 
     def delete_reference_point(self, name: str) -> None:
         """
@@ -1032,7 +791,7 @@ class Assembly(BindingOwner):
         Args:
             name: Name used for registration or lookup.
         """
-        self._delete(self._reference_points, name)
+        self._delete(self._registry("rp"), name)
 
     def delete_constraint(self, name: str) -> None:
         """
@@ -1041,7 +800,7 @@ class Assembly(BindingOwner):
         Args:
             name: Name used for registration or lookup.
         """
-        self._delete(self._constraints, name)
+        self._delete(self._registry("constraint"), name)
 
     def delete_boundary(self, name: str) -> None:
         """
@@ -1050,7 +809,7 @@ class Assembly(BindingOwner):
         Args:
             name: Name used for registration or lookup.
         """
-        self._delete(self._boundarys, name)
+        self._delete(self._registry("boundary"), name)
 
     def get_object(
         self, name: str, obj_type: str = "auto"
@@ -1067,10 +826,10 @@ class Assembly(BindingOwner):
             object: The requested assembly object.
         """
         try:
-            kind: str = self._definition.resolve(obj_type, name)
+            kind: str = self._kernel.resolve(obj_type, name)
         except RuntimeError as error:
             raise ValueError(str(error)) from error
-        return self._wrap_fields(self._definition.registry(kind).get(name))
+        return self._registry(kind)[name]
 
     def _delete(self, registry: Registry[Any], name: str) -> None:
         """
@@ -1097,5 +856,4 @@ class Assembly(BindingOwner):
 
     def delete_all_loads(self) -> None:
         """Removes all load definitions."""
-        self._loads.clear()
-        self._model = None
+        self._registry("load").replace({})

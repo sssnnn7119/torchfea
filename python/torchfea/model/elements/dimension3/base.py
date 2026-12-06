@@ -152,33 +152,13 @@ class Element_3D(BaseElement):
             index: face.tolist() for index, face in enumerate(faces)
         }
 
-    def initialize(self, nodes: torch.Tensor, *args: Any, **kwargs: Any) -> None:
-        """
-        Bind model data and prepare the cached quantities used during assembly.
+    def initialize(self, nodes: torch.Tensor) -> None:
+        """Prepare the native reference quadrature and sparse indices of this solid block.
 
         Args:
-            nodes: Nodal coordinates in connectivity order.
-            *args: Additional positional arguments accepted by the underlying
-                implementation.
-            **kwargs: Additional keyword arguments accepted by the underlying
-                implementation.
+            nodes: Undeformed local coordinates of shape [node_count, 3].
         """
-        (
-            self.shape_function_d0_gaussian,
-            self.shape_function_d1_gaussian,
-            self.shape_function_d2_gaussian,
-            self.gaussian_weight,
-            self._dNW,
-        ) = _native.solid_geometry(
-            nodes,
-            self._elems,
-            self.gaussian_coordinates.to(nodes),
-            [s.to(nodes) for s in self.shape_function],
-            self.gaussian_weight_ref.to(nodes),
-        )
-        self._indices_force, self._indices_matrix, self._index_matrix_coalesce = (
-            _native.cell_indices(self._elems)
-        )
+        _native.element_3_d_prepare(self._definition_fields, nodes)
 
     def get_gaussian_points(self, nodes: torch.Tensor) -> torch.Tensor:
         """

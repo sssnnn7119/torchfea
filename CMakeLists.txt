@@ -134,21 +134,19 @@ if(BUILD_TESTING)
     add_test(NAME native_placed_assembly COMMAND torchfea_placed_test "${PROJECT_BINARY_DIR}/placed-test.npz")
     add_executable(torchfea_cell_test tests/cell_derivatives.cpp
         src/kernel/model/elements/base.cpp
-        src/kernel/model/elements/factory.cpp
         src/kernel/model/elements/reference_cell.cpp
         src/kernel/model/elements/dimension3/base.cpp
         src/kernel/model/elements/dimension3/brick.cpp
         src/kernel/model/elements/dimension3/tetrahedral.cpp
         src/kernel/model/elements/dimension3/wedge.cpp
         src/kernel/model/elements/dimension3/surfaces/base_surface.cpp
-        src/kernel/model/elements/dimension3/surfaces/quadrilateral.cpp
-        src/kernel/model/elements/dimension3/surfaces/triangle.cpp
         src/kernel/model/elements/materials/base.cpp
-        src/kernel/model/elements/materials/factory.cpp
         src/kernel/model/elements/materials/linear.cpp
         src/kernel/model/elements/materials/hyperelastic.cpp
         src/kernel/model/elements/materials/isotropic.cpp
-        src/kernel/model/loads/pressure_block.cpp src/kernel/utils/tensor.cpp)
+        src/kernel/model/loads/base.cpp
+        src/kernel/model/loads/body_force.cpp
+        src/kernel/model/loads/pressure.cpp)
     target_include_directories(torchfea_cell_test PRIVATE src/include ${TORCH_INCLUDE_DIRS})
     target_link_libraries(torchfea_cell_test PRIVATE torchfea ${TORCH_LIBRARIES})
     add_test(NAME native_cell_derivatives COMMAND torchfea_cell_test)

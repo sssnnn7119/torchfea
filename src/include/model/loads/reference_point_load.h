@@ -25,4 +25,20 @@ namespace torchfea
       private:
         int m_component;
     };
+
+    /// Applies a force to the translational coordinates of a reference point.
+    class ConcentrateForce final : public ReferencePointLoad
+    {
+      public:
+        /// Selects the reference-point translation components.
+        ConcentrateForce();
+    };
+
+    /// Applies a moment to the rotational coordinates of a reference point.
+    class Moment final : public ReferencePointLoad
+    {
+      public:
+        /// Selects the reference-point rotation components.
+        Moment();
+    };
 } // namespace torchfea

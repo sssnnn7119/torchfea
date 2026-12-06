@@ -8,7 +8,19 @@ namespace torchfea
     /// Copies contiguous point rows into an owning CPU float64 tensor.
     /// @param[in] p_coordinates Reference or deformed points in mesh order.
     /// @return Tensor of shape [node_count,3].
-    Tensor points(std::span<const Point> p_coordinates);
+    inline Tensor points(std::span<const Point> p_coordinates)
+    {
+        auto positions = at::empty({static_cast<int64_t>(p_coordinates.size()), 3}, at::kDouble);
+        auto output = positions.accessor<double, 2>();
+        for (size_t node_index = 0; node_index < p_coordinates.size(); ++node_index)
+        {
+            for (size_t axis_index = 0; axis_index < 3; ++axis_index)
+            {
+                output[node_index][axis_index] = p_coordinates[node_index][axis_index];
+            }
+        }
+        return positions;
+    }
     /// Creates an int64 gather index for a fixed-width batch of mesh cells.
     /// @param[in] p_rows Zero-based vertex indices in cell order.
     /// @return Tensor of shape [cell_count,width].

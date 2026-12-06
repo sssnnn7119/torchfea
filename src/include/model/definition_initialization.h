@@ -1,5 +1,5 @@
 #pragma once
-#include "model/assembly_definition.h"
+#include "model/definition_fields.h"
 
 namespace torchfea
 {
@@ -21,4 +21,8 @@ namespace torchfea
     /// Initializes BaseElement from its public constructor arguments.
     void initialize_base_element(DefinitionFields &p_fields, const at::Tensor &p_elems_index,
                                  const at::Tensor &p_elems);
+
+    /// Prepares reference element data for the editable part.
+    /// @param[in,out] p_part Part whose element blocks receive their reference geometry and indices.
+    void prepare_part(DefinitionFields &p_part);
 }

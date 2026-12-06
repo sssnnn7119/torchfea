@@ -1,8 +1,8 @@
 #include "model/elements/dimension3/tetrahedral.h"
-#include "model/elements/factory.h"
+#include "model/elements/base.h"
 #include "model/elements/materials/hyperelastic.h"
 #include "model/elements/materials/isotropic.h"
-#include "model/loads/pressure_block.h"
+#include "model/loads/pressure.h"
 #include <concepts>
 #include <iostream>
 #include <stdexcept>
@@ -61,23 +61,25 @@ int main()
         const std::vector<Point> nodes{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0.2, 0.1, 1.7}};
         const auto reference = points(nodes);
         const ElementBlock solids{"C3D4", {0, 1, 2, 3, 0, 1, 2, 4}, {0.45, 0.9}, {4.5, 3.1}};
-        const C3D4 tetrahedra(solids, reference);
+        C3D4 tetrahedra;
+        tetrahedra.initialize(solids, reference);
         const std::vector<Point> moved{
             {0.1, 0.2, 0.0}, {1.3, -0.1, 0.0}, {0.2, 0.85, 0.0}, {0.4, 0.1, 0.92}, {0.1, 0.2, 1.8}};
         const auto deformed = points(moved);
-        check_derivatives(tetrahedra, deformed.index({tetrahedra.m_nodes}));
+        check_derivatives(tetrahedra, deformed.index({tetrahedra.cells()}));
         ElementBlock linear = solids;
         linear.m_material = ElementBlock::Material::linear_elastic;
-        const C3D4 elastic(linear, reference);
-        check_derivatives(elastic, deformed.index({elastic.m_nodes}));
+        C3D4 elastic;
+        elastic.initialize(linear, reference);
+        check_derivatives(elastic, deformed.index({elastic.cells()}));
         const MaterialRegion region{"invariant", "MooneyRivlin", {},
                                     {at::tensor({0.2, 0.3}, at::kDouble), at::tensor(0.1, at::kDouble),
                                      at::tensor(4.0, at::kDouble)}, true};
         const auto assigned = make_element(solids, reference, region);
-        check_derivatives(*assigned, deformed.index({assigned->m_nodes}));
+        check_derivatives(*assigned, deformed.index({assigned->cells()}));
         // Include a face in a plane through the origin and both orientations of an off-plane face.
         const PressureBlock faces({{0, 1, 2}, {1, 2, 3}, {1, 3, 2}});
-        const auto positions = deformed.index({faces.m_nodes});
+        const auto positions = deformed.index({faces.cells()});
         check_derivatives(faces, positions);
         const auto volumes = faces.evaluate(positions, 0, false).m_energy;
         if (volumes[0].item<double>() != 0 || volumes[1].item<double>() <= 0 ||

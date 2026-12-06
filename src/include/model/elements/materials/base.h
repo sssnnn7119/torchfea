@@ -1,10 +1,22 @@
 #pragma once
-#include "model/elements/materials/material_response.h"
+#include "utils/tensor.h"
+#include "model/elements/element_block.h"
+#include "model/elements/material_region.h"
+#include <memory>
+#include <optional>
 #include <vector>
 
 namespace torchfea
 {
-    /// Evaluates strain energy, stress and tangent at an element's quadrature points.
+    /// Stores the energy density, stress and tangent at each integration point.
+    struct MaterialResponse
+    {
+        Tensor m_energy_density;
+        Tensor m_stress;     // dW/dF [cell, reference axis, spatial axis]
+        Tensor m_elasticity; // d²W/dF² [cell, ref, spatial, ref, spatial]
+    };
+
+    /// Evaluates constitutive laws at an element's quadrature points.
     class BaseMaterial
     {
       public:
@@ -47,4 +59,13 @@ namespace torchfea
         virtual bool coefficient_list(size_t p_index) const;
         bool m_cell_parameters;
     };
+
+    /// Builds the constitutive object from an imported block or a named material region.
+    /// @param[in] p_block Element block with parameters in input order.
+    /// @param[in] p_region Optional override for the material assigned to these cells.
+    /// @param[in] p_device Device of the reference geometry.
+    /// @return Material owned by the numerical element block.
+    std::unique_ptr<BaseMaterial> make_material(const ElementBlock &p_block,
+                                                const std::optional<MaterialRegion> &p_region,
+                                                at::Device p_device);
 } // namespace torchfea

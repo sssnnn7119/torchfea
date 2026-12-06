@@ -28,7 +28,7 @@ def restore_parts(
     Returns:
         Editable parts with local node numbering.
     """
-    from ..converters.inp import _editable_parts
+    from ..io.inp import _editable_parts
     from . import elements
     from .part import Part
 

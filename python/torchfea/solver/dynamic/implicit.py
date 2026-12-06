@@ -261,9 +261,7 @@ class DynamicImplicitSolver(BaseSolver):
         dt: float = self._deltaT if deltaT is None else deltaT
         velocity: torch.Tensor
         velocity, _ = self.get_next_velocity(GC_now, GC0, GV0, GA0, dt)
-        return self.assembly._total_Potential_Energy(
-            GC=GC_now
-        ) + _native.kinetic_energy(
+        return self.assembly.get_potential_energy(GC=GC_now) + _native.kinetic_energy(
             velocity, *self.assembly.assemble_mass_matrix(GC_now)
         )
 
@@ -283,7 +281,7 @@ class DynamicImplicitSolver(BaseSolver):
         """
         dt: float = self._deltaT if deltaT is None else deltaT
         return _native.incremental_energy(
-            self.assembly._total_Potential_Energy(GC=GC_now),
+            self.assembly.get_potential_energy(GC=GC_now),
             GC_now,
             GC_pre,
             *self.assembly.assemble_mass_matrix(GC_now),
@@ -353,9 +351,11 @@ class DynamicImplicitSolver(BaseSolver):
             Saved generalized coordinates, velocities and accelerations with their sample times.
         """
         started: float = perf_counter()
-        report_gc: torch.Tensor | None = self.assembly._GC if GC0 is not None else None
+        report_gc: torch.Tensor | None = (
+            self.assembly.get_GC() if GC0 is not None else None
+        )
         if GC0 is None:
-            GC0 = self.assembly._GC
+            GC0 = self.assembly.get_GC()
         if GV0 is None:
             GV0 = torch.zeros_like(GC0)
         with self.assembly._snapshot().tensor_assembly() as model:

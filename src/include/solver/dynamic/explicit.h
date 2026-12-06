@@ -20,7 +20,7 @@ namespace torchfea
         /// @param[in] p_inverse_mass Reciprocal lumped mass entries.
         /// @param[in] p_next_storage Time of the next requested sample.
         /// @return Sampled state and the next sampling time.
-        ExplicitResult solve(const Assembly &p_assembly, const Tensor &p_gc, const Tensor &p_velocity,
+        ExplicitResult solve(const AssemblySnapshot &p_assembly, const Tensor &p_gc, const Tensor &p_velocity,
                              const Tensor &p_inverse_mass, double p_next_storage) const;
         /// Applies the safety factor to the reference time step.
         /// @param[in] p_safety_factor Multiplier of the reference step.

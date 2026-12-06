@@ -1,4 +1,5 @@
 #include "model/definition_initialization.h"
+#include "model/elements/dimension3/base.h"
 #include "utils/rotation.h"
 
 namespace torchfea
@@ -78,7 +79,6 @@ namespace torchfea
     void initialize_surfaces(DefinitionFields &p_fields)
     {
         p_fields.set_faces(FaceTables{});
-        p_fields.write(&SurfaceMembers::m_initialized, false);
     }
 
     void initialize_part(DefinitionFields &p_fields, const at::Tensor &p_nodes)
@@ -105,6 +105,15 @@ namespace torchfea
         p_fields.write(&ElementMembers::m_materials, c10::make_intrusive<DefinitionRegistry>());
         p_fields.write(&MeshSetsMembers::m_material_element_indices, IndexTables{});
         p_fields.write(&ElementMembers::m_density, {});
+    }
+
+    void prepare_part(DefinitionFields &p_part)
+    {
+        const auto nodes = p_part.read(&PartMembers::m_nodes).toTensor();
+        const auto blocks = p_part.read(&PartMembers::m_elems).toCustomClass<DefinitionRegistry>();
+        for (const auto &[block_name, block] : blocks->entries())
+            if (block->supports(DefinitionClass::Element3D))
+                Element3D::prepare_definition(*block, nodes);
     }
 
 }

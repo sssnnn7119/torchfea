@@ -56,9 +56,9 @@ namespace torchfea
     {
         const auto &cell = reference_cell(p_type);
         const auto [shape, gradient] = cell.shape_functions();
-        m_nodes = at::tensor(p_indices, at::kLong).view({-1, shape.size(1)});
+        initialize_connectivity(at::tensor(p_indices, at::kLong).view({-1, shape.size(1)}).to(p_reference.device()));
         const auto volume =
-            gradient.to(p_reference.device()).unsqueeze(1).matmul(p_reference.index({m_nodes})).det() *
+            gradient.to(p_reference.device()).unsqueeze(1).matmul(p_reference.index({cells()})).det() *
             at::tensor(cell.m_weights, at::kDouble).to(p_reference.device()).unsqueeze(1);
         m_nodal_weights = -at::einsum("ga,ge->ea", {shape.to(p_reference.device()), volume});
     }

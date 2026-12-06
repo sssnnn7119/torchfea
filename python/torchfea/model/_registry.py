@@ -147,22 +147,13 @@ class Registry[Item: NativeBinding](MutableMapping[str, Item]):
         Args:
             values: Registered objects in the requested insertion order.
         """
-        self._replace(values, self._native.replace)
-
-    def _replace(self, values: Mapping[str, Item], write: Callable) -> None:
-        """Marshal a replacement and commit callback ownership after the C setter succeeds.
-
-        Args:
-            values: Objects keyed by registration name.
-            write: Bound C setter on the owning assembly or registry.
-        """
         entries = dict(values)
         fields = [item._definition_fields for item in entries.values()]
         bindings = {
             field.identity(): item
             for field, item in zip(fields, entries.values(), strict=True)
         }
-        write(list(entries), fields)
+        self._native.replace(list(entries), fields)
         self._bindings.clear()
         self._bindings.update(bindings)
         if self._changed is not None:
@@ -243,7 +234,7 @@ class Registry[Item: NativeBinding](MutableMapping[str, Item]):
 
 def registry_view(
     owner: BindingOwner,
-    getter: Callable,
+    key: Callable | str,
     native: _native.DefinitionRegistry,
     changed: Callable[[], None] | None = None,
 ) -> Registry:
@@ -251,14 +242,14 @@ def registry_view(
 
     Args:
         owner: Wrapper owning the namespace.
-        getter: Declared accessor identifying the callback cache.
+        key: Accessor or namespace identifying the callback cache.
         native: Registry returned by the C++ parent.
         changed: Optional notification for a successful edit.
 
     Returns:
         A live mutable mapping sharing the native registry.
     """
-    bindings = owner._registry_wrappers.setdefault(getter, {})
+    bindings = owner._registry_wrappers.setdefault(key, {})
     return Registry(native, bindings, changed)
 
 

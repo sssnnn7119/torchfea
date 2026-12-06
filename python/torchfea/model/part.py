@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, Self
+from weakref import ReferenceType, ref
 
 import numpy as np
 import torch
@@ -30,34 +31,10 @@ if TYPE_CHECKING:
 
 
 class _Surfaces(NativeBinding):
-    """
-    Class representing a set of surfaces in the finite element model.
+    """Manage the named face selections of an editable part."""
 
-    Attributes:
-        _surface_dict: Named surface definitions and their face references.
-        _surface_elements: Cached integration cells for each named surface.
-        _initialized: Whether the model's transient data have been initialized.
-    """
-
-    @property
-    def _initialized(self) -> bool:
-        """Return the native initialized value.
-
-        Returns:
-            Whether the model's transient data have been initialized.
-        """
-        return _native.surfaces_get_initialized(self._definition_fields)
-
-    @_initialized.setter
-    def _initialized(self, value: bool) -> None:
-        """Update the native initialized value.
-
-        Args:
-            value: Whether the model's transient data have been initialized.
-        """
-        _native.surfaces_set_initialized(self._definition_fields, value)
-
-    _surface_elements: dict[str, list[BaseSurface]]
+    __slots__ = ("_part",)
+    _part: ReferenceType[Part] | None
 
     @property
     def _surface_dict(self) -> FaceSets:
@@ -102,52 +79,46 @@ class _Surfaces(NativeBinding):
         _native.surfaces_set_connectivity(self._definition_fields, cells)
 
     def __new__(cls) -> Self:
-        """Allocate a wrapper with a cache for Python integration-face objects."""
+        """Allocate a surface wrapper before its owning part is attached."""
         obj = super().__new__(cls)
-        obj._surface_elements = {}
+        obj._part = None
         return obj
 
     def __init__(self) -> None:
         """Initialize Surfaces with the supplied configuration."""
         _native.surfaces_init(self._definition_fields)
 
-    def initialize(self, part: Part) -> None:
-        """
-        Initialize the surface set before FEA.
-
-        Args:
-            part: Part definition providing local geometry and element blocks.
-        """
-        cache = {k: part.extract_surfaces(k) for k in self}
-        for faces in cache.values():
-            for face in faces:
-                face.initialize(part)
-        self._surface_elements = cache
-        self._initialized = any(cache.values())
-
     def get_elements(self, name: str) -> list[BaseSurface]:
-        """
-        Get the surface elements by their name.
+        """Build the integration faces for a named surface when requested.
 
         Args:
-            name (str): The name of the surface.
+            name: Registered surface name.
 
         Returns:
-            list[BaseSurface]: The list of surface elements.
+            Initialized faces in connectivity order, or an empty list for an unknown surface.
         """
-        return self._surface_elements.get(name, [])
+        part = self._part() if self._part is not None else None
+        if part is None or name not in self:
+            return []
+        faces = part.extract_surfaces(name)
+        for face in faces:
+            face.initialize(part)
+        return faces
 
     def get_trimesh(self, name: str) -> torch.Tensor:
-        """
-        Get the triangles of a surface set by name.
+        """Return the triangles of the part's named surface.
 
         Args:
-            name (str): Name of the surface set.
+            name: Registered surface name.
 
         Returns:
-            torch.Tensor: Triangles of the surface set.
+            Tensor of zero-based local node indices with one row per triangle.
+
+        Raises:
+            ValueError: The named surface has no faces in the part.
         """
-        faces = self.get_elements(name)
+        part = self._part() if self._part is not None else None
+        faces = part.extract_surfaces(name) if part is not None and name in self else []
         if not faces:
             raise ValueError(f"Surface set '{name}' not found in the model.")
         return torch.cat([face.trimesh for face in faces])
@@ -176,14 +147,12 @@ class _Surfaces(NativeBinding):
 
     def __delitem__(self, key: str) -> None:
         """
-        Deletes a named surface and its cached integration faces.
+        Deletes a named surface and its stored connectivity.
 
         Args:
             key: Name used to look up the stored entry.
         """
         del self._surface_dict[key]
-        self._surface_elements.pop(key, None)
-        self._initialized = False
 
     def __contains__(self, key: str) -> bool:
         """
@@ -354,6 +323,8 @@ class Part(BindingOwner):
         """Resolve the surfaces from the native definition."""
         fields = _native.part_get_surfaces(self._definition_fields)
         surface = None if fields is None else self._wrap_fields(fields)
+        if surface is not None:
+            surface._part = ref(self)
         self._child_wrappers[_native.part_get_surfaces] = surface
         return surface
 
@@ -367,6 +338,8 @@ class Part(BindingOwner):
         _native.part_set_surfaces(
             self._definition_fields, None if value is None else value._definition_fields
         )
+        if value is not None:
+            value._part = ref(self)
         self._child_wrappers[_native.part_get_surfaces] = value
 
     @property
@@ -421,10 +394,8 @@ class Part(BindingOwner):
         _native.part_init(self._definition_fields, nodes)
 
     def initialize(self) -> None:
-        """Bind model data and prepare the cached quantities used during assembly."""
-        for block in self.elems.values():
-            block.initialize(self.nodes)
-        self.surfaces.initialize(self)
+        """Prepare the solid blocks' reference data using the native part."""
+        _native.part_prepare(self._definition_fields)
 
     # region CAD
     def add_element(self, element: BaseElement, name: str | None = None) -> str:
@@ -531,9 +502,6 @@ class Part(BindingOwner):
         ):
             raise ValueError(f"Part exterior surface '{name}' cannot be overwritten.")
         self.surfaces[name] = elements
-        self.surfaces._initialized = (
-            False  # Mark surfaces as not initialized since we added new surface data
-        )
         return name
 
     def delete_surface_set(self, name: str) -> None:
@@ -664,15 +632,9 @@ class Part(BindingOwner):
             file_path: Filesystem path for the requested operation.
             part_name: Name of the part definition used by this instance.
         """
-        from pathlib import Path
+        from ..io.inp import FEA_INP
 
-        from ..inp import _document_result, _encode_fields
-
-        tables = _part_export_fields(self, part_name)
-        source: str = _document_result(
-            _native.lib.torchfea_inp_export_part, _encode_fields(tables)
-        )
-        Path(file_path).write_bytes(source.encode("utf-8", "surrogateescape"))
+        FEA_INP.write_part(self, file_path, part_name)
 
     # endregion
 
@@ -1100,34 +1062,6 @@ def _part_mesh_view(
     return PolyData.from_regular_faces(
         nodes.cpu().numpy(), obj.surfaces.get_trimesh(name).cpu().numpy()
     )
-
-
-def _part_export_fields(part: Part, name: str, /) -> list[Any]:
-    """Collect live mesh tables for the C ABI Abaqus writer.
-
-    Args:
-        part: Part defining the local mesh.
-        name: Name of the field or registered selection.
-
-    Returns:
-        Mesh tables consumed by the native Abaqus writer.
-    """
-    blocks = [
-        [type(b).__name__, b._elems_index.tolist(), b._elems.tolist()]
-        for b in part.elems.values()
-    ]
-    surfaces = [
-        [key, [(ids.reshape(-1).tolist(), side) for ids, side in part.surfaces[key]]]
-        for key in part.surfaces
-    ]
-    return [
-        name,
-        part.nodes.tolist(),
-        blocks,
-        list(part.set_nodes.items()),
-        list(part.set_elements.items()),
-        surfaces,
-    ]
 
 
 def _part_response(

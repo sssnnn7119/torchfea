@@ -70,25 +70,20 @@ class _RecordHost:
         keys: Original Python mapping keys in traversal order.
         reading: Whether callbacks restore values from a saved record.
         full: Whether the archive requests independent, full-precision arrays.
-        target: Optional preinitialized native wrapper receiving the restored fields.
     """
 
-    def __init__(
-        self, root: Any, reading: bool, full: bool, target: Serializable | None = None
-    ) -> None:
+    def __init__(self, root: Any, reading: bool, full: bool) -> None:
         """Retain the inputs and any Python values created during this call.
 
         Args:
             root: Source value or tagged archive record.
             reading: Whether the visitor is restoring an archive.
             full: Copy NumPy arrays at working precision.
-            target: Already initialized wrapper for restoration into a live native registry.
         """
         self.values: list[Any] = [root]
         self.keys: dict[int, tuple[Any, ...]] = {}
         self.reading: bool = reading
         self.full: bool = full
-        self.target: Serializable | None = target
 
     def keep(self, value: Any) -> int:
         """Return a call-local reference to a Python value.
@@ -171,6 +166,7 @@ class _RecordHost:
             Field slots and whether a custom codec already processed them.
         """
         from .interfaces import Serializable
+        from .model.assembly import Assembly
 
         source = self.values[slot]
         if self.reading:
@@ -185,7 +181,11 @@ class _RecordHost:
             values = []
             for name in names:
                 member = members.get(name)
-                if member is None:
+                if isinstance(source, Assembly) and name in source._archive_namespaces:
+                    values.append(
+                        dict(source._registry(source._archive_namespaces[name]))
+                    )
+                elif member is None:
                     values.append(getattr(source, name))
                 elif member:
                     values.append(source._definition_fields.get(member))
@@ -216,6 +216,8 @@ class _RecordHost:
             Slot owning the constructed host value.
         """
         from .interfaces import Serializable
+        from .model.assembly import Assembly
+        from .model.obj_base import _CoordinateObject
 
         source = self.values[slot]
         if tag in Serializable._subclasses:
@@ -225,17 +227,23 @@ class _RecordHost:
             }
             if self.reading:
                 cls = Serializable._subclasses[tag]
-                value = (
-                    self.target
-                    if slot == 0 and self.target is not None
-                    else cls.__new__(cls)
-                )
+                value = cls() if issubclass(cls, Assembly) else cls.__new__(cls)
                 members = _native.archive_native_members(tag)
                 for name, child in fields.items():
-                    if name not in members:
+                    if (
+                        isinstance(value, Assembly)
+                        and name in value._archive_namespaces
+                    ):
+                        value._registry(value._archive_namespaces[name]).replace(child)
+                        for item in child.values():
+                            if isinstance(item, _CoordinateObject):
+                                item._assembly = value
+                    elif name not in members:
                         setattr(value, name, child)
                     elif members[name]:
                         value._definition_fields.set(members[name], child)
+                if isinstance(value, Assembly):
+                    value._kernel.link_instance_parts()
             else:
                 value = {key: item for key, item in fields.items() if item}
         elif tag == "dict":
@@ -327,22 +335,19 @@ def deserialize_value(data: tuple, /) -> Any:
     return _RecordHost(data, True, False).run(False)
 
 
-def deserialize[T: Serializable](
-    cls: type[T], data: tuple[dict, str], target: T | None = None, /
-) -> T:
-    """Restore a registered wrapper, optionally populating an initialized native definition.
+def deserialize[T: Serializable](cls: type[T], data: tuple[dict, str], /) -> T:
+    """Restore a registered wrapper from an archive record.
 
     Args:
         cls: Class providing the registered wrapper constructors.
         data: Tagged payload from an archive.
-        target: Optional initialized instance receiving the field values.
 
     Returns:
         Restored wrapper of the archived class.
     """
     if data[1] not in cls._subclasses:
         raise ValueError(f"Unknown class name '{data[1]}' during deserialization.")
-    return _RecordHost(data, True, False, target).run(True)
+    return _RecordHost(data, True, False).run(True)
 
 
 def write_document(value: Any, arrays: list[np.ndarray], archive: bool, /) -> str:

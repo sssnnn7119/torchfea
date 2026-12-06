@@ -1,6 +1,6 @@
 #include "solver/dynamic/explicit.h"
-#include "model/assembly.h"
-#include "solver/iteration_output.h"
+#include "model/assembly/snapshot.h"
+#include "model/assembly/potential.h"
 #include <iostream>
 #include <ATen/core/grad_mode.h>
 #include <cmath>
@@ -21,23 +21,22 @@ namespace torchfea
     DynamicExplicitSolver::DynamicExplicitSolver(double p_step, double p_end, double p_storage_interval)
         : m_step(p_step), m_end(p_end), m_storage_interval(p_storage_interval) {}
 
-    ExplicitResult DynamicExplicitSolver::solve(const Assembly &p_assembly, const Tensor &p_gc,
+    ExplicitResult DynamicExplicitSolver::solve(const AssemblySnapshot &p_assembly, const Tensor &p_gc,
                                                  const Tensor &p_velocity, const Tensor &p_inverse_mass,
                                                  double p_next_storage) const
     {
         TORCH_CHECK_VALUE(std::isfinite(m_step) && m_step > 0 && std::isfinite(m_end) &&
                               std::isfinite(m_storage_interval),
                           "Invalid explicit time controls");
+        const auto potential = p_assembly.initialize_force();
         TORCH_CHECK_VALUE(p_gc.sizes() == p_velocity.sizes() && p_gc.sizes() == p_inverse_mass.sizes() &&
-                              p_gc.dim() == 1 && p_gc.numel() == reduced_size(p_assembly),
+                              p_gc.dim() == 1 && p_gc.numel() == potential.size(),
                           "Invalid initial dynamic state");
         const auto started = SolverClock::now();
-        const auto nodes = points(p_assembly.m_instance.m_part->m_nodes);
-        const auto loads = at::tensor(p_assembly.load_parameters(), at::kDouble);
         auto acceleration = [&](const Tensor &gc) {
             at::AutoGradMode grad(true);
             auto position = gc.detach().requires_grad_(true);
-            return (-p_inverse_mass * p_assembly.assemble_force(position, nodes, loads)).detach();
+            return (-p_inverse_mass * potential.assemble_force(position)).detach();
         };
         auto current_acceleration = acceleration(p_gc);
         auto half_velocity = p_velocity - 0.5 * m_step * current_acceleration;

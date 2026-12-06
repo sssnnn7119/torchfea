@@ -65,9 +65,9 @@ class BaseBoundary(_CoordinateObject):
             Modify R K.
         """
         if if_onlyforce:
-            return torch.zeros(self._assembly._RGC_list_indexStart[-1])
+            return torch.zeros(self._assembly.get_RGC_offsets()[-1])
         return (
-            torch.zeros(self._assembly._RGC_list_indexStart[-1]),
+            torch.zeros(self._assembly.get_RGC_offsets()[-1]),
             torch.zeros([2, 0], dtype=torch.int64),
             torch.zeros([0]),
         )

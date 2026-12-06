@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import ctypes as ct
 import logging
-from collections.abc import Callable, Iterator, MutableMapping
+from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
 from contextvars import ContextVar, Token
 from copy import copy
@@ -422,12 +422,12 @@ class StaticImplicitSolver(BaseSolver):
         assembly: Assembly = self._configure()
         nodes: torch.Tensor
         loads: torch.Tensor
-        nodes, loads = assembly._variables()
+        nodes, loads = assembly._kernel.variables()
         model: _native.ModelHandle = assembly._snapshot()
         ptr: ct.c_void_p = ct.c_void_p()
         initial: torch.Tensor | None = None
         if GC0 is None:
-            GC0 = assembly._GC
+            GC0 = assembly.get_GC()
         if GC0 is not None:
             if GC0.ndim != 1 or GC0.dtype != torch.float64:
                 raise ValueError("Expected a float64 initial coordinate vector")
@@ -453,8 +453,7 @@ class StaticImplicitSolver(BaseSolver):
             result.displacement = evaluate_field(
                 Field.DISPLACEMENT, model, result.GC, nodes, loads
             )
-        assembly._initial_coordinates = result.GC.detach().clone()
-        assembly._RGC = assembly._GC2RGC(assembly._initial_coordinates)
+        assembly._kernel.set_generalized_coordinates(result.GC)
         result.work_conditions = assembly.get_work_conditions()
         if need_jacobian:
             result.jacobian = self.get_jacobian(result)
@@ -495,7 +494,7 @@ class StaticImplicitSolver(BaseSolver):
         Returns:
             Total potential on the current assembly.
         """
-        return self._configure()._total_Potential_Energy(GC=GC_now)
+        return self._configure().get_potential_energy(GC=GC_now)
 
     def get_stiffness_matrix(
         self, GC_now: torch.Tensor
@@ -568,7 +567,7 @@ class StaticImplicitSolver(BaseSolver):
                     result.GC,
                     design,
                     objective,
-                    *assembly._variables(),
+                    *assembly._kernel.variables(),
                 )
 
     def get_jacobian_sensitivity(
@@ -631,21 +630,17 @@ class StaticImplicitSolver(BaseSolver):
         assembly: Assembly | None = self.assembly
         if assembly is None:
             raise ValueError("Assign an assembly before computing sensitivity")
-        native: bool = isinstance(assembly, Assembly)
-        if native:
-            for result in fe_results:
-                if result._owner is not None and result._owner is not assembly:
-                    raise ValueError("The result belongs to a different model")
-            assembly = assembly.design_copy()
+        for result in fe_results:
+            if result._owner is not None and result._owner is not assembly:
+                raise ValueError("The result belongs to a different model")
+        assembly = assembly.design_copy()
         design: torch.Tensor = (
             design_vars.detach().to(device="cpu", copy=True).requires_grad_(True)
         )
         apply_func(assembly, design)
-        if not native:
-            assembly.initialize()
         results: list[StaticResult] = [copy(result) for result in fe_results]
         try:
-            _prepare_jacobian_results(self, assembly, results, load_names, native)
+            _prepare_jacobian_results(self, assembly, results, load_names)
             objective: torch.Tensor = compute_objective_funcs(results, assembly)
             logger.info("Computing Jacobian sensitivity for each step:")
             logger.info(" -Step 0/%d sensitivity computed.\r", len(results))
@@ -664,8 +659,6 @@ class StaticImplicitSolver(BaseSolver):
         finally:
             for result in results:
                 result.remove_stored_factorization()
-            if not native:
-                _detach_graph(assembly, None)
         logger.info("All steps sensitivity computation completed.")
         return sensitivity
 
@@ -683,9 +676,8 @@ class StaticImplicitSolver(BaseSolver):
         Yields:
             Coordinates, Jacobian blocks, independent loads and residuals before and after load substitution.
         """
-        native: bool = isinstance(assembly, Assembly)
         for step, result in enumerate(results, start=1):
-            fields = _jacobian_step_fields(assembly, result, load_names, native)
+            fields = _jacobian_step_fields(assembly, result, load_names)
             with _use_result_factor(result):
                 yield fields
             logger.info(" -Step %d/%d sensitivity computed.", step, len(results))
@@ -695,49 +687,11 @@ class StaticImplicitSolver(BaseSolver):
     # region solve iteration
 
 
-def _detach_graph(obj: object, visited: set[int] | None, /) -> None:
-    """Detach tensors reachable through live callback objects.
-
-    Args:
-        obj: Python object whose fields are being visited.
-        visited: Object identities already visited during this traversal.
-    """
-    from ...interfaces import Serializable
-    from ...model.loads import BaseLoad
-
-    seen = set() if visited is None else visited
-    if id(obj) in seen:
-        return
-    seen.add(id(obj))
-    if isinstance(obj, BaseLoad):
-        obj.parameters = obj.parameters.detach()
-    if isinstance(obj, (MutableMapping, list)):
-        for k in list(obj) if isinstance(obj, MutableMapping) else range(len(obj)):
-            v = obj[k]
-            if isinstance(v, torch.Tensor):
-                obj[k] = v.detach()
-            else:
-                _detach_graph(v, seen)
-    elif isinstance(obj, tuple):
-        for v in obj:
-            _detach_graph(v, seen)
-    elif hasattr(obj, "__dict__"):
-        for k in (
-            obj._attribute_names() if isinstance(obj, Serializable) else list(vars(obj))
-        ):
-            v = getattr(obj, k, None)
-            if isinstance(v, torch.Tensor):
-                setattr(obj, k, v.detach())
-            else:
-                _detach_graph(v, seen)
-
-
 def _prepare_jacobian_results(
     solver: StaticImplicitSolver,
-    assembly: object,
-    results: list,
+    assembly: Assembly,
+    results: list[StaticResult],
     names: list[str],
-    native: bool,
     /,
 ) -> None:
     """Restore the working conditions, factors and leaves of a multi-step objective.
@@ -747,7 +701,6 @@ def _prepare_jacobian_results(
         assembly: Assembly supplying the model and working conditions.
         results: Saved equilibria in objective order.
         names: Requested registry keys in evaluation order.
-        native: Use the native assembly view for this result.
     """
     for result in results:
         assembly.set_work_conditions(result.work_conditions)
@@ -760,12 +713,11 @@ def _prepare_jacobian_results(
             k: v.detach().clone().requires_grad_(True) for k, v in blocks.items()
         }
         result.GC = result.GC.detach().clone().requires_grad_(True)
-        if native:
-            result.displacement = assembly.displacement(result.GC)
+        result.displacement = assembly.displacement(result.GC)
 
 
 def _jacobian_step_fields(
-    assembly: object, result: object, names: list[str], native: bool, /
+    assembly: Assembly, result: StaticResult, names: list[str], /
 ) -> tuple[torch.Tensor, list[torch.Tensor], torch.Tensor, torch.Tensor, torch.Tensor]:
     """Collect load views and residual graphs for one adjoint step.
 
@@ -773,21 +725,17 @@ def _jacobian_step_fields(
         assembly: Assembly supplying the model and working conditions.
         result: Saved equilibrium and its factorization.
         names: Requested registry keys in evaluation order.
-        native: Use the native assembly view for this result.
 
     Returns:
         Coordinates, Jacobian blocks, load leaf and both residual graphs.
     """
     assembly.set_work_conditions(result.work_conditions)
     columns = [result.jacobian[n] for n in names]
-    bindings = [assembly.get_load(n) if native else assembly._loads[n] for n in names]
+    bindings = [assembly.get_load(name) for name in names]
     loads, views = _native.adjoint_load_views(
-        [b.parameters if native else b._parameters for b in bindings], result.GC
+        [load.parameters for load in bindings], result.GC
     )
     equilibrium = assembly.assemble_force(GC=result.GC)
     for load, view in zip(bindings, views):
-        if native:
-            load.parameters = view
-        else:
-            load._parameters = view
+        load.parameters = view
     return result.GC, columns, loads, equilibrium, assembly.assemble_force(GC=result.GC)

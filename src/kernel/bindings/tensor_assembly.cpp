@@ -1,10 +1,8 @@
 #include "bindings/tensor_assembly.h"
-#include "model/constraints/execution_plan.h"
 #include "model/assembly/reduced_coordinates.h"
 #include "model/elements/reference_cell.h"
 #include "solver/dynamic/explicit.h"
 #include "solver/dynamic/implicit.h"
-#include "model/assembly/energy_term.h"
 #include <torch/library.h>
 #include <mutex>
 #include <unordered_map>
@@ -15,7 +13,7 @@ namespace torchfea
     {
         std::mutex snapshot_mutex;
         int64_t next_id = 0;
-        std::unordered_map<int64_t, std::shared_ptr<const Assembly>> snapshots;
+        std::unordered_map<int64_t, std::shared_ptr<const AssemblySnapshot>> snapshots;
 
         /// Evaluates the requested field on the assembly snapshot.
         ///
@@ -55,11 +53,11 @@ namespace torchfea
             const ReducedCoordinates coordinates(*assembly);
             const auto positions = (p_nodes + coordinates.displacement(p_gc, p_nodes)).to(assembly->m_device);
             auto total = p_gc.dot(coordinates.reference_load_residual(p_loads));
-            for (const auto &term : energy_terms(*assembly, p_nodes.to(assembly->m_device)))
+            for (const auto &term : assembly->energy_terms(p_nodes.to(assembly->m_device)))
             {
                 const auto &block = *term.m_block;
                 const auto cell_energy =
-                    block.evaluate(positions.index({block.m_nodes}), 0, false, false).m_energy.sum().to(p_gc.device());
+                    block.evaluate_nodes(positions, 0, block.cells().size(0), false, false).m_energy.sum().to(p_gc.device());
                 total =
                     total + (term.m_load_index < 0 ? cell_energy : p_loads[term.m_load_index] * cell_energy);
             }
@@ -231,7 +229,7 @@ namespace torchfea
                                std::vector<std::string> p_laws, at::TensorList p_rows,
                                at::IntArrayRef p_counts, at::TensorList p_parameters)
         {
-            Assembly assembly = *get_tensor_assembly(p_id);
+            AssemblySnapshot assembly = *get_tensor_assembly(p_id);
             auto &regions = assembly.m_material_overrides[p_type];
             regions.clear();
             TORCH_CHECK(p_names.size() == p_laws.size() && p_rows.size() == p_names.size() &&
@@ -317,14 +315,6 @@ namespace torchfea
                     std::move(history.m_accelerations), std::move(history.m_times)};
         }
 
-        /// Creates an initial field directly from the size of the active coordinate reduction.
-        /// @param[in] p_id Registered assembly handle.
-        /// @param[in] p_like Reference coordinates supplying dtype and device.
-        /// @return Zero generalized coordinates.
-        Tensor zero_coordinates(int64_t p_id, const Tensor &p_like)
-        {
-            return p_like.new_zeros({ReducedCoordinates(*get_tensor_assembly(p_id)).size()});
-        }
         /// Maps coordinates between full and reduced representations.
         ///
         /// @param[in] p_id Handle identifying a registered assembly snapshot.
@@ -352,7 +342,6 @@ namespace torchfea
 
         TORCH_LIBRARY(torchfea, m)
         {
-            m.def("zero_coordinates",torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd,TORCH_FN(zero_coordinates)));
             m.def("reduced_mass",
                   torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(reduced_mass)));
             m.def("implicit_dynamics(int _0, Tensor _1, Tensor _2, Tensor _3, Tensor _4, float _5, "
@@ -386,7 +375,7 @@ namespace torchfea
         }
     } // namespace
 
-    std::shared_ptr<const Assembly> get_tensor_assembly(int64_t p_id)
+    std::shared_ptr<const AssemblySnapshot> get_tensor_assembly(int64_t p_id)
     {
         std::lock_guard lock(snapshot_mutex);
         const auto found = snapshots.find(p_id);
@@ -394,7 +383,7 @@ namespace torchfea
         return found->second;
     }
 
-    void check_assembly_inputs(const Assembly &p_assembly, const Tensor &p_gc, const Tensor &p_nodes,
+    void check_assembly_inputs(const AssemblySnapshot &p_assembly, const Tensor &p_gc, const Tensor &p_nodes,
                                const Tensor &p_loads)
     {
         for (const auto &input : {p_gc, p_nodes, p_loads})
@@ -408,22 +397,14 @@ namespace torchfea
                     "Invalid TorchFEA model tensor dimensions");
     }
 
-    int64_t share_tensor_assembly(const Assembly &p_assembly)
+    int64_t share_tensor_assembly(const AssemblySnapshot &p_assembly)
     {
-        auto assembly = std::make_shared<Assembly>(p_assembly);
+        auto assembly = std::make_shared<AssemblySnapshot>(p_assembly);
         assembly->freeze_load_parameters();
         std::lock_guard lock(snapshot_mutex);
         TORCH_CHECK(next_id < INT64_MAX, "TorchFEA assembly snapshot IDs exhausted");
         snapshots.emplace(++next_id, std::move(assembly));
         return next_id;
-    }
-
-    void apply_material_snapshot(Assembly &p_assembly, int64_t p_id)
-    {
-        const auto source = get_tensor_assembly(p_id);
-        TORCH_CHECK(p_assembly.m_instance.m_part == source->m_instance.m_part,
-                    "Material snapshot belongs to another model");
-        p_assembly.m_material_overrides = source->m_material_overrides;
     }
 
     void release_tensor_assembly(int64_t p_id)

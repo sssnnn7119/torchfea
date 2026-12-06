@@ -171,34 +171,35 @@ def test_invalid_native_buffer_reference() -> None:
             )
 
 
-def test_registry_replacement_and_native_archive_fields() -> None:
-    """Keep existing registry views live and roll back an invalid replacement."""
+def test_assembly_registry_and_archive_fields() -> None:
+    """Read registered loads through the public API and restore them from a model record."""
     assembly = torchfea.Assembly()
-    loads = assembly._loads
-    first = torchfea.loads.Pressure("Tet", "Loaded", 0.06)
-    second = torchfea.loads.Pressure("Tet", "Loaded", 0.08)
-    assembly._loads = {"before": first}
-    assembly._loads = {"after": second}
-    assert list(loads) == ["after"]
-    assert loads["after"] is second
-    with pytest.raises(ValueError, match="registry name"):
-        assembly._loads = {"candidate": first, "": second}
-    assert list(loads) == ["after"]
-    assert loads["after"] is second
-    record, _ = assembly._serialize()
+    load = torchfea.loads.Pressure("Tet", "Loaded", 0.08)
+    assembly.add_load(load, "pressure")
+    loads = assembly.get_loads()
+    assert loads["pressure"] is assembly.get_load("pressure") is load
+    loads.clear()
+    assert assembly.get_load("pressure") is load
+    fields, tag = assembly._serialize()
     assert (
-        set(record)
+        set(fields)
         == set(assembly.serialized_attributes)
         == {
-            "_parts",
-            "_instances",
-            "_reference_points",
-            "_loads",
-            "_constraints",
-            "_boundarys",
+            "parts",
+            "instances",
+            "reference_points",
+            "loads",
+            "constraints",
+            "boundaries",
         }
     )
-    assert list(record["_loads"][0]) == ["after"]
+    restored = torchfea.Assembly._deserialize((fields, tag))
+    assert list(restored.get_loads()) == ["pressure"]
+    torch.testing.assert_close(
+        restored.get_load("pressure").parameters, load.parameters
+    )
+    assembly.delete_load("pressure")
+    assert assembly.get_loads() == {}
 
 
 def test_plain_records_and_native_loads_have_distinct_responsibilities() -> None:

@@ -1,5 +1,5 @@
 #pragma once
-#include "model/assembly/energy_term.h"
+#include "model/energy_block.h"
 #include "model/loads/load.h"
 #include "model/obj_base.h"
 

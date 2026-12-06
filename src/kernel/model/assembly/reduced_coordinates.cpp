@@ -15,55 +15,85 @@ namespace torchfea
         }
         using Mat = Eigen::Matrix<double, 3, 3, Eigen::RowMajor>;
     } // namespace
-    ReducedCoordinates::ReducedCoordinates(const Assembly &p_model) : m_assembly(p_model)
+    ReducedCoordinates::ReducedCoordinates(const Instance &p_instance,
+                                           const std::vector<ReferencePoint> &p_references)
+        : m_part(p_instance.m_part), m_reference_points(p_references)
     {
-        const auto &instance = p_model.m_instance;
-        auto count = instance.m_part->m_nodes.size();
-        const size_t references = p_model.m_reference_points.size();
-        const auto node_dofs = instance.redundant_dof_count();
-        const size_t reference_dofs = references ? p_model.m_reference_points.front().redundant_dof_count() : 0;
+        if (!m_part)
+            throw std::invalid_argument("The assembly has no placed mesh");
+        const size_t references = m_reference_points.size();
+        const auto node_dofs = p_instance.redundant_dof_count();
+        const size_t reference_dofs = references ? m_reference_points.front().redundant_dof_count() : 0;
         if (node_dofs > INT32_MAX || (references && references > (INT32_MAX - node_dofs) / reference_dofs))
             throw std::length_error("Reduced coordinate count exceeds 32-bit indexing");
-        auto fixed = fixed_components(instance, p_model.m_boundaries, references);
-        m_fixed = std::move(fixed.m_nodes);
-        m_owner = coupled_node_owners(instance, p_model.m_constraints, references);
         m_dof.assign(node_dofs + reference_dofs * references, -1);
+    }
+
+    ReducedCoordinates::ReducedCoordinates(const AssemblySnapshot &p_model)
+        : ReducedCoordinates(p_model.m_instance, p_model.m_reference_points)
+    {
+        define_required_dofs(p_model);
+    }
+
+    void ReducedCoordinates::define_required_dofs(const AssemblySnapshot &p_assembly)
+    {
+        const auto &instance = p_assembly.m_instance;
+        const auto count = m_part->m_nodes.size();
+        const auto references = m_reference_points.size();
+        auto fixed = fixed_components(instance, p_assembly.m_boundaries, references);
+        m_fixed = std::move(fixed.m_nodes);
+        m_owner = coupled_node_owners(instance, p_assembly.m_constraints, references);
         const auto &rp_fixed = fixed.m_reference_points;
         std::vector<int> used(references);
-        for (const auto &load : p_model.m_loads)
+        for (const auto &load : p_assembly.m_loads)
             if (const auto component = load_model(load.m_kind).reference_component())
                 used.at(load.m_reference) |= 7 << *component;
-        const auto activate = [&](size_t full) {
-            m_dof[full] = static_cast<int>(m_active.size());
-            m_active.push_back(full);
+        const auto activate = [&](size_t p_full) {
+            m_dof[p_full] = static_cast<int>(m_rgc_remain.size());
+            m_rgc_remain.push_back(p_full);
         };
         std::vector<bool> used_nodes(count, false);
         const auto activate_nodes = [&](const auto &p_indices) {
             for (int node : p_indices)
                 used_nodes[node] = true;
         };
-        const auto &part = *instance.m_part;
+        const auto &part = *m_part;
         for (const auto &[name, indices] : part.m_cells)
-            if (p_model.block_enabled(name))
+            if (p_assembly.block_enabled(name))
                 activate_nodes(indices);
-        for (const auto &load : p_model.m_loads)
+        for (const auto &load : p_assembly.m_loads)
             load_model(load.m_kind).mark_nodes(load, part, used_nodes);
+        std::vector<std::vector<int64_t>> coupled(references);
+        std::vector<int64_t> fixed_coupled_dofs;
         for (size_t node = 0; node < count; ++node)
         {
             if (m_owner[node] >= 0)
+            {
                 used[m_owner[node]] = 63;
+                coupled[m_owner[node]].push_back(node);
+                for (int axis = 0; axis < 3; ++axis)
+                    if (m_fixed[node] & (1 << axis))
+                        fixed_coupled_dofs.push_back(3 * node + axis);
+            }
             else if (used_nodes[node])
                 for (int axis = 0; axis < 3; ++axis)
                     if (!(m_fixed[node] & (1 << axis)))
                         activate(3 * node + axis);
         }
         for (size_t rp = 0; rp < references; ++rp)
+        {
             if (used[rp])
                 for (int axis = 0; axis < 6; ++axis)
                     if ((used[rp] & (1 << axis)) && !(rp_fixed[rp] & (1 << axis)))
                         activate(3 * count + 6 * rp + axis);
+            m_coupled_nodes.push_back(at::tensor(coupled[rp], at::kLong));
+            m_centers.push_back(at::tensor(at::ArrayRef<double>(m_reference_points[rp].m_location), at::kDouble));
+        }
+        m_rgc_remain_index = at::tensor(m_rgc_remain, at::kLong);
+        m_fixed_coupled_dofs = at::tensor(fixed_coupled_dofs, at::kLong);
         int64_t offset = 0;
-        for (const auto &load : p_model.m_loads)
+        std::vector<int64_t> reference_rows, reference_load_columns;
+        for (const auto &load : p_assembly.m_loads)
         {
             if (const auto component = load_model(load.m_kind).reference_component())
             {
@@ -71,24 +101,25 @@ namespace torchfea
                 for (int axis = 0; axis < 3; ++axis)
                     if (m_dof[start + axis] >= 0)
                     {
-                        m_reference_rows.push_back(m_dof[start + axis]);
-                        m_reference_load_columns.push_back(offset + axis);
+                        reference_rows.push_back(m_dof[start + axis]);
+                        reference_load_columns.push_back(offset + axis);
                     }
             }
             offset += load.values().size();
         }
+        m_reference_rows = at::tensor(reference_rows, at::kLong);
+        m_reference_load_columns = at::tensor(reference_load_columns, at::kLong);
     }
     Tensor ReducedCoordinates::reference_load_residual(const Tensor &p_loads) const
     {
         auto residual = p_loads.new_zeros({size()});
-        if (m_reference_rows.empty())
+        if (!m_reference_rows.numel())
             return residual;
-        return residual.index_add(0, at::tensor(m_reference_rows, at::kLong),
-                                  -p_loads.index_select(0, at::tensor(m_reference_load_columns, at::kLong)));
+        return residual.index_add(0, m_reference_rows, -p_loads.index_select(0, m_reference_load_columns));
     }
     int ReducedCoordinates::size() const
     {
-        return static_cast<int>(m_active.size());
+        return static_cast<int>(m_rgc_remain.size());
     }
     Kinematics ReducedCoordinates::evaluate(const Vector &p_gc, bool p_derivatives) const
     {
@@ -96,15 +127,15 @@ namespace torchfea
             throw std::invalid_argument("Invalid reduced coordinate count");
         Vector full = Vector::Zero(m_dof.size());
         for (int i = 0; i < size(); ++i)
-            full[m_active[i]] = p_gc[i];
+            full[m_rgc_remain[i]] = p_gc[i];
         Kinematics kinematics;
-        const auto &reference = m_assembly.m_instance.m_part->m_nodes;
+        const auto &reference = m_part->m_nodes;
         auto positions = reference;
         std::vector<Triplet> entries;
         entries.reserve(reference.size() * 3);
         std::vector<Mat> rotations;
         std::vector<std::array<Mat, 3>> first;
-        for (size_t reference_index = 0; reference_index < m_assembly.m_reference_points.size();
+        for (size_t reference_index = 0; reference_index < m_reference_points.size();
              ++reference_index)
         {
             int start = 3 * reference.size() + 6 * reference_index + 3;
@@ -138,7 +169,7 @@ namespace torchfea
             const int rp = m_owner[node_index];
             const size_t start = rp >= 0 ? 3 * reference.size() + 6 * rp : 3 * node_index;
             const auto offset =
-                rp >= 0 ? (position - vector3(m_assembly.m_reference_points[rp].m_location)).eval()
+                rp >= 0 ? (position - vector3(m_reference_points[rp].m_location)).eval()
                         : Eigen::Vector3d::Zero().eval();
             const Eigen::Vector3d displacement =
                 rp >= 0 ? (full.segment<3>(start) + rotations[rp] * offset - offset).eval()
@@ -174,7 +205,7 @@ namespace torchfea
     {
         TORCH_CHECK(p_gc.dim() == 1 && p_gc.numel() == size(), "Invalid reduced coordinate count");
         return at::zeros({static_cast<int64_t>(m_dof.size())}, p_gc.options())
-            .index_copy(0, at::tensor(m_active, at::kLong), p_gc);
+            .index_copy(0, m_rgc_remain_index, p_gc);
     }
 
     std::vector<Tensor> ReducedCoordinates::redundant(const Tensor &p_gc, const Tensor &p_reference) const
@@ -183,33 +214,20 @@ namespace torchfea
         const int64_t nodes = m_owner.size();
         auto displacement = full.narrow(0, 0, 3 * nodes).view({nodes, 3});
         std::vector<Tensor> fields{displacement};
-        std::vector<std::vector<int64_t>> coupled(m_assembly.m_reference_points.size());
-        std::vector<int64_t> fixed;
-        for (int64_t node = 0; node < nodes; ++node)
-            if (m_owner[node] >= 0)
-            {
-                coupled[m_owner[node]].push_back(node);
-                for (int axis = 0; axis < 3; ++axis)
-                    if (m_fixed[node] & (1 << axis))
-                        fixed.push_back(3 * node + axis);
-            }
-        for (size_t rp = 0; rp < coupled.size(); ++rp)
+        for (size_t rp = 0; rp < m_coupled_nodes.size(); ++rp)
         {
-            auto motion = full.narrow(0, 3 * nodes + 6 * rp, 6);
+            const auto motion = full.narrow(0, 3 * nodes + 6 * rp, 6);
             fields.push_back(motion);
-            if (coupled[rp].empty())
+            const auto &indices = m_coupled_nodes[rp];
+            if (!indices.numel())
                 continue;
-            const auto indices = at::tensor(coupled[rp], at::kLong);
-            const auto center =
-                at::tensor(at::ArrayRef<double>(m_assembly.m_reference_points[rp].m_location), at::kDouble);
-            const auto offset = p_reference.index_select(0, indices) - center;
+            const auto offset = p_reference.index_select(0, indices) - m_centers[rp];
             const auto moved =
                 motion.narrow(0, 0, 3) + offset.matmul(rotation(motion.narrow(0, 3, 3)).t()) - offset;
             displacement = displacement.index_copy(0, indices, moved);
         }
-        if (!fixed.empty())
-            displacement =
-                displacement.flatten().index_fill(0, at::tensor(fixed, at::kLong), 0).view({nodes, 3});
+        if (m_fixed_coupled_dofs.numel())
+            displacement = displacement.flatten().index_fill(0, m_fixed_coupled_dofs, 0).view({nodes, 3});
         fields[0] = displacement;
         return fields;
     }
@@ -221,7 +239,7 @@ namespace torchfea
 
     Tensor ReducedCoordinates::reduced(at::TensorList p_fields) const
     {
-        TORCH_CHECK_VALUE(p_fields.size() == 1 + m_assembly.m_reference_points.size(),
+        TORCH_CHECK_VALUE(p_fields.size() == 1 + m_reference_points.size(),
                           "Invalid RGC field count");
         std::vector<Tensor> flat;
         for (size_t i = 0; i < p_fields.size(); ++i)
@@ -230,7 +248,7 @@ namespace torchfea
                               "Invalid RGC field size");
             flat.push_back(p_fields[i].reshape({-1}));
         }
-        return at::cat(flat).index_select(0, at::tensor(m_active, at::kLong));
+        return at::cat(flat).index_select(0, m_rgc_remain_index);
     }
 
     Sparse ReducedCoordinates::curvature(const Kinematics &p_kinematics, const Vector &p_force) const
@@ -243,8 +261,8 @@ namespace torchfea
             {
                 continue;
             }
-            Eigen::Vector3d offset = vector3(m_assembly.m_instance.m_part->m_nodes[node_index]) -
-                                     vector3(m_assembly.m_reference_points[reference_index].m_location);
+            Eigen::Vector3d offset = vector3(m_part->m_nodes[node_index]) -
+                                     vector3(m_reference_points[reference_index].m_location);
             int start = 3 * m_owner.size() + 6 * reference_index + 3;
             Eigen::Vector3d force = p_force.segment<3>(3 * node_index);
             for (int axis = 0; axis < 3; ++axis)

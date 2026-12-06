@@ -1,5 +1,5 @@
 #pragma once
-#include "model/assembly_definition.h"
+#include "model/definition_fields.h"
 
 namespace torchfea
 {

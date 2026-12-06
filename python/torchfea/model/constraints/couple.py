@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import numpy as np
 import torch
@@ -10,9 +10,6 @@ from torchfea import _native
 from torchfea.model.obj_base import _modify_coordinates, _modify_masks
 
 from .base import BaseConstraint
-
-if TYPE_CHECKING:
-    from torchfea.model.assembly import Assembly
 
 
 class Couple(BaseConstraint):
@@ -211,16 +208,6 @@ class Couple(BaseConstraint):
             self._definition_fields, instance_name, set_nodes_name, rp_name
         )
 
-    def initialize(self, assembly: Assembly) -> None:
-        """
-        Bind model data and prepare the cached quantities used during assembly.
-
-        Args:
-            assembly: Assembly providing the model geometry and registered objects.
-        """
-        super().initialize(assembly)
-        _native.initialize_condition(self._definition_fields, assembly._definition)
-
     def get_input_dofs(self) -> NDArray[np.int64]:
         """
         The six reference-point coordinates drive this rigid coupling.
@@ -229,7 +216,7 @@ class Couple(BaseConstraint):
             Get input dofs.
         """
         return _native.couple_dofs(
-            self._definition_fields, self._assembly._RGC_list_indexStart, True
+            self._definition_fields, self._assembly.get_RGC_offsets(), True
         ).numpy()
 
     def get_output_dofs(self) -> NDArray[np.int64]:
@@ -240,7 +227,7 @@ class Couple(BaseConstraint):
             Get output dofs.
         """
         return _native.couple_dofs(
-            self._definition_fields, self._assembly._RGC_list_indexStart, False
+            self._definition_fields, self._assembly.get_RGC_offsets(), False
         ).numpy()
 
     def modify_RGC(self, RGC: list[torch.Tensor]) -> list[torch.Tensor]:
@@ -319,7 +306,7 @@ class Couple(BaseConstraint):
         """
         return _native.couple_response(
             self._definition_fields,
-            self._assembly._RGC_list_indexStart,
+            self._assembly.get_RGC_offsets(),
             RGC,
             R0,
             K_indices,

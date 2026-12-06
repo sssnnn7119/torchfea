@@ -1,6 +1,7 @@
 #include "model/elements/reference_cell.h"
-#include "model/elements/factory.h"
+#include "model/elements/base.h"
 #include "model/elements/dimension3/surfaces/base_surface.h"
+#include <algorithm>
 #include <cmath>
 #include <map>
 #include <stdexcept>
@@ -30,6 +31,80 @@ namespace torchfea
         static const Powers surface[] = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {1, 1, 0},
                                          {2, 0, 0}, {0, 2, 0}, {2, 1, 0}, {1, 2, 0}};
         return p_dimension == 3 ? std::span<const Powers>(solid) : std::span<const Powers>(surface);
+    }
+
+    Tensor differentiate_polynomial(const Tensor &p_coefficients, int64_t p_dimension, int64_t p_axis)
+    {
+        const auto powers = polynomial_powers(p_dimension);
+        TORCH_CHECK_VALUE(p_axis >= 0 && p_axis < p_dimension &&
+                              p_coefficients.size(-1) <= static_cast<int64_t>(powers.size()),
+                          "Invalid polynomial derivative");
+        auto result = at::zeros_like(p_coefficients);
+        for (int term = 0; term < p_coefficients.size(-1); ++term)
+        {
+            auto derivative = powers[term];
+            const int factor = derivative[p_axis]--;
+            if (factor == 0)
+                continue;
+            const auto target = std::find(powers.begin(), powers.end(), derivative) - powers.begin();
+            result.select(-1, target).copy_(factor * p_coefficients.select(-1, term));
+        }
+        return result;
+    }
+
+    Tensor polynomial_basis(const Tensor &p_local, int64_t p_terms)
+    {
+        const int dimension = p_local.size(-1);
+        const auto powers = polynomial_powers(dimension);
+        TORCH_CHECK_VALUE((dimension == 2 || dimension == 3) && p_terms > 0 &&
+                              p_terms <= static_cast<int64_t>(powers.size()),
+                          "Invalid interpolation coordinate shape");
+        std::vector<Tensor> monomials;
+        for (int term = 0; term < p_terms; ++term)
+        {
+            auto value = at::ones_like(p_local.select(-1, 0));
+            for (int axis = 0; axis < dimension; ++axis)
+                if (powers[term][axis])
+                    value = value * p_local.select(-1, axis).pow(powers[term][axis]);
+            monomials.push_back(value);
+        }
+        return at::stack(monomials, -1);
+    }
+
+    std::tuple<Tensor, Tensor, Tensor, std::vector<Tensor>> reference_cell_data(const Tensor &p_like,
+                                                                      const std::string &p_type)
+    {
+        const auto &cell = reference_cell(p_type);
+        std::vector<Tensor> rows, faces;
+        for (const auto &row : cell.m_coefficients)
+            rows.push_back(at::tensor(row, at::kDouble));
+        for (const auto &face : cell.m_faces)
+            faces.push_back(at::tensor(face, at::kLong));
+        return {at::stack(rows).to(p_like.options()),
+                points(cell.m_points).slice(1, 0, cell.m_dimension).to(p_like.options()),
+                at::tensor(cell.m_weights, at::kDouble).to(p_like.options()), faces};
+    }
+
+    std::vector<Tensor> shape_coefficients(const Tensor &p_value, int64_t p_dimension)
+    {
+        std::vector<Tensor> first, second;
+        for (int axis = 0; axis < p_dimension; ++axis)
+        {
+            first.push_back(differentiate_polynomial(p_value, p_dimension, axis));
+            std::vector<Tensor> row;
+            for (int other = 0; other < p_dimension; ++other)
+                row.push_back(differentiate_polynomial(first.back(), p_dimension, other));
+            second.push_back(at::stack(row));
+        }
+        return {p_value, at::stack(first), at::stack(second)};
+    }
+
+    std::tuple<Tensor, Tensor, Tensor> interpolate_shapes(const Tensor &p_local, at::TensorList p_shapes)
+    {
+        const auto terms = polynomial_basis(p_local, p_shapes[0].size(-1));
+        return {at::einsum("am,...m->...a", {p_shapes[0], terms}),
+                at::einsum("iam,...m->...ia", {p_shapes[1], terms}),
+                at::einsum("ijam,...m->...ija", {p_shapes[2], terms})};
     }
 
     std::pair<Tensor, Tensor> ReferenceCell::shape_functions() const

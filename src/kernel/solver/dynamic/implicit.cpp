@@ -1,7 +1,6 @@
 #include "solver/dynamic/implicit.h"
 #include "model/assembly/potential.h"
 #include "solver/sparse_solver.h"
-#include "solver/iteration_output.h"
 #include <iostream>
 #include <torch/library.h>
 
@@ -36,85 +35,6 @@ namespace torchfea
             Sparse result(p_size, p_size);
             result.setFromTriplets(entries.begin(), entries.end());
             return result;
-        }
-
-        /// Solves one implicit displacement increment.
-        ///
-        /// @param[in,out] p_potential Assembly potential supplying energy, residual and tangent.
-        /// @param[in] p_previous State at the preceding step.
-        /// @param[in] p_predictor Predicted generalized displacement for the time step.
-        /// @param[in] p_inertia Effective mass operator for the time-discrete system.
-        /// @param[in] p_iterations Number or limit of nonlinear iterations for this solve.
-        /// @param[in] p_tolerance Residual tolerance for the equilibrium solve.
-        /// @param[in,out] p_potential_energy Potential energy at the displacement iterate.
-        /// @param[in,out] p_report_coordinates Coordinates retained for solver diagnostics.
-        /// @return One implicit displacement increment.
-        Vector displacement_step(Potential &p_potential, const Vector &p_previous, const Vector &p_predictor,
-                                 const Sparse &p_inertia, int64_t p_iterations, double p_tolerance,
-                                 double &p_potential_energy, std::optional<Vector> &p_report_coordinates)
-        {
-            auto current = p_previous;
-            auto kinetic = [&](const Vector &value) {
-                const Vector diff = value - p_predictor;
-                return diff.dot(p_inertia * diff) / 2;
-            };
-            SparseSolver solver;
-            int small_steps = 0;
-            const auto started = SolverClock::now();
-            for (int64_t iteration = 0; iteration <= p_iterations; ++iteration)
-            {
-                const auto step_start = SolverClock::now();
-                auto state = p_potential.evaluate(current, true);
-                state.m_residual += p_inertia * (current - p_predictor);
-                state.m_tangent += p_inertia;
-                const auto assembled = SolverClock::now();
-                auto step = solver.newton_step(state.m_tangent, state.m_residual);
-                const auto solved = SolverClock::now();
-                const double error = state.m_residual.lpNorm<Eigen::Infinity>();
-                const double length = step.lpNorm<Eigen::Infinity>();
-                double slope = step.dot(state.m_residual);
-                if (slope > 0)
-                {
-                    std::cout << "the newton dirction is not the decrease direction" << std::endl;
-                    step = -step;
-                    slope = -slope;
-                }
-                const double initial = state.m_energy + kinetic(current);
-                Vector trial;
-                double alpha = 1, trial_potential = state.m_energy, energy = initial;
-                for (; alpha >= 1e-12; alpha *= 0.5)
-                {
-                    trial = current + alpha * step;
-                    trial_potential = p_potential.evaluate(trial, false).m_energy;
-                    energy = trial_potential + kinetic(trial);
-                    if (std::isfinite(energy) && energy <= initial + 0.3 * alpha * slope &&
-                        alpha * length <= 1e10)
-                        break;
-                }
-                if (alpha < 1e-12)
-                {
-                    TORCH_CHECK(error <= p_tolerance, "Newmark line search failed");
-                    return current;
-                }
-                small_steps = alpha < 0.01 ? small_steps + 1 : std::max(0, small_steps - 5);
-                if (small_steps > 10)
-                {
-                    TORCH_CHECK(error < 1e-3, "Newmark line search repeatedly accepted small increments");
-                    std::cout << "low alpha, but convergence achieved" << std::endl;
-                    p_report_coordinates = current;
-                    return current;
-                }
-                p_potential_energy = trial_potential;
-                current = std::move(trial);
-                const auto finished = SolverClock::now();
-                print_iteration(iteration + 1, alpha, elapsed(started, finished), energy, std::nullopt, error,
-                                {elapsed(step_start, assembled), elapsed(assembled, solved),
-                                 elapsed(solved, finished), elapsed(step_start, finished)});
-                if (length < p_tolerance && error < p_tolerance)
-                    return current;
-            }
-            std::cout << "maximum iteration reached" << std::endl;
-            TORCH_CHECK(false, "Newmark iteration limit reached");
         }
 
         /// Updates the Newmark velocity and acceleration.
@@ -196,12 +116,96 @@ namespace torchfea
         }
     } // namespace
 
+    void DynamicImplicitSolver::print_iteration(int64_t p_iteration, double p_alpha, double p_total, double p_energy,
+                                                double p_error, const std::array<double, 4> &p_times)
+    {
+        print_iteration_row(p_iteration, {
+            {"iter", std::to_string(p_iteration), 8},
+            {"alpha", fixed_decimal(p_alpha), 8},
+            {"total", fixed_decimal(p_total), 15},
+            {"energy", scientific_decimal(p_energy), 15},
+            {"error", scientific_decimal(p_error), 15},
+            {"assemble", fixed_decimal(p_times[0]), 15},
+            {"linearEQ", fixed_decimal(p_times[1]), 15},
+            {"line search", fixed_decimal(p_times[2]), 15},
+            {"step", fixed_decimal(p_times[3]), 15}});
+    }
+
+    Vector DynamicImplicitSolver::displacement_step(Potential &p_potential, const Vector &p_previous,
+                                                     const Vector &p_predictor, const Sparse &p_inertia,
+                                                     double &p_potential_energy,
+                                                     std::optional<Vector> &p_report_coordinates) const
+    {
+        auto current = p_previous;
+        auto kinetic = [&](const Vector &value) {
+            const Vector diff = value - p_predictor;
+            return diff.dot(p_inertia * diff) / 2;
+        };
+        SparseSolver solver;
+        int small_steps = 0;
+        const auto started = SolverClock::now();
+        for (int64_t iteration = 0; iteration <= m_iterations; ++iteration)
+        {
+            const auto step_start = SolverClock::now();
+            auto state = p_potential.evaluate(current, true);
+            state.m_residual += p_inertia * (current - p_predictor);
+            state.m_tangent += p_inertia;
+            const auto assembled = SolverClock::now();
+            auto step = solver.newton_step(state.m_tangent, state.m_residual);
+            const auto solved = SolverClock::now();
+            const double error = state.m_residual.lpNorm<Eigen::Infinity>();
+            const double length = step.lpNorm<Eigen::Infinity>();
+            double slope = step.dot(state.m_residual);
+            if (slope > 0)
+            {
+                std::cout << "the newton dirction is not the decrease direction" << std::endl;
+                step = -step;
+                slope = -slope;
+            }
+            const double initial = state.m_energy + kinetic(current);
+            Vector trial;
+            double alpha = 1, trial_potential = state.m_energy, energy = initial;
+            for (; alpha >= 1e-12; alpha *= 0.5)
+            {
+                trial = current + alpha * step;
+                trial_potential = p_potential.evaluate(trial, false).m_energy;
+                energy = trial_potential + kinetic(trial);
+                if (std::isfinite(energy) && energy <= initial + 0.3 * alpha * slope &&
+                    alpha * length <= 1e10)
+                    break;
+            }
+            if (alpha < 1e-12)
+            {
+                TORCH_CHECK(error <= m_tolerance, "Newmark line search failed");
+                return current;
+            }
+            small_steps = alpha < 0.01 ? small_steps + 1 : std::max(0, small_steps - 5);
+            if (small_steps > 10)
+            {
+                TORCH_CHECK(error < 1e-3, "Newmark line search repeatedly accepted small increments");
+                std::cout << "low alpha, but convergence achieved" << std::endl;
+                p_report_coordinates = current;
+                return current;
+            }
+            p_potential_energy = trial_potential;
+            current = std::move(trial);
+            const auto finished = SolverClock::now();
+            print_iteration(iteration + 1, alpha, elapsed(started, finished), energy, error,
+                            {elapsed(step_start, assembled), elapsed(assembled, solved),
+                             elapsed(solved, finished), elapsed(step_start, finished)});
+            if (length < m_tolerance && error < m_tolerance)
+                return current;
+        }
+        std::cout << "maximum iteration reached" << std::endl;
+        TORCH_CHECK(false, "Newmark iteration limit reached");
+    }
+
     DynamicImplicitSolver::DynamicImplicitSolver(double p_step, double p_end, double p_beta, double p_gamma,
                                                 int64_t p_iterations, double p_tolerance)
         : m_step(p_step), m_end(p_end), m_beta(p_beta), m_gamma(p_gamma),
           m_iterations(p_iterations), m_tolerance(p_tolerance) {}
 
-    DynamicResult DynamicImplicitSolver::solve(const Assembly &p_assembly, const Tensor &p_gc,
+    DynamicResult DynamicImplicitSolver::solve(const AssemblySnapshot &p_assembly, const Tensor &p_gc,
                                                 const Tensor &p_velocity, const Tensor &p_mass_indices,
                                                 const Tensor &p_mass_values,
                                                 const std::optional<Tensor> &p_assembly_gc) const
@@ -209,7 +213,7 @@ namespace torchfea
         TORCH_CHECK_VALUE(std::isfinite(m_step) && m_step > 0 && std::isfinite(m_end) && m_beta > 0,
                           "Invalid implicit time controls");
         const auto started = SolverClock::now();
-        auto potential = p_assembly.prepare_potential();
+        auto potential = p_assembly.initialize();
         TORCH_CHECK_VALUE(p_gc.dim() == 1 && p_gc.numel() == potential.size() &&
                               p_velocity.sizes() == p_gc.sizes() && p_gc.scalar_type() == at::kDouble &&
                               p_velocity.scalar_type() == at::kDouble && p_gc.device().is_cpu() &&
@@ -258,8 +262,8 @@ namespace torchfea
             step_start = SolverClock::now();
             const Vector predictor =
                 previous + m_step * velocity + (m_step * m_step * (1 - 2 * m_beta) / 2) * acceleration;
-            auto current = displacement_step(potential, previous, predictor, inertia, m_iterations,
-                                             m_tolerance, potential_energy, report_coordinates);
+            auto current = displacement_step(potential, previous, predictor, inertia, potential_energy,
+                                             report_coordinates);
             std::cout << "total_iter:" << times.size() - 1
                       << ", total_time:" << fixed_decimal(elapsed(step_start, SolverClock::now()))
                       << std::endl;

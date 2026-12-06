@@ -1,53 +1,90 @@
 #pragma once
 #include "torchfea.h"
 #include <filesystem>
+#include <map>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
 #include <vector>
+
+struct zip;
+
 namespace torchfea
 {
-    class FEAController;
-    class StaticResult;
     /// JSON value tree and referenced array buffers borrowed until the write returns.
     struct ArchiveRecordInput
     {
         std::string_view m_document;
         std::span<const torchfea_bytes> m_arrays;
     };
-    /// Writes a standalone result that has no underlying solver handle.
-    /// @param[in] p_path Archive destination.
-    /// @param[in] p_record Versioned metadata and numerical array payloads.
-    void write_archive_record(const std::filesystem::path &p_path, const ArchiveRecordInput &p_record);
-    /// Reads the descriptor and its buffers from an existing NPZ.
-    /// @param[in] p_path Archive source.
-    /// @return Descriptor followed by raw arrays. Empty when the record is absent.
-    std::vector<std::string> read_archive_record(const std::filesystem::path &p_path);
-    /// Reads a native source snapshot from a model archive.
-    /// @param[in] p_path Archive source.
-    /// @return Source bytes when present and stored as a native byte array.
-    std::optional<std::string> archive_source(const std::filesystem::path &p_path);
+    /// Reads named NumPy entries and writes them as one NPZ transaction.
+    class Archive
+    {
+      public:
+        using Fields = std::map<std::string, std::string>;
 
-    /// Archives a model in the native NPZ format.
-    /// @param[in] p_model Model with its original mesh definition and analysis configuration.
-    /// @param[in] p_path Output archive path.
-    /// @param[in] p_include_source Stores the C++ source snapshot alongside the inputs.
-    /// @param[in] p_record Optional editable definition to commit with the model.
-    void save_model_archive(const FEAController &p_model, const std::filesystem::path &p_path,
-                            bool p_include_source, const ArchiveRecordInput *p_record = nullptr);
-    /// Restores a native NPZ model.
-    /// @param[in] p_path Existing model archive.
-    /// @return Independently owned analysis configuration.
-    FEAController load_model_archive(const std::filesystem::path &p_path);
-    /// Reads a converged native result without an in-memory solver factorization.
-    /// @param[in] p_path Native result archive.
-    /// @return Owned equilibrium fields and diagnostics.
-    StaticResult load_result_archive(const std::filesystem::path &p_path);
-    /// Writes displacement and equilibrium diagnostics to an NPZ archive.
-    /// @param[in] p_result Converged solution.
-    /// @param[in] p_path Output archive path.
-    /// @param[in] p_record Optional identities and editable load state to commit with the result.
-    void save_result_archive(const StaticResult &p_result, const std::filesystem::path &p_path,
-                             const ArchiveRecordInput *p_record = nullptr);
+        /// Opens a single readable snapshot of an existing NPZ file.
+        /// @param[in] p_path Path to the NPZ file.
+        explicit Archive(const std::filesystem::path &p_path);
+        /// Tests whether the archive contains a named entry.
+        /// @param[in] p_name Entry name without the .npy extension.
+        /// @return Whether the entry exists.
+        bool contains(const std::string &p_name) const;
+        /// Reads the raw payload of a NumPy entry.
+        /// @param[in] p_name Entry name without the .npy extension.
+        /// @return Owned payload bytes.
+        std::string read_bytes(const std::string &p_name) const;
+        /// Reads a contiguous numeric array in native storage order.
+        /// @param[in] p_name Entry name without the .npy extension.
+        /// @return Decoded numeric values.
+        template <class Value> std::vector<Value> read_array(const std::string &p_name) const;
+        /// Reads a numeric NumPy scalar.
+        /// @param[in] p_name Entry name without the .npy extension.
+        /// @return Decoded scalar.
+        template <class Value> Value read_scalar(const std::string &p_name) const;
+        /// Encodes a byte string as a NumPy uint8 array.
+        /// @param[in] p_bytes Raw payload.
+        /// @return Encoded NumPy entry.
+        static std::string encode_bytes(std::string_view p_bytes);
+        /// Encodes a contiguous numeric array in native storage order.
+        /// @param[in] p_values Contiguous scalars or Cartesian points.
+        /// @return Encoded NumPy entry.
+        template <class Value> static std::string encode_array(std::span<const Value> p_values);
+        /// Encodes a NumPy scalar.
+        /// @param[in] p_value Scalar value.
+        /// @return Encoded NumPy entry.
+        template <class Value> static std::string encode_scalar(Value p_value);
+        /// Commits named NumPy entries and optional metadata together.
+        /// @param[in] p_path Output archive path.
+        /// @param[in] p_fields Owned NumPy entries keyed by name without the .npy extension.
+        /// @param[in] p_record Optional versioned descriptor and borrowed buffers.
+        static void write(const std::filesystem::path &p_path, Fields p_fields,
+                          const std::optional<ArchiveRecordInput> &p_record = std::nullopt);
+        /// Reads the structured record and its buffers.
+        /// @return Descriptor followed by raw arrays. Empty when the record is absent.
+        std::vector<std::string> read_record() const;
+        /// Reads the source snapshot embedded in a model archive.
+        /// @return Native source snapshot bytes when present.
+        std::optional<std::string> read_source() const;
+      private:
+        struct Entry
+        {
+            std::string m_header;
+            std::string m_bytes;
+        };
+
+        /// Reads an entry with its NumPy header for format validation.
+        /// @param[in] p_name Entry name without the .npy extension.
+        /// @return Owned header and payload.
+        Entry read_entry(const std::string &p_name) const;
+        /// Validates a NumPy numeric entry and copies its payload in native order.
+        /// @param[in] p_name Entry name without the .npy extension.
+        /// @param[in] p_scalar Whether to require a scalar shape.
+        /// @return Decoded numeric values.
+        template <class Value> std::vector<Value> read_values(const std::string &p_name, bool p_scalar) const;
+
+        std::unique_ptr<zip, void (*)(zip *)> m_archive;
+    };
 } // namespace torchfea

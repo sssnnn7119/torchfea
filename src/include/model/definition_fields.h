@@ -3,21 +3,23 @@
 #include "model/definition_members.h"
 #include <bitset>
 #include <map>
+#include <memory>
 #include <mutex>
 
 namespace torchfea
 {
     class DefinitionRegistry;
-    class DefinitionFields;
 
     /// Mutable fields of a model definition. Tensor entries retain their autograd edges.
     class DefinitionFields : public torch::CustomClassHolder
     {
       public:
         /// Creates the native fields for one concrete model class.
+        /// @param[in] p_type Base-to-derived class name separated by dots.
         explicit DefinitionFields(std::string p_type);
         /// Publishes constructor fields together while preserving this object's registry identity.
         /// A failed conversion or validation leaves the previous definition intact.
+        /// @param[in] p_initialize Callback that fills the staged definition.
         template <class Initialize> void initialize(Initialize p_initialize)
         {
             std::lock_guard lock(m_mutex);
@@ -32,6 +34,8 @@ namespace torchfea
             m_midpoints_initialized = staged.m_midpoints_initialized;
         }
         /// Returns whether this object implements the requested built-in class interface.
+        /// @param[in] p_class Built-in interface to check.
+        /// @return Whether the definition implements the requested interface.
         bool supports(DefinitionClass p_class) const
         {
             return m_classes.test(static_cast<size_t>(p_class));
@@ -39,92 +43,160 @@ namespace torchfea
         /// Class of the domain object represented by these fields.
         std::string m_type;
         /// Assigns an integer sequence, including an empty list.
+        /// @param[in] p_name Name of the integer-list field.
+        /// @param[in] p_values Indices in caller order, moved into the definition.
         void set_indices(const std::string &p_name, std::vector<int64_t> p_values);
         /// Replaces a named collection of local mesh index tables.
+        /// @param[in] p_name Name of the index-table collection.
+        /// @param[in] p_tables Set names and their local zero-based index tensors.
         void set_tables(const std::string &p_name, c10::Dict<std::string, at::Tensor> p_tables);
         /// Lists the sets in one collection, preserving registration order.
+        /// @param[in] p_name Name of the index-table collection.
+        /// @return Registered set names.
         std::vector<std::string> table_names(const std::string &p_name) const;
         /// Returns a tensor sharing the editable storage of one set.
+        /// @param[in] p_name Name of the index-table collection.
+        /// @param[in] p_key Registered set name.
+        /// @return Local index tensor sharing its registered storage.
         at::Tensor table(const std::string &p_name, const std::string &p_key) const;
         using IndexMember = DefinitionMember<IndexTables> MeshSetsMembers::*;
         /// Lists the user-defined names in a declared mesh table.
+        /// @param[in] p_member Declared mesh-set member.
+        /// @return Names available in the selected member.
         std::vector<std::string> index_names(IndexMember p_member) const;
         /// Reads the shared index tensor for a user-defined set.
+        /// @param[in] p_member Declared mesh-set member.
+        /// @param[in] p_key Registered set name.
+        /// @return Zero-based indices in the part's local order.
         at::Tensor index_set(IndexMember p_member, const std::string &p_key) const;
         /// Replaces a single selection in its owning table.
+        /// @param[in] p_member Declared mesh-set member.
+        /// @param[in] p_key Set name to add or replace.
+        /// @param[in] p_rows Zero-based local indices to store.
         void set_index_set(IndexMember p_member, const std::string &p_key, at::Tensor p_rows);
         /// Removes a single selection from its owning table.
+        /// @param[in] p_member Declared mesh-set member.
+        /// @param[in] p_key Registered set name to erase.
         void erase_index_set(IndexMember p_member, const std::string &p_key);
         /// Lists named face selections.
+        /// @return Names of the available surface selections.
         std::vector<std::string> face_names() const;
         /// Removes a named face selection and its cached connectivity.
+        /// @param[in] p_key Registered surface name.
         void erase_face(const std::string &p_key);
         /// Updates one named index set.
+        /// @param[in] p_name Name of the index-table collection.
+        /// @param[in] p_key Set name to add or replace.
+        /// @param[in] p_rows Local zero-based indices to store.
         void set_table(const std::string &p_name, const std::string &p_key, at::Tensor p_rows);
         /// Removes one named index set.
+        /// @param[in] p_name Name of the index-table collection.
+        /// @param[in] p_key Registered set name to erase.
         void erase_table(const std::string &p_name, const std::string &p_key);
         /// Retrieves an owned namespace of child objects such as element blocks or materials.
+        /// @param[in] p_name Name of the child registry member.
+        /// @return Shared ownership of the registered child definitions.
         c10::intrusive_ptr<DefinitionRegistry> children(const std::string &p_name) const;
         /// Attaches a prepared namespace to its parent in a single update.
+        /// @param[in] p_name Name of the child registry member.
+        /// @param[in] p_children Registry whose ownership is transferred into the definition.
         void set_children(const std::string &p_name, c10::intrusive_ptr<DefinitionRegistry> p_children);
-        /// Returns active material names and their optional local element rows.
+        /// Returns the material contributions of the element block.
+        /// @return Material names and matching zero-based rows, with None for a whole-block assignment.
         std::tuple<std::vector<std::string>, std::vector<std::optional<at::Tensor>>> material_contributions()
             const;
         using FaceSelection = c10::List<std::tuple<at::Tensor, int64_t>>;
         using Edge = std::tuple<int64_t, int64_t>;
         /// Replaces named oriented surface selections atomically.
+        /// @param[in] p_faces Surface names with element-label tensors and side numbers.
         void set_faces(c10::Dict<std::string, FaceSelection> p_faces);
         /// Returns the selected element labels and side numbers for a named surface.
+        /// @param[in] p_key Registered surface name.
+        /// @return Pairs of original element labels and side numbers.
         FaceSelection faces(const std::string &p_key) const;
         /// Updates one surface without replacing the surrounding mapping.
+        /// @param[in] p_key Surface name to add or replace.
+        /// @param[in] p_faces Element labels and side numbers for the selection.
         void set_face(const std::string &p_key, FaceSelection p_faces);
         using Connectivity = c10::Dict<std::string, c10::List<at::Tensor>>;
         /// Restores integration faces for meshes archived without their element-side labels.
+        /// @param[in] p_cells Surface names with zero-based local connectivity blocks.
         void set_connectivity(Connectivity p_cells);
         /// Appends a face block from a placed native archive.
+        /// @param[in] p_key Surface name receiving the new block.
+        /// @param[in] p_cells Zero-based local indices with one row per face.
         void append_connectivity(const std::string &p_key, const at::Tensor &p_cells);
         /// Returns native integration faces for an authored or restored surface.
+        /// @param[in] p_key Registered surface name.
+        /// @return Face blocks grouped by width with zero-based local node indices.
         std::vector<at::Tensor> named_surface(const std::string &p_key) const;
         /// Replaces the directed edge-to-midpoint mapping from rows [start, end, midpoint].
+        /// @param[in] p_rows Three-column tensor of zero-based local node indices.
         void set_midpoints(const at::Tensor &p_rows);
         /// Returns directed edges in the midpoint mapping.
+        /// @return Directed pairs of local start and end node indices.
         std::vector<Edge> midpoint_keys() const;
         /// Finds the midpoint assigned to a directed edge.
+        /// @param[in] p_edge Local start and end node indices.
+        /// @return Local midpoint index when the directed edge is registered.
         std::optional<int64_t> midpoint(Edge p_edge) const;
         /// Inserts, replaces or removes the midpoint assigned to one directed edge.
+        /// @param[in] p_edge Local start and end node indices.
+        /// @param[in] p_node Local midpoint index or None to remove the assignment.
         void set_midpoint(Edge p_edge, const std::optional<int64_t> &p_node);
         /// Collects like-typed solid blocks in caller order, preserving their element labels.
+        /// @param[in] p_names Registered solid block names in concatenation order.
+        /// @return Cell type, zero-based connectivity and original element labels.
         std::tuple<std::string, at::Tensor, at::Tensor> merge_blocks(
             const std::vector<std::string> &p_names) const;
         /// Checks replacement names and elevates the selected linear mesh and node sets.
+        /// @param[in] p_names Linear solid block names in elevation order.
+        /// @param[in] p_new_names Replacement names in the same order as the source blocks.
+        /// @param[in] p_sets Names of node sets to expand with edge midpoints.
+        /// @return Elevated nodes, cell types, connectivity, edge midpoint rows and expanded node sets.
         std::tuple<at::Tensor, std::vector<std::string>, std::vector<at::Tensor>, at::Tensor,
                    std::vector<at::Tensor>>
         elevate_blocks(const std::vector<std::string> &p_names, const std::vector<std::string> &p_new_names,
                        const std::vector<std::string> &p_sets) const;
         /// Collects oriented faces across registered element blocks for the requested original labels.
+        /// @param[in] p_labels Tensors of original element labels, one per side selection.
+        /// @param[in] p_sides Side numbers in the same order as the element-label tensors.
+        /// @return Oriented local connectivity grouped by face width.
         std::vector<at::Tensor> surface_cells(const std::vector<at::Tensor> &p_labels,
                                               const std::vector<int64_t> &p_sides) const;
         /// Returns the names of fields assigned to this object.
+        /// @return Names of fields that are present, including explicitly cleared fields.
         std::vector<std::string> names() const;
         /// Reads a declared member under the definition lock.
+        /// @param[in] p_member Pointer-to-member selecting a statically declared field.
+        /// @return Current value, with shared ownership of tensor or object storage.
         template <class T, class Group> c10::IValue read(DefinitionMember<T> Group::*p_member) const
         {
             std::lock_guard lock(m_mutex);
             return m_members.field(p_member).get();
         }
         /// Updates a declared member under the definition lock.
+        /// @param[in] p_member Pointer-to-member selecting a statically declared field.
+        /// @param[in] p_value Value to move into the member.
         template <class T, class Group> void write(DefinitionMember<T> Group::*p_member, c10::IValue p_value)
         {
             std::lock_guard lock(m_mutex);
             m_members.edit(p_member).set(std::move(p_value));
         }
         /// Returns the current value of a named field.
+        /// @param[in] p_name Registered field name.
+        /// @return Current value, including None for an explicitly cleared field.
+        /// @throws std::out_of_range If the extension field is absent.
         c10::IValue get(const std::string &p_name) const;
         /// Replaces a field while retaining ownership of its tensor storage.
+        /// @param[in] p_name Registered field name.
+        /// @param[in] p_value Value to move into the field.
         void set(const std::string &p_name, c10::IValue p_value);
         /// Copies field bindings while sharing the tensor values.
+        /// @return Independent definition with shared tensor storage.
         c10::intrusive_ptr<DefinitionFields> copy() const;
         /// Returns an identity shared by all language wrappers for this object.
+        /// @return Identifier valid for the lifetime of this definition.
         int64_t identity() const;
 
       private:
@@ -141,26 +213,39 @@ namespace torchfea
     {
       public:
         /// Lists object names in registration order.
+        /// @return Registered names in insertion order.
         std::vector<std::string> names() const;
         /// Returns the number of registrations.
+        /// @return Number of objects registered under distinct names.
         int64_t size() const;
-        /// Returns the name at its insertion index.
-        std::string name_at(int64_t p_index) const;
-        /// Returns the insertion index for a registered object name.
-        int64_t index_of(const std::string &p_name) const;
         /// Checks whether a name is registered.
+        /// @param[in] p_name Name to look up.
+        /// @return Whether the registry contains the name.
         bool contains(const std::string &p_name) const;
         /// Returns a registered definition.
+        /// @param[in] p_name Registered name.
+        /// @return Shared ownership of the stored definition.
+        /// @throws std::out_of_range If the name is missing.
         c10::intrusive_ptr<DefinitionFields> get(const std::string &p_name) const;
         /// Registers a definition under an explicit or automatically generated name.
+        /// @param[in] p_name Explicit name, or None for automatic generation.
+        /// @param[in] p_prefix Prefix for generated names.
+        /// @param[in] p_fields Shared definition to retain in the registry.
+        /// @return Name committed to the registry.
         std::string add(const std::optional<std::string> &p_name, const std::string &p_prefix,
                         c10::intrusive_ptr<DefinitionFields> p_fields);
         /// Atomically replaces a namespace, keeping existing registry views live.
+        /// @param[in] p_names Replacement names in insertion order.
+        /// @param[in] p_fields Definitions in the same order as the replacement names.
+        /// @throws c10::ValueError If the inputs differ in length or a name is empty or duplicated.
         void replace(std::vector<std::string> p_names,
                      const std::vector<c10::intrusive_ptr<DefinitionFields>> &p_fields);
         /// Iterates definitions in deterministic solver order.
+        /// @return Definitions keyed by name in lexical solver order.
         std::map<std::string, c10::intrusive_ptr<DefinitionFields>> entries() const;
         /// Removes a named registration and returns whether its last alias was removed.
+        /// @param[in] p_name Registered name to erase.
+        /// @return Whether no remaining registration refers to the removed definition.
         bool erase(const std::string &p_name);
 
       private:
@@ -169,102 +254,4 @@ namespace torchfea
         std::map<std::string, c10::intrusive_ptr<DefinitionFields>> m_objects;
     };
 
-    /// Owns the editable object graph, its coordinate layout and the compiled item definitions.
-    class AssemblyDefinition : public torch::CustomClassHolder
-    {
-      public:
-        /// Creates the six namespaces of an editable assembly.
-        AssemblyDefinition() = default;
-        /// Returns the editable parts registry.
-        c10::intrusive_ptr<DefinitionRegistry> parts() const
-        {
-            return m_parts;
-        }
-        /// Returns the editable instances registry.
-        c10::intrusive_ptr<DefinitionRegistry> instances() const
-        {
-            return m_instances;
-        }
-        /// Returns the editable loads registry.
-        c10::intrusive_ptr<DefinitionRegistry> loads() const
-        {
-            return m_loads;
-        }
-        /// Returns the editable boundaries registry.
-        c10::intrusive_ptr<DefinitionRegistry> boundaries() const
-        {
-            return m_boundaries;
-        }
-        /// Returns the editable constraints registry.
-        c10::intrusive_ptr<DefinitionRegistry> constraints() const
-        {
-            return m_constraints;
-        }
-        /// Returns the editable reference points registry.
-        c10::intrusive_ptr<DefinitionRegistry> reference_points() const
-        {
-            return m_reference_points;
-        }
-
-        /// Returns a live view of a named namespace.
-        c10::intrusive_ptr<DefinitionRegistry> registry(const std::string &p_kind) const;
-        /// Resolves an object name within one namespace or across the model.
-        std::string resolve(const std::string &p_kind, const std::string &p_name) const;
-        /// Freezes all placed material parameters in a single numerical snapshot.
-        int64_t material_snapshot(int64_t p_id) const;
-        /// Compiles registered loads, references and constraints on a placed mesh snapshot.
-        int64_t compile() const;
-        /// Allocates redundant fields and assigns offsets to the registered objects.
-        void initialize_layout();
-        /// Returns the prefix sums of redundant coordinate counts.
-        std::vector<int64_t> offsets() const
-        {
-            return m_offsets;
-        }
-        /// Returns the current redundant coordinate tensors.
-        std::vector<at::Tensor> coordinates() const
-        {
-            return m_coordinates;
-        }
-        /// Updates the redundant coordinates after a solve.
-        void set_coordinates(std::vector<at::Tensor> p_fields)
-        {
-            m_coordinates = std::move(p_fields);
-        }
-        /// Collects placed reference coordinates, retaining geometry and placement gradients.
-        at::Tensor nodes() const;
-        /// Expands a reduced state into the editable objects' individual coordinate blocks.
-        std::vector<at::Tensor> expand(int64_t p_snapshot, const at::Tensor &p_gc) const;
-        /// Projects per-object fields into the solver's independent coordinate order.
-        at::Tensor reduce(int64_t p_snapshot, const std::vector<at::Tensor> &p_fields) const;
-        /// Saves the dependency order of the user-supplied constraint strategies.
-        void plan_constraints(const std::vector<std::string> &p_names, const std::vector<at::Tensor> &p_reads,
-                              const std::vector<at::Tensor> &p_writes);
-        /// Returns the producer-first constraint names.
-        std::vector<std::string> constraint_names() const
-        {
-            return m_constraint_names;
-        }
-
-        using Flags = c10::Dict<std::string, std::optional<bool>>;
-        using LoadValues = c10::Dict<std::string, at::Tensor>;
-        using WorkCondition = std::tuple<Flags, Flags, Flags, Flags, LoadValues>;
-        /// Captures activation flags and independent copies of current load values.
-        WorkCondition work_conditions() const;
-        /// Restores work conditions and reports whether the active coordinate map changed.
-        bool set_work_conditions(const WorkCondition &p_conditions);
-        /// Packs active load tensors in numerical assembly order, preserving their graph.
-        at::Tensor parameters() const;
-
-      private:
-        c10::intrusive_ptr<DefinitionRegistry> m_parts = c10::make_intrusive<DefinitionRegistry>();
-        c10::intrusive_ptr<DefinitionRegistry> m_instances = c10::make_intrusive<DefinitionRegistry>();
-        c10::intrusive_ptr<DefinitionRegistry> m_loads = c10::make_intrusive<DefinitionRegistry>();
-        c10::intrusive_ptr<DefinitionRegistry> m_boundaries = c10::make_intrusive<DefinitionRegistry>();
-        c10::intrusive_ptr<DefinitionRegistry> m_constraints = c10::make_intrusive<DefinitionRegistry>();
-        c10::intrusive_ptr<DefinitionRegistry> m_reference_points = c10::make_intrusive<DefinitionRegistry>();
-        std::vector<std::string> m_constraint_names;
-        std::vector<int64_t> m_offsets;
-        std::vector<at::Tensor> m_coordinates;
-    };
 } // namespace torchfea

@@ -1,5 +1,5 @@
 #pragma once
-#include "model/assembly_definition.h"
+#include "model/assembly.h"
 #include "utils/tensor.h"
 
 namespace torchfea
@@ -14,9 +14,18 @@ namespace torchfea
     void initialize_couple(DefinitionFields &p_fields, const std::string &p_instance_name,
                            const std::string &p_set_nodes_name, const std::string &p_rp_name);
 
-    /// Binds constraint and boundary indices to their live native assembly definition.
-    void initialize_condition(const c10::intrusive_ptr<DefinitionFields> &p_object,
-                              const c10::intrusive_ptr<AssemblyDefinition> &p_assembly);
+    /// Resolves the target and redundant coordinate indices of a boundary or rigid coupling.
+    /// @param[in,out] p_object Condition receiving the resolved indices and offsets.
+    /// @param[in] p_assembly Assembly with registered targets and allocated redundant coordinates.
+    void initialize_condition(DefinitionFields &p_object, const Assembly &p_assembly);
+
+    /// Returns the input or output DOFs of an initialized rigid coupling.
+    /// @param[in] p_couple Initialized rigid coupling.
+    /// @param[in] p_offsets Prefix sums of redundant coordinate counts.
+    /// @param[in] p_input Selects reference-point inputs if true, otherwise coupled-node outputs.
+    /// @return Flat zero-based redundant DOF indices in assembly order.
+    Tensor couple_dofs(const DefinitionFields &p_couple, const std::vector<int64_t> &p_offsets,
+                       bool p_input);
     /// Displaces coupled nodes using the reference point's rigid motion.
     Tensor rigid_displacement(const Tensor &, const Tensor &, const Tensor &, const Tensor &);
     /// Contracts analytic rotation derivatives with reference offsets.
@@ -26,11 +35,4 @@ namespace torchfea
     /// Marks specified axes of the existing mask.
     void mark_components(Tensor, const std::optional<Tensor> &, const std::optional<std::vector<int64_t>> &,
                          bool);
-    /// Reduces the force and optional tangent onto the rigid reference.
-    std::tuple<Tensor, Tensor, Tensor> reduce_couple(const Tensor &p_nodes, const Tensor &p_first,
-                                                     const Tensor &p_second, const Tensor &p_residual,
-                                                     int64_t p_node_start, int64_t p_rp_start,
-                                                     int64_t p_node_count,
-                                                     const std::optional<Tensor> &p_indices,
-                                                     const std::optional<Tensor> &p_values);
 } // namespace torchfea

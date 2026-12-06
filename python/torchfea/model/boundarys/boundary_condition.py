@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
 import numpy as np
 import torch
 
@@ -10,9 +8,6 @@ from torchfea.model._registry import _IndexList
 from torchfea.model.obj_base import _modify_coordinates, _modify_masks
 
 from .base import BaseBoundary
-
-if TYPE_CHECKING:
-    from torchfea.model.assembly import Assembly
 
 
 class Boundary_Condition(BaseBoundary):
@@ -165,16 +160,6 @@ class Boundary_Condition(BaseBoundary):
             and self.set_nodes_name == other.set_nodes_name
             and tuple(self.indexDoF) == tuple(other.indexDoF)
         )
-
-    def initialize(self, assembly: Assembly) -> None:
-        """
-        Bind model data and prepare the cached quantities used during assembly.
-
-        Args:
-            assembly: Assembly providing the model geometry and registered objects.
-        """
-        super().initialize(assembly)
-        _native.initialize_condition(self._definition_fields, assembly._definition)
 
     def modify_RGC(self, RGC: list[torch.Tensor]) -> list[torch.Tensor]:
         """

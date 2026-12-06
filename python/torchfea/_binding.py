@@ -108,7 +108,7 @@ class BindingOwner(NativeBinding, archive=False):
         return {}
 
     @cached_property
-    def _registry_wrappers(self) -> dict[Callable, dict[int, NativeBinding]]:
+    def _registry_wrappers(self) -> dict[Callable | str, dict[int, NativeBinding]]:
         """Retain callbacks on objects registered with this parent."""
         return {}
 

@@ -219,16 +219,13 @@ extern "C"
     /// @return TORCHFEA_OK on success, otherwise consult torchfea_library_error().
     TORCHFEA_API torchfea_status torchfea_assembly_positions(const torchfea_model *p_model, const double *p_gc,
                                                     size_t p_count, double *p_out, size_t p_out_count);
-    /// Creates an owned numerical model from a registered editable-assembly snapshot.
-    TORCHFEA_API torchfea_status torchfea_model_from_definition(int64_t p_id, torchfea_model **p_out);
-    /// Installs the compiled definition for the same placed geometry.
-    TORCHFEA_API torchfea_status torchfea_model_apply_definition(torchfea_model *p_model, int64_t p_id);
-    /// Applies material assignments and their design tensors from a compatible assembly snapshot.
-    ///
-    /// @param[in] p_model Native model handle used for this operation.
-    /// @param[in] p_id Handle identifying a registered assembly snapshot.
+    /// Creates an owned numerical model from a registered assembly snapshot.
+    /// @param[in] p_id Snapshot handle valid for the duration of the call.
+    /// @param[in] p_settings Optional model supplying the solver configuration and execution device.
+    /// @param[out] p_out Receives a model released by torchfea_model_free(), or NULL on failure.
     /// @return TORCHFEA_OK on success, otherwise consult torchfea_library_error().
-    TORCHFEA_API torchfea_status torchfea_assembly_apply_material_snapshot(torchfea_model *p_model, int64_t p_id);
+    TORCHFEA_API torchfea_status torchfea_model_from_snapshot(int64_t p_id, const torchfea_model *p_settings,
+                                                  torchfea_model **p_out);
     /// Returns an owned reference to a live CPU load tensor. Release it with torchfea_tensor_free.
     TORCHFEA_API torchfea_status torchfea_assembly_get_load_tensor(const torchfea_model *p_model, size_t p_index, void **p_tensor);
     /// Replaces the load parameters with a borrowed CPU float64 tensor, retaining its gradient edges.
@@ -825,8 +822,6 @@ extern "C"
     TORCHFEA_API torchfea_status torchfea_element_cell_coefficients(const torchfea_call *p_call, torchfea_value_result **p_output);
     /// cell_data(Tensor like, str type) -> (Tensor, Tensor, Tensor, Tensor[])
     TORCHFEA_API torchfea_status torchfea_element_cell_data(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// cell_indices(Tensor cells) -> (Tensor, Tensor, Tensor)
-    TORCHFEA_API torchfea_status torchfea_element_cell_indices(const torchfea_call *p_call, torchfea_value_result **p_output);
     /// cell_interpolate(Tensor local, Tensor[] shapes) -> (Tensor, Tensor, Tensor)
     TORCHFEA_API torchfea_status torchfea_element_cell_interpolate(const torchfea_call *p_call, torchfea_value_result **p_output);
     /// collect_entries(Tensor[][] blocks, int[] dof_counts) -> Tensor[]
@@ -877,10 +872,6 @@ extern "C"
     TORCHFEA_API torchfea_status torchfea_dynamic_solver_incremental_energy(const torchfea_call *p_call, torchfea_value_result **p_output);
     /// incremental_stiffness(Tensor residual, Tensor indices, Tensor values, Tensor delta, Tensor mass_indices, Tensor mass_values, float step, float beta) -> (Tensor, Tensor, Tensor)
     TORCHFEA_API torchfea_status torchfea_dynamic_solver_incremental_stiffness(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// initialize_condition(DefinitionFields self, AssemblyDefinition assembly) -> ()
-    TORCHFEA_API torchfea_status torchfea_condition_initialize(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// initialize_load_definition(DefinitionFields self, AssemblyDefinition assembly) -> ()
-    TORCHFEA_API torchfea_status torchfea_load_initialize(const torchfea_call *p_call, torchfea_value_result **p_output);
     /// integrate_field(Tensor weights, Tensor? field) -> Tensor
     TORCHFEA_API torchfea_status torchfea_element_integrate_field(const torchfea_call *p_call, torchfea_value_result **p_output);
     /// inverse_lumped_mass(Tensor gc, Tensor indices, Tensor values) -> Tensor
@@ -899,7 +890,7 @@ extern "C"
     TORCHFEA_API torchfea_status torchfea_material_linear_elastic_constitutive(const torchfea_call *p_call, torchfea_value_result **p_output);
     /// linear_elastic_energy(Tensor F, Tensor lame_lambda, Tensor mu) -> Tensor
     TORCHFEA_API torchfea_status torchfea_material_linear_elastic_energy(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// load_definition_response(DefinitionFields self, AssemblyDefinition assembly, Tensor[] fields, int order) -> Tensor[]
+    /// load_definition_response(DefinitionFields self, Assembly assembly, Tensor[] fields, int order) -> Tensor[]
     TORCHFEA_API torchfea_status torchfea_load_response(const torchfea_call *p_call, torchfea_value_result **p_output);
     /// local_displacement(Tensor displacement, Tensor? rotation) -> Tensor
     TORCHFEA_API torchfea_status torchfea_element_local_displacement(const torchfea_call *p_call, torchfea_value_result **p_output);
@@ -971,8 +962,6 @@ extern "C"
     TORCHFEA_API torchfea_status torchfea_element_select_faces(const torchfea_call *p_call, torchfea_value_result **p_output);
     /// skew_symmetric(Tensor vector) -> Tensor
     TORCHFEA_API torchfea_status torchfea_rotation_skew_symmetric(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// solid_geometry(Tensor nodes, Tensor cells, Tensor local, Tensor[] shapes, Tensor weights) -> Tensor[]
-    TORCHFEA_API torchfea_status torchfea_element_solid_geometry(const torchfea_call *p_call, torchfea_value_result **p_output);
     /// solid_mass(Tensor values, Tensor weights, Tensor density, Tensor scatter, int size, Tensor? rotation) -> Tensor
     TORCHFEA_API torchfea_status torchfea_element_solid_mass(const torchfea_call *p_call, torchfea_value_result **p_output);
     /// solid_positions(Tensor nodes, Tensor cells, Tensor local, Tensor coefficients) -> Tensor
@@ -993,8 +982,6 @@ extern "C"
     TORCHFEA_API torchfea_status torchfea_load_surface_pressure(const torchfea_call *p_call, torchfea_value_result **p_output);
     /// with_materials(int id, str type, str[] names, str[] laws, Tensor[] rows, int[] counts, Tensor[] parameters) -> int
     TORCHFEA_API torchfea_status torchfea_assembly_with_materials(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// zero_coordinates(int id, Tensor like) -> Tensor
-    TORCHFEA_API torchfea_status torchfea_assembly_zero_coordinates(const torchfea_call *p_call, torchfea_value_result **p_output);
     /// Returns ArrudaBoyce.mu.
     /// @param[in] p_call Call containing owning DefinitionFields.
     /// @param[out] p_output Owned result, released with torchfea_value_free().
@@ -1025,36 +1012,6 @@ extern "C"
     /// @param[out] p_output Owned result, released with torchfea_value_free().
     /// @return TORCHFEA_OK on success.
     TORCHFEA_API torchfea_status torchfea_arruda_boyce_set_kappa(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Returns Assembly._initial_coordinates.
-    /// @param[in] p_call Call containing owning DefinitionFields.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_assembly_get_initial_coordinates(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Replaces Assembly._initial_coordinates.
-    /// @param[in] p_call Call containing owning DefinitionFields, then the replacement value.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_assembly_set_initial_coordinates(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Returns Assembly._mass_matrix_indices.
-    /// @param[in] p_call Call containing owning DefinitionFields.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_assembly_get_mass_matrix_indices(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Replaces Assembly._mass_matrix_indices.
-    /// @param[in] p_call Call containing owning DefinitionFields, then the replacement value.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_assembly_set_mass_matrix_indices(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Returns Assembly._mass_matrix_values.
-    /// @param[in] p_call Call containing owning DefinitionFields.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_assembly_get_mass_matrix_values(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Replaces Assembly._mass_matrix_values.
-    /// @param[in] p_call Call containing owning DefinitionFields, then the replacement value.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_assembly_set_mass_matrix_values(const torchfea_call *p_call, torchfea_value_result **p_output);
     /// Returns BaseElement._elems.
     /// @param[in] p_call Call containing owning DefinitionFields.
     /// @param[out] p_output Owned result, released with torchfea_value_free().
@@ -2107,16 +2064,6 @@ extern "C"
     /// @param[out] p_output Owned result, released with torchfea_value_free().
     /// @return TORCHFEA_OK on success.
     TORCHFEA_API torchfea_status torchfea_yeoh_set_kappa(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Returns _Surfaces._initialized.
-    /// @param[in] p_call Call containing owner definition.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_surfaces_get_initialized(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Replaces _Surfaces._initialized.
-    /// @param[in] p_call Call containing owner definition, then the boolean initialization flag.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_surfaces_set_initialized(const torchfea_call *p_call, torchfea_value_result **p_output);
     /// Returns ReferencePoint.node.
     /// @param[in] p_call Call containing owning DefinitionFields.
     /// @param[out] p_output Owned result, released with torchfea_value_free().
@@ -2127,36 +2074,6 @@ extern "C"
     /// @param[out] p_output Owned result, released with torchfea_value_free().
     /// @return TORCHFEA_OK on success.
     TORCHFEA_API torchfea_status torchfea_reference_point_set_node(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Returns Assembly.parts.
-    /// @param[in] p_call Call containing AssemblyDefinition.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_assembly_get_parts(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Returns Assembly.instances.
-    /// @param[in] p_call Call containing AssemblyDefinition.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_assembly_get_instances(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Returns Assembly.loads.
-    /// @param[in] p_call Call containing AssemblyDefinition.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_assembly_get_loads(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Returns Assembly.boundaries.
-    /// @param[in] p_call Call containing AssemblyDefinition.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_assembly_get_boundaries(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Returns Assembly.constraints.
-    /// @param[in] p_call Call containing AssemblyDefinition.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_assembly_get_constraints(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Returns Assembly.reference_points.
-    /// @param[in] p_call Call containing AssemblyDefinition.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_assembly_get_reference_points(const torchfea_call *p_call, torchfea_value_result **p_output);
     /// Reads the set_nodes collection on part.
     /// @param[in] p_call Call containing owner definition, then the set name.
     /// @param[out] p_output Owned result, released with torchfea_value_free().
@@ -2247,36 +2164,6 @@ extern "C"
     /// @param[out] p_output Owned result, released with torchfea_value_free().
     /// @return TORCHFEA_OK on success.
     TORCHFEA_API torchfea_status torchfea_surfaces_get_connectivity(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Replaces all parts using parallel lists of names and definition handles.
-    /// @param[in] p_call Call containing AssemblyDefinition, list of names and matching list of DefinitionFields.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_assembly_set_parts(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Replaces all instances using parallel lists of names and definition handles.
-    /// @param[in] p_call Call containing AssemblyDefinition, list of names and matching list of DefinitionFields.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_assembly_set_instances(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Replaces all loads using parallel lists of names and definition handles.
-    /// @param[in] p_call Call containing AssemblyDefinition, list of names and matching list of DefinitionFields.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_assembly_set_loads(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Replaces all boundaries using parallel lists of names and definition handles.
-    /// @param[in] p_call Call containing AssemblyDefinition, list of names and matching list of DefinitionFields.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_assembly_set_boundaries(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Replaces all constraints using parallel lists of names and definition handles.
-    /// @param[in] p_call Call containing AssemblyDefinition, list of names and matching list of DefinitionFields.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_assembly_set_constraints(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Replaces all reference_points using parallel lists of names and definition handles.
-    /// @param[in] p_call Call containing AssemblyDefinition, list of names and matching list of DefinitionFields.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_assembly_set_reference_points(const torchfea_call *p_call, torchfea_value_result **p_output);
     /// Updates Surfaces set connectivity data.
     /// @param[in] p_call Call containing Surfaces definition, then torchfea::SurfaceConnectivity.
     /// @param[out] p_output Owned result, released with torchfea_value_free().
@@ -2402,6 +2289,18 @@ extern "C"
     /// @param[out] p_output Owned None result, released with torchfea_value_free().
     /// @return TORCHFEA_OK on success.
     TORCHFEA_API torchfea_status torchfea_part_init(const torchfea_call *p_call, torchfea_value_result **p_output);
+    /// Prepares the reference quadrature and indices of the solid blocks in a part.
+    /// @param[in] p_call Editable part handle containing local nodes and element blocks.
+    /// @param[out] p_output Receives an empty value result released by torchfea_value_free().
+    /// @return TORCHFEA_OK on success, otherwise consult torchfea_library_error().
+    TORCHFEA_API torchfea_status torchfea_part_prepare(const torchfea_call *p_call,
+                                                       torchfea_value_result **p_output);
+    /// Prepares one solid block's reference quadrature and sparse assembly indices.
+    /// @param[in] p_call Editable solid block handle and reference nodes of shape [node_count, 3].
+    /// @param[out] p_output Receives an empty value result released by torchfea_value_free().
+    /// @return TORCHFEA_OK on success, otherwise consult torchfea_library_error().
+    TORCHFEA_API torchfea_status torchfea_element_3_d_prepare(const torchfea_call *p_call,
+                                                             torchfea_value_result **p_output);
     /// Initializes BaseElement and its inherited model fields.
     /// @param[in] p_call Definition handle, elems_index, elems.
     /// @param[out] p_output Owned None result, released with torchfea_value_free().
@@ -2569,10 +2468,6 @@ extern "C"
     TORCHFEA_API torchfea_status torchfea_definition_registry_create(const torchfea_call *p_call, torchfea_value_result **p_output);
     /// names(DefinitionRegistry self) -> str[]
     TORCHFEA_API torchfea_status torchfea_definition_registry_names(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// name_at(DefinitionRegistry self, int index) -> str
-    TORCHFEA_API torchfea_status torchfea_definition_registry_name_at(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// index_of(DefinitionRegistry self, str name) -> int
-    TORCHFEA_API torchfea_status torchfea_definition_registry_index_of(const torchfea_call *p_call, torchfea_value_result **p_output);
     /// size(DefinitionRegistry self) -> int
     TORCHFEA_API torchfea_status torchfea_definition_registry_size(const torchfea_call *p_call, torchfea_value_result **p_output);
     /// contains(DefinitionRegistry self, str name) -> bool
@@ -2585,40 +2480,126 @@ extern "C"
     TORCHFEA_API torchfea_status torchfea_definition_registry_replace(const torchfea_call *p_call, torchfea_value_result **p_output);
     /// erase(DefinitionRegistry self, str name) -> bool
     TORCHFEA_API torchfea_status torchfea_definition_registry_erase(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// create() -> AssemblyDefinition
-    TORCHFEA_API torchfea_status torchfea_assembly_definition_create(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// registry(AssemblyDefinition self, str kind) -> DefinitionRegistry
-    TORCHFEA_API torchfea_status torchfea_assembly_definition_registry(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// resolve(AssemblyDefinition self, str kind, str name) -> str
-    TORCHFEA_API torchfea_status torchfea_assembly_definition_resolve(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// compile(AssemblyDefinition self) -> int
-    TORCHFEA_API torchfea_status torchfea_assembly_definition_compile(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// material_snapshot(AssemblyDefinition self, int id) -> int
-    TORCHFEA_API torchfea_status torchfea_assembly_definition_material_snapshot(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// initialize_layout(AssemblyDefinition self) -> NoneType
-    TORCHFEA_API torchfea_status torchfea_assembly_definition_initialize_layout(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// nodes(AssemblyDefinition self) -> Tensor
-    TORCHFEA_API torchfea_status torchfea_assembly_definition_nodes(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// expand(AssemblyDefinition self, int snapshot, Tensor gc) -> Tensor[]
-    TORCHFEA_API torchfea_status torchfea_assembly_definition_expand(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// reduce(AssemblyDefinition self, int snapshot, Tensor[] fields) -> Tensor
-    TORCHFEA_API torchfea_status torchfea_assembly_definition_reduce(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// plan_constraints(AssemblyDefinition self, str[] names, Tensor[] reads, Tensor[] writes) -> NoneType
-    TORCHFEA_API torchfea_status torchfea_assembly_definition_plan_constraints(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// constraint_names(AssemblyDefinition self) -> str[]
-    TORCHFEA_API torchfea_status torchfea_assembly_definition_constraint_names(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// work_conditions(AssemblyDefinition self) -> ((Dict(str, bool?), Dict(str, bool?), Dict(str, bool?), Dict(str, bool?), Dict(str, Tensor)))
-    TORCHFEA_API torchfea_status torchfea_assembly_definition_work_conditions(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// set_work_conditions(AssemblyDefinition self, (Dict(str, bool?), Dict(str, bool?), Dict(str, bool?), Dict(str, bool?), Dict(str, Tensor)) conditions) -> bool
-    TORCHFEA_API torchfea_status torchfea_assembly_definition_set_work_conditions(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// offsets(AssemblyDefinition self) -> int[]
-    TORCHFEA_API torchfea_status torchfea_assembly_definition_offsets(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// coordinates(AssemblyDefinition self) -> Tensor[]
-    TORCHFEA_API torchfea_status torchfea_assembly_definition_coordinates(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// set_coordinates(AssemblyDefinition self, Tensor[] rgc) -> NoneType
-    TORCHFEA_API torchfea_status torchfea_assembly_definition_set_coordinates(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// parameters(AssemblyDefinition self) -> Tensor
-    TORCHFEA_API torchfea_status torchfea_assembly_definition_parameters(const torchfea_call *p_call, torchfea_value_result **p_output);
+    /// Creates an empty editable assembly.
+    /// @param[in] p_call Empty argument list.
+    /// @param[out] p_output Receives an owned value result containing the editable assembly handle.
+    ///                      Release the result with torchfea_value_free().
+    /// @return TORCHFEA_OK on success, otherwise consult torchfea_library_error().
+    TORCHFEA_API torchfea_status torchfea_assembly_create_editable(const torchfea_call *p_call,
+                                                   torchfea_value_result **p_output);
+    /// Returns one live registry owned by the assembly.
+    /// @param[in] p_call Assembly handle and model object namespace.
+    /// @param[out] p_output Receives an owned value result containing the registry handle.
+    ///                      Release the result with torchfea_value_free().
+    /// @return TORCHFEA_OK on success, otherwise consult torchfea_library_error().
+    TORCHFEA_API torchfea_status torchfea_assembly_registry(const torchfea_call *p_call,
+                                                   torchfea_value_result **p_output);
+    /// Looks up the namespace of an assembly object by name.
+    /// @param[in] p_call Assembly handle, explicit namespace or auto, and object name.
+    /// @param[out] p_output Receives an owned value result containing the matching namespace.
+    ///                      Release the result with torchfea_value_free().
+    /// @return TORCHFEA_OK on success, otherwise consult torchfea_library_error().
+    TORCHFEA_API torchfea_status torchfea_assembly_resolve(const torchfea_call *p_call,
+                                                   torchfea_value_result **p_output);
+    /// Initializes the assembly's objects and builds its active coordinate reduction.
+    /// @param[in] p_call Editable assembly handle.
+    /// @param[out] p_output Receives an owned value result containing a snapshot ID.
+    ///                      Release the ID with torchfea_assembly_release_snapshot() and the result
+    ///                      with torchfea_value_free().
+    /// @return TORCHFEA_OK on success, otherwise consult torchfea_library_error().
+    TORCHFEA_API torchfea_status torchfea_assembly_initialize(const torchfea_call *p_call,
+                                                              torchfea_value_result **p_output);
+    /// Rebuilds the assembly's active coordinate reduction after a work condition change.
+    /// @param[in] p_call Initialized editable assembly handle.
+    /// @param[out] p_output Receives an owned value result containing a snapshot ID.
+    ///                      Release the ID with torchfea_assembly_release_snapshot() and the result
+    ///                      with torchfea_value_free().
+    /// @return TORCHFEA_OK on success, otherwise consult torchfea_library_error().
+    TORCHFEA_API torchfea_status torchfea_assembly_refresh_coordinates(const torchfea_call *p_call,
+                                                                       torchfea_value_result **p_output);
+    /// Links the restored instances to the parts registered in their assembly.
+    /// @param[in] p_call Editable assembly handle with populated part and instance registries.
+    /// @param[out] p_output Receives an empty value result released by torchfea_value_free().
+    /// @return TORCHFEA_OK on success, otherwise consult torchfea_library_error().
+    TORCHFEA_API torchfea_status torchfea_assembly_link_instance_parts(const torchfea_call *p_call,
+                                                                       torchfea_value_result **p_output);
+    /// Copies the live geometry, materials and load values into a solver snapshot.
+    /// @param[in] p_call Initialized assembly handle and optional flat CPU float64 loads in solver order.
+    /// @param[out] p_output Receives an owned value result containing a snapshot ID released by torchfea_assembly_release_snapshot().
+    ///                      Release the result with torchfea_value_free().
+    /// @return TORCHFEA_OK on success, otherwise consult torchfea_library_error().
+    TORCHFEA_API torchfea_status torchfea_assembly_create_snapshot(const torchfea_call *p_call,
+                                                   torchfea_value_result **p_output);
+    /// Returns the offsets of the redundant coordinate blocks.
+    /// @param[in] p_call Assembly handle.
+    /// @param[out] p_output Receives an owned value result containing the prefix sums, including the final total.
+    ///                      Release the result with torchfea_value_free().
+    /// @return TORCHFEA_OK on success, otherwise consult torchfea_library_error().
+    TORCHFEA_API torchfea_status torchfea_assembly_offsets(const torchfea_call *p_call,
+                                                   torchfea_value_result **p_output);
+    /// Returns the current redundant coordinate tensors.
+    /// @param[in] p_call Assembly handle.
+    /// @param[out] p_output Receives an owned value result containing the tensor handles in redundant layout order.
+    ///                      Release the result with torchfea_value_free().
+    /// @return TORCHFEA_OK on success, otherwise consult torchfea_library_error().
+    TORCHFEA_API torchfea_status torchfea_assembly_coordinates(const torchfea_call *p_call,
+                                                   torchfea_value_result **p_output);
+    /// Returns the current coordinates in independent DOF order.
+    /// @param[in] p_call Assembly handle with an initialized reduction.
+    /// @param[out] p_output Receives an owned value result containing the reduced coordinate tensor.
+    ///                      Release the result with torchfea_value_free().
+    /// @return TORCHFEA_OK on success, otherwise consult torchfea_library_error().
+    TORCHFEA_API torchfea_status torchfea_assembly_generalized_coordinates(const torchfea_call *p_call,
+                                                   torchfea_value_result **p_output);
+    /// Records a solved state in the redundant coordinate blocks.
+    /// @param[in] p_call Initialized assembly handle and independent coordinates in solver order.
+    /// @param[out] p_output Receives an owned value result containing an empty result.
+    ///                      Release the result with torchfea_value_free().
+    /// @return TORCHFEA_OK on success, otherwise consult torchfea_library_error().
+    TORCHFEA_API torchfea_status torchfea_assembly_set_generalized_coordinates(const torchfea_call *p_call,
+                                                   torchfea_value_result **p_output);
+    /// Expands independent coordinates into the assembly's redundant layout.
+    /// @param[in] p_call Initialized assembly handle and independent coordinates in solver order.
+    /// @param[out] p_output Receives an owned value result containing the individual redundant coordinate tensors.
+    ///                      Release the result with torchfea_value_free().
+    /// @return TORCHFEA_OK on success, otherwise consult torchfea_library_error().
+    TORCHFEA_API torchfea_status torchfea_assembly_expand(const torchfea_call *p_call,
+                                                   torchfea_value_result **p_output);
+    /// Projects redundant coordinates into the assembly's independent DOF order.
+    /// @param[in] p_call Initialized assembly handle and redundant tensor blocks in layout order.
+    /// @param[out] p_output Receives an owned value result containing the reduced coordinate tensor.
+    ///                      Release the result with torchfea_value_free().
+    /// @return TORCHFEA_OK on success, otherwise consult torchfea_library_error().
+    TORCHFEA_API torchfea_status torchfea_assembly_reduce(const torchfea_call *p_call,
+                                                   torchfea_value_result **p_output);
+    /// Returns the boolean mask of independent coordinates in the redundant layout.
+    /// @param[in] p_call Assembly handle with an initialized reduction.
+    /// @param[out] p_output Receives an owned value result containing the masks in redundant layout order.
+    ///                      Release the result with torchfea_value_free().
+    /// @return TORCHFEA_OK on success, otherwise consult torchfea_library_error().
+    TORCHFEA_API torchfea_status torchfea_assembly_retained_dofs(const torchfea_call *p_call,
+                                                   torchfea_value_result **p_output);
+    /// Collects differentiable geometry and load inputs for tensor operators.
+    /// @param[in] p_call Assembly handle.
+    /// @param[out] p_output Receives an owned value result containing the placed nodes and flat active load tensor in solver order.
+    ///                      Release the result with torchfea_value_free().
+    /// @return TORCHFEA_OK on success, otherwise consult torchfea_library_error().
+    TORCHFEA_API torchfea_status torchfea_assembly_variables(const torchfea_call *p_call,
+                                                   torchfea_value_result **p_output);
+    /// Captures activation flags and copies registered load values.
+    /// @param[in] p_call Assembly handle.
+    /// @param[out] p_output Receives an owned value result containing the current work conditions.
+    ///                      Release the result with torchfea_value_free().
+    /// @return TORCHFEA_OK on success, otherwise consult torchfea_library_error().
+    TORCHFEA_API torchfea_status torchfea_assembly_work_conditions(const torchfea_call *p_call,
+                                                   torchfea_value_result **p_output);
+    /// Restores activation flags and loads by registration name.
+    /// @param[in] p_call Assembly handle and saved flags and load values.
+    /// @param[out] p_output Receives an owned value result containing whether the active DOF map must be rebuilt.
+    ///                      Release the result with torchfea_value_free().
+    /// @return TORCHFEA_OK on success, otherwise consult torchfea_library_error().
+    TORCHFEA_API torchfea_status torchfea_assembly_set_work_conditions(const torchfea_call *p_call,
+                                                   torchfea_value_result **p_output);
     /// create(Tensor row_offsets, Tensor column_indices, Tensor values) -> PardisoLU
     TORCHFEA_API torchfea_status torchfea_pardiso_lu_create(const torchfea_call *p_call, torchfea_value_result **p_output);
     /// solve(PardisoLU self, Tensor rhs) -> Tensor

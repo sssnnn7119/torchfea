@@ -12,8 +12,7 @@ from torch import Tensor
 
 from ._native import Continuation, ModelHandle, check, cpu_tensors, lib
 from .interfaces import Serializable
-from .io import legacy
-from .io.archive import read_record, read_source, write_record
+from .io import FEA_INP, Archive, legacy, retrieve_source_code
 from .model import Assembly, ReferencePoint, boundarys, constraints, loads
 from .model_hash import controller_hashes
 from .solver import BaseSolver, StaticImplicitSolver
@@ -22,6 +21,8 @@ from .solver.baseresult import BaseResult
 if TYPE_CHECKING:
     from torchfea.model.assembly import WorkCondition
     from torchfea.solver.static.result import StaticResult
+
+__all__ = ["FEAController", "load_model", "retrieve_source_code"]
 
 
 class FEAController(Serializable):
@@ -167,7 +168,7 @@ class FEAController(Serializable):
 
     @classmethod
     @cpu_tensors()
-    def from_inp(cls, path: str | os.PathLike[str]) -> Self:
+    def from_inp(cls, path: str | PathLike[str]) -> Self:
         """
         Reads a solid-element input deck directly into a controller.
 
@@ -177,12 +178,11 @@ class FEAController(Serializable):
         Returns:
             An instance of this class with the requested state.
         """
-        model: ModelHandle = ModelHandle(lib.torchfea_model_read_inp, os.fsencode(path))
-        return cls._from_model(model)
+        return cls._from_model(FEA_INP._read_model(path))
 
     @classmethod
     @cpu_tensors()
-    def load_model(cls, path: str | os.PathLike[str]) -> Self:
+    def load_model(cls, path: str | PathLike[str]) -> Self:
         """
         Restores the native assembly and solver from a model archive.
 
@@ -192,15 +192,14 @@ class FEAController(Serializable):
         Returns:
             An instance of this class with the requested state.
         """
-        fields: dict[str, Any] | None = read_record(path, "model")
-        definition: Any = (
+        fields = Archive(path).read_record("model")
+        definition = (
             fields.get("definition")
             if fields is not None
             else legacy.model_definition(path)
         )
-        return cls._from_model(
-            ModelHandle(lib.torchfea_model_load, os.fsencode(path)), definition
-        )
+        model = ModelHandle(lib.torchfea_model_load, os.fsencode(path))
+        return cls._from_model(model, definition)
 
     @cpu_tensors()
     def save_model(
@@ -214,16 +213,20 @@ class FEAController(Serializable):
             if_save_source_code: Whether to embed the package source snapshot in the
                 archive.
         """
-        self.assembly._compile()
+        self.assembly.define_required_DoFs()
         if isinstance(self.solver, StaticImplicitSolver):
             self.solver._configure()
-        model: ModelHandle = self.assembly._snapshot()
-        fields: dict[str, Any] = {"kind": "model"}
-        fields["definition"] = {
-            "assembly": self.assembly._definition_record(),
-            "solver": self.solver._definition_record(),
+        model = self.assembly._snapshot()
+        fields = {
+            "kind": "model",
+            "definition": {
+                "assembly": self.assembly._definition_record(),
+                "solver": self.solver._definition_record(),
+            },
         }
-        write_record(path, fields, model=model.ptr, include_source=if_save_source_code)
+        Archive(path).write_record(
+            fields, model=model.ptr, include_source=if_save_source_code
+        )
 
     @cpu_tensors()
     def solve(
@@ -250,7 +253,11 @@ class FEAController(Serializable):
         model_hash: str
         compatibility_hash: str
         model_hash, compatibility_hash = controller_hashes(self)
-        if if_initialize:
+        if (
+            if_initialize
+            or self.assembly._model is None
+            or not self.assembly.get_RGC_offsets()
+        ):
             self.initialize()
         else:
             self.assembly.define_required_DoFs()
@@ -259,17 +266,9 @@ class FEAController(Serializable):
         result.compatibility_hash = compatibility_hash
         return result
 
-    def initialize(self, *args: Any, **kwargs: Any) -> None:
-        """
-        Initializes material and quadrature fields of accessed element blocks.
-
-        Args:
-            *args: Additional positional arguments accepted by the underlying
-                implementation.
-            **kwargs: Additional keyword arguments accepted by the underlying
-                implementation.
-        """
-        self.assembly.initialize(*args, **kwargs)
+    def initialize(self) -> None:
+        """Initialize the assembly's reference data and bind it to the solver."""
+        self.assembly.initialize()
         self.solver.initialize(self.assembly)
 
     def GC2RGC(self, GC: Tensor) -> list[Tensor]:
@@ -282,7 +281,7 @@ class FEAController(Serializable):
         Returns:
             GC2RGC.
         """
-        return self.assembly._GC2RGC(GC)
+        return self.assembly.get_RGC(GC)
 
     def RGC2GC(self, RGC: list[Tensor]) -> Tensor:
         """
@@ -294,7 +293,7 @@ class FEAController(Serializable):
         Returns:
             RGC2GC.
         """
-        return self.assembly._RGC2GC(RGC)
+        return self.assembly.get_GC(RGC)
 
     def set_work_conditions(self, work_conditions: WorkCondition) -> None:
         """
@@ -331,7 +330,7 @@ class FEAController(Serializable):
             Add reference point.
         """
         name: str = self.assembly.add_reference_point(ReferencePoint(location))
-        return self.assembly._definition.registry("rp").index_of(name)
+        return list(self.assembly.get_reference_points()).index(name)
 
     def couple(self, instance: str, node_set: str, reference_point: int) -> str:
         """
@@ -346,9 +345,9 @@ class FEAController(Serializable):
         Returns:
             Text corresponding to the requested couple.
         """
-        name: Any | str = self.assembly._definition.registry("rp").name_at(
-            reference_point
-        )
+        if reference_point < 0:
+            raise IndexError("Reference point index out of range")
+        name = list(self.assembly.get_reference_points())[reference_point]
         return self.assembly.add_constraint(
             constraints.Couple(instance, node_set, name)
         )
@@ -372,19 +371,3 @@ class FEAController(Serializable):
 
 
 load_model: Any = FEAController.load_model
-
-
-def retrieve_source_code(path: str, path_out: str) -> None:
-    """
-    Extracts the build source snapshot from a native or Python model archive.
-
-    Args:
-        path: Filesystem path to the input or output file.
-        path_out: The file path to save the source code to.
-    """
-    from pathlib import Path
-
-    source: bytes | None = read_source(path)
-    Path(path_out).write_bytes(
-        source if source is not None else legacy.source_text(path)
-    )

@@ -1,9 +1,10 @@
 #include "bindings/c_api.h"
-#include "model/assembly_definition.h"
+#include "model/assembly.h"
 #include "model/definition_initialization.h"
 #include "model/loads/definition_response.h"
 #include "model/constraints/coordinate_fields.h"
 #include "solver/definition_initialization.h"
+#include "model/elements/dimension3/base.h"
 #include "model/elements/material_region.h"
 #include <ATen/DLConvertor.h>
 #include <ATen/core/dispatch/Dispatcher.h>
@@ -440,21 +441,6 @@ namespace
             return {};
         });
     }
-    /// Replaces the contents of a declared assembly registry in one transaction.
-    template <auto Registry>
-    torchfea_status replace_registry(const torchfea_call *p_call, torchfea_value_result **p_out)
-    {
-        return invoke(p_call, p_out, [](const torchfea_call &args) -> Value {
-            const auto assembly = receiver<torchfea::AssemblyDefinition>(args, 3);
-            const auto names =
-                unpack(args.arguments[1], c10::ListType::ofStrings()).to<std::vector<std::string>>();
-            using Objects = std::vector<c10::intrusive_ptr<torchfea::DefinitionFields>>;
-            const auto objects = unpack(args.arguments[2], c10::getTypePtr<Objects>()).to<Objects>();
-            ((*assembly).*Registry)()->replace(names, objects);
-            return {};
-        });
-    }
-
 }
 
 #define TORCHFEA_MEMBER(cls, getter, setter, member)                                                         \
@@ -469,12 +455,6 @@ namespace
 TORCHFEA_MEMBER(ArrudaBoyce, arruda_boyce_get_mu, arruda_boyce_set_mu, MaterialMembers::m_mu)
 TORCHFEA_MEMBER(ArrudaBoyce, arruda_boyce_get_n, arruda_boyce_set_n, MaterialMembers::m_n)
 TORCHFEA_MEMBER(ArrudaBoyce, arruda_boyce_get_kappa, arruda_boyce_set_kappa, MaterialMembers::m_kappa)
-TORCHFEA_MEMBER(Assembly, assembly_get_initial_coordinates, assembly_set_initial_coordinates,
-                AssemblyMembers::m_initial_coordinates)
-TORCHFEA_MEMBER(Assembly, assembly_get_mass_matrix_indices, assembly_set_mass_matrix_indices,
-                AssemblyMembers::m_mass_matrix_indices)
-TORCHFEA_MEMBER(Assembly, assembly_get_mass_matrix_values, assembly_set_mass_matrix_values,
-                AssemblyMembers::m_mass_matrix_values)
 TORCHFEA_MEMBER(BaseElement, base_element_get_elems, base_element_set_elems, ElementMembers::m_connectivity)
 TORCHFEA_MEMBER(BaseElement, base_element_get_elems_index, base_element_set_elems_index,
                 ElementMembers::m_elems_index)
@@ -693,7 +673,6 @@ TORCHFEA_MEMBER(Yeoh, yeoh_get_c1, yeoh_set_c1, MaterialMembers::m_c1)
 TORCHFEA_MEMBER(Yeoh, yeoh_get_c2, yeoh_set_c2, MaterialMembers::m_c2)
 TORCHFEA_MEMBER(Yeoh, yeoh_get_c3, yeoh_set_c3, MaterialMembers::m_c3)
 TORCHFEA_MEMBER(Yeoh, yeoh_get_kappa, yeoh_set_kappa, MaterialMembers::m_kappa)
-TORCHFEA_MEMBER(Surfaces, surfaces_get_initialized, surfaces_set_initialized, SurfaceMembers::m_initialized)
 torchfea_status torchfea_reference_point_get_node(const torchfea_call *p_call, torchfea_value_result **p_out)
 {
     return read_member<torchfea::DefinitionClass::ReferencePoint, &torchfea::ReferencePointMembers::m_node>(
@@ -709,49 +688,6 @@ torchfea_status torchfea_reference_point_set_node(const torchfea_call *p_call, t
     });
 }
 #undef TORCHFEA_MEMBER
-
-torchfea_status torchfea_assembly_get_parts(const torchfea_call *p_call, torchfea_value_result **p_out)
-{
-    return invoke(p_call, p_out, [](const torchfea_call &args) -> Value {
-        return receiver<torchfea::AssemblyDefinition>(args, 1)->parts();
-    });
-}
-
-torchfea_status torchfea_assembly_get_instances(const torchfea_call *p_call, torchfea_value_result **p_out)
-{
-    return invoke(p_call, p_out, [](const torchfea_call &args) -> Value {
-        return receiver<torchfea::AssemblyDefinition>(args, 1)->instances();
-    });
-}
-
-torchfea_status torchfea_assembly_get_loads(const torchfea_call *p_call, torchfea_value_result **p_out)
-{
-    return invoke(p_call, p_out, [](const torchfea_call &args) -> Value {
-        return receiver<torchfea::AssemblyDefinition>(args, 1)->loads();
-    });
-}
-
-torchfea_status torchfea_assembly_get_boundaries(const torchfea_call *p_call, torchfea_value_result **p_out)
-{
-    return invoke(p_call, p_out, [](const torchfea_call &args) -> Value {
-        return receiver<torchfea::AssemblyDefinition>(args, 1)->boundaries();
-    });
-}
-
-torchfea_status torchfea_assembly_get_constraints(const torchfea_call *p_call, torchfea_value_result **p_out)
-{
-    return invoke(p_call, p_out, [](const torchfea_call &args) -> Value {
-        return receiver<torchfea::AssemblyDefinition>(args, 1)->constraints();
-    });
-}
-
-torchfea_status torchfea_assembly_get_reference_points(const torchfea_call *p_call,
-                                                       torchfea_value_result **p_out)
-{
-    return invoke(p_call, p_out, [](const torchfea_call &args) -> Value {
-        return receiver<torchfea::AssemblyDefinition>(args, 1)->reference_points();
-    });
-}
 
 torchfea_status torchfea_part_get_node_set(const torchfea_call *p_call, torchfea_value_result **p_out)
 {
@@ -925,37 +861,6 @@ torchfea_status torchfea_surfaces_get_connectivity(const torchfea_call *p_call, 
     });
 }
 
-torchfea_status torchfea_assembly_set_parts(const torchfea_call *p_call, torchfea_value_result **p_out)
-{
-    return replace_registry<&torchfea::AssemblyDefinition::parts>(p_call, p_out);
-}
-
-torchfea_status torchfea_assembly_set_instances(const torchfea_call *p_call, torchfea_value_result **p_out)
-{
-    return replace_registry<&torchfea::AssemblyDefinition::instances>(p_call, p_out);
-}
-
-torchfea_status torchfea_assembly_set_loads(const torchfea_call *p_call, torchfea_value_result **p_out)
-{
-    return replace_registry<&torchfea::AssemblyDefinition::loads>(p_call, p_out);
-}
-
-torchfea_status torchfea_assembly_set_boundaries(const torchfea_call *p_call, torchfea_value_result **p_out)
-{
-    return replace_registry<&torchfea::AssemblyDefinition::boundaries>(p_call, p_out);
-}
-
-torchfea_status torchfea_assembly_set_constraints(const torchfea_call *p_call, torchfea_value_result **p_out)
-{
-    return replace_registry<&torchfea::AssemblyDefinition::constraints>(p_call, p_out);
-}
-
-torchfea_status torchfea_assembly_set_reference_points(const torchfea_call *p_call,
-                                                       torchfea_value_result **p_out)
-{
-    return replace_registry<&torchfea::AssemblyDefinition::reference_points>(p_call, p_out);
-}
-
 torchfea_status torchfea_surfaces_set_connectivity(const torchfea_call *p_call, torchfea_value_result **p_out)
 {
     return invoke(p_call, p_out, [](const torchfea_call &args) -> Value {
@@ -1098,6 +1003,25 @@ namespace
     {
         return initialize_definition<Owner>(p_call, p_out, p_init, std::index_sequence_for<Args...>{});
     }
+}
+
+torchfea_status torchfea_part_prepare(const torchfea_call *p_call, torchfea_value_result **p_output)
+{
+    return invoke(p_call, p_output, [](const torchfea_call &p_args) -> Value {
+        const auto part = definition<torchfea::DefinitionClass::Part>(p_args, 1);
+        torchfea::prepare_part(*part);
+        return {};
+    });
+}
+
+torchfea_status torchfea_element_3_d_prepare(const torchfea_call *p_call, torchfea_value_result **p_output)
+{
+    return invoke(p_call, p_output, [](const torchfea_call &p_args) -> Value {
+        const auto element = definition<torchfea::DefinitionClass::Element3D>(p_args, 2);
+        const auto nodes = constructor_argument<at::Tensor>(p_args.arguments[1]);
+        torchfea::Element3D::prepare_definition(*element, nodes);
+        return {};
+    });
 }
 
 torchfea_status torchfea_base_obj_init(const torchfea_call *p_call, torchfea_value_result **p_out)
@@ -1336,3 +1260,68 @@ torchfea_status torchfea_moment_set_moment(const torchfea_call *p_call, torchfea
         return {};
     });
 }
+
+namespace torchfea
+{
+    TORCH_LIBRARY_FRAGMENT(torchfea, m)
+    {
+        auto fields = m.class_<DefinitionFields>("DefinitionFields");
+        auto objects = m.class_<DefinitionRegistry>("DefinitionRegistry");
+        fields.def(torch::init<std::string>())
+            .def("named_surface", &DefinitionFields::named_surface)
+            .def("set_connectivity", &DefinitionFields::set_connectivity)
+            .def("append_connectivity", &DefinitionFields::append_connectivity)
+            .def("set_faces", &DefinitionFields::set_faces)
+            .def("faces", &DefinitionFields::faces)
+            .def("set_face", &DefinitionFields::set_face)
+            .def("set_midpoints", &DefinitionFields::set_midpoints)
+            .def("midpoint_keys", &DefinitionFields::midpoint_keys)
+            .def("midpoint", &DefinitionFields::midpoint)
+            .def("set_midpoint", &DefinitionFields::set_midpoint)
+            .def("class_name",
+                 [](const c10::intrusive_ptr<DefinitionFields> &p_fields) { return p_fields->m_type; })
+            .def("set_indices", &DefinitionFields::set_indices)
+            .def("names", &DefinitionFields::names)
+            .def("get", &DefinitionFields::get)
+            .def("set", &DefinitionFields::set)
+            .def("set_tables", &DefinitionFields::set_tables)
+            .def("material_contributions", &DefinitionFields::material_contributions)
+            .def("merge_blocks", &DefinitionFields::merge_blocks)
+            .def("elevate_blocks", &DefinitionFields::elevate_blocks)
+            .def("surface_cells", &DefinitionFields::surface_cells)
+            .def("table_names", &DefinitionFields::table_names)
+            .def("table", &DefinitionFields::table)
+            .def("set_table", &DefinitionFields::set_table)
+            .def("erase_table", &DefinitionFields::erase_table)
+            .def("children", &DefinitionFields::children)
+            .def("set_children", &DefinitionFields::set_children)
+            .def("copy_fields", &DefinitionFields::copy)
+            .def("identity", &DefinitionFields::identity);
+        objects.def(torch::init<>())
+            .def("names", &DefinitionRegistry::names)
+            .def("size", &DefinitionRegistry::size)
+            .def("contains", &DefinitionRegistry::contains)
+            .def("get", &DefinitionRegistry::get)
+            .def("add", &DefinitionRegistry::add)
+            .def("replace", &DefinitionRegistry::replace)
+            .def("erase", &DefinitionRegistry::erase);
+        m.class_<Assembly>("Assembly")
+            .def(torch::init<>())
+            .def("registry", &Assembly::registry)
+            .def("resolve", &Assembly::resolve)
+            .def("initialize", &Assembly::initialize)
+            .def("refresh_coordinates", &Assembly::refresh_coordinates)
+            .def("link_instance_parts", &Assembly::link_instance_parts)
+            .def("snapshot", &Assembly::snapshot)
+            .def("expand", &Assembly::expand)
+            .def("reduce", &Assembly::reduce)
+            .def("retained_dofs", &Assembly::retained_dofs)
+            .def("work_conditions", &Assembly::work_conditions)
+            .def("set_work_conditions", &Assembly::set_work_conditions)
+            .def("offsets", &Assembly::offsets)
+            .def("coordinates", &Assembly::coordinates)
+            .def("generalized_coordinates", &Assembly::generalized_coordinates)
+            .def("set_generalized_coordinates", &Assembly::set_generalized_coordinates)
+            .def("variables", &Assembly::variables);
+    }
+} // namespace torchfea

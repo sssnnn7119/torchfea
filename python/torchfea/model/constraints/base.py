@@ -60,7 +60,7 @@ class BaseConstraint(_CoordinateObject):
         R: torch.Tensor = torch.sparse_coo_tensor(
             indices=[[]],
             values=[],
-            size=[self._assembly._RGC_list_indexStart[-1]],
+            size=[self._assembly.get_RGC_offsets()[-1]],
             check_invariants=True,
         )
         if if_onlyforce:

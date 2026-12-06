@@ -417,6 +417,10 @@ def _load_library() -> ct.CDLL:
         raise ImportError(
             "Rebuild the TorchFEA native library to install the load parameter interface."
         )
+    if not hasattr(library, "torchfea_assembly_link_instance_parts"):
+        raise ImportError(
+            "Rebuild the TorchFEA native library to install the editable assembly interface."
+        )
     signatures: dict[str, Any] = {
         "library_version": (ct.c_uint32, []),
         "library_error": (string, []),
@@ -479,7 +483,6 @@ def _load_library() -> ct.CDLL:
         ),
         "assembly_get_load_tensor": (status, [handle, size, out_handle]),
         "assembly_set_load_tensor": (status, [handle, size, handle]),
-        "assembly_set_all_load_parameters": (status, [handle, Array]),
         "assembly_set_load_parameters": (status, [handle, size, Array]),
         "assembly_load_kind": (status, [handle, size, ct.POINTER(ct.c_int32)]),
         "assembly_set_pressure": (status, [handle, size, real]),
@@ -498,12 +501,9 @@ def _load_library() -> ct.CDLL:
         "result_time": (status, [handle, ct.POINTER(real)]),
         "result_save": (status, [handle, string]),
         "result_coordinates": (status, [handle, handle, size, ct.POINTER(size)]),
-        "assembly_with_nodes": (status, [handle, Array, out_handle]),
         "result_load_name": (status, [handle, size, ct.POINTER(string)]),
         "result_loads": (status, [handle, handle, size, ct.POINTER(size)]),
-        "model_from_definition": (status, [ct.c_int64, out_handle]),
-        "model_apply_definition": (status, [handle, ct.c_int64]),
-        "assembly_apply_material_snapshot": (status, [handle, ct.c_int64]),
+        "model_from_snapshot": (status, [ct.c_int64, handle, out_handle]),
         "assembly_share_snapshot": (status, [handle, ct.POINTER(ct.c_int64)]),
         "assembly_release_snapshot": (None, [ct.c_int64]),
         "model_read_inp_text": (status, [string, size, out_handle]),
@@ -872,8 +872,6 @@ class DefinitionRegistry(Object):
     _create = staticmethod(_method("definition_registry_create"))
 
     names = _method("definition_registry_names")
-    name_at = _method("definition_registry_name_at")
-    index_of = _method("definition_registry_index_of")
     size = _method("definition_registry_size")
     contains = _method("definition_registry_contains")
     get = _method("definition_registry_get")
@@ -882,28 +880,28 @@ class DefinitionRegistry(Object):
     erase = _method("definition_registry_erase")
 
 
-class AssemblyDefinition(Object):
-    """Native AssemblyDefinition handle and its C ABI methods."""
+class Assembly(Object):
+    """Native Assembly handle and its C ABI methods."""
 
     __slots__ = ()
-    _create = staticmethod(_method("assembly_definition_create"))
+    _create = staticmethod(_method("assembly_create_editable"))
 
-    registry = _method("assembly_definition_registry")
-    resolve = _method("assembly_definition_resolve")
-    compile = _method("assembly_definition_compile")
-    material_snapshot = _method("assembly_definition_material_snapshot")
-    initialize_layout = _method("assembly_definition_initialize_layout")
-    nodes = _method("assembly_definition_nodes")
-    expand = _method("assembly_definition_expand")
-    reduce = _method("assembly_definition_reduce")
-    plan_constraints = _method("assembly_definition_plan_constraints")
-    constraint_names = _method("assembly_definition_constraint_names")
-    work_conditions = _method("assembly_definition_work_conditions")
-    set_work_conditions = _method("assembly_definition_set_work_conditions")
-    offsets = _method("assembly_definition_offsets")
-    coordinates = _method("assembly_definition_coordinates")
-    set_coordinates = _method("assembly_definition_set_coordinates")
-    parameters = _method("assembly_definition_parameters")
+    registry = _method("assembly_registry")
+    resolve = _method("assembly_resolve")
+    initialize = _method("assembly_initialize")
+    refresh_coordinates = _method("assembly_refresh_coordinates")
+    link_instance_parts = _method("assembly_link_instance_parts")
+    snapshot = _method("assembly_create_snapshot")
+    generalized_coordinates = _method("assembly_generalized_coordinates")
+    set_generalized_coordinates = _method("assembly_set_generalized_coordinates")
+    variables = _method("assembly_variables")
+    expand = _method("assembly_expand")
+    reduce = _method("assembly_reduce")
+    retained_dofs = _method("assembly_retained_dofs")
+    work_conditions = _method("assembly_work_conditions")
+    set_work_conditions = _method("assembly_set_work_conditions")
+    offsets = _method("assembly_offsets")
+    coordinates = _method("assembly_coordinates")
 
 
 class PardisoLU(Object):
@@ -918,7 +916,7 @@ class PardisoLU(Object):
 _classes = {
     "DefinitionFields": DefinitionFields,
     "DefinitionRegistry": DefinitionRegistry,
-    "AssemblyDefinition": AssemblyDefinition,
+    "Assembly": Assembly,
     "PardisoLU": PardisoLU,
 }
 # Named C entry points for editable model properties and tensor operations.
@@ -928,12 +926,6 @@ arruda_boyce_get_n = _getter("arruda_boyce_get_n")
 arruda_boyce_set_n = _method("arruda_boyce_set_n")
 arruda_boyce_get_kappa = _getter("arruda_boyce_get_kappa")
 arruda_boyce_set_kappa = _method("arruda_boyce_set_kappa")
-assembly_get_initial_coordinates = _getter("assembly_get_initial_coordinates")
-assembly_set_initial_coordinates = _method("assembly_set_initial_coordinates")
-assembly_get_mass_matrix_indices = _getter("assembly_get_mass_matrix_indices")
-assembly_set_mass_matrix_indices = _method("assembly_set_mass_matrix_indices")
-assembly_get_mass_matrix_values = _getter("assembly_get_mass_matrix_values")
-assembly_set_mass_matrix_values = _method("assembly_set_mass_matrix_values")
 base_element_get_elems = _getter("base_element_get_elems")
 base_element_set_elems = _method("base_element_set_elems")
 base_element_get_elems_index = _getter("base_element_get_elems_index")
@@ -1170,16 +1162,8 @@ yeoh_get_c3 = _getter("yeoh_get_c3")
 yeoh_set_c3 = _method("yeoh_set_c3")
 yeoh_get_kappa = _getter("yeoh_get_kappa")
 yeoh_set_kappa = _method("yeoh_set_kappa")
-surfaces_get_initialized = _getter("surfaces_get_initialized")
-surfaces_set_initialized = _method("surfaces_set_initialized")
 reference_point_get_node = _getter("reference_point_get_node")
 reference_point_set_node = _method("reference_point_set_node")
-assembly_get_parts = _getter("assembly_get_parts")
-assembly_get_instances = _getter("assembly_get_instances")
-assembly_get_loads = _getter("assembly_get_loads")
-assembly_get_boundaries = _getter("assembly_get_boundaries")
-assembly_get_constraints = _getter("assembly_get_constraints")
-assembly_get_reference_points = _getter("assembly_get_reference_points")
 
 
 part_get_node_set = _method("part_get_node_set")
@@ -1204,12 +1188,6 @@ surfaces_erase = _method("surfaces_erase")
 surfaces_get_connectivity = _method("surfaces_get_connectivity")
 
 
-assembly_set_parts = _method("assembly_set_parts")
-assembly_set_instances = _method("assembly_set_instances")
-assembly_set_loads = _method("assembly_set_loads")
-assembly_set_boundaries = _method("assembly_set_boundaries")
-assembly_set_constraints = _method("assembly_set_constraints")
-assembly_set_reference_points = _method("assembly_set_reference_points")
 surfaces_set_connectivity = _method("surfaces_set_connectivity")
 surfaces_append_connectivity = _method("surfaces_append_connectivity")
 surfaces_replace_faces = _method("surfaces_replace_faces")
@@ -1239,6 +1217,8 @@ reference_point_init = _method("reference_point_init")
 instance_init = _method("instance_init")
 surfaces_init = _method("surfaces_init")
 part_init = _method("part_init")
+part_prepare = _method("part_prepare")
+element_3_d_prepare = _method("element_3_d_prepare")
 base_element_init = _method("base_element_init")
 neo_hookean_init = _method("neo_hookean_init")
 linear_elastic_init = _method("linear_elastic_init")
@@ -1258,7 +1238,6 @@ archived_nodes = _method("assembly_archived_nodes")
 assembly_field = _method("assembly_evaluate_tensor_field")
 cell_coefficients = _method("element_cell_coefficients")
 cell_data = _method("element_cell_data")
-cell_indices = _method("element_cell_indices")
 cell_interpolate = _method("element_cell_interpolate")
 collect_entries = _method("element_collect_entries")
 condition_coordinate = _method("condition_modify_coordinate")
@@ -1285,7 +1264,6 @@ global_response = _method("element_global_response")
 implicit_dynamics = _method("dynamic_solver_implicit_dynamics")
 incremental_energy = _method("dynamic_solver_incremental_energy")
 incremental_stiffness = _method("dynamic_solver_incremental_stiffness")
-initialize_condition = _method("condition_initialize")
 integrate_field = _method("element_integrate_field")
 inverse_lumped_mass = _method("dynamic_solver_inverse_lumped_mass")
 inverse_quaternion = _method("rotation_inverse_quaternion")
@@ -1319,14 +1297,11 @@ quaternion_from_euler = _method("rotation_quaternion_from_euler")
 quaternion_from_matrix = _method("rotation_quaternion_from_matrix")
 quaternion_from_rotvec = _method("rotation_quaternion_from_rotvec")
 quaternion_product = _method("rotation_quaternion_product")
-reduced_coordinates = _method("assembly_reduced_coordinates")
 reduced_mass = _method("assembly_reduced_mass")
-redundant_coordinates = _method("assembly_redundant_coordinates")
 rotate_vectors = _method("rotation_rotate_vectors")
 rotation_derivatives = _method("rotation_rotation_derivatives")
 select_faces = _method("element_select_faces")
 skew_symmetric = _method("rotation_skew_symmetric")
-solid_geometry = _method("element_solid_geometry")
 solid_mass = _method("element_solid_mass")
 solid_positions = _method("element_solid_positions")
 solid_response = _method("element_solid_response")
@@ -1335,8 +1310,6 @@ solve_cg = _method("sparse_solver_conjugate_gradient_with_guess")
 sum_regions = _method("material_sum_regions")
 surface_jacobian = _method("element_surface_jacobian")
 surface_normal = _method("element_surface_normal")
-with_materials = _method("assembly_with_materials")
-zero_coordinates = _method("assembly_zero_coordinates")
 material_response = _method("element_material_response")
 solid_stiffness = _method("element_solid_stiffness")
 archive_fields = _method("archive_fields")

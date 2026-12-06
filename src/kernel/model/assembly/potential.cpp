@@ -1,19 +1,49 @@
 #include "model/assembly/potential.h"
 #include <ATen/core/grad_mode.h>
+#include <torch/csrc/autograd/autograd.h>
 #include <algorithm>
 namespace torchfea
 {
-    Potential::Potential(const Assembly &p_assembly) : m_coordinates(p_assembly), m_device(p_assembly.m_device)
+    Potential::Potential(ReducedCoordinates p_coordinates, const AssemblySnapshot &p_assembly, Tensor p_reference,
+                         Tensor p_device_reference, std::vector<EnergyTerm> p_terms, bool p_with_tangent)
+        : m_coordinates(std::move(p_coordinates)), m_device(p_assembly.m_device),
+          m_reference(std::move(p_reference)), m_device_reference(std::move(p_device_reference)),
+          m_terms(std::move(p_terms))
     {
-        m_terms = energy_terms(p_assembly, points(p_assembly.m_instance.m_part->m_nodes).to(m_device));
+        m_work_conditions.m_load_values = p_assembly.load_parameters();
+        m_load_parameters = at::tensor(m_work_conditions.m_load_values, at::kDouble);
+        for (const auto &load : p_assembly.m_loads)
+            m_work_conditions.m_load_names.insert(m_work_conditions.m_load_names.end(),
+                                                  load.values().size(), load.m_name);
         if (std::any_of(p_assembly.m_loads.begin(), p_assembly.m_loads.end(),
-                        [](const Load &load) { return load.m_reference >= 0; }))
+                        [](const Load &p_load) { return p_load.m_reference >= 0; }))
         {
             const auto force =
-                m_coordinates.reference_load_residual(at::tensor(p_assembly.load_parameters(), at::kDouble));
+                m_coordinates.reference_load_residual(m_load_parameters);
             m_reference_force = Eigen::Map<const Vector>(force.const_data_ptr<double>(), force.numel());
         }
-        prepare_tangent(p_assembly.m_instance.m_part->m_nodes.size());
+        if (p_with_tangent)
+            prepare_tangent(m_reference.size(0));
+    }
+
+    Tensor Potential::assemble_force(const Tensor &p_gc, const Tensor &p_loads) const
+    {
+        const auto displacement = m_coordinates.displacement(p_gc, m_reference);
+        const auto positions = m_device_reference + displacement.to(m_device);
+        const auto loads = p_loads.to(m_device);
+        auto force = at::zeros_like(positions);
+        for (const auto &term : m_terms)
+        {
+            const auto &block = *term.m_block;
+            auto residual = block.evaluate_nodes(positions, 0, block.cells().size(0), true, false)
+                                .m_residual.reshape({-1, 3});
+            if (term.m_load_index >= 0)
+                residual = loads[term.m_load_index] * residual;
+            force = force.index_add(0, block.cells().flatten(), residual);
+        }
+        // Apply the transpose of the coordinate map, retaining its reference-geometry derivative.
+        return torch::autograd::grad({displacement}, {p_gc}, {force.to(p_gc.device())}, true, true).front() +
+               m_coordinates.reference_load_residual(p_loads);
     }
     void Potential::prepare_tangent(size_t p_node_count)
     {
@@ -25,7 +55,7 @@ namespace torchfea
         std::vector<std::vector<int>> neighbors(p_node_count);
         for (const auto &term : m_terms)
         {
-            const auto host_nodes = term.m_block->m_nodes.cpu();
+            const auto host_nodes = term.m_block->cells().cpu();
             const auto nodes = host_nodes.accessor<int64_t, 2>();
             for (int cell = 0; cell < nodes.size(0); ++cell)
             {
@@ -72,7 +102,7 @@ namespace torchfea
         }
         for (auto &term : m_terms)
         {
-            const auto host_nodes = term.m_block->m_nodes.cpu();
+            const auto host_nodes = term.m_block->cells().cpu();
             const auto nodes = host_nodes.accessor<int64_t, 2>();
             term.m_row_offsets = at::empty({nodes.size(1), nodes.size(0), nodes.size(1)}, at::kInt);
             auto offsets = term.m_row_offsets.accessor<int, 3>();
@@ -124,7 +154,7 @@ namespace torchfea
         for (size_t term_index = 0; term_index < m_terms.size(); ++term_index)
         {
             const auto &term = m_terms[term_index];
-            const auto node_indices = term.m_block->m_nodes;
+            const auto node_indices = term.m_block->cells();
             // Limit dense material and element tangents to a batch, independent of mesh size.
             constexpr int64_t tangent_batch_size = 4096;
             const int64_t batch_size = p_derivatives ? tangent_batch_size : node_indices.size(0);
@@ -132,8 +162,7 @@ namespace torchfea
             {
                 const auto count = std::min(batch_size, node_indices.size(0) - first_cell);
                 const auto nodes = node_indices.narrow(0, first_cell, count);
-                const auto local = positions.index({nodes});
-                const auto response = term.m_block->evaluate(local, first_cell, p_derivatives);
+                const auto response = term.m_block->evaluate_nodes(positions, first_cell, count, p_derivatives);
                 const double scale = term.m_load_index < 0 ? term.m_scale : term.m_scale * m_load_factor;
                 energy += scale * response.m_energy.sum();
                 if (p_derivatives && m_device.is_cuda())
@@ -180,7 +209,7 @@ namespace torchfea
                                     Vector &p_force)
     {
         const auto &term = m_terms[p_term_index];
-        const auto nodes = term.m_block->m_nodes.accessor<int64_t, 2>();
+        const auto nodes = term.m_block->cells().accessor<int64_t, 2>();
         const auto offsets = term.m_row_offsets.accessor<int, 3>();
         const auto residual = p_response.m_residual.accessor<double, 2>();
         const auto tangent = p_response.m_tangent.accessor<double, 3>();
@@ -211,9 +240,9 @@ namespace torchfea
             }
         }
     }
-    Tensor Potential::positions(const Vector &p_generalized_coordinates) const
+    Tensor Potential::displacement(const Vector &p_generalized_coordinates) const
     {
-        return m_coordinates.evaluate(p_generalized_coordinates, false).m_position;
+        return m_coordinates.evaluate(p_generalized_coordinates, false).m_position - m_reference;
     }
 
 } // namespace torchfea

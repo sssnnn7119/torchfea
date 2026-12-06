@@ -4,8 +4,7 @@ from typing import TYPE_CHECKING
 
 import torch
 
-from ...io import legacy
-from ...io.archive import read_record, write_record
+from ...io import Archive
 from ..baseresult import BaseResult
 
 if TYPE_CHECKING:
@@ -95,7 +94,7 @@ class DynamicResult(BaseResult):
             "time_items": self.time_items,
             "model_hash": self.model_hash,
         }
-        write_record(path, fields)
+        Archive(path).write_record(fields)
 
     @classmethod
     def load(cls, path: str) -> DynamicResult:
@@ -108,9 +107,7 @@ class DynamicResult(BaseResult):
         Returns:
             Load.
         """
-        fields: dict[str, Any] | None = read_record(path, "dynamic")
-        if fields is None:
-            fields = legacy.result_fields(path, dynamic=True)
+        fields: dict[str, Any] = Archive(path).read_result("dynamic")
         return cls(
             GC_list=[torch.from_numpy(x) for x in fields["GC_list"]],
             GV_list=[torch.from_numpy(x) for x in fields["GV_list"]],

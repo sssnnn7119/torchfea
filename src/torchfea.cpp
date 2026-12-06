@@ -2,13 +2,12 @@
 #include "bindings/c_api.h"
 #include "bindings/tensor_assembly.h"
 #include "controller.h"
-#include "converters/inp.h"
 #include "model_hash.h"
 #include "model/assembly/mesh_builder.h"
 #include "model/elements/reference_cell.h"
 #include "utils/logger.h"
 #include "io/archive.h"
-#include "io/inp_records.h"
+#include "io/inp.h"
 #include "io/inp_document.h"
 #include "io/inp_views.h"
 #include "model/assembly/potential.h"
@@ -278,12 +277,12 @@ torchfea_status torchfea_archive_write_record(const char *p_path, const char *p_
         if (p_model)
         {
             std::shared_lock lock(p_model->m_mutex);
-            save_model_archive(p_model->m_model, path, p_include_source, &record);
+            p_model->m_model.save_model(path, p_include_source, record);
         }
         else if (p_result)
-            save_result_archive(p_result->m_result, path, &record);
+            p_result->m_result.save(path, record);
         else
-            write_archive_record(path, record);
+            Archive::write(path, {}, record);
     });
 }
 
@@ -293,7 +292,7 @@ torchfea_status torchfea_archive_read_record(const char *p_path, torchfea_archiv
         require(p_record);
         *p_record = nullptr;
         require(p_path);
-        auto fields = read_archive_record(native_path(p_path));
+        auto fields = Archive(native_path(p_path)).read_record();
         if (!fields.empty())
             *p_record = new torchfea_archive_record{std::move(fields)};
     });
@@ -321,7 +320,7 @@ torchfea_status torchfea_archive_source(const char *p_path, char **p_text, size_
         *p_text = nullptr;
         *p_length = 0;
         require(p_path);
-        if (const auto source = archive_source(native_path(p_path)))
+        if (const auto source = Archive(native_path(p_path)).read_source())
             copy_document_bytes(*source, p_text, p_length);
     });
 }
@@ -371,7 +370,7 @@ torchfea_status torchfea_inp_editable_parts(const char *p_text, size_t p_length,
                                             size_t *p_size)
 {
     return document_result(p_text, p_length, p_data, p_size,
-                           [](auto source) { return editable_inp_parts(FeaInp{std::string(source)}); });
+                           [](auto p_source) { return FeaInp{std::string(p_source)}.editable_parts(); });
 }
 torchfea_status torchfea_inp_export_part(const char *p_fields, size_t p_length, char **p_data, size_t *p_size)
 {
@@ -532,13 +531,13 @@ torchfea_status torchfea_static_solver_solve(const torchfea_model *p_model, cons
         require(p_out_result);
         *p_out_result = nullptr;
         require(p_model);
-        Assembly assembly;
-        StaticImplicitSolver solver;
+        FEAController model;
         {
             std::shared_lock lock(p_model->m_mutex);
-            assembly = p_model->m_model.m_assembly;
-            solver = p_model->m_model.m_solver;
+            model.m_assembly = p_model->m_model.m_assembly;
+            model.m_solver = p_model->m_model.m_solver;
         }
+        auto &assembly = model.m_assembly;
         require(p_load_parameters ? p_count == assembly.load_parameter_count() : p_count == 0);
         if (p_load_parameters)
         {
@@ -550,15 +549,15 @@ torchfea_status torchfea_static_solver_solve(const torchfea_model *p_model, cons
                 index += width;
             }
         }
-        solver.m_tolerance = p_tolerance;
-        solver.m_strict_tolerance = true;
+        model.m_solver.m_tolerance = p_tolerance;
+        model.m_solver.m_strict_tolerance = true;
         std::ofstream log;
         if (p_log_path)
         {
             log = Logger::instance().open_iteration_trace(native_path(p_log_path));
         }
-        auto result = solver.solve(
-            assembly, p_log_path ? std::optional<std::reference_wrapper<std::ostream>>(log) : std::nullopt);
+        auto result = model.solve(p_log_path ? std::optional<std::reference_wrapper<std::ostream>>(log)
+                                             : std::nullopt);
         if (!result.m_converged)
             throw std::runtime_error("Static equilibrium did not converge");
         *p_out_result = new torchfea_result{std::move(result)};
@@ -588,8 +587,8 @@ torchfea_status torchfea_static_solver_solve_equilibrium(const torchfea_model *p
             model.m_solver.m_tolerance = *p_tolerance;
             model.m_solver.m_strict_tolerance = true;
         }
-        *p_out_result = new torchfea_result{model.m_solver.solve(
-            model.m_assembly, std::nullopt, Eigen::Map<const Vector>(p_initial, p_count))};
+        *p_out_result = new torchfea_result{model.solve(std::nullopt,
+                                                        Eigen::Map<const Vector>(p_initial, p_count))};
     });
 }
 torchfea_status torchfea_static_solver_set_continuation(torchfea_model *p_model, const torchfea_continuation *p_options)
@@ -658,32 +657,21 @@ torchfea_status torchfea_result_displacement(const torchfea_result *p_result, do
     });
 }
 
-torchfea_status torchfea_model_from_definition(int64_t p_id, torchfea_model **p_out)
+torchfea_status torchfea_model_from_snapshot(int64_t p_id, const torchfea_model *p_settings,
+                                                  torchfea_model **p_out)
 {
     return guarded([&] {
         require(p_out);
         *p_out = nullptr;
         auto result = std::make_unique<torchfea_model>();
         result->m_model.m_assembly = *get_tensor_assembly(p_id);
+        if (p_settings)
+        {
+            std::shared_lock lock(p_settings->m_mutex);
+            result->m_model.m_solver = p_settings->m_model.m_solver;
+            result->m_model.m_assembly.m_device = p_settings->m_model.m_assembly.m_device;
+        }
         *p_out = result.release();
-    });
-}
-torchfea_status torchfea_model_apply_definition(torchfea_model *p_model, int64_t p_id)
-{
-    return guarded([&] {
-        require(p_model);
-        auto definition = get_tensor_assembly(p_id);
-        std::unique_lock lock(p_model->m_mutex);
-        require(p_model->m_model.m_assembly.m_instance.m_part == definition->m_instance.m_part);
-        p_model->m_model.m_assembly = *definition;
-    });
-}
-torchfea_status torchfea_assembly_apply_material_snapshot(torchfea_model *p_model, int64_t p_id)
-{
-    return guarded([&] {
-        require(p_model);
-        std::unique_lock lock(p_model->m_mutex);
-        apply_material_snapshot(p_model->m_model.m_assembly, p_id);
     });
 }
 torchfea_status torchfea_assembly_share_snapshot(const torchfea_model *p_model, int64_t *p_id)
@@ -975,7 +963,7 @@ torchfea_status torchfea_result_load(const char *p_path, torchfea_result **p_out
         require(p_out);
         *p_out = nullptr;
         require(p_path);
-        auto result = load_result_archive(native_path(p_path));
+        auto result = StaticResult::load(native_path(p_path));
         *p_out = new torchfea_result{std::move(result)};
     });
 }
@@ -1033,7 +1021,7 @@ torchfea_status torchfea_static_solver_get_sensitivity(const torchfea_model *p_m
 {
     return guarded([&] {
         require(p_model && p_gc.data && p_objective && p_work && (p_out || !p_design_count));
-        Assembly assembly;
+        AssemblySnapshot assembly;
         StaticImplicitSolver solver;
         {
             std::shared_lock lock(p_model->m_mutex);

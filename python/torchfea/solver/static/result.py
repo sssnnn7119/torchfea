@@ -14,8 +14,7 @@ from scipy.sparse import csr_matrix
 
 from torchfea import _native
 
-from ...io import legacy
-from ...io.archive import read_record, write_record
+from ...io import Archive
 from ...model.assembly import WorkCondition
 from ..baseresult import BaseResult
 from ..sparse_solver import SparseSolver
@@ -256,7 +255,7 @@ class StaticResult(BaseResult):
         return values
 
     @classmethod
-    def load(cls, path: str | os.PathLike[str]) -> Self:
+    def load(cls, path: str | PathLike[str]) -> Self:
         """
         Restores fields from a native result archive for postprocessing.
 
@@ -266,9 +265,8 @@ class StaticResult(BaseResult):
         Returns:
             An instance of this class with the requested state.
         """
-        fields: dict[str, Any] | None = read_record(path, "static")
-        if fields is None:
-            fields = legacy.result_fields(path, dynamic=False)
+        archive = Archive(path)
+        fields = archive.read_result("static")
         conditions: WorkCondition | None = (
             WorkCondition._deserialize(fields["work_conditions"])
             if fields.get("work_conditions") is not None
@@ -288,7 +286,7 @@ class StaticResult(BaseResult):
                 model_hash=fields.get("model_hash"),
                 compatibility_hash=fields.get("compatibility_hash"),
             )
-        ptr: ct.c_void_p = ct.c_void_p()
+        ptr = ct.c_void_p()
         _native.check(
             _native.lib.torchfea_result_load(os.fsencode(path), ct.byref(ptr))
         )
@@ -324,8 +322,8 @@ class StaticResult(BaseResult):
                 time_items=self.time_items,
                 converged=self.converged,
             )
-        write_record(
-            path, fields, result=self._handle.ptr if self._handle is not None else None
+        Archive(path).write_record(
+            fields, result=self._handle.ptr if self._handle is not None else None
         )
 
     def factorize_stiffness_matrix(self, assembly: Assembly) -> None:

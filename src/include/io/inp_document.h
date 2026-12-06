@@ -1,7 +1,9 @@
 #pragma once
 #include <nlohmann/json_fwd.hpp>
+#include <array>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace torchfea
 {
@@ -27,4 +29,10 @@ namespace torchfea
     /// @param[in] p_fields JSON part name, coordinates, element blocks, node and element sets, and surfaces.
     /// @return JSON string containing the generated INP source.
     std::string export_inp_part(std::string_view p_fields);
+
+    /// Returns byte offsets for each keyword header, its data, and the next record.
+    ///
+    /// @param[in] p_text Original Abaqus input bytes.
+    /// @return Byte offsets for each keyword header, its data, and the next record.
+    std::vector<std::array<size_t, 3>> inp_records(std::string_view p_text);
 }

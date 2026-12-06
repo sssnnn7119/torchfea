@@ -83,10 +83,10 @@ def test_shared_part_coupling_adjoint_and_archive(tmp_path: Path) -> None:
     )
     controller.save_model(tmp_path / "assembly.npz", if_save_source_code=False)
     restored: FEAController = fe.load_model(tmp_path / "assembly.npz")
-    assert (
-        restored.assembly.get_instance("A").part
-        is restored.assembly.get_instance("B").part
-    )
+    restored_part = restored.assembly.get_part("part")
+    assert restored.assembly.get_instance("A").part is restored_part
+    assert restored.assembly.get_instance("B").part is restored_part
+    assert restored.assembly.get_RGC_offsets() == []
     torch.testing.assert_close(restored.solve().GC, result.GC, atol=1e-10, rtol=0)
 
 
@@ -118,7 +118,7 @@ def test_multi_part_import_and_independent_load_targets(tmp_path: Path) -> None:
     editable: Assembly = fe.from_inp(
         fe.FEA_INP.from_text(source), create_instance=False
     ).assembly
-    assert not editable._instances
+    assert not editable.get_instances()
     editable.add_instance(
         fe.Instance("Tet", [2.0, 0.0, 0.0], [0.0, 0.0, np.pi / 2]), "placed"
     )
@@ -138,11 +138,11 @@ def test_pressure_object_uses_instance_offset_and_analytic_tangent() -> None:
     state: torch.Tensor = (
         torch.arange(24, dtype=torch.float64) / 10000
     ).requires_grad_()
-    energy = assembly._total_Potential_Energy(GC=state)
+    energy = assembly.get_potential_energy(GC=state)
     residual, indices, values = assembly.assemble_Stiffness_Matrix(GC=state)
     tangent = torch.sparse_coo_tensor(indices, values, (24, 24)).to_dense()
     load.parameters = 0.0
-    work = energy - assembly._total_Potential_Energy(GC=state)
+    work = energy - assembly.get_potential_energy(GC=state)
     baseline, indices, values = assembly.assemble_Stiffness_Matrix(GC=state)
     tangent -= torch.sparse_coo_tensor(indices, values, (24, 24)).to_dense()
 
@@ -169,14 +169,26 @@ def test_instance_work_conditions_preserve_coordinate_segments() -> None:
     conditions.ins_enabled["extra"] = False
     conditions.load_enabled["pressure"] = False
     assembly.set_work_conditions(conditions)
-    assert assembly._GC.numel() == 12
-    fields: list[torch.Tensor] = assembly._GC2RGC(assembly._GC)
+    assert assembly.get_GC().numel() == 12
+    assert [mask.count_nonzero().item() for mask in assembly.get_retained_dofs()] == [
+        12,
+        0,
+        0,
+        0,
+    ]
+    fields: list[torch.Tensor] = assembly.get_RGC(assembly.get_GC())
     assert fields[1].shape == (4, 3)
     conditions.load_enabled["pressure"] = True
     assembly.set_work_conditions(conditions)
-    assert assembly._GC.numel() == 15
+    assert assembly.get_GC().numel() == 15
+    assert [mask.count_nonzero().item() for mask in assembly.get_retained_dofs()] == [
+        12,
+        3,
+        0,
+        0,
+    ]
     residual: torch.Tensor
-    residual, _, _ = assembly.assemble_Stiffness_Matrix(GC=assembly._GC)
+    residual, _, _ = assembly.assemble_Stiffness_Matrix(GC=assembly.get_GC())
     assert residual[-1].abs() > 0
     assembly.set_work_conditions(original)
     assert assembly.get_instance("extra").enabled
@@ -195,7 +207,7 @@ def test_live_native_fields_and_independent_solver_snapshot() -> None:
     )
     assembly.add_boundary(boundary, "fixed")
     assembly.get_boundary("fixed").indexDoF.append(2)
-    assert assembly._definition.registry("boundary").get("fixed").get("indexDoF") == [
+    assert assembly._kernel.registry("boundary").get("fixed").get("indexDoF") == [
         0,
         1,
         2,
@@ -204,7 +216,7 @@ def test_live_native_fields_and_independent_solver_snapshot() -> None:
     part: Part = assembly.get_part("Tet")
     block: C3D4 = part.elems["C3D4"]
     native_block: torch.ScriptObject = (
-        assembly._definition.registry("part").get("Tet").children("elems").get("C3D4")
+        assembly._kernel.registry("part").get("Tet").children("elems").get("C3D4")
     )
     assert native_block.get("_elems").data_ptr() == block._elems.data_ptr()
     material_name: str = next(iter(block.materials))
@@ -218,7 +230,7 @@ def test_live_native_fields_and_independent_solver_snapshot() -> None:
     part.set_nodes["Fixed"] = original
 
     design: torch.Tensor = torch.tensor(0.025, requires_grad=True)
-    assembly._definition.registry("load").get("p").set(
+    assembly._kernel.registry("load").get("p").set(
         "_parameter_storage", (2 * design).reshape(1)
     )
     assert assembly.get_object("p") is pressure
@@ -231,10 +243,10 @@ def test_live_native_fields_and_independent_solver_snapshot() -> None:
     frozen: torch.Tensor = snapshot.get_load("p").parameters.clone()
     with torch.no_grad():
         pressure.parameters.fill_(0.09)
-    torch.testing.assert_close(assembly._definition.parameters(), torch.tensor([0.09]))
+    torch.testing.assert_close(assembly._kernel.variables()[1], torch.tensor([0.09]))
     torch.testing.assert_close(snapshot.get_load("p").parameters, frozen)
     assembly.delete_load("p")
-    assert not assembly._definition.registry("load").contains("p")
+    assert not assembly._kernel.registry("load").contains("p")
 
 
 def test_part_properties_share_native_state_across_import_and_restore(
@@ -255,7 +267,7 @@ def test_part_properties_share_native_state_across_import_and_restore(
     assembly: Assembly = model.assembly
     part: Part = assembly.get_part("Tet")
     assert type(part) is Part and assembly.get_instance("Tet").part is part
-    native = assembly._definition.registry("part").get("Tet")
+    native = assembly._kernel.registry("part").get("Tet")
     scale = torch.tensor(1.2, requires_grad=True)
     native.set("nodes", part.nodes * scale)
     torch.testing.assert_close(
@@ -277,6 +289,8 @@ def test_part_properties_share_native_state_across_import_and_restore(
     torch.testing.assert_close(compiled[0], part.extract_surfaces("extra")[0]._elems)
 
     assembly.initialize()
+    torch.testing.assert_close(part.surfaces.get_trimesh("extra"), compiled[0])
+    assert part.surfaces.get_elements("extra")[0].gaussian_weight.numel() > 0
     saved: Path = tmp_path / "native-only.npz"
     snapshot = assembly._snapshot()
     _native.check(_native.lib.torchfea_model_save(snapshot.ptr, os.fsencode(saved)))
@@ -300,8 +314,8 @@ def test_constraint_forwards_native_state_and_mutates_original_list() -> None:
     couple = fe.constraints.Couple("Tet", "Fixed", reference)
     assembly.add_constraint(couple, "joint")
     assembly.initialize()
-    native = assembly._definition.registry("constraint").get("joint")
-    fields = assembly._RGC
+    native = assembly._kernel.registry("constraint").get("joint")
+    fields = assembly.get_RGC()
     rp: int = native.get("_rp_index")
     nodes: int = native.get("_couple_index")
     rotation = torch.tensor([0.03, -0.02, 0.01, 0.1, 0.2, -0.15], requires_grad=True)
@@ -339,8 +353,8 @@ def test_couple_tangent_through_public_displacement() -> None:
     assembly.initialize()
     # Use the full coordinates including the dependent DOFs. The public mask
     # selects the system retained by the analytic sparse reduction.
-    sizes = [block.numel() for block in assembly._RGC]
-    shapes = [block.shape for block in assembly._RGC]
+    sizes = [block.numel() for block in assembly.get_RGC()]
+    shapes = [block.shape for block in assembly.get_RGC()]
 
     def fields(q: torch.Tensor) -> list[torch.Tensor]:
         """Recover the model's coordinate blocks from a flat input."""
@@ -392,7 +406,6 @@ def test_named_accessors_preserve_graph_and_validate_child_types(
 
     for method in ("get", "set", "children", "set_children", "table", "set_tables"):
         monkeypatch.setattr(_native.DefinitionFields, method, generic_access)
-    monkeypatch.setattr(_native.AssemblyDefinition, "registry", generic_access)
 
     block = fe.elements.C3D4(torch.tensor([1]), torch.tensor([[0, 1, 2, 3]]))
     nodes = torch.arange(12, dtype=torch.float64, requires_grad=True)
@@ -410,9 +423,8 @@ def test_named_accessors_preserve_graph_and_validate_child_types(
     part.elems = {"solid": block}
     part.set_nodes = {"fixed": np.array([0, 3])}
     assembly = fe.Assembly()
-    parts = assembly._parts
-    assembly._parts = {"mesh": part}
-    assert parts["mesh"] is part
+    assembly.add_part(part, "mesh")
+    assert assembly.get_parts()["mesh"] is part
     assert part.elems["solid"] is block
     np.testing.assert_array_equal(part.set_nodes["fixed"], [0, 3])
     torch.testing.assert_close(
@@ -420,8 +432,17 @@ def test_named_accessors_preserve_graph_and_validate_child_types(
     )
 
 
-def test_body_force_native_construction_and_element_binding() -> None:
-    """Check the native defaults, deferred fields, element identity and design gradient."""
+def test_body_force_native_construction_and_element_binding(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Check native initialization, element identity and the body force design gradient."""
+
+    def reject_python_initialization(*_arguments: object) -> None:
+        """Fail if assembly preparation dispatches through a Python element or part."""
+        pytest.fail("Assembly initialization must run in C++")
+
+    monkeypatch.setattr(fe.Part, "initialize", reject_python_initialization)
+    monkeypatch.setattr(fe.elements.C3D4, "initialize", reject_python_initialization)
     model = fe.FEAController.from_inp(Path(__file__).with_name("pressure_tetra.inp"))
     load = fe.loads.BodyForce("Tet", "C3D4")
     expected = torch.tensor([0.0, 0.0, -9.81e-6], dtype=torch.float64)

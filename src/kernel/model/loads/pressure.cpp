@@ -1,7 +1,7 @@
 #include "model/loads/pressure.h"
-#include "model/loads/isoparametric_pressure.h"
-#include "model/loads/pressure_block.h"
 #include "model/part.h"
+#include "model/elements/dimension3/surfaces/base_surface.h"
+#include <stdexcept>
 
 namespace torchfea
 {
@@ -32,11 +32,142 @@ namespace torchfea
         for (const auto &[width, indices] : faces)
         {
             if (width == 3)
-                blocks.push_back({std::make_unique<PressureBlock>(indices), 0});
+                blocks.push_back({std::make_unique<PressureBlock>(indices, p_reference.device()), 0});
             else
                 blocks.push_back(
                     {std::make_unique<IsoparametricPressure>(width, indices, p_reference.device()), 0});
         }
         return blocks;
+    }
+
+    PressureBlock::PressureBlock(const std::vector<Face> &p_faces)
+    {
+        if (p_faces.empty())
+        {
+            throw std::invalid_argument("Empty pressure surface");
+        }
+        initialize_connectivity(connectivity(p_faces));
+    }
+    PressureBlock::PressureBlock(const std::vector<int32_t> &p_indices, at::Device p_device)
+    {
+        initialize_connectivity(at::tensor(p_indices, at::kLong).view({-1, 3}).to(p_device));
+    }
+    CellResponse PressureBlock::evaluate(const Tensor &p_positions, int64_t, bool p_derivatives,
+                                         bool p_tangent) const
+    {
+        const auto first = p_positions.select(1, 0);
+        const auto second = p_positions.select(1, 1);
+        const auto third = p_positions.select(1, 2);
+        const auto normal = at::cross(second, third, 1);
+        CellResponse response;
+        response.m_energy = (first * normal).sum(1) / 6;
+        if (p_derivatives)
+        {
+            // Differentiate the oriented triple product. This also works for a face through the origin.
+            response.m_residual =
+                at::cat({normal, at::cross(third, first, 1), at::cross(first, second, 1)}, 1) / 6;
+            if (!p_tangent)
+            {
+                return response;
+            }
+            const auto cross_matrix = [](const Tensor &p_vector) {
+                const auto x = p_vector.select(1, 0), y = p_vector.select(1, 1), z = p_vector.select(1, 2);
+                const auto zero = at::zeros_like(x);
+                return at::stack({zero, -z, y, z, zero, -x, -y, x, zero}, 1).view({-1, 3, 3});
+            };
+            const auto skew_first = cross_matrix(first), skew_second = cross_matrix(second),
+                       skew_third = cross_matrix(third), zero = at::zeros_like(skew_first);
+            response.m_tangent = at::cat({at::cat({zero, -skew_third, skew_second}, 2),
+                                          at::cat({skew_third, zero, -skew_first}, 2),
+                                          at::cat({-skew_second, skew_first, zero}, 2)},
+                                         1) /
+                                 6;
+        }
+        return response;
+    }
+
+    IsoparametricPressure::IsoparametricPressure(int p_width, const std::vector<int32_t> &p_indices,
+                                                 at::Device p_device)
+    {
+        initialize_connectivity(at::tensor(p_indices, at::kLong).view({-1, p_width}).to(p_device));
+        const auto &surface = reference_surface(surface_name(p_width));
+        const auto [n, dn] = surface.shape_functions();
+        m_mapping = at::cat({n.unsqueeze(1), dn}, 1).to(p_device);
+        m_weights = at::tensor(surface.reference().m_weights, at::kDouble).to(p_device) / 3;
+    }
+
+    CellResponse IsoparametricPressure::evaluate(const Tensor &p_positions, int64_t, bool p_derivatives,
+                                                 bool p_tangent) const
+    {
+        const auto mapped = m_mapping.unsqueeze(1).matmul(p_positions);
+        const auto a = mapped.select(2, 0), b = mapped.select(2, 1), c = mapped.select(2, 2);
+        const auto bc = at::cross(b, c, -1);
+        CellResponse result;
+        result.m_energy = at::einsum("gei,gei,g->e", {a, bc, m_weights});
+        if (!p_derivatives)
+            return result;
+        const auto cofactor = at::stack({bc, at::cross(c, a, -1), at::cross(a, b, -1)}, 2);
+        result.m_residual = at::einsum("gma,gemi,g->eai", {m_mapping, cofactor, m_weights}).flatten(1);
+        if (p_tangent)
+        {
+            // d(cofactor)_mi / d(mapped)_nj = eps_mnk eps_ijl mapped_kl.
+            const auto identity = at::eye(3, p_positions.options());
+            const auto epsilon = at::cross(identity.unsqueeze(1).expand({3, 3, 3}),
+                                           identity.unsqueeze(0).expand({3, 3, 3}), 2);
+            const auto local = at::einsum("mnk,gekl,ijl->geminj", {epsilon, mapped, epsilon});
+            const auto directions = at::einsum("geminj,gnb->gemibj", {local, m_mapping});
+            result.m_tangent =
+                at::einsum("g,gma,gemibj->eaibj", {m_weights, m_mapping, directions})
+                    .reshape({p_positions.size(0), 3 * p_positions.size(1), 3 * p_positions.size(1)});
+        }
+        return result;
+    }
+
+    std::vector<Tensor> surface_pressure(const Tensor &p_positions, at::TensorList p_faces,
+                                         const Tensor &p_pressure, int64_t p_offset, int64_t p_order)
+    {
+        TORCH_CHECK_VALUE(p_order >= 0 && p_order <= 2, "Invalid pressure derivative order");
+        auto energy = at::zeros({}, p_positions.options());
+        std::vector<Tensor> rows, forces, matrices, values;
+        for (const auto &indices : p_faces)
+        {
+            const auto width = indices.size(1);
+            const auto nodes = indices.to(at::kLong);
+            const auto local = p_positions.index({nodes});
+            std::unique_ptr<EnergyBlock> block;
+            if (width == 3)
+                block = std::make_unique<PressureBlock>(std::vector<int32_t>{});
+            else
+                block = std::make_unique<IsoparametricPressure>(width, std::vector<int32_t>{});
+            const auto response = block->evaluate(local, 0, p_order > 0, p_order == 2);
+            if (!p_order)
+            {
+                energy -= p_pressure * response.m_energy.sum();
+                continue;
+            }
+            const auto axes = at::arange(3, nodes.options()).view({1, 3, 1});
+            const auto dofs = (3 * nodes.unsqueeze(1) + axes + p_offset).flatten(1);
+            rows.push_back(dofs.flatten());
+            forces.push_back(-p_pressure *
+                             response.m_residual.view({-1, width, 3}).transpose(1, 2).flatten());
+            if (p_order == 2)
+            {
+                const auto row = dofs.unsqueeze(2).expand({-1, -1, 3 * width});
+                matrices.push_back(at::stack({row.flatten(), row.transpose(1, 2).flatten()}));
+                values.push_back(
+                    -p_pressure *
+                    response.m_tangent.view({-1, width, 3, width, 3}).permute({0, 2, 1, 4, 3}).flatten());
+            }
+        }
+        if (!p_order)
+            return {energy};
+        TORCH_CHECK_VALUE(!rows.empty(), "Empty pressure surface");
+        std::vector<Tensor> result{at::cat(rows), at::cat(forces)};
+        if (p_order == 2)
+        {
+            result.push_back(at::cat(matrices, 1));
+            result.push_back(at::cat(values));
+        }
+        return result;
     }
 } // namespace torchfea
