@@ -71,7 +71,7 @@ def test_shared_part_coupling_adjoint_and_archive(tmp_path: Path) -> None:
             assembly: Assembly providing the model geometry and registered objects.
             design: Current values of the differentiable design variables.
         """
-        assembly.get_load("force")._parameters = torch.stack(
+        assembly.get_load("force").parameters = torch.stack(
             [design * 0, design * 0, design]
         )
 
@@ -138,24 +138,22 @@ def test_pressure_object_uses_instance_offset_and_analytic_tangent() -> None:
     state: torch.Tensor = (
         torch.arange(24, dtype=torch.float64) / 10000
     ).requires_grad_()
-    fields: list[torch.Tensor] = assembly._GC2RGC(state)
-    work: torch.Tensor = load.get_potential_energy(fields)
-    direct: torch.Tensor = torch.autograd.grad(work, state, create_graph=True)[0]
-    rows: torch.Tensor
-    forces: torch.Tensor
-    indices: torch.Tensor
-    values: torch.Tensor
-    rows, forces, indices, values = load.get_stiffness(fields)
-    force: torch.Tensor = torch.zeros_like(state).index_add(0, rows, forces)
-    tangent: torch.Tensor = torch.sparse_coo_tensor(
-        indices, values, (24, 24)
-    ).to_dense()
+    energy = assembly._total_Potential_Energy(GC=state)
+    residual, indices, values = assembly.assemble_Stiffness_Matrix(GC=state)
+    tangent = torch.sparse_coo_tensor(indices, values, (24, 24)).to_dense()
+    load.parameters = 0.0
+    work = energy - assembly._total_Potential_Energy(GC=state)
+    baseline, indices, values = assembly.assemble_Stiffness_Matrix(GC=state)
+    tangent -= torch.sparse_coo_tensor(indices, values, (24, 24)).to_dense()
+
+    force = residual - baseline
+    direct = torch.autograd.grad(work, state, create_graph=True)[0]
     torch.testing.assert_close(force, direct)
-    direction: torch.Tensor = torch.linspace(-0.2, 0.4, 24)
+    direction = torch.linspace(-0.2, 0.4, 24)
     torch.testing.assert_close(
         tangent @ direction, torch.autograd.grad(direct @ direction, state)[0]
     )
-    assert rows.min() >= 12
+    assert force[:12].count_nonzero() == 0 and force[12:].count_nonzero() > 0
 
 
 def test_instance_work_conditions_preserve_coordinate_segments() -> None:
@@ -224,17 +222,17 @@ def test_live_native_fields_and_independent_solver_snapshot() -> None:
         "_parameter_storage", (2 * design).reshape(1)
     )
     assert assembly.get_object("p") is pressure
-    torch.testing.assert_close(pressure.pressure, 2 * design)
+    torch.testing.assert_close(pressure.parameters, 2 * design)
     result: BaseResult = model.solve(tolerance=1e-10)
     assert result.converged
     gradient: torch.Tensor = torch.autograd.grad(result.GC.square().sum(), design)[0]
     assert torch.isfinite(gradient) and gradient.abs() > 0
     snapshot: Assembly = Assembly(result._model)
-    frozen: torch.Tensor = snapshot.get_load("p").pressure.clone()
+    frozen: torch.Tensor = snapshot.get_load("p").parameters.clone()
     with torch.no_grad():
-        pressure.pressure.fill_(0.09)
+        pressure.parameters.fill_(0.09)
     torch.testing.assert_close(assembly._definition.parameters(), torch.tensor([0.09]))
-    torch.testing.assert_close(snapshot.get_load("p").pressure, frozen)
+    torch.testing.assert_close(snapshot.get_load("p").parameters, frozen)
     assembly.delete_load("p")
     assert not assembly._definition.registry("load").contains("p")
 
@@ -398,19 +396,18 @@ def test_named_accessors_preserve_graph_and_validate_child_types(
     monkeypatch.setattr(_capi.AssemblyDefinition, "registry", generic_access)
 
     block = fe.elements.C3D4(torch.tensor([1]), torch.tensor([[0, 1, 2, 3]]))
-    load = fe.loads.BodyForce("mesh", "solid")
-    load._element = block
-    assert load._element is block
-    with pytest.raises(ValueError, match="child definition"):
-        _capi.body_force_set_element(load._definition_fields, load._definition_fields)
-    assert load._element is block
-    with pytest.raises(ValueError, match="definition class"):
-        _capi.body_force_get_element(block._definition_fields)
-    load._element = None
-    assert load._element is None
-
     nodes = torch.arange(12, dtype=torch.float64, requires_grad=True)
     part = fe.Part(nodes.reshape(4, 3))
+    instance = fe.Instance("mesh")
+    instance.part = part
+    with pytest.raises(ValueError, match="child definition"):
+        _capi.instance_set_part(instance._definition_fields, block._definition_fields)
+    assert instance.part is part
+    with pytest.raises(ValueError, match="definition class"):
+        _capi.instance_get_part(block._definition_fields)
+    instance.part = None
+    assert instance.part is None
+
     part.elems = {"solid": block}
     part.set_nodes = {"fixed": np.array([0, 3])}
     assembly = fe.Assembly()
@@ -429,21 +426,22 @@ def test_body_force_native_construction_and_element_binding() -> None:
     model = fe.FEAController.from_inp(Path(__file__).with_name("pressure_tetra.inp"))
     load = fe.loads.BodyForce("Tet", "C3D4")
     expected = torch.tensor([0.0, 0.0, -9.81e-6], dtype=torch.float64)
-    torch.testing.assert_close(load.force_density, expected, atol=0, rtol=0)
-    assert load.enabled and load.continuation_factor == 1.0
-    assert not hasattr(load, "_element")
-    assert not hasattr(load, "_pdU_indices")
+    torch.testing.assert_close(load.parameters, expected, atol=0, rtol=0)
     model.assembly.add_load(load, "gravity")
     model.assembly.initialize()
-    assert load._element is model.assembly.get_part("Tet").elems["C3D4"]
-    assert load._pdU_indices.numel() == load._pdU_values.numel() > 0
+    state = torch.zeros(12)
+    expected_force = -expected.expand(4, 3).flatten() / 24
+    torch.testing.assert_close(model.assembly.assemble_force(GC=state), expected_force)
+    for hidden in ("_element", "_pdU_indices", "_pdU_values", "force_density"):
+        with pytest.raises(AttributeError):
+            setattr(load, hidden, None)
 
     design = torch.tensor([1.0, 2.0, 3.0], dtype=torch.float32, requires_grad=True)
     from_tensor = fe.loads.BodyForce("Tet", "C3D4", design)
-    assert from_tensor.force_density.device.type == "cpu"
-    assert from_tensor.force_density.dtype == torch.float64
+    assert from_tensor.parameters.device.type == "cpu"
+    assert from_tensor.parameters.dtype == torch.float64
     torch.testing.assert_close(
-        torch.autograd.grad(from_tensor.force_density.sum(), design)[0],
+        torch.autograd.grad(from_tensor.parameters.sum(), design)[0],
         torch.ones_like(design),
     )
 
@@ -459,10 +457,9 @@ def test_native_initialization_preserves_registered_state_on_error() -> None:
         )
     registered = assembly.get_load("p")
     assert registered is load
-    assert (
-        registered.instance_name,
-        registered.surface_set,
-        registered.pressure.item(),
-    ) == ("Tet", "Loaded", 0.05)
+    assert registered.parameters.item() == 0.05
+    record, _ = registered._serialize()
+    assert record["instance_name"][0] == "Tet"
+    assert record["surface_set"][0] == "Loaded"
     assert list(fe.boundarys.Boundary_Condition("Tet", "Fixed", []).indexDoF) == []
     assert list(fe.boundarys.Boundary_Condition_RP("head").indexDoF) == list(range(6))

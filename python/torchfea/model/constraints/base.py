@@ -6,10 +6,10 @@ import numpy as np
 import torch
 from numpy.typing import NDArray
 
-from ..obj_base import BaseObj
+from ..obj_base import _CoordinateObject
 
 
-class BaseConstraint(BaseObj):
+class BaseConstraint(_CoordinateObject):
     """Constraints base class"""
 
     def get_input_dofs(self) -> NDArray[np.int64]:

@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import torch
 
-from torchfea import _capi, _records
+from torchfea import _capi
 
 from ..base import BaseElement
 from .surfaces import initialize_surfaces
@@ -151,7 +151,22 @@ class Element_3D(BaseElement):
             **kwargs: Additional keyword arguments accepted by the underlying
                 implementation.
         """
-        _records.initialize_solid(self, nodes)
+        (
+            self.shape_function_d0_gaussian,
+            self.shape_function_d1_gaussian,
+            self.shape_function_d2_gaussian,
+            self.gaussian_weight,
+            self._dNW,
+        ) = _capi.solid_geometry(
+            nodes,
+            self._elems,
+            self.gaussian_coordinates.to(nodes),
+            [s.to(nodes) for s in self.shape_function],
+            self.gaussian_weight_ref.to(nodes),
+        )
+        self._indices_force, self._indices_matrix, self._index_matrix_coalesce = (
+            _capi.cell_indices(self._elems)
+        )
 
     def get_gaussian_points(self, nodes: torch.Tensor) -> torch.Tensor:
         """
@@ -214,7 +229,7 @@ class Element_3D(BaseElement):
         Returns:
             torch.Tensor: [num_gaussian, num_elem], potential energy density at each Gaussian point
         """
-        return _records.solid_material_response(self, U, True)
+        return _solid_material_response(self, U, True)
 
     def potential_Energy(
         self, RGC: torch.Tensor, rotation_matrix: torch.Tensor | None = None
@@ -253,7 +268,19 @@ class Element_3D(BaseElement):
             Indexed element forces and, when requested, sparse tangent
             contributions.
         """
-        return _records.solid_stiffness(self, RGC, rotation_matrix, if_onlyforce)
+        return tuple(
+            _capi.solid_stiffness(
+                RGC,
+                rotation_matrix,
+                if_onlyforce,
+                self.shape_function_d1_gaussian,
+                self._dNW,
+                self._index_matrix_coalesce,
+                self._indices_force,
+                self._indices_matrix,
+                callback=lambda operation, local: self.components_Solid(local),
+            )
+        )
 
     def components_Solid(self, U: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         """
@@ -265,7 +292,7 @@ class Element_3D(BaseElement):
         Returns:
             Material stress and tangent at each integration point.
         """
-        return _records.solid_material_response(self, U, False)
+        return _solid_material_response(self, U, False)
 
     def get_volumn(self, U: torch.Tensor | None = None) -> torch.Tensor:
         """
@@ -335,3 +362,36 @@ class Element_3D(BaseElement):
             surface_ind,
         )
         return [initialize_surfaces(faces)] if faces.shape[0] else []
+
+
+def _solid_material_response(
+    block: Element_3D, displacement: torch.Tensor, energy: bool, /
+) -> Any:
+    """Evaluate registered constitutive laws.
+
+    Args:
+        block: Solid element block supplying geometry and material callbacks.
+        displacement: Nodal displacement field.
+        energy: Request energy density or the stress and tangent pair.
+
+    Returns:
+        Energy density or the first Piola stress and analytic tangent.
+    """
+
+    def evaluate(operation: int, request: tuple[str, list[torch.Tensor]]) -> Any:
+        """Call the registered material with its selected deformation fields."""
+        name, fields = request
+        material = block.materials[name]
+        if energy:
+            return material.strain_energy_density_C3(F=fields[0])
+        return material.material_Constitutive_C3(
+            **dict(zip(("F", "J", "Jneg", "invF", "I1"), fields, strict=True))
+        )
+
+    response = _capi.material_response(
+        *block._definition_fields.material_contributions(),
+        block.get_deformation_gradient(displacement),
+        energy,
+        callback=evaluate,
+    )
+    return response[0] if energy else tuple(response)

@@ -10,6 +10,7 @@ import torch
 
 from torchfea import _capi, _records
 
+from .._binding import BindingOwner
 from .._native import Array, ItemInfo, ModelHandle, check, cpu_tensors, lib
 from ..interfaces import Serializable
 from ._registry import Registry, registry_view
@@ -68,7 +69,7 @@ class WorkCondition(Serializable):
         self._unnamed_values = None  # Earlier NPZ files used insertion order.
 
 
-class Assembly(Serializable):
+class Assembly(BindingOwner):
     """
     Manage the parts, placed instances, boundary conditions, constraints and loads of a model.
 
@@ -434,7 +435,23 @@ class Assembly(Serializable):
             **kwargs: Additional keyword arguments accepted by the underlying
                 implementation.
         """
-        _records.initialize_assembly(self)
+        for part in self._parts.values():
+            part.initialize()
+        self._compile()
+        self._definition.initialize_layout()
+        for group in (self._constraints, self._boundarys):
+            for item in group.values():
+                if item.enabled is not False:
+                    item.initialize(self)
+        active = [
+            (name, c) for name, c in self._constraints.items() if c.enabled is not False
+        ]
+        self._definition.plan_constraints(
+            [name for name, c in active],
+            [torch.as_tensor(c.get_input_dofs()) for name, c in active],
+            [torch.as_tensor(c.get_output_dofs()) for name, c in active],
+        )
+        self._initial_coordinates = self._RGC2GC(self._RGC)
 
     @property
     def _RGC_list_indexStart(self) -> list[int]:
@@ -573,7 +590,14 @@ class Assembly(Serializable):
 
     def initialize_dynamic(self) -> None:
         """Prepare transient fields for time integration."""
-        _records.initialize_mass(self)
+        instances = list(self._placed_instances().values())
+        entries = [
+            i.part.get_mass_matrix(i.rotation_matrix) if i.enabled is not False else ()
+            for i in instances
+        ]
+        self._mass_matrix_indices, self._mass_matrix_values = _capi.collect_entries(
+            entries, [i.nodes.numel() for i in instances]
+        )
 
     def assemble_mass_matrix(
         self, GC_now: torch.Tensor

@@ -6,10 +6,10 @@ import torch
 
 from torchfea import _capi
 
-from .obj_base import BaseObj
+from .obj_base import _CoordinateObject
 
 
-class ReferencePoint(BaseObj):
+class ReferencePoint(_CoordinateObject):
     """
     ReferencePoints class for handling reference points in a finite element analysis (FEA) framework.
 

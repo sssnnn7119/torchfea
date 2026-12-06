@@ -4,14 +4,14 @@ from typing import TYPE_CHECKING, Any
 
 import torch
 
-from ..interfaces import Serializable
+from .._binding import NativeBinding
 
 if TYPE_CHECKING:
     from .. import Assembly
     from .baseresult import BaseResult
 
 
-class BaseSolver(Serializable):
+class BaseSolver(NativeBinding):
     """
     Base class for all solvers in the FEA module.
 

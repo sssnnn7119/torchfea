@@ -6,9 +6,10 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import torch
 
-from torchfea import _capi, _records
+from torchfea import _capi
+from torchfea.model._registry import _index_tensors
 
-from ...interfaces import Serializable
+from ..._binding import BindingOwner
 from .._registry import IndexSets, MaterialRows, Registry, registry_view
 from . import materials
 
@@ -16,7 +17,7 @@ if TYPE_CHECKING:
     from torchfea.model.elements.materials.base import Materials_Base
 
 
-class BaseElement(Serializable):
+class BaseElement(BindingOwner):
     """
     Define element connectivity, material regions and assembly interfaces.
 
@@ -324,7 +325,7 @@ class BaseElement(Serializable):
             tables: Local element rows for each material.
         """
         _capi.base_element_replace_material_element_indices(
-            self._definition_fields, _records.index_tensors(tables)
+            self._definition_fields, _index_tensors(tables)
         )
 
     def set_materials(

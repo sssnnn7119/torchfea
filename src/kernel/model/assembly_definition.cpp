@@ -1,6 +1,7 @@
 #include "model/assembly_definition.h"
 #include "bindings/tensor_assembly.h"
 #include "model/mesh_operations.h"
+#include "model/loads/definition_response.h"
 #include "model/assembly/mesh_builder.h"
 #include "model/elements/reference_cell.h"
 #include "model/assembly/reduced_coordinates.h"
@@ -878,6 +879,9 @@ namespace torchfea
             }
         m_offsets = std::move(offsets);
         m_coordinates = std::move(fields);
+        for (const auto &[name, load] : loads()->entries())
+            if (enabled(*load))
+                initialize_load(load, *this);
     }
     at::Tensor AssemblyDefinition::nodes() const
     {

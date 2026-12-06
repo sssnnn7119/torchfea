@@ -5,8 +5,9 @@ from typing import TYPE_CHECKING
 import numpy as np
 import torch
 
-from torchfea import _capi, _records
-from torchfea.interfaces import _IndexList
+from torchfea import _capi
+from torchfea.model._registry import _IndexList
+from torchfea.model.obj_base import _modify_coordinates, _modify_masks
 
 from .base import BaseBoundary
 
@@ -185,7 +186,7 @@ class Boundary_Condition(BaseBoundary):
         Returns:
             Redundant coordinate fields after applying the constraint.
         """
-        return _records.modify_coordinates(self._definition_fields, RGC)
+        return _modify_coordinates(self._definition_fields, RGC)
 
     def set_required_DoFs(self, RGC_remain_index: list[np.ndarray]) -> list[np.ndarray]:
         """
@@ -198,4 +199,4 @@ class Boundary_Condition(BaseBoundary):
         Returns:
             Updated masks identifying the retained redundant coordinate components.
         """
-        return _records.modify_masks(self._definition_fields, RGC_remain_index)
+        return _modify_masks(self._definition_fields, RGC_remain_index)

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import ctypes as ct
 import logging
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, MutableMapping
 from contextlib import closing, contextmanager
 from contextvars import ContextVar, Token
 from copy import copy
@@ -14,7 +14,6 @@ import torch
 
 from torchfea import _capi
 
-from ... import _records
 from ..._native import Continuation, check, cpu_tensors, lib
 from ...model.assembly import Assembly
 from ...model.fields import Field, evaluate_field
@@ -642,9 +641,7 @@ class StaticImplicitSolver(BaseSolver):
             assembly.initialize()
         results: list[StaticResult] = [copy(result) for result in fe_results]
         try:
-            _records.prepare_jacobian_results(
-                self, assembly, results, load_names, native
-            )
+            _prepare_jacobian_results(self, assembly, results, load_names, native)
             objective: torch.Tensor = compute_objective_funcs(results, assembly)
             logger.info("Computing Jacobian sensitivity for each step:")
             logger.info(" -Step 0/%d sensitivity computed.\r", len(results))
@@ -664,7 +661,7 @@ class StaticImplicitSolver(BaseSolver):
             for result in results:
                 result.remove_stored_factorization()
             if not native:
-                _records.detach_graph(assembly, None)
+                _detach_graph(assembly, None)
         logger.info("All steps sensitivity computation completed.")
         return sensitivity
 
@@ -684,7 +681,7 @@ class StaticImplicitSolver(BaseSolver):
         """
         native: bool = isinstance(assembly, Assembly)
         for step, result in enumerate(results, start=1):
-            fields = _records.jacobian_step_fields(assembly, result, load_names, native)
+            fields = _jacobian_step_fields(assembly, result, load_names, native)
             with _use_result_factor(result):
                 yield fields
             logger.info(" -Step %d/%d sensitivity computed.", step, len(results))
@@ -692,3 +689,101 @@ class StaticImplicitSolver(BaseSolver):
     # endregion
 
     # region solve iteration
+
+
+def _detach_graph(obj: object, visited: set[int] | None, /) -> None:
+    """Detach tensors reachable through live callback objects.
+
+    Args:
+        obj: Python object whose fields are being visited.
+        visited: Object identities already visited during this traversal.
+    """
+    from ...interfaces import Serializable
+    from ...model.loads import BaseLoad
+
+    seen = set() if visited is None else visited
+    if id(obj) in seen:
+        return
+    seen.add(id(obj))
+    if isinstance(obj, BaseLoad):
+        obj.parameters = obj.parameters.detach()
+    if isinstance(obj, (MutableMapping, list)):
+        for k in list(obj) if isinstance(obj, MutableMapping) else range(len(obj)):
+            v = obj[k]
+            if isinstance(v, torch.Tensor):
+                obj[k] = v.detach()
+            else:
+                _detach_graph(v, seen)
+    elif isinstance(obj, tuple):
+        for v in obj:
+            _detach_graph(v, seen)
+    elif hasattr(obj, "__dict__"):
+        for k in (
+            obj._attribute_names() if isinstance(obj, Serializable) else list(vars(obj))
+        ):
+            v = getattr(obj, k, None)
+            if isinstance(v, torch.Tensor):
+                setattr(obj, k, v.detach())
+            else:
+                _detach_graph(v, seen)
+
+
+def _prepare_jacobian_results(
+    solver: StaticImplicitSolver,
+    assembly: object,
+    results: list,
+    names: list[str],
+    native: bool,
+    /,
+) -> None:
+    """Restore the working conditions, factors and leaves of a multi-step objective.
+
+    Args:
+        solver: Sparse or static solver that owns this operation.
+        assembly: Assembly supplying the model and working conditions.
+        results: Saved equilibria in objective order.
+        names: Requested registry keys in evaluation order.
+        native: Use the native assembly view for this result.
+    """
+    for result in results:
+        assembly.set_work_conditions(result.work_conditions)
+        if not result.if_factorized:
+            result.factorize_stiffness_matrix(assembly)
+        blocks = result.jacobian
+        if not blocks.keys() >= set(names):
+            blocks = solver.get_jacobian(result, names)
+        result.jacobian = {
+            k: v.detach().clone().requires_grad_(True) for k, v in blocks.items()
+        }
+        result.GC = result.GC.detach().clone().requires_grad_(True)
+        if native:
+            result.displacement = assembly.displacement(result.GC)
+
+
+def _jacobian_step_fields(
+    assembly: object, result: object, names: list[str], native: bool, /
+) -> tuple[torch.Tensor, list[torch.Tensor], torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Collect load views and residual graphs for one adjoint step.
+
+    Args:
+        assembly: Assembly supplying the model and working conditions.
+        result: Saved equilibrium and its factorization.
+        names: Requested registry keys in evaluation order.
+        native: Use the native assembly view for this result.
+
+    Returns:
+        Coordinates, Jacobian blocks, load leaf and both residual graphs.
+    """
+    assembly.set_work_conditions(result.work_conditions)
+    columns = [result.jacobian[n] for n in names]
+    bindings = [assembly.get_load(n) if native else assembly._loads[n] for n in names]
+    loads, views = _capi.adjoint_load_views(
+        [b.parameters if native else b._parameters for b in bindings], result.GC
+    )
+    equilibrium = assembly.assemble_force(GC=result.GC)
+    for load, view in zip(bindings, views):
+        if native:
+            load.parameters = view
+        else:
+            load._parameters = view
+    return result.GC, columns, loads, equilibrium, assembly.assemble_force(GC=result.GC)

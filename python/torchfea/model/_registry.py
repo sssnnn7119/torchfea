@@ -17,10 +17,86 @@ import torch
 
 from torchfea import _capi
 
-from ..interfaces import Serializable
+from .._binding import BindingOwner, NativeBinding
 
 
-class Registry[Item: Serializable](MutableMapping[str, Item]):
+class _IndexList(MutableSequence[int]):
+    """List view forwarding edits of component indices to a native object field."""
+
+    def __init__(
+        self, fields: _capi.DefinitionFields, read: Callable, write: Callable
+    ) -> None:
+        """Bind the live sequence to its owner's declared accessors.
+
+        Args:
+            fields: Definition owning the selection.
+            read: Getter for the selected indices.
+            write: Setter for the selected indices.
+        """
+        self._fields: _capi.DefinitionFields = fields
+        self._read: Callable = read
+        self._write: Callable = write
+
+    def __len__(self) -> int:
+        """Return the number of selected components."""
+        return len(self._read(self._fields))
+
+    def __getitem__(self, index: int | slice) -> int | list[int]:
+        """Read selected components.
+
+        Args:
+            index: Component index or slice.
+
+        Returns:
+            Selected index or indices.
+        """
+        return self._read(self._fields)[index]
+
+    def __setitem__(self, index: int | slice, value: int | list[int]) -> None:
+        """Replace selected entries.
+
+        Args:
+            index: Position or slice to update.
+            value: Replacement component indices.
+        """
+        values = self._read(self._fields)
+        values[index] = value
+        self._write(self._fields, values)
+
+    def __delitem__(self, index: int | slice) -> None:
+        """Remove selected entries.
+
+        Args:
+            index: Position or slice to remove.
+        """
+        values = self._read(self._fields)
+        del values[index]
+        self._write(self._fields, values)
+
+    def insert(self, index: int, value: int) -> None:
+        """Insert a component.
+
+        Args:
+            index: Position in the selection.
+            value: Component to insert.
+        """
+        values = self._read(self._fields)
+        values.insert(index, value)
+        self._write(self._fields, values)
+
+    def __eq__(self, other: object) -> bool:
+        """Compare the component selection with another list.
+
+        Args:
+            other: Selection to compare.
+
+        Returns:
+            Whether both selections contain the same ordered components.
+        """
+        return self._read(self._fields) == other
+
+
+class Registry[Item: NativeBinding](MutableMapping[str, Item]):
     """Expose one native namespace while retaining the associated Python method wrappers."""
 
     _native: _capi.DefinitionRegistry
@@ -106,7 +182,7 @@ class Registry[Item: Serializable](MutableMapping[str, Item]):
         fields = self._native.get(key)
         identity = fields.identity()
         if identity not in self._bindings:
-            self._bindings[identity] = Serializable._wrap_fields(fields)
+            self._bindings[identity] = NativeBinding._wrap_fields(fields)
         return self._bindings[identity]
 
     def __setitem__(self, key: str, value: Item) -> None:
@@ -166,7 +242,7 @@ class Registry[Item: Serializable](MutableMapping[str, Item]):
 
 
 def registry_view(
-    owner: Serializable,
+    owner: BindingOwner,
     getter: Callable,
     native: _capi.DefinitionRegistry,
     changed: Callable[[], None] | None = None,
@@ -453,3 +529,18 @@ class FaceSets(MutableMapping[str, FaceRows]):
     def __len__(self) -> int:
         """Return the number of named surfaces."""
         return len(_capi.surfaces_list_names(self._fields))
+
+
+def _index_tensors(tables: Mapping[str, np.ndarray], /) -> dict[str, torch.Tensor]:
+    """Borrow contiguous integer arrays for a native mesh table setter.
+
+    Args:
+        tables: Named arrays of local indices.
+
+    Returns:
+        CPU tensor views keyed by set name.
+    """
+    return {
+        name: torch.from_numpy(np.ascontiguousarray(rows))
+        for name, rows in tables.items()
+    }

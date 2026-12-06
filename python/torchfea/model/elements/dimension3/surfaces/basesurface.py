@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, ClassVar
 import numpy as np
 import torch
 
-from torchfea import _capi, _records
+from torchfea import _capi
 
 if TYPE_CHECKING:
     from torchfea.model.part import Part
@@ -57,7 +57,16 @@ class BaseSurface:
         Args:
             part: Part definition providing local geometry and element blocks.
         """
-        _records.initialize_surface(self, part)
+        self._part = part
+        coeff, local, self.gaussian_weight, _ = _capi.cell_data(
+            part.nodes, type(self).__name__
+        )
+        self.num_nodes_per_elem = coeff.shape[0]
+        self._num_gaussian = len(local)
+        self.shape_function = _capi.cell_coefficients(coeff, 2)[:2]
+        values, gradients, _ = self.evaluate_shape_functions(local)
+        self.shape_function_gaussian = [values, gradients]
+        self.det_Jacobian = _capi.surface_jacobian(part.nodes, self._elems, gradients)
 
     def evaluate_shape_functions(
         self, local_coordinates: torch.Tensor

@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any, Self
 import torch
 from scipy.sparse import csr_matrix
 
-from torchfea import _capi, _records
+from torchfea import _capi
 
 from ..._native import ModelHandle, ResultInfo, check, lib
 from ...io import legacy
@@ -204,9 +204,8 @@ class StaticResult(BaseResult):
         Returns:
             Getstate.
         """
-        return _records.runtime_fields(
-            self, ("_handle", "_model", "_owner", "K_solver", "K_sp")
-        )
+        transient = {"_handle", "_model", "_owner", "K_solver", "K_sp"}
+        return {key: value for key, value in vars(self).items() if key not in transient}
 
     def __setstate__(self, state: Any) -> None:
         """
@@ -227,7 +226,9 @@ class StaticResult(BaseResult):
         Returns:
             An instance of this class with the requested state.
         """
-        return _records.copy_binding(self)
+        result = type(self).__new__(type(self))
+        vars(result).update(vars(self))
+        return result
 
     def _read_vector(self, function: Callable[..., Any]) -> torch.Tensor:
         """

@@ -15,7 +15,7 @@ import torch
 from scipy.sparse import csr_matrix
 from scipy.sparse.linalg import SuperLU
 
-from torchfea import _capi, _records
+from torchfea import _capi
 
 logger: logging.Logger = logging.getLogger(__name__)
 Backend = Literal["auto", "pardiso", "scipy", "cg"]
@@ -202,7 +202,7 @@ class SparseSolver:
         """Prepare direct factors. CG uses its assembled CSR matrix as-is."""
         if self._backend != "cg":
             with self._lock:
-                _records.factorize_sparse(self)
+                _factorize_sparse(self)
 
     def solve(
         self,
@@ -233,7 +233,7 @@ class SparseSolver:
         )
         if array.size:
             with self._lock:
-                solution: np.ndarray = _records.solve_sparse_array(self, array)
+                solution: np.ndarray = _solve_sparse_array(self, array)
         else:
             solution = np.empty(array.shape, dtype=self.matrix.dtype)
         if isinstance(rhs, torch.Tensor):
@@ -270,3 +270,75 @@ class SparseSolver:
             tensor_rhs,
         )
         return solution if tensor_rhs else solution.numpy()
+
+
+def _fallback(solver: Any, error: Exception) -> None:
+    """Release failed factors and select the configured fallback backend.
+
+    Args:
+        solver: Sparse or static solver that owns this operation.
+        error: Failure from the preferred sparse backend.
+    """
+
+    if solver._release is not None:
+        try:
+            solver._release()
+        except Exception as cleanup:  # noqa: BLE001 - preserve the original factorization failure.
+            logger.warning("PARDISO cleanup failed: %s", cleanup)
+    solver._pardiso = None
+    if solver._backend == "pardiso":
+        raise error
+    logger.warning("PARDISO failed, retrying this matrix with SciPy SuperLU: %s", error)
+    solver._backend = "scipy"
+
+
+def _factorize_sparse(solver: SparseSolver, /) -> None:
+    """Factorize through the configured direct backend.
+
+    Args:
+        solver: Sparse or static solver that owns this operation.
+    """
+    from scipy.sparse.linalg import splu
+
+    if solver._pardiso is not None or solver._superlu is not None:
+        return
+    if solver._backend != "scipy":
+        factory = _pardiso_solver_class() if solver.matrix.dtype == np.float64 else None
+        if factory:
+            try:
+                solver._pardiso = factory()
+                solver._release = finalize(
+                    solver, solver._pardiso.free_memory, everything=True
+                )
+                solver._pardiso.factorize(solver.matrix)
+                return
+            except Exception as error:  # noqa: BLE001 - backend failures use the configured fallback.
+                _fallback(solver, error)
+        elif solver._backend == "pardiso":
+            raise RuntimeError(
+                "PARDISO requires a working runtime and a float64 matrix"
+            )
+    solver._superlu = splu(solver.matrix.tocsc())
+
+
+def _solve_sparse_array(solver: SparseSolver, rhs: np.ndarray, /) -> np.ndarray:
+    """Solve using cached direct factors.
+
+    Args:
+        solver: Sparse or static solver that owns this operation.
+        rhs: Right-hand side vector or matrix.
+
+    Returns:
+        Solution in the same right-hand-side column order.
+    """
+    _factorize_sparse(solver)
+    if solver._pardiso:
+        try:
+            result = solver._pardiso.solve(solver.matrix, rhs)
+            if not np.isfinite(result).all():
+                raise ArithmeticError("non-finite solution")
+            return result
+        except Exception as error:  # noqa: BLE001 - backend failures use the configured fallback.
+            _fallback(solver, error)
+            _factorize_sparse(solver)
+    return solver._superlu.solve(rhs)

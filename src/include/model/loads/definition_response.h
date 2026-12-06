@@ -19,6 +19,9 @@ namespace torchfea
     void initialize_moment(DefinitionFields &p_fields, const std::string &p_rp_name,
                            const c10::IValue &p_moment);
 
+    /// Resolves a registered load's target after the assembly assigns coordinate offsets.
+    void initialize_load(const c10::intrusive_ptr<DefinitionFields> &p_load, const AssemblyDefinition &p_assembly);
+
     /// Integrates nodal body forces against the reference volume weights.
     Tensor body_nodal_forces(const Tensor &p_density, const Tensor &p_weights, const Tensor &p_shapes);
     /// Returns the three Cartesian indices belonging to each local node.

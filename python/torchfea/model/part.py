@@ -6,9 +6,10 @@ from typing import TYPE_CHECKING, Any, Self
 import numpy as np
 import torch
 
-from torchfea import _capi, _records
+from torchfea import _capi
+from torchfea.model._registry import _index_tensors
 
-from ..interfaces import Serializable
+from .._binding import BindingOwner, NativeBinding
 from . import elements
 from ._registry import (
     ElementSets,
@@ -20,7 +21,7 @@ from ._registry import (
     registry_view,
 )
 from .elements import BaseElement, BaseSurface, Element_3D, surfaces
-from .obj_base import BaseObj
+from .obj_base import _CoordinateObject
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -28,7 +29,7 @@ if TYPE_CHECKING:
     from pyvista import PolyData
 
 
-class _Surfaces(Serializable):
+class _Surfaces(NativeBinding):
     """
     Class representing a set of surfaces in the finite element model.
 
@@ -117,7 +118,12 @@ class _Surfaces(Serializable):
         Args:
             part: Part definition providing local geometry and element blocks.
         """
-        _records.initialize_surfaces(self, part)
+        cache = {k: part.extract_surfaces(k) for k in self}
+        for faces in cache.values():
+            for face in faces:
+                face.initialize(part)
+        self._surface_elements = cache
+        self._initialized = any(cache.values())
 
     def get_elements(self, name: str) -> list[BaseSurface]:
         """
@@ -141,7 +147,10 @@ class _Surfaces(Serializable):
         Returns:
             torch.Tensor: Triangles of the surface set.
         """
-        return _records.surface_triangles(self, name)
+        faces = self.get_elements(name)
+        if not faces:
+            raise ValueError(f"Surface set '{name}' not found in the model.")
+        return torch.cat([face.trimesh for face in faces])
 
     def __getitem__(self, key: str) -> list[tuple[np.ndarray, int]]:
         """
@@ -206,7 +215,7 @@ class _Surfaces(Serializable):
         return list(self._surface_dict.keys())
 
 
-class Part(Serializable):
+class Part(BindingOwner):
     """
     Store a reusable mesh, its element blocks, named node sets and surfaces.
 
@@ -318,9 +327,7 @@ class Part(Serializable):
         Args:
             tables: Named local index arrays.
         """
-        _capi.part_replace_set_elements(
-            self._definition_fields, _records.index_tensors(tables)
-        )
+        _capi.part_replace_set_elements(self._definition_fields, _index_tensors(tables))
 
     @property
     def set_nodes(self) -> IndexSets:
@@ -338,9 +345,7 @@ class Part(Serializable):
         Args:
             tables: Named local index arrays.
         """
-        _capi.part_replace_set_nodes(
-            self._definition_fields, _records.index_tensors(tables)
-        )
+        _capi.part_replace_set_nodes(self._definition_fields, _index_tensors(tables))
 
     @property
     def surfaces(self) -> _Surfaces | None:
@@ -374,7 +379,14 @@ class Part(Serializable):
         Args:
             mapping: Directed edge keys and midpoint node indices.
         """
-        _records.replace_midpoints(self._definition_fields, mapping)
+        _capi.part_replace_midpoints(
+            self._definition_fields,
+            torch.from_numpy(
+                np.asarray(
+                    [(*edge, n) for edge, n in mapping.items()], dtype=np.int64
+                ).reshape(-1, 3)
+            ),
+        )
 
     @property
     def elems(self) -> Registry[Element_3D]:
@@ -406,7 +418,9 @@ class Part(Serializable):
 
     def initialize(self) -> None:
         """Bind model data and prepare the cached quantities used during assembly."""
-        _records.initialize_part(self)
+        for block in self.elems.values():
+            block.initialize(self.nodes)
+        self.surfaces.initialize(self)
 
     # region CAD
     def add_element(self, element: BaseElement, name: str | None = None) -> str:
@@ -545,7 +559,9 @@ class Part(Serializable):
         Returns:
             Refine RGC.
         """
-        return _records.refine_part(self, RGC)
+        for b in self.elems.values():
+            RGC = b.refine_RGC(RGC, self.nodes)
+        return RGC
 
     def merge_elements(
         self, element_name_list: list[str], element_name_new: str
@@ -560,9 +576,18 @@ class Part(Serializable):
         Raises:
             ValueError: If elements are of different types or if any element name is not found.
         """
-        _records.merge_part_blocks(
-            self, element_name_list, element_name_new, elements.initialize_element
+        kind, labels, cells = self._definition_fields.merge_blocks(element_name_list)
+        if len(element_name_list) == 1 and element_name_list[0] == element_name_new:
+            return
+        block = (
+            self.elems[element_name_list[0]]
+            if len(element_name_list) == 1
+            else elements.initialize_element(kind, labels, cells, self.nodes)
         )
+        for n in element_name_list:
+            if n != element_name_new:
+                self.delete_element(n)
+        self.add_element(block, element_name_new)
 
     def convert_linear_to_quadratic_elements(
         self,
@@ -578,13 +603,27 @@ class Part(Serializable):
             new_element_name_list: Names for the new quadratic elements.
             if_update_setnodes: Whether to update node-set membership when modifying connectivity.
         """
-        _records.elevate_part(
-            self,
-            element_name_list,
-            new_element_name_list,
-            if_update_setnodes,
-            elements.initialize_element,
+        keys = list(self.set_nodes) if if_update_setnodes else []
+        nodes, kinds, cells, midpoints, sets = self._definition_fields.elevate_blocks(
+            element_name_list, new_element_name_list, keys
         )
+        new = []
+        for n, kind, topology in zip(element_name_list, kinds, cells):
+            old = self.elems[n]
+            block = elements.initialize_element(kind, old._elems_index, topology)
+            block.density, block.materials = old.density, old.materials
+            for k, r in old.material_element_indices.items():
+                block.material_element_indices[k] = r.astype(int)
+            new.append(block)
+        self.nodes = nodes
+        for n in element_name_list:
+            self.delete_element(n)
+        for n, b in zip(new_element_name_list, new):
+            self.add_element(b, n)
+        self.mid_pt_idxmap_torch = midpoints
+        _capi.part_replace_midpoints(self._definition_fields, midpoints)
+        for name, rows in zip(keys, sets):
+            self.set_nodes[name] = rows.numpy()
 
     def extract_surfaces(self, name: str) -> list[BaseSurface]:
         """
@@ -599,7 +638,12 @@ class Part(Serializable):
         Raises:
             ValueError: If the surface set is not found.
         """
-        return _records.extract_part_surfaces(self, name, surfaces.initialize_surfaces)
+        if name not in self.surfaces:
+            raise KeyError(name)
+        return [
+            surfaces.initialize_surfaces(cells)
+            for cells in _capi.part_get_named_surface(self._definition_fields, name)
+        ]
 
     def export_inp(self, file_path: str, part_name: str = "Part-1") -> None:
         """
@@ -621,7 +665,7 @@ class Part(Serializable):
         from .._native import lib
         from ..inp import _document_result, _encode_fields
 
-        tables = _records.part_export_fields(self, part_name)
+        tables = _part_export_fields(self, part_name)
         source: str = _document_result(
             lib.torchfea_inp_export_part, _encode_fields(tables)
         )
@@ -645,7 +689,7 @@ class Part(Serializable):
         Returns:
             Potential energy at the supplied displacement.
         """
-        return _records.part_response(self, RGC, rotation_matrix, "energy")
+        return _part_response(self, RGC, rotation_matrix, "energy")
 
     def structural_stiffness(
         self, RGC: torch.Tensor, rotation_matrix: torch.Tensor | None = None
@@ -661,7 +705,7 @@ class Part(Serializable):
         Returns:
             Sparse structural tangent at the supplied displacement.
         """
-        return _records.part_response(self, RGC, rotation_matrix, "tangent")
+        return _part_response(self, RGC, rotation_matrix, "tangent")
 
     def structural_force(
         self, RGC: torch.Tensor, rotation_matrix: torch.Tensor | None = None
@@ -677,7 +721,7 @@ class Part(Serializable):
         Returns:
             Internal force for the part at its current displacement.
         """
-        return _records.part_response(self, RGC, rotation_matrix, "force")
+        return _part_response(self, RGC, rotation_matrix, "force")
 
     # endregion
 
@@ -696,7 +740,7 @@ class Part(Serializable):
         Returns:
             Sparse mass indices and their corresponding values.
         """
-        return _records.part_response(self, None, rotation_matrix, "mass")
+        return _part_response(self, None, rotation_matrix, "mass")
 
     # endregion
 
@@ -709,10 +753,10 @@ class Part(Serializable):
         Returns:
             pv.PolyData: The mesh of the Part.
         """
-        return _records.part_mesh_view(self, surf_name, None, False)
+        return _part_mesh_view(self, surf_name, None, False)
 
 
-class Instance(BaseObj):
+class Instance(_CoordinateObject, BindingOwner):
     """
     Place a part in an assembly with a translation and rotation.
 
@@ -912,7 +956,7 @@ class Instance(BaseObj):
         Returns:
             Updated masks identifying the retained redundant coordinate components.
         """
-        return _records.instance_fields(self, RGC_remain_index, True)
+        return _instance_fields(self, RGC_remain_index, True)
 
     def get_mass_matrix(self) -> tuple[torch.Tensor, torch.Tensor]:
         """
@@ -921,7 +965,7 @@ class Instance(BaseObj):
         Returns:
             Sparse mass indices and their corresponding values.
         """
-        return _records.instance_response(self, None, "mass")
+        return _instance_response(self, None, "mass")
 
     def refine_RGC(self, RGC: list[torch.Tensor]) -> list[torch.Tensor]:
         """
@@ -933,7 +977,7 @@ class Instance(BaseObj):
         Returns:
             Refine RGC.
         """
-        return _records.instance_fields(self, RGC, False)
+        return _instance_fields(self, RGC, False)
 
     def potential_energy(self, RGC: list[torch.Tensor]) -> torch.Tensor:
         """
@@ -945,7 +989,7 @@ class Instance(BaseObj):
         Returns:
             Potential energy at the supplied displacement.
         """
-        return _records.instance_response(self, RGC, "energy")
+        return _instance_response(self, RGC, "energy")
 
     def structural_stiffness(
         self,
@@ -968,9 +1012,7 @@ class Instance(BaseObj):
         Returns:
             Sparse structural tangent at the supplied displacement.
         """
-        return _records.instance_response(
-            self, RGC, "force" if if_onlyforce else "tangent"
-        )
+        return _instance_response(self, RGC, "force" if if_onlyforce else "tangent")
 
     def extract_surfaces(self, name: str) -> list[BaseSurface]:
         """
@@ -999,7 +1041,7 @@ class Instance(BaseObj):
         Returns:
             The mesh of the instance.
         """
-        return _records.part_mesh_view(self, surf_name, RGC, True)
+        return _part_mesh_view(self, surf_name, RGC, True)
 
     def show(
         self, RGC: list[torch.Tensor] | None = None, surf_name: str | None = None
@@ -1023,3 +1065,152 @@ class Instance(BaseObj):
             plotter.show()
         finally:
             plotter.close()
+
+
+def _part_mesh_view(
+    obj: Part | Instance,
+    name: str | None,
+    coordinates: list[torch.Tensor] | None,
+    placed: bool,
+    /,
+) -> PolyData:
+    """Build a placed or local PyVista mesh.
+
+    Args:
+        obj: Python object whose fields are being visited.
+        name: Name of the field or registered selection.
+        coordinates: Per-instance coordinate fields.
+        placed: Use instance coordinates and orientation.
+
+    Returns:
+        PyVista surface in the requested coordinate system.
+    """
+    from pyvista import PolyData
+
+    if name is None:
+        name = getattr(obj, "exterior_surface", "extern")
+    if placed and name == "":
+        return PolyData()
+    nodes = obj.nodes.detach()
+    if coordinates is not None:
+        nodes = nodes + coordinates[obj._RGC_index].detach()
+    return PolyData.from_regular_faces(
+        nodes.cpu().numpy(), obj.surfaces.get_trimesh(name).cpu().numpy()
+    )
+
+
+def _part_export_fields(part: Part, name: str, /) -> list[Any]:
+    """Collect live mesh tables for the C ABI Abaqus writer.
+
+    Args:
+        part: Part defining the local mesh.
+        name: Name of the field or registered selection.
+
+    Returns:
+        Mesh tables consumed by the native Abaqus writer.
+    """
+    blocks = [
+        [type(b).__name__, b._elems_index.tolist(), b._elems.tolist()]
+        for b in part.elems.values()
+    ]
+    surfaces = [
+        [key, [(ids.reshape(-1).tolist(), side) for ids, side in part.surfaces[key]]]
+        for key in part.surfaces
+    ]
+    return [
+        name,
+        part.nodes.tolist(),
+        blocks,
+        list(part.set_nodes.items()),
+        list(part.set_elements.items()),
+        surfaces,
+    ]
+
+
+def _part_response(
+    part: Part,
+    rgc: torch.Tensor | None,
+    rotation: torch.Tensor | None,
+    mode: str,
+    /,
+) -> Any:
+    """Collect element energy or COO fields.
+
+    Args:
+        part: Part defining the local mesh.
+        rgc: Redundant coordinates at the requested configuration.
+        rotation: Optional instance rotation matrix.
+        mode: Requested response type.
+
+    Returns:
+        Energy or assembled index/value pairs in local coordinates.
+    """
+    entries = []
+    for b in part.elems.values():
+        if mode == "energy":
+            entry = b.potential_Energy(rgc, rotation_matrix=rotation)
+        elif mode == "mass":
+            entry = b.get_mass_matrix(rotation_matrix=rotation)
+        else:
+            entry = (
+                b.structural_Force(rgc, rotation_matrix=rotation, if_onlyforce=True)
+                if mode == "force"
+                else b.structural_Force(rgc, rotation_matrix=rotation)
+            )
+        entries.append(entry)
+    return (
+        _capi.part_energy(rgc, entries)
+        if mode == "energy"
+        else tuple(_capi.collect_entries(entries, []))
+    )
+
+
+def _instance_response(
+    instance: Instance, rgc: list[torch.Tensor] | None, mode: str, /
+) -> Any:
+    """Collect placed element energy or COO fields.
+
+    Args:
+        instance: Placed part in the assembly.
+        rgc: Redundant coordinates at the requested configuration.
+        mode: Requested response type.
+
+    Returns:
+        Energy or indexed contributions in assembly coordinates.
+    """
+    part = instance.part
+    kw = {"rotation_matrix": instance.rotation_matrix}
+    if mode == "mass":
+        result = part.get_mass_matrix(**kw)
+    else:
+        local = rgc[instance._RGC_index]
+        if mode == "energy":
+            return part.potential_energy(local, **kw)
+        result = (
+            part.structural_force(local, **kw)
+            if mode == "force"
+            else part.structural_stiffness(local, **kw)
+        )
+    return tuple(
+        v if i % 2 else v + instance._index_start for i, v in enumerate(result)
+    )
+
+
+def _instance_fields[T](instance: Instance, fields: list[T], mask: bool, /) -> list[T]:
+    """Update a placed field or DOF mask list.
+
+    Args:
+        instance: Placed part in the assembly.
+        fields: Fields owned by the model or archive.
+        mask: Apply the degree-of-freedom selection hooks.
+
+    Returns:
+        Per-instance fields after applying the registered hooks.
+    """
+    i = instance._RGC_index
+    if mask:
+        for b in instance.part.elems.values():
+            fields[i] = b.set_required_DoFs(fields[i])
+    else:
+        fields[i] = instance.part.refine_RGC(fields[i])
+    return fields

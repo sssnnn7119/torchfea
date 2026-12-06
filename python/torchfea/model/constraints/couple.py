@@ -6,7 +6,8 @@ import numpy as np
 import torch
 from numpy.typing import NDArray
 
-from torchfea import _capi, _records
+from torchfea import _capi
+from torchfea.model.obj_base import _modify_coordinates, _modify_masks
 
 from .base import BaseConstraint
 
@@ -252,7 +253,7 @@ class Couple(BaseConstraint):
         Returns:
             Redundant coordinate fields after applying the constraint.
         """
-        return _records.modify_coordinates(self._definition_fields, RGC)
+        return _modify_coordinates(self._definition_fields, RGC)
 
     def modify_mass_matrix(
         self,
@@ -281,7 +282,7 @@ class Couple(BaseConstraint):
         Returns:
             Updated masks identifying the retained redundant coordinate components.
         """
-        return _records.modify_masks(self._definition_fields, RGC_remain_index)
+        return _modify_masks(self._definition_fields, RGC_remain_index)
 
     def modify_R_K(
         self,

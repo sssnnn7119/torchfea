@@ -8,14 +8,15 @@ that the finite-element solver implements every Abaqus keyword.
 from __future__ import annotations
 
 import ctypes as ct
+import dataclasses
 import json
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, TextIO
 
 import numpy as np
 
-from . import _records
 from ._native import check, lib
 
 if TYPE_CHECKING:
@@ -33,9 +34,7 @@ def _encode_fields(values: list[Any]) -> bytes:
     Returns:
         UTF-8 JSON with exceptional scalar values represented explicitly.
     """
-    return json.dumps(
-        _records.inp_fields(values), ensure_ascii=False, allow_nan=False
-    ).encode()
+    return json.dumps(_inp_fields(values), ensure_ascii=False, allow_nan=False).encode()
 
 
 def _document_result(function: Any, raw: bytes, *args: int) -> Any:
@@ -1073,7 +1072,10 @@ class Parts:
         Returns:
             Nodes.
         """
-        return _records.inp_nodes(self.node_blocks)
+        rows = [
+            np.column_stack((b.labels - 1, b.coordinates)) for b in self.node_blocks
+        ]
+        return np.concatenate(rows) if rows else np.empty((0, 4))
 
     def node_set_labels(self, name: str) -> np.ndarray:
         """
@@ -1300,18 +1302,32 @@ class FEA_INP:
         Args:
             line: One line of the input deck.
         """
-        _records.append_inp_line(
-            self,
-            line,
-            _document_result(
-                lib.torchfea_inp_classify_line, line.encode("utf-8", "surrogateescape")
-            ),
-            RawRecord,
+        kind, keyword = _document_result(
+            lib.torchfea_inp_classify_line, line.encode("utf-8", "surrogateescape")
         )
+        if kind == "keyword":
+            self.records.append(RawRecord(keyword, line))
+        elif not self.records:
+            self.preamble += line
+        elif isinstance(self.records[-1], RawRecord):
+            self.records[-1].text += line
+        elif kind == "comment":
+            self.records.append(RawRecord("COMMENT", line))
+        else:
+            raise TypeError("Data lines must follow a keyword record.")
 
     def refresh_views(self) -> None:
         """Rebuild the part, material, assembly and step views from the records."""
-        _records.refresh_inp(self, RawRecord, _read_records)
+        records = []
+        for r in self.records:
+            if isinstance(r, RawRecord) and r.keyword_name != "COMMENT":
+                parsed = _read_records(r.text.encode("utf-8", "surrogateescape"))[1]
+                if parsed:
+                    records.extend(parsed)
+                    continue
+            records.append(r)
+        self.records = records
+        self._rebuild_views()
 
     def _rebuild_views(self) -> None:
         """Attach the ordered record objects to their part, material, assembly and step views."""
@@ -1371,7 +1387,7 @@ class FEA_INP:
         Returns:
             Find.
         """
-        return _records.find_records(self.records, keyword)
+        return [r for r in self.records if r.keyword == keyword.upper()]
 
     def to_text(self) -> str:
         """
@@ -1380,7 +1396,7 @@ class FEA_INP:
         Returns:
             Text corresponding to the requested to text.
         """
-        return _records.document_text(self)
+        return self.preamble + "".join(r.to_text() for r in self.records)
 
     def read_inp(self, path: str | Path) -> None:
         """
@@ -1443,3 +1459,36 @@ class FEA_INP:
             maximum_increments=maximum_increments,
             native_interactions=native_interactions,
         )
+
+
+def _inp_fields(obj: Any, /) -> Any:
+    """Project editable INP record fields.
+
+    Args:
+        obj: Python object whose fields are being visited.
+
+    Returns:
+        Portable fields in constructor order.
+    """
+    if isinstance(obj, str):
+        try:
+            obj.encode()
+        except UnicodeEncodeError:
+            return {"bytes": list(obj.encode("utf-8", "surrogateescape"))}
+    if isinstance(obj, float) and not math.isfinite(obj):
+        return {"float": str(obj)}
+    if isinstance(obj, np.ndarray):
+        return _inp_fields(obj.tolist())
+    if isinstance(obj, np.generic):
+        return _inp_fields(obj.item())
+    if isinstance(obj, (tuple, list)):
+        return [_inp_fields(v) for v in obj]
+    if isinstance(obj, dict):
+        return {k: _inp_fields(v) for k, v in obj.items()}
+    if dataclasses.is_dataclass(obj):
+        return [
+            _inp_fields(getattr(obj, f.name)) for f in dataclasses.fields(obj) if f.init
+        ]
+    if obj is None or isinstance(obj, (int, float, str)):
+        return obj
+    raise TypeError(f"Unsupported INP field {type(obj)!r}")

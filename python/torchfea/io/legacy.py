@@ -4,13 +4,12 @@ from __future__ import annotations
 
 import pickle
 import zipfile
+from collections.abc import Callable
 from functools import partial
 from os import PathLike
 from typing import Any
 
 import numpy as np
-
-from .. import _records
 
 
 class _ArrayReader(pickle.Unpickler):
@@ -98,7 +97,7 @@ def result_fields(path: str | PathLike[str], *, dynamic: bool) -> dict[str, Any]
         Result fields keyed by the current binding names.
     """
     with np.load(path, allow_pickle=False) as archive:
-        return _records.legacy_result(archive, partial(read_object, path), dynamic)
+        return _legacy_result(archive, partial(read_object, path), dynamic)
 
 
 def source_text(path: str | PathLike[str]) -> bytes:
@@ -121,3 +120,42 @@ def source_text(path: str | PathLike[str]) -> bytes:
                 f"#========= Source code for {name} =========#\n{code}\n\n"
                 for name, code in records.items()
             ).encode()
+
+
+def _legacy_result(
+    archive: Any, read: Callable[[str], Any], dynamic: bool, /
+) -> dict[str, Any]:
+    """Restore legacy result fields.
+
+    Args:
+        archive: Enforce portable archive encoding.
+        read: Callback that reads an archive field or buffer.
+        dynamic: Read the fields of a dynamic result.
+
+    Returns:
+        Restored fields for the legacy result wrapper.
+    """
+    fields = {
+        k: str(archive[k].item())
+        for k in (("model_hash",) if dynamic else ("model_hash", "compatibility_hash"))
+        if k in archive.files
+    }
+    if dynamic:
+        fields.update({k: archive[k] for k in ("GC_list", "GV_list", "GA_list")})
+        fields.update(
+            time_list=archive["time_list"].tolist(), load_params=read("load_params")
+        )
+    elif "work_conditions" in archive.files:
+        fields.update(
+            GC=archive["GC"],
+            work_conditions=read("work_conditions"),
+            converged=bool(archive["converged"].item()),
+        )
+    else:
+        if "assembly_work_conditions" in archive.files:
+            fields["work_conditions"] = read("assembly_work_conditions")
+        return fields
+    fields.update(
+        time_items=read("time_items"), total_time=float(archive["total_time"])
+    )
+    return fields

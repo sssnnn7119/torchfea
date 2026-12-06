@@ -163,7 +163,7 @@ def test_equilibrium_load_jacobian() -> None:
         Returns:
             Residual.
         """
-        model.assembly.get_load("p").pressure = value
+        model.assembly.get_load("p").parameters = value
         return model.assembly.assemble_force(result.GC)
 
     pressure: torch.Tensor = torch.tensor(0.06, requires_grad=True)
@@ -234,7 +234,7 @@ def test_load_jacobian_sensitivity_at_two_equilibria(
         apply(model.assembly, shape)
         results: list[StaticResult] = []
         for value in (0.04, 0.07):
-            model.assembly.get_load("p").pressure = value
+            model.assembly.get_load("p").parameters = value
             results.append(model.solve(need_jacobian=True))
         return results
 
@@ -399,7 +399,7 @@ def test_body_and_reference_loads_with_edited_node_sets(tmp_path: Path) -> None:
     replay: FEAController = torchfea.load_model(path)
     assert set(replay.assembly.get_part("Tet").set_nodes) == set(part.set_nodes)
     torch.testing.assert_close(replay.solve(result.GC, tolerance=1e-12).GC, result.GC)
-    body.force_density = [0.0, 0.0, 0.024]
+    body.parameters = [0.0, 0.0, 0.024]
     assert fe.solve(tolerance=1e-12).GC[-1] > result.GC[-1]
 
 

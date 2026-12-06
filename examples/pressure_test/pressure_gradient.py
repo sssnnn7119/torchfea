@@ -56,7 +56,7 @@ def main() -> None:
         load: torchfea.loads.Pressure = cast(
             torchfea.loads.Pressure, assembly.get_load(load_name)
         )
-        load.pressure = design_vars
+        load.parameters = design_vars
 
     def mean_squared_displacement(
         fe_result: torchfea.solver.StaticResult, assembly: torchfea.Assembly

@@ -199,3 +199,33 @@ def test_registry_replacement_and_native_archive_fields() -> None:
         }
     )
     assert list(record["_loads"][0]) == ["after"]
+
+
+def test_plain_records_and_native_loads_have_distinct_responsibilities() -> None:
+    """Round-trip a host record and check that a restored load exposes only its prescribed data."""
+    conditions = torchfea.WorkCondition()
+    restored = type(conditions)._deserialize(conditions._serialize())
+    assert not hasattr(restored, "_definition_fields")
+    assert not hasattr(restored, "_child_wrappers")
+    assert restored.load_enabled == conditions.load_enabled
+
+    for load, width in (
+        (torchfea.loads.BodyForce("Tet", "C3D4"), 3),
+        (torchfea.loads.Pressure("Tet", "Loaded", 0.1), 1),
+        (torchfea.loads.Concentrate_Force("rp", [1, 2, 3]), 3),
+        (torchfea.loads.Moment("rp", [1, 2, 3]), 3),
+    ):
+        design = torch.arange(width, dtype=torch.float32, requires_grad=True)
+        load.parameters = design
+        assert load.parameters.shape == (() if width == 1 else (3,))
+        torch.testing.assert_close(
+            torch.autograd.grad(load.parameters.sum(), design)[0],
+            torch.ones_like(design),
+        )
+        copy = type(load)._deserialize(load._definition_record())
+        torch.testing.assert_close(copy.parameters, load.parameters)
+        assert not hasattr(copy, "_child_wrappers")
+        assert not hasattr(copy, "_assembly")
+        assert not hasattr(copy, "get_stiffness")
+        with pytest.raises(AttributeError):
+            copy._element = None

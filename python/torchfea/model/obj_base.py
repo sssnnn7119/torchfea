@@ -6,19 +6,18 @@ import numpy as np
 import torch
 
 from torchfea import _capi
-from torchfea.interfaces import _IndexList
+from torchfea.model._registry import _IndexList
 
-from ..interfaces import Serializable
+from .._binding import NativeBinding
 
 if TYPE_CHECKING:
     from .assembly import Assembly
 
 
-class BaseObj(Serializable):
-    """
-    Share coordinate indexing and serialization across assembly objects.
+class BaseObj(NativeBinding):
+    """Share the enabled flag and native definition across assembly objects."""
 
-    """
+    __slots__ = ()
 
     @property
     def enabled(self) -> bool | None:
@@ -37,6 +36,14 @@ class BaseObj(Serializable):
             value: Enabled.
         """
         _capi.base_obj_set_enabled(self._definition_fields, value)
+
+    def __init__(self) -> None:
+        """Initialize Base Obj with the supplied configuration."""
+        _capi.base_obj_init(self._definition_fields)
+
+
+class _CoordinateObject(BaseObj, archive=False):
+    """Bind objects with Python coordinate operations to their assembly."""
 
     @property
     def _index_start(self) -> int | None:
@@ -121,9 +128,15 @@ class BaseObj(Serializable):
         obj._assembly = None
         return obj
 
-    def __init__(self) -> None:
-        """Initialize Base Obj with the supplied configuration."""
-        _capi.base_obj_init(self._definition_fields)
+    def __copy__(self) -> Self:
+        """Copy the native fields and retain the assembly used by coordinate callbacks."""
+        result = super().__copy__()
+        result._assembly = self._assembly
+        return result
+
+    def _attribute_names(self) -> list[str]:
+        """Include the assembly backlink for compatibility with archived coordinate objects."""
+        return [*super()._attribute_names(), "_assembly"]
 
     def set_RGC_index(self, index: int) -> None:
         """
@@ -179,3 +192,39 @@ class BaseObj(Serializable):
         Args:
             RGC: Per-object redundant coordinate fields before reduction.
         """
+
+
+def _modify_coordinates(
+    fields: _capi.DefinitionFields, coordinates: list[torch.Tensor], /
+) -> list[torch.Tensor]:
+    """Apply a native coordinate projection.
+
+    Args:
+        fields: Fields owned by the model or archive.
+        coordinates: Per-instance coordinate fields.
+
+    Returns:
+        The updated per-instance coordinates.
+    """
+    index, field = _capi.condition_coordinate(fields, coordinates)
+    coordinates[index] = field
+    return coordinates
+
+
+def _modify_masks(
+    fields: _capi.DefinitionFields, masks: list[np.ndarray], /
+) -> list[np.ndarray]:
+    """Apply native DOF masks.
+
+    Args:
+        fields: Fields owned by the model or archive.
+        masks: Mutable per-instance degree-of-freedom masks.
+
+    Returns:
+        The updated per-instance masks.
+    """
+    _capi.condition_masks(
+        fields,
+        [m if isinstance(m, torch.Tensor) else torch.from_numpy(m) for m in masks],
+    )
+    return masks

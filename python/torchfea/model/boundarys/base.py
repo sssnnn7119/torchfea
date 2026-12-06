@@ -5,10 +5,10 @@ from typing import Any
 import numpy as np
 import torch
 
-from ..obj_base import BaseObj
+from ..obj_base import _CoordinateObject
 
 
-class BaseBoundary(BaseObj):
+class BaseBoundary(_CoordinateObject):
     """Define how boundary conditions restrict the independent coordinates."""
 
     def set_required_DoFs(self, RGC_remain_index: list[np.ndarray]) -> list[np.ndarray]:

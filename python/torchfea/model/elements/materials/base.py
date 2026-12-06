@@ -4,10 +4,10 @@ import torch
 
 from torchfea import _capi
 
-from ....interfaces import Serializable
+from ...._binding import NativeBinding
 
 
-class Materials_Base(Serializable):
+class Materials_Base(NativeBinding):
     """Define strain-energy and constitutive response interfaces for solid materials."""
 
     @property

@@ -37,7 +37,7 @@ def test_equilibrium_pressure_gradient_and_archive(tmp_path: Path) -> None:
     loaded: FEAController = torchfea.FEAController.load_model(path)
     reference: Any = model.solve(tolerance=1e-12).displacement
     pressure: torch.Tensor = torch.tensor(0.06, dtype=torch.float64, requires_grad=True)
-    loaded.assembly.get_load("p").pressure = pressure
+    loaded.assembly.get_load("p").parameters = pressure
     displacement: Any = loaded.solve(tolerance=1e-12).displacement
     torch.testing.assert_close(displacement, reference)
     assert torch.count_nonzero(displacement[:3]) == 0
@@ -57,7 +57,7 @@ def test_equilibrium_pressure_gradient_and_archive(tmp_path: Path) -> None:
         Returns:
             Displacements used by the finite-difference check.
         """
-        archive.assembly.get_load("p").pressure = pressure_override
+        archive.assembly.get_load("p").parameters = pressure_override
         return archive.solve(tolerance=1e-12).displacement
 
     assert torch.autograd.gradcheck(solve, (loaded, pressure), atol=1e-8, rtol=1e-5)
@@ -130,7 +130,7 @@ def test_coupled_face_rotation_and_two_pressure_gradients(tmp_path: Path) -> Non
             Displacements used by the finite-difference check.
         """
         for name, value in zip(("left", "right"), overrides):
-            model.assembly.get_load(name).pressure = value
+            model.assembly.get_load(name).parameters = value
         return model.solve(tolerance=1e-11).displacement[4:]
 
     displacement: torch.Tensor = solve(pressures)
@@ -220,7 +220,7 @@ def test_class_bindings_and_pressure_sensitivity(tmp_path: Path) -> None:
             design_vars: Design tensor with respect to which the objective is
                 differentiated.
         """
-        assembly.get_load("load").pressure = 2 * design_vars
+        assembly.get_load("load").parameters = 2 * design_vars
 
     def objective(result: StaticResult, assembly: Assembly) -> torch.Tensor:
         """
@@ -236,7 +236,7 @@ def test_class_bindings_and_pressure_sensitivity(tmp_path: Path) -> None:
         return (
             result.displacement.square().mean()
             + result.GC[-1]
-            + assembly.get_load("load").pressure
+            + assembly.get_load("load").parameters
         )
 
     apply_pressure(fe.assembly, design)
@@ -258,18 +258,18 @@ def test_class_bindings_and_pressure_sensitivity(tmp_path: Path) -> None:
         torch.testing.assert_close(
             explicit, (values[1] - values[0]) / 2e-6, atol=1e-8, rtol=1e-5
         )
-    load.pressure = 0.08
+    load.parameters = 0.08
     torch.testing.assert_close(
         fe.solver.get_sensitivity(result, design, apply_pressure, objective), explicit
     )
-    assert load.pressure.item() == 0.08
+    assert load.parameters.item() == 0.08
     archive: Path = tmp_path / "model.npz"
     fe.save_model(archive, if_save_source_code=False)
     with zipfile.ZipFile(archive) as saved:
         assert "source_code.npy" not in saved.namelist()
     restored: FEAController = torchfea.load_model(archive)
     assert restored.solver.tol_error == 1e-12
-    assert restored.assembly.get_load("load").pressure.item() == 0.08
+    assert restored.assembly.get_load("load").parameters.item() == 0.08
     assert restored.assembly.get_boundary("fixed") == boundary
     result.save(tmp_path / "result.npz")
     saved: zipfile.ZipFile | StaticResult = torchfea.solver.StaticResult.load(
@@ -307,7 +307,7 @@ def test_geometry_and_load_share_one_adjoint(tmp_path: Path) -> None:
             (values.new_ones(()), values.new_ones(()), values[0])
         )
         assembly.get_part("Tet").nodes = initial * scale
-        assembly.get_load("p").pressure = values[1]
+        assembly.get_load("p").parameters = values[1]
 
     def objective(result: StaticResult, assembly: Assembly) -> torch.Tensor:
         """
@@ -341,7 +341,7 @@ def test_geometry_and_load_share_one_adjoint(tmp_path: Path) -> None:
     archived: StaticResult = torchfea.solver.StaticResult.load(
         tmp_path / "solution.npz"
     )
-    restored.assembly.get_load("p").pressure = 0.01
+    restored.assembly.get_load("p").parameters = 0.01
     torch.testing.assert_close(
         restored.solver.get_sensitivity(archived, design, apply, objective), explicit
     )
@@ -410,7 +410,7 @@ def test_native_adjoint_with_python_objective() -> None:
             assembly: Assembly providing the model geometry and registered objects.
             values: Values in the order required by the receiving object.
         """
-        assembly.get_load("p").pressure = values[0, 0]
+        assembly.get_load("p").parameters = values[0, 0]
 
     def objective(result: StaticResult, assembly: Assembly) -> torch.Tensor:
         """
@@ -423,7 +423,9 @@ def test_native_adjoint_with_python_objective() -> None:
         Returns:
             Objective.
         """
-        return Cubic.apply(1 + result.GC[-1]) + assembly.get_load("p").pressure.square()
+        return (
+            Cubic.apply(1 + result.GC[-1]) + assembly.get_load("p").parameters.square()
+        )
 
     apply(fe.assembly, design)
     result: BaseResult = fe.solve(tolerance=1e-12)
@@ -461,7 +463,7 @@ def test_native_logging_from_python(
     try:
         logger: Logger = torchfea.enable_logging(logging.INFO, path, logging.DEBUG)
         logger.info("来自 Python")
-        fe.assembly.get_load("p").pressure = pressure
+        fe.assembly.get_load("p").parameters = pressure
         fe.solve(tolerance=1e-12).GC.sum().backward()
         captured: Any = capfd.readouterr()
         records: str = path.read_text(encoding="utf-8")
@@ -601,7 +603,7 @@ def test_cuda_equilibrium_and_pressure_adjoint(tmp_path: Path) -> None:
         assert all(
             field.device == cpu
             for field in (
-                model.assembly.get_load("p").pressure,
+                model.assembly.get_load("p").parameters,
                 result.work_conditions.load_info["p"],
                 result.GC,
                 result.displacement,
@@ -623,7 +625,7 @@ def test_cuda_equilibrium_and_pressure_adjoint(tmp_path: Path) -> None:
                 design: Current values of the differentiable design variables.
             """
             assert design.device == cpu and design.requires_grad
-            assembly.get_load("p").pressure = design
+            assembly.get_load("p").parameters = design
 
         def objective(state: StaticResult, assembly: Assembly) -> torch.Tensor:
             """
@@ -719,7 +721,7 @@ def test_editable_input_and_hashes_follow_model_changes(tmp_path: Path) -> None:
     strict, compatible = controller_hashes(model)
     assert strict == model.model_hash == model.get_model_hash()
     assert compatible == model.get_result_compatibility_hash()
-    model.assembly.get_load("p").pressure = 0.09
+    model.assembly.get_load("p").parameters = 0.09
     updated_strict, updated_compatible = controller_hashes(model)
     assert updated_strict != strict
     assert updated_compatible == compatible

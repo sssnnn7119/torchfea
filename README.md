@@ -73,7 +73,7 @@ result.displacement.square().mean().backward()
 print(pressure.grad)
 ```
 
-`fe.solve(GC0)` 的位置参数是初始广义坐标。载荷通过 `fe.assembly.add_load(...)` 和 `fe.assembly.get_load(name)` 设置。静力求解默认沿用旧版收敛判据，显式传入 `tolerance=` 时要求无穷范数残差达到该值。
+`fe.solve(GC0)` 的位置参数是初始广义坐标。载荷在构造时指定作用区域，用 `fe.assembly.add_load(...)` 注册。之后通过 `fe.assembly.get_load(name).parameters` 读取或修改载荷值。压力使用标量，体力密度、集中力和力矩使用三个分量。静力求解默认沿用旧版收敛判据，显式传入 `tolerance=` 时要求无穷范数残差达到该值。
 
 `fe.solve()` 返回 `torchfea.solver.StaticResult`。用 `result.GC` 访问约化自由度，用 `result.displacement` 访问节点位移。压力算例沿用旧版的 `fe.solver.get_sensitivity(result, design_vars, apply_func, compute_objective_func)`。在 `apply_func` 中可以把设计变量赋给部件的 `nodes`、已注册的载荷值，或同时赋给两者。求解器计算目标对约化坐标和设计变量的偏导，求解 `K W = -∂J/∂GC`，再对 `WᵀR` 求设计导数。节点位移通过约束运动学关联到 `GC`。Python 只调用用户定义的设计映射和目标函数。它们生成的张量通过 C ABI 的张量句柄传入 LibTorch，C++ 在同一张计算图上计算目标偏导和残差功导数。对求解结果调用 PyTorch `backward()` 时，C++ 的平衡态反向节点使用同一套伴随求解。
 

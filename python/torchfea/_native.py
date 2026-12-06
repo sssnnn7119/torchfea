@@ -385,9 +385,9 @@ def _load_library() -> ct.CDLL:
         raise ImportError(
             "TorchFEA requires native ABI 3; rebuild the library and Python package together"
         )
-    if not hasattr(library, "torchfea_body_force_init"):
+    if not hasattr(library, "torchfea_archive_native_members"):
         raise ImportError(
-            "Rebuild the TorchFEA native library to install the native model constructors."
+            "Rebuild the TorchFEA native library to install the load parameter interface."
         )
     signatures: dict[str, Any] = {
         "library_version": (ct.c_uint32, []),

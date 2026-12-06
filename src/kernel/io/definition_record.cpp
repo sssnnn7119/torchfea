@@ -139,6 +139,27 @@ namespace torchfea
             return {std::move(fields), std::move(selected), schema.m_native};
         }
 
+        /// Maps load archive keys to their native storage, including keys used by older models.
+        c10::Dict<std::string, std::string> native_archive_members(const std::string &p_tag)
+        {
+            c10::Dict<std::string, std::string> members;
+            if (!definition_schema(p_tag).m_load)
+                return members;
+            std::istringstream lineage(p_tag);
+            for (std::string name; std::getline(lineage, name, '.');)
+            {
+                const auto entry = model_classes.find(name);
+                if (entry != model_classes.end())
+                    for (const auto &field : entry->second.m_native)
+                        members.insert(field, field);
+            }
+            members.insert("_parameters", "_parameter_storage");
+            // Previous bindings archived these Python references as transient placeholders.
+            for (const auto *field : {"_assembly", "_element", "surface_element"})
+                members.insert(field, "");
+            return members;
+        }
+
         /// Reads a callback sequence, including an empty untyped host list.
         template <typename T> std::vector<T> host_list(const Value &p_list)
         {
@@ -394,6 +415,7 @@ namespace torchfea
         {
             m.def("archive_encode_document", &encode_document);
             m.def("archive_decode_document", &decode_document);
+            m.def("archive_native_members", &native_archive_members);
             m.def("archive_fields", &describe_fields);
             m.def("archive_traverse", &traverse_record);
         }

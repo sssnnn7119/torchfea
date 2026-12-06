@@ -130,7 +130,7 @@ static bool tensor_field_round_trip(const torchfea_model *p_model)
     reply = NULL;
     args[1] = args[2];
     call.count = 2;
-    if (torchfea_base_load_set_parameter_storage(&call, &reply) != TORCHFEA_OK)
+    if (torchfea_base_load_set_parameters(&call, &reply) != TORCHFEA_OK)
         goto finish;
     torchfea_value_free(reply);
     reply = NULL;
@@ -148,7 +148,7 @@ static bool tensor_field_round_trip(const torchfea_model *p_model)
     call.count = 1;
     if (torchfea_body_force_get_element(&call, &reply) != TORCHFEA_INVALID_ARGUMENT)
         goto finish;
-    if (torchfea_base_load_get_parameter_storage(&call, &reply) == TORCHFEA_OK)
+    if (torchfea_base_load_get_parameters(&call, &reply) == TORCHFEA_OK)
         ok = torchfea_value_view(reply)->kind == TORCHFEA_TENSOR;
 finish:
     torchfea_value_free(reply);

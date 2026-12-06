@@ -803,6 +803,12 @@ extern "C"
     TORCHFEA_API torchfea_status torchfea_archive_encode_document(const torchfea_call *p_call, torchfea_value_result **p_output);
     /// Decodes a UTF-8 document and returns the host value slot produced by RECORD_VALUE callbacks.
     TORCHFEA_API torchfea_status torchfea_archive_decode_document(const torchfea_call *p_call, torchfea_value_result **p_output);
+    /// Maps archive keys backed by native storage to their member names.
+    /// @param[in] p_call Base-first archive class tag.
+    /// @param[out] p_output Owned key mapping, released with torchfea_value_free. Empty names denote obsolete references.
+    /// @return Status of the schema lookup.
+    TORCHFEA_API torchfea_status torchfea_archive_native_members(const torchfea_call *p_call, torchfea_value_result **p_output);
+
     /// Returns (record fields, persistent fields, locally bound native properties) for a base-first class tag,
     /// available names, and optional application selection and exclusion lists.
     TORCHFEA_API torchfea_status torchfea_archive_fields(const torchfea_call *p_call, torchfea_value_result **p_output);
@@ -1134,6 +1140,18 @@ extern "C"
     /// @param[out] p_output Owned result, released with torchfea_value_free().
     /// @return TORCHFEA_OK on success.
     TORCHFEA_API torchfea_status torchfea_base_load_get_parameter_storage(const torchfea_call *p_call, torchfea_value_result **p_output);
+    /// Reads a scalar pressure or the current vector of load components.
+    /// @param[in] p_call Load definition handle.
+    /// @param[out] p_output Owned CPU tensor result, released with torchfea_value_free.
+    /// @return Status of the read.
+    TORCHFEA_API torchfea_status torchfea_base_load_get_parameters(const torchfea_call *p_call, torchfea_value_result **p_output);
+
+    /// Sets the prescribed load parameters, retaining the input tensor's gradient history.
+    /// @param[in] p_call Load definition followed by the new scalar or vector.
+    /// @param[out] p_output Owned empty result, released with torchfea_value_free.
+    /// @return Status of validation and assignment.
+    TORCHFEA_API torchfea_status torchfea_base_load_set_parameters(const torchfea_call *p_call, torchfea_value_result **p_output);
+
     /// Replaces BaseLoad._parameter_storage.
     /// @param[in] p_call Call containing owning DefinitionFields, then the replacement value.
     /// @param[out] p_output Owned result, released with torchfea_value_free().

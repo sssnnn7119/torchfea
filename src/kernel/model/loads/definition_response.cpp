@@ -9,7 +9,13 @@ namespace torchfea
 
     void set_load_value(DefinitionFields &p_fields, const c10::IValue &p_value, bool p_pressure)
     {
-        const auto value = numeric_tensor(p_value, at::kDouble);
+        auto value = numeric_tensor(p_value, at::kDouble);
+        if (p_fields.supports(DefinitionClass::BodyForce) || p_fields.supports(DefinitionClass::Moment) ||
+            p_fields.supports(DefinitionClass::ConcentrateForce))
+        {
+            TORCH_CHECK_VALUE(value.numel() == 3, "Expected three load components");
+            value = value.reshape({3});
+        }
         p_fields.write(&LoadMembers::m_parameter_storage, p_pressure ? value.reshape({1}) : value);
     }
 
@@ -48,56 +54,56 @@ namespace torchfea
         set_load_value(p_fields, p_moment, false);
     }
 
+    /// Binds a load to its reference block or instance and builds its reusable indices.
+    void initialize_load(const c10::intrusive_ptr<DefinitionFields> &p_load, const AssemblyDefinition &p_assembly)
+    {
+        if (p_load->supports(DefinitionClass::Moment) ||
+            p_load->supports(DefinitionClass::ConcentrateForce))
+        {
+            const auto rp = p_assembly.reference_points()->get(
+                p_load->read(&SelectionMembers::m_rp_name).toStringRef());
+            const auto index = rp->read(&ObjectMembers::m_rgc_index).toInt();
+            const auto start =
+                p_assembly.offsets().at(index) + (p_load->supports(DefinitionClass::Moment) ? 3 : 0);
+            p_load->write(&LoadMembers::m_rp_index, index);
+            p_load->write(&AssemblyIndicesMembers::m_indices_force,
+                          at::arange(start, start + 3, at::kLong));
+            return;
+        }
+        const bool pressure = p_load->supports(DefinitionClass::Pressure);
+        const auto instance =
+            p_assembly.instances()->get((pressure ? p_load->read(&SelectionMembers::m_instance_name)
+                                                   : p_load->read(&BodyForceMembers::m_instance_name))
+                                             .toStringRef());
+        const auto part =
+            p_assembly.parts()->get(instance->read(&InstanceMembers::m_part_name).toStringRef());
+        if (pressure)
+            p_load->write(&LoadMembers::m_load_index, instance->read(&ObjectMembers::m_rgc_index));
+        else
+            p_load->write(&SelectionMembers::m_instance_rgc_index,
+                          instance->read(&ObjectMembers::m_rgc_index));
+        if (!pressure)
+        {
+            const auto block = part->read(&PartMembers::m_elems)
+                                   .toCustomClass<DefinitionRegistry>()
+                                   ->get(p_load->read(&BodyForceMembers::m_element_name).toStringRef());
+            p_load->write(&BodyForceMembers::m_element, block);
+            p_load->write(&BodyForceMembers::m_pd_u_indices,
+                          cartesian_dofs(block->read(&ElementMembers::m_connectivity).toTensor(),
+                                         instance->read(&ObjectMembers::m_index_start).toInt()));
+            p_load->write(
+                &BodyForceMembers::m_pd_u_values,
+                body_nodal_forces(p_load->read(&LoadMembers::m_parameter_storage).toTensor(),
+                                  block->read(&ElementMembers::m_gaussian_weight).toTensor(),
+                                  block->read(&ElementMembers::m_shape_function_d0_gaussian).toTensor())
+                    .flatten());
+        }
+    }
+
     namespace
     {
         using Fields = c10::intrusive_ptr<DefinitionFields>;
         using Definition = c10::intrusive_ptr<AssemblyDefinition>;
-
-        /// Binds a load to its reference block or instance and builds its reusable indices.
-        void initialize_load(const Fields &p_load, const Definition &p_assembly)
-        {
-            if (p_load->supports(DefinitionClass::Moment) ||
-                p_load->supports(DefinitionClass::ConcentrateForce))
-            {
-                const auto rp = p_assembly->reference_points()->get(
-                    p_load->read(&SelectionMembers::m_rp_name).toStringRef());
-                const auto index = rp->read(&ObjectMembers::m_rgc_index).toInt();
-                const auto start =
-                    p_assembly->offsets().at(index) + (p_load->supports(DefinitionClass::Moment) ? 3 : 0);
-                p_load->write(&LoadMembers::m_rp_index, index);
-                p_load->write(&AssemblyIndicesMembers::m_indices_force,
-                              at::arange(start, start + 3, at::kLong));
-                return;
-            }
-            const bool pressure = p_load->supports(DefinitionClass::Pressure);
-            const auto instance =
-                p_assembly->instances()->get((pressure ? p_load->read(&SelectionMembers::m_instance_name)
-                                                       : p_load->read(&BodyForceMembers::m_instance_name))
-                                                 .toStringRef());
-            const auto part =
-                p_assembly->parts()->get(instance->read(&InstanceMembers::m_part_name).toStringRef());
-            if (pressure)
-                p_load->write(&LoadMembers::m_load_index, instance->read(&ObjectMembers::m_rgc_index));
-            else
-                p_load->write(&SelectionMembers::m_instance_rgc_index,
-                              instance->read(&ObjectMembers::m_rgc_index));
-            if (!pressure)
-            {
-                const auto block = part->read(&PartMembers::m_elems)
-                                       .toCustomClass<DefinitionRegistry>()
-                                       ->get(p_load->read(&BodyForceMembers::m_element_name).toStringRef());
-                p_load->write(&BodyForceMembers::m_element, block);
-                p_load->write(&BodyForceMembers::m_pd_u_indices,
-                              cartesian_dofs(block->read(&ElementMembers::m_connectivity).toTensor(),
-                                             instance->read(&ObjectMembers::m_index_start).toInt()));
-                p_load->write(
-                    &BodyForceMembers::m_pd_u_values,
-                    body_nodal_forces(p_load->read(&LoadMembers::m_parameter_storage).toTensor(),
-                                      block->read(&ElementMembers::m_gaussian_weight).toTensor(),
-                                      block->read(&ElementMembers::m_shape_function_d0_gaussian).toTensor())
-                        .flatten());
-            }
-        }
 
         /// Evaluates the public load energy, force or tangent using the native definition and current
         /// coordinates.
@@ -152,7 +158,9 @@ namespace torchfea
         }
         TORCH_LIBRARY_FRAGMENT(torchfea, m)
         {
-            m.def("initialize_load_definition", TORCH_FN(initialize_load));
+            m.def("initialize_load_definition", [](const Fields &load, const Definition &assembly) {
+                initialize_load(load, *assembly);
+            });
             m.def("load_definition_response", TORCH_FN(load_response));
         }
     } // namespace

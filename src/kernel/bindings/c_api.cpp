@@ -1247,6 +1247,24 @@ torchfea_status torchfea_static_implicit_solver_init(const torchfea_call *p_call
         p_call, p_out, torchfea::initialize_static_implicit_solver);
 }
 
+torchfea_status torchfea_base_load_get_parameters(const torchfea_call *p_call, torchfea_value_result **p_out)
+{
+    return invoke(p_call, p_out, [](const torchfea_call &args) -> Value {
+        const auto load = definition<torchfea::DefinitionClass::BaseLoad>(args, 1);
+        const auto value = load->read(&torchfea::LoadMembers::m_parameter_storage).toTensor();
+        return load->supports(torchfea::DefinitionClass::Pressure) ? value.reshape({}) : value;
+    });
+}
+
+torchfea_status torchfea_base_load_set_parameters(const torchfea_call *p_call, torchfea_value_result **p_out)
+{
+    return invoke(p_call, p_out, [](const torchfea_call &args) -> Value {
+        const auto load = definition<torchfea::DefinitionClass::BaseLoad>(args, 2);
+        torchfea::set_load_value(*load, unpack(args.arguments[1]), load->supports(torchfea::DefinitionClass::Pressure));
+        return {};
+    });
+}
+
 torchfea_status torchfea_body_force_get_force_density(const torchfea_call *p_call,
                                                       torchfea_value_result **p_out)
 {
