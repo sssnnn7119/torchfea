@@ -1,40 +1,15 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import Any
 
 import numpy as np
 import torch
 
 from ..obj_base import BaseObj
 
-if TYPE_CHECKING:
-    from torchfea.model.assembly import Assembly
-
 
 class BaseBoundary(BaseObj):
     """Define how boundary conditions restrict the independent coordinates."""
-
-    _serialized_attributes_exclude: ClassVar[list[str]] = [
-        "index_nodes",
-        "_constraint_index",
-    ]
-    """
-	Boundary base class. Provides the same surface API as constraints where relevant,
-	but typically only modifies RGC and required DoFs (Dirichlet conditions).
-	"""
-
-    def __init__(self) -> None:
-        """Initialize Base Boundary with the supplied configuration."""
-        super().__init__()
-
-    def initialize(self, assembly: Assembly) -> None:
-        """
-        Bind model data and prepare the cached quantities used during assembly.
-
-        Args:
-            assembly: Assembly providing the model geometry and registered objects.
-        """
-        super().initialize(assembly)
 
     def set_required_DoFs(self, RGC_remain_index: list[np.ndarray]) -> list[np.ndarray]:
         """

@@ -1,4 +1,5 @@
 #include "utils/tensor.h"
+#include "torchfea.h"
 #include <torch/custom_class.h>
 #ifdef TORCHFEA_USE_PARDISO
 #include <Eigen/PardisoSupport>
@@ -72,3 +73,12 @@ namespace torchfea
     } // namespace
 } // namespace torchfea
 #endif
+
+bool torchfea_pardiso_lu_available(void)
+{
+#ifdef TORCHFEA_USE_PARDISO
+    return true;
+#else
+    return false;
+#endif
+}

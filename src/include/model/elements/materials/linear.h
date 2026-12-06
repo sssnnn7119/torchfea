@@ -3,6 +3,12 @@
 
 namespace torchfea
 {
+    /// Converts isotropic elastic constants to the Lamé parameters.
+    /// @param[in] p_young Young's modulus at each material point.
+    /// @param[in] p_poisson Poisson's ratio, broadcastable with Young's modulus.
+    /// @return First Lamé parameter and shear modulus, in that order.
+    std::tuple<Tensor,Tensor> lame_parameters(const Tensor &p_young, const Tensor &p_poisson);
+
     /// Evaluates the Saint Venant--Kirchhoff law with the same finite-strain kinematics as LinearElastic.
     ///
     /// @param[in] p_gradient Transposed deformation gradients [cell, reference axis, spatial axis].

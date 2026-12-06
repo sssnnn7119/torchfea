@@ -4,20 +4,18 @@ from __future__ import annotations
 
 import ctypes as ct
 import os
-import zipfile
 from collections.abc import Sequence
 from os import PathLike
-from typing import TYPE_CHECKING, Any, ClassVar, Self
+from typing import TYPE_CHECKING, Any, Self
 
-import numpy as np
 from torch import Tensor
 
 from ._native import Continuation, ModelHandle, check, cpu_tensors, lib
 from .interfaces import Serializable
-from .io.archive import staged_archive
+from .io import legacy
+from .io.archive import read_record, read_source, write_record
 from .model import Assembly, ReferencePoint, boundarys, constraints, loads
-from .model.assembly import _REFERENCE
-from .model_hash import controller_model_hash, controller_result_compatibility_hash
+from .model_hash import controller_hashes
 from .solver import BaseSolver, StaticImplicitSolver
 from .solver.baseresult import BaseResult
 
@@ -31,14 +29,14 @@ class FEAController(Serializable):
     Own the assembly and solver used to configure, run and archive an analysis.
 
     Attributes:
-        _serialized_attributes: Attributes included in the serialized definition.
         assembly: Assembly providing the model geometry and registered objects.
         _solver: Solver configured to advance the assembly.
         solver: The solver used for finite element analysis.
         _assembly: Assembly to which this object is bound.
     """
 
-    _serialized_attributes: ClassVar[list[str]] = ["assembly", "solver"]
+    _assembly: Assembly
+    _solver: BaseSolver
 
     def __init__(self, maximum_iteration: int = 10000) -> None:
         """
@@ -48,11 +46,11 @@ class FEAController(Serializable):
             maximum_iteration: Maximum nonlinear iterations allowed per solve
                 increment.
         """
-        self.assembly: Assembly = None
-        self._solver: BaseSolver = None
+        self.assembly = None
+        self._solver = None
 
     @classmethod
-    def _from_model(cls, model: ModelHandle) -> Self:
+    def _from_model(cls, model: ModelHandle, definition: Any = None) -> Self:
         """
         Restores the native assembly and solver settings.
 
@@ -63,17 +61,26 @@ class FEAController(Serializable):
             An instance of this class with the requested state.
         """
         self: Self = cls()
-        self.assembly = Assembly(model)
+        self.assembly = (
+            Assembly(model)
+            if definition is None
+            else Assembly._deserialize(definition["assembly"])
+        )
+        if definition is not None:
+            self.solver = BaseSolver._deserialize_obj(definition["solver"])
+            return self
         tolerance: ct.c_double
         iterations: ct.c_int32
         tolerance, iterations = ct.c_double(), ct.c_int32()
         check(
-            lib.torchfea_get_solver_options(
+            lib.torchfea_static_solver_get_options(
                 model.ptr, ct.byref(tolerance), ct.byref(iterations)
             )
         )
         controls: Continuation = Continuation()
-        check(lib.torchfea_get_continuation(model.ptr, ct.byref(controls)))
+        check(
+            lib.torchfea_static_solver_get_continuation(model.ptr, ct.byref(controls))
+        )
         self.solver = StaticImplicitSolver(
             iterations.value,
             tolerance.value,
@@ -82,24 +89,6 @@ class FEAController(Serializable):
 
         return self
 
-    def _serialize(self) -> tuple[dict[str, Any], str]:
-        """
-        Uses public solver and assembly definitions for the original model checksums.
-
-        Returns:
-            Serialized values and type information used for reconstruction.
-        """
-        assembly: Assembly = self.assembly
-        if assembly is not None and not assembly._authored:
-            assembly = assembly._editable_definition()
-        return (
-            {
-                "assembly": self._serialize_obj(assembly),
-                "solver": self._serialize_obj(self.solver),
-            },
-            self._get_obj_name(),
-        )
-
     def get_model_hash(self) -> str:
         """
         Returns the strict model identity including load magnitudes.
@@ -107,7 +96,7 @@ class FEAController(Serializable):
         Returns:
             Strict model identity including load magnitudes.
         """
-        return controller_model_hash(self)
+        return controller_hashes(self)[0]
 
     def get_result_compatibility_hash(self) -> str:
         """
@@ -116,7 +105,7 @@ class FEAController(Serializable):
         Returns:
             Model identity used to view results across load changes.
         """
-        return controller_result_compatibility_hash(self)
+        return controller_hashes(self)[1]
 
     @property
     def model_hash(self) -> str:
@@ -146,7 +135,7 @@ class FEAController(Serializable):
         Args:
             value: Assembly owned by the controller.
         """
-        self._assembly: Assembly = value
+        self._assembly = value
         if getattr(self, "_solver", None) is not None:
             self._solver.assembly = value
 
@@ -188,11 +177,8 @@ class FEAController(Serializable):
         Returns:
             An instance of this class with the requested state.
         """
-        model: ModelHandle = ModelHandle(lib.torchfea_read_inp, os.fsencode(path))
-        controller: Self = cls._from_model(model)
-        if not controller.assembly._part.name:
-            controller.assembly._ensure_editable_mesh()
-        return controller
+        model: ModelHandle = ModelHandle(lib.torchfea_model_read_inp, os.fsencode(path))
+        return cls._from_model(model)
 
     @classmethod
     @cpu_tensors()
@@ -206,20 +192,15 @@ class FEAController(Serializable):
         Returns:
             An instance of this class with the requested state.
         """
-        from .io.legacy import read_object
-
-        with zipfile.ZipFile(path) as archive:
-            authored: bool = "definition.npy" in archive.namelist()
-        model: Self = cls._from_model(
-            ModelHandle(lib.torchfea_load_model, os.fsencode(path))
+        fields: dict[str, Any] | None = read_record(path, "model")
+        definition: Any = (
+            fields.get("definition")
+            if fields is not None
+            else legacy.model_definition(path)
         )
-        if authored:
-            record: Any = read_object(path, "definition")
-            model.assembly = Assembly._deserialize(record["assembly"])
-            model.solver = BaseSolver._deserialize_obj(record["solver"])
-        elif not model.assembly._part.name:
-            model.assembly._ensure_editable_mesh()
-        return model
+        return cls._from_model(
+            ModelHandle(lib.torchfea_model_load, os.fsencode(path)), definition
+        )
 
     @cpu_tensors()
     def save_model(
@@ -233,30 +214,16 @@ class FEAController(Serializable):
             if_save_source_code: Whether to embed the package source snapshot in the
                 archive.
         """
-        if self.assembly._authored:
-            self.assembly._compile()
+        self.assembly._compile()
         if isinstance(self.solver, StaticImplicitSolver):
             self.solver._configure()
         model: ModelHandle = self.assembly._snapshot()
-        with staged_archive(path) as temporary:
-            check(
-                lib.torchfea_save_model_options(
-                    model.ptr, os.fsencode(temporary), if_save_source_code
-                )
-            )
-
-            if self.assembly._authored:
-                definition: dict[str, tuple[dict[str, Any], str]] = {
-                    "assembly": self.assembly._definition_record(),
-                    "solver": self.solver._definition_record(),
-                }
-                with (
-                    zipfile.ZipFile(
-                        temporary, "a", compression=zipfile.ZIP_DEFLATED
-                    ) as archive,
-                    archive.open("definition.npy", "w") as stream,
-                ):
-                    np.save(stream, np.array(definition, dtype=object))
+        fields: dict[str, Any] = {"kind": "model"}
+        fields["definition"] = {
+            "assembly": self.assembly._definition_record(),
+            "solver": self.solver._definition_record(),
+        }
+        write_record(path, fields, model=model.ptr, include_source=if_save_source_code)
 
     @cpu_tensors()
     def solve(
@@ -280,20 +247,12 @@ class FEAController(Serializable):
         Returns:
             Saved equilibrium and its convergence diagnostics.
         """
-        record: tuple[dict[str, Any], str] = self._serialize()
-        from .model_hash import _canonical_serialized, stable_hash
-
-        model_hash: str = stable_hash(_canonical_serialized(record))
-        compatibility_hash: str = stable_hash(
-            _canonical_serialized(record, ignore_load_parameters=True)
-        )
-        if if_initialize and (
-            self.assembly._authored
-            or self.assembly._part._elements is not None
-            or not isinstance(self.solver, StaticImplicitSolver)
-        ):
+        model_hash: str
+        compatibility_hash: str
+        model_hash, compatibility_hash = controller_hashes(self)
+        if if_initialize:
             self.initialize()
-        elif not if_initialize:
+        else:
             self.assembly.define_required_DoFs()
         result: StaticResult | BaseResult = self.solver.solve(GC0, *args, **kwargs)
         result.model_hash = model_hash
@@ -372,7 +331,7 @@ class FEAController(Serializable):
             Add reference point.
         """
         name: str = self.assembly.add_reference_point(ReferencePoint(location))
-        return self.assembly._index(_REFERENCE, name)
+        return self.assembly._definition.registry("rp").index_of(name)
 
     def couple(self, instance: str, node_set: str, reference_point: int) -> str:
         """
@@ -387,7 +346,9 @@ class FEAController(Serializable):
         Returns:
             Text corresponding to the requested couple.
         """
-        name: Any | str = self.assembly._name(_REFERENCE, reference_point)
+        name: Any | str = self.assembly._definition.registry("rp").name_at(
+            reference_point
+        )
         return self.assembly.add_constraint(
             constraints.Couple(instance, node_set, name)
         )
@@ -423,19 +384,7 @@ def retrieve_source_code(path: str, path_out: str) -> None:
     """
     from pathlib import Path
 
-    import numpy as np
-
-    from .io.legacy import read_object
-
-    with np.load(path, allow_pickle=False) as archive:
-        if "source_code" not in archive.files:
-            raise ValueError("The .npz file does not contain 'source_code' key.")
-        try:
-            source: str = archive["source_code"].tobytes().decode("utf-8")
-        except ValueError:
-            records: Any = read_object(path, "source_code")
-            source = "".join(
-                f"#========= Source code for {name} =========#\n{code}\n\n"
-                for name, code in records.items()
-            )
-    Path(path_out).write_text(source, encoding="utf-8")
+    source: bytes | None = read_source(path)
+    Path(path_out).write_bytes(
+        source if source is not None else legacy.source_text(path)
+    )

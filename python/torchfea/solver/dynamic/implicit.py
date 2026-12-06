@@ -7,6 +7,8 @@ from typing import TYPE_CHECKING, Any
 
 import torch
 
+from torchfea import _capi
+
 from ..basesolver import BaseSolver
 from ..sparse_solver import SparseSolver
 from .result import DynamicResult
@@ -33,6 +35,136 @@ class DynamicImplicitSolver(BaseSolver):
         GC: Independent generalized coordinates in assembly order.
     """
 
+    @property
+    def _time_end(self) -> float:
+        """Return the native time_end value.
+
+        Returns:
+            Final simulation time.
+        """
+        return _capi.dynamic_implicit_solver_get_time_end(self._definition_fields)
+
+    @_time_end.setter
+    def _time_end(self, value: float) -> None:
+        """Update the native time_end value.
+
+        Args:
+            value: Final simulation time.
+        """
+        _capi.dynamic_implicit_solver_set_time_end(self._definition_fields, value)
+
+    @property
+    def _deltaT(self) -> float:
+        """Return the native deltaT value.
+
+        Returns:
+            Current integration time step.
+        """
+        return _capi.dynamic_implicit_solver_get_delta_t(self._definition_fields)
+
+    @_deltaT.setter
+    def _deltaT(self, value: float) -> None:
+        """Update the native deltaT value.
+
+        Args:
+            value: Current integration time step.
+        """
+        _capi.dynamic_implicit_solver_set_delta_t(self._definition_fields, value)
+
+    @property
+    def _beta(self) -> float:
+        """Return the native beta value.
+
+        Returns:
+            The Newmark beta parameter.
+        """
+        return _capi.dynamic_implicit_solver_get_beta(self._definition_fields)
+
+    @_beta.setter
+    def _beta(self, value: float) -> None:
+        """Update the native beta value.
+
+        Args:
+            value: The Newmark beta parameter.
+        """
+        _capi.dynamic_implicit_solver_set_beta(self._definition_fields, value)
+
+    @property
+    def _gamma(self) -> float:
+        """Return the native gamma value.
+
+        Returns:
+            The Newmark gamma parameter.
+        """
+        return _capi.dynamic_implicit_solver_get_gamma(self._definition_fields)
+
+    @_gamma.setter
+    def _gamma(self, value: float) -> None:
+        """Update the native gamma value.
+
+        Args:
+            value: The Newmark gamma parameter.
+        """
+        _capi.dynamic_implicit_solver_set_gamma(self._definition_fields, value)
+
+    @property
+    def maximum_iteration(self) -> int:
+        """Return the native maximum_iteration value.
+
+        Returns:
+            Maximum nonlinear iterations allowed per solve increment.
+        """
+        return _capi.dynamic_implicit_solver_get_maximum_iteration(
+            self._definition_fields
+        )
+
+    @maximum_iteration.setter
+    def maximum_iteration(self, value: int) -> None:
+        """Update the native maximum_iteration value.
+
+        Args:
+            value: Maximum nonlinear iterations allowed per solve increment.
+        """
+        _capi.dynamic_implicit_solver_set_maximum_iteration(
+            self._definition_fields, value
+        )
+
+    @property
+    def tol_error(self) -> float:
+        """Return the native tol_error value.
+
+        Returns:
+            Residual tolerance for the legacy convergence criterion.
+        """
+        return _capi.dynamic_implicit_solver_get_tol_error(self._definition_fields)
+
+    @tol_error.setter
+    def tol_error(self, value: float) -> None:
+        """Update the native tol_error value.
+
+        Args:
+            value: Residual tolerance for the legacy convergence criterion.
+        """
+        _capi.dynamic_implicit_solver_set_tol_error(self._definition_fields, value)
+
+    @property
+    def GC(self) -> torch.Tensor:
+        """Return the native GC value.
+
+        Returns:
+            Independent generalized coordinates in assembly order.
+        """
+        return _capi.dynamic_implicit_solver_get_gc(self._definition_fields)
+
+    @GC.setter
+    def GC(self, value: torch.Tensor) -> None:
+        """Update the native GC value.
+
+        Args:
+            value: Independent generalized coordinates in assembly order.
+        """
+        _capi.dynamic_implicit_solver_set_gc(self._definition_fields, value)
+
     _GC_list: list[torch.Tensor]
     _GV_list: list[torch.Tensor]
     _GA_list: list[torch.Tensor]
@@ -56,12 +188,9 @@ class DynamicImplicitSolver(BaseSolver):
             tol_error: Residual tolerance for the legacy convergence criterion.
         """
         super().__init__()
-        self.maximum_iteration: int = maximum_iteration
-        self._deltaT: float = deltaT
-        self._time_end: float = time_end
-        self.tol_error: float = tol_error
-        self._beta: float = 0.25
-        self._gamma: float = 0.5
+        _capi.dynamic_implicit_solver_init(
+            self._definition_fields, maximum_iteration, deltaT, time_end, tol_error
+        )
 
     def initialize(self, assembly: Assembly) -> None:
         """
@@ -104,7 +233,7 @@ class DynamicImplicitSolver(BaseSolver):
         Returns:
             Updated velocity and acceleration in generalized coordinates.
         """
-        return torch.ops.torchfea.newmark_update(
+        return _capi.newmark_update(
             GC_now, GC0, GV0, GA0, deltaT, self._beta, self._gamma
         )
 
@@ -132,9 +261,7 @@ class DynamicImplicitSolver(BaseSolver):
         dt: float = self._deltaT if deltaT is None else deltaT
         velocity: torch.Tensor
         velocity, _ = self.get_next_velocity(GC_now, GC0, GV0, GA0, dt)
-        return self.assembly._total_Potential_Energy(
-            GC=GC_now
-        ) + torch.ops.torchfea.kinetic_energy(
+        return self.assembly._total_Potential_Energy(GC=GC_now) + _capi.kinetic_energy(
             velocity, *self.assembly.assemble_mass_matrix(GC_now)
         )
 
@@ -153,11 +280,13 @@ class DynamicImplicitSolver(BaseSolver):
             Energy minimized by the implicit displacement update.
         """
         dt: float = self._deltaT if deltaT is None else deltaT
-        work: torch.Tensor = torch.ops.torchfea.kinetic_energy(
-            GC_now - GC_pre, *self.assembly.assemble_mass_matrix(GC_now)
-        )
-        return self.assembly._total_Potential_Energy(GC=GC_now) + work / (
-            self._beta * dt**2
+        return _capi.incremental_energy(
+            self.assembly._total_Potential_Energy(GC=GC_now),
+            GC_now,
+            GC_pre,
+            *self.assembly.assemble_mass_matrix(GC_now),
+            dt,
+            self._beta,
         )
 
     def get_incremental_stiffness_matrix(
@@ -173,7 +302,7 @@ class DynamicImplicitSolver(BaseSolver):
         Returns:
             Stiffness matrix for the current configuration.
         """
-        return torch.ops.torchfea.incremental_stiffness(
+        return _capi.incremental_stiffness(
             *self.assembly.assemble_Stiffness_Matrix(GC=GC_now),
             GC_now - GC_pre,
             *self.assembly.assemble_mass_matrix(GC_now),
@@ -229,7 +358,7 @@ class DynamicImplicitSolver(BaseSolver):
             GV0 = torch.zeros_like(GC0)
         with self.assembly._snapshot().tensor_assembly() as model:
             self._GC_list, self._GV_list, self._GA_list, self._time_list = (
-                torch.ops.torchfea.implicit_dynamics(
+                _capi.implicit_dynamics(
                     model,
                     GC0,
                     GV0,
@@ -243,7 +372,7 @@ class DynamicImplicitSolver(BaseSolver):
                     report_gc,
                 )
             )
-        self.GC: torch.Tensor = self._GC_list[-1]
+        self.GC = self._GC_list[-1]
         return DynamicResult(
             self._GC_list,
             self._GV_list,

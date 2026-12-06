@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import torch
+
+from torchfea import _capi, _records
 
 from ..base import BaseElement
 from .surfaces import initialize_surfaces
@@ -19,8 +21,6 @@ class Element_3D(BaseElement):
     Integrate three-dimensional solid elements using reference-cell quadrature.
 
     Attributes:
-        _serialized_attributes_exclude: Transient attributes excluded from the
-            serialized definition.
         gaussian_coordinates: Quadrature point coordinates in the reference cell.
         gaussian_weight_ref: Reference-cell quadrature weights.
         shape_function: Polynomial coefficients for the reference interpolation.
@@ -44,36 +44,93 @@ class Element_3D(BaseElement):
             [guassian, element, derivative, node]
     """
 
+    @property
+    def _dNW(self) -> torch.Tensor:
+        """Return the native dNW value.
+
+        Returns:
+            The derivative of the shape function multiplied by the guassian weight.
+        """
+        return _capi.element_3_d_get_d_nw(self._definition_fields)
+
+    @_dNW.setter
+    def _dNW(self, value: torch.Tensor) -> None:
+        """Update the native dNW value.
+
+        Args:
+            value: The derivative of the shape function multiplied by the guassian weight.
+        """
+        _capi.element_3_d_set_d_nw(self._definition_fields, value)
+
+    @property
+    def shape_function_d0_gaussian(self) -> torch.Tensor:
+        """Return the native shape_function_d0_gaussian value.
+
+        Returns:
+            The shape functions of each guassian point.
+        """
+        return _capi.element_3_d_get_shape_function_d0_gaussian(self._definition_fields)
+
+    @shape_function_d0_gaussian.setter
+    def shape_function_d0_gaussian(self, value: torch.Tensor) -> None:
+        """Update the native shape_function_d0_gaussian value.
+
+        Args:
+            value: The shape functions of each guassian point.
+        """
+        _capi.element_3_d_set_shape_function_d0_gaussian(self._definition_fields, value)
+
+    @property
+    def shape_function_d1_gaussian(self) -> torch.Tensor:
+        """Return the native shape_function_d1_gaussian value.
+
+        Returns:
+            First shape-function derivatives at the quadrature points.
+        """
+        return _capi.element_3_d_get_shape_function_d1_gaussian(self._definition_fields)
+
+    @shape_function_d1_gaussian.setter
+    def shape_function_d1_gaussian(self, value: torch.Tensor) -> None:
+        """Update the native shape_function_d1_gaussian value.
+
+        Args:
+            value: First shape-function derivatives at the quadrature points.
+        """
+        _capi.element_3_d_set_shape_function_d1_gaussian(self._definition_fields, value)
+
+    @property
+    def shape_function_d2_gaussian(self) -> torch.Tensor:
+        """Return the native shape_function_d2_gaussian value.
+
+        Returns:
+            Second shape-function derivatives at the quadrature points.
+        """
+        return _capi.element_3_d_get_shape_function_d2_gaussian(self._definition_fields)
+
+    @shape_function_d2_gaussian.setter
+    def shape_function_d2_gaussian(self, value: torch.Tensor) -> None:
+        """Update the native shape_function_d2_gaussian value.
+
+        Args:
+            value: Second shape-function derivatives at the quadrature points.
+        """
+        _capi.element_3_d_set_shape_function_d2_gaussian(self._definition_fields, value)
+
     gaussian_coordinates: torch.Tensor
     gaussian_weight_ref: torch.Tensor
-    _indices_force: torch.Tensor
-    _indices_matrix: torch.Tensor
-    _index_matrix_coalesce: torch.Tensor
-    shape_function_d0_gaussian: torch.Tensor
-    shape_function_d1_gaussian: torch.Tensor
-    shape_function_d2_gaussian: torch.Tensor
-    gaussian_weight: torch.Tensor
-    _dNW: torch.Tensor
-    _serialized_attributes_exclude: ClassVar[list[str]] = [
-        "shape_function_d0_gaussian",
-        "shape_function_d1_gaussian",
-        "shape_function_d2_gaussian",
-        "_dNW",
-        "_dNdNW",
-    ]
 
     def __init_subclass__(cls) -> None:
         """Register the subclass when its definition is created."""
         super().__init_subclass__()
         data: tuple[torch.Tensor, torch.Tensor, torch.Tensor, list[torch.Tensor]] = (
-            torch.ops.torchfea.cell_data(
+            _capi.cell_data(
                 torch.empty((), dtype=torch.float64, device="cpu"), cls.__name__
             )
         )
         coefficients: Any
         faces: Any
         coefficients, cls.gaussian_coordinates, cls.gaussian_weight_ref, faces = data
-        cls.shape_function: list[torch.Tensor] = torch.ops.torchfea.cell_coefficients(
+        cls.shape_function: list[torch.Tensor] = _capi.cell_coefficients(
             coefficients, 3
         )
         cls.num_nodes_per_elem: int = coefficients.shape[0]
@@ -94,43 +151,7 @@ class Element_3D(BaseElement):
             **kwargs: Additional keyword arguments accepted by the underlying
                 implementation.
         """
-        self._pre_load_gaussian(nodes)
-        (self._indices_force, self._indices_matrix, self._index_matrix_coalesce) = (
-            torch.ops.torchfea.cell_indices(self._elems)
-        )
-
-    def _pre_load_gaussian(self, nodes: torch.Tensor) -> None:
-        """
-        Pre-compute shape function values & derivatives at Gaussian points.
-
-        Args:
-            nodes: Nodal coordinates in connectivity order.
-        """
-        (
-            self.shape_function_d0_gaussian,
-            self.shape_function_d1_gaussian,
-            self.shape_function_d2_gaussian,
-            self.gaussian_weight,
-            self._dNW,
-        ) = torch.ops.torchfea.solid_geometry(
-            nodes,
-            self._elems,
-            self.gaussian_coordinates.to(nodes),
-            [item.to(nodes) for item in self.shape_function],
-            self.gaussian_weight_ref.to(nodes),
-        )
-
-    def _get_interpolation_coordinates(self, nodes: torch.Tensor) -> torch.Tensor:
-        """
-        Generate interpolation coordinates for shape functions.
-
-        Args:
-            nodes: Nodal coordinates in connectivity order.
-
-        Returns:
-            Get interpolation coordinates.
-        """
-        return torch.ops.torchfea.cell_basis(nodes, self.shape_function[0].shape[-1])
+        _records.initialize_solid(self, nodes)
 
     def get_gaussian_points(self, nodes: torch.Tensor) -> torch.Tensor:
         """
@@ -142,13 +163,8 @@ class Element_3D(BaseElement):
         Returns:
             Physical coordinates of the Gaussian points for the element.
         """
-        local: torch.Tensor = self.gaussian_coordinates.to(nodes)
-        basis: torch.Tensor = self._get_interpolation_coordinates(local)
-        return torch.einsum(
-            "gm,am,eai->gei",
-            basis,
-            self.shape_function[0].to(nodes),
-            nodes[self._elems],
+        return _capi.solid_positions(
+            nodes, self._elems, self.gaussian_coordinates, self.shape_function[0]
         )
 
     def get_deformation_gradient(self, U: torch.Tensor) -> torch.Tensor:
@@ -161,7 +177,7 @@ class Element_3D(BaseElement):
         Returns:
             Deformation gradient F at Gaussian points for the element.
         """
-        return torch.ops.torchfea.deformation_gradient(
+        return _capi.deformation_gradient(
             U, self._elems, self.shape_function_d1_gaussian
         )
 
@@ -178,7 +194,7 @@ class Element_3D(BaseElement):
         Returns:
             Sparse mass indices and their corresponding values.
         """
-        values: torch.Tensor = torch.ops.torchfea.solid_mass(
+        values: torch.Tensor = _capi.solid_mass(
             self.shape_function_d0_gaussian,
             self.gaussian_weight,
             self.density,
@@ -187,27 +203,6 @@ class Element_3D(BaseElement):
             rotation_matrix,
         )
         return self._indices_matrix, values
-
-    def _get_EpdUe_EpdUe2(
-        self, U: torch.Tensor, if_onlyforce: bool = False
-    ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
-        """
-        Calculate the first and second derivatives of the potential energy with respect to the nodal displacements U.
-
-        Args:
-            U: Nodal displacement field.
-            if_onlyforce: Whether to omit assembly of the tangent matrix.
-
-        Returns:
-            Element force, accompanied by its analytic tangent when requested.
-        """
-        stress: torch.Tensor
-        tangent: torch.Tensor
-        stress, tangent = self.components_Solid(U)
-        result: list[torch.Tensor] = torch.ops.torchfea.solid_response(
-            stress, tangent, self.shape_function_d1_gaussian, self._dNW, if_onlyforce
-        )
-        return result[0] if if_onlyforce else tuple(result)
 
     def get_potential_energy_density(self, U: torch.Tensor) -> torch.Tensor:
         """
@@ -219,20 +214,7 @@ class Element_3D(BaseElement):
         Returns:
             torch.Tensor: [num_gaussian, num_elem], potential energy density at each Gaussian point
         """
-        F: torch.Tensor = self.get_deformation_gradient(U=U)
-        W: torch.Tensor = torch.zeros(
-            [self._num_gaussian, self._elems.shape[0]], device=F.device, dtype=F.dtype
-        )
-        for mat_now, element_indices in self._iter_material_contributions():
-            if element_indices is None:
-                W = W + mat_now.strain_energy_density_C3(F=F)
-                continue
-            indices: torch.Tensor = torch.as_tensor(
-                element_indices, dtype=torch.long, device=F.device
-            )
-            contribution: Any = mat_now.strain_energy_density_C3(F=F[:, indices])
-            W = W + torch.zeros_like(W).index_copy(1, indices, contribution)
-        return W
+        return _records.solid_material_response(self, U, True)
 
     def potential_Energy(
         self, RGC: torch.Tensor, rotation_matrix: torch.Tensor | None = None
@@ -248,12 +230,9 @@ class Element_3D(BaseElement):
         Returns:
             Potential Energy.
         """
-        U: torch.Tensor = RGC
-        if rotation_matrix is not None:
-            U = torch.einsum("ij,aj->ai", rotation_matrix.T, U)
+        U: torch.Tensor = _capi.local_displacement(RGC, rotation_matrix)
         W: torch.Tensor = self.get_potential_energy_density(U=U)
-        Ea: torch.Tensor = torch.einsum("ge,ge->", W, self.gaussian_weight)
-        return Ea
+        return _capi.integrate_field(self.gaussian_weight, W)
 
     def structural_Force(
         self,
@@ -274,29 +253,7 @@ class Element_3D(BaseElement):
             Indexed element forces and, when requested, sparse tangent
             contributions.
         """
-        U: torch.Tensor = RGC
-        if rotation_matrix is not None:
-            U = torch.einsum("ij,aj->ai", rotation_matrix.T, U)
-        result: torch.Tensor | tuple[torch.Tensor, torch.Tensor] = (
-            self._get_EpdUe_EpdUe2(U=U, if_onlyforce=if_onlyforce)
-        )
-        if if_onlyforce:
-            Relement: torch.Tensor | tuple[torch.Tensor, torch.Tensor] = result
-            if rotation_matrix is not None:
-                Relement = torch.einsum("mj,aje->ame", rotation_matrix, Relement)
-            return (self._indices_force, Relement.flatten())
-        if rotation_matrix is not None:
-            Relement = torch.einsum("mj,aje->ame", rotation_matrix, result[0])
-            Ka_element: torch.Tensor = torch.einsum(
-                "mj,ajbke,nk->ambne", rotation_matrix, result[1], rotation_matrix
-            )
-        else:
-            Relement = result[0]
-            Ka_element = result[1]
-        values: torch.Tensor = torch.zeros([self._indices_matrix.shape[1]]).scatter_add(
-            0, self._index_matrix_coalesce, Ka_element.flatten()
-        )
-        return (self._indices_force, Relement.flatten(), self._indices_matrix, values)
+        return _records.solid_stiffness(self, RGC, rotation_matrix, if_onlyforce)
 
     def components_Solid(self, U: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         """
@@ -308,38 +265,7 @@ class Element_3D(BaseElement):
         Returns:
             Material stress and tangent at each integration point.
         """
-        F: torch.Tensor = self.get_deformation_gradient(U=U)
-        invF: torch.Tensor = F.inverse()
-        J: torch.Tensor = F.det()
-        Jneg: torch.Tensor = J ** (-2 / 3)
-        I1: torch.Tensor = (F**2).sum([-1, -2]) * Jneg
-        s: torch.Tensor = torch.zeros_like(F)
-        C: torch.Tensor = torch.zeros(
-            [s.shape[0], s.shape[1], 3, 3, 3, 3], device=F.device, dtype=F.dtype
-        )
-        for mat_now, element_indices in self._iter_material_contributions():
-            if element_indices is None:
-                s_now: Any
-                C_now: Any
-                s_now, C_now = mat_now.material_Constitutive_C3(
-                    F=F, J=J, Jneg=Jneg, invF=invF, I1=I1
-                )
-                s = s + s_now
-                C = C + C_now
-                continue
-            indices: torch.Tensor = torch.as_tensor(
-                element_indices, dtype=torch.long, device=F.device
-            )
-            s_now, C_now = mat_now.material_Constitutive_C3(
-                F=F[:, indices],
-                J=J[:, indices],
-                Jneg=Jneg[:, indices],
-                invF=invF[:, indices],
-                I1=I1[:, indices],
-            )
-            s = s.index_add(1, indices, s_now)
-            C = C.index_add(1, indices, C_now)
-        return (s, C)
+        return _records.solid_material_response(self, U, False)
 
     def get_volumn(self, U: torch.Tensor | None = None) -> torch.Tensor:
         """
@@ -351,12 +277,10 @@ class Element_3D(BaseElement):
         Returns:
             Integrated volume of each element.
         """
-        if U is None:
-            return self.gaussian_weight.sum()
-        else:
-            F: torch.Tensor = self.get_deformation_gradient(U=U)
-            J: torch.Tensor = F.det()
-            return (self.gaussian_weight * J).sum()
+        return _capi.solid_volume(
+            self.gaussian_weight,
+            None if U is None else self.get_deformation_gradient(U),
+        )
 
     def set_required_DoFs(self, RGC_remain_index: np.ndarray) -> np.ndarray:
         """
@@ -369,38 +293,26 @@ class Element_3D(BaseElement):
         Returns:
             Updated masks identifying the retained redundant coordinate components.
         """
-        RGC_remain_index[self._elems.unique().cpu().numpy()] = True
+        _capi.mark_components(
+            torch.from_numpy(RGC_remain_index), self._elems, None, True
+        )
         return RGC_remain_index
 
-    def extract_boundary_surface_set(self) -> list[tuple[torch.Tensor, int]]:
+    def extract_boundary_surface_set(self) -> list[tuple[np.ndarray, int]]:
         """
-        Extract boundary face groups from tet connectivity.
+        Extract exterior face groups within this element block.
 
-        Returns a list of (element_tags, face_index) tuples for each
-        tetrahedron face that lies on the exterior boundary.
+        The row indices within each group are in local element order.
 
         Returns:
             Boundary face groups from tet connectivity.
         """
-        face_defs: dict[int, list[int]] = self.surfaceid_map
-        num_surfaces: int = self.num_surfaces
-        surface_counter: dict[tuple[int], int] = {}
-        for sfidx in range(num_surfaces):
-            face_nodes: torch.Tensor = self._elems[:, face_defs[sfidx]]
-            for face in face_nodes:
-                sorted_face: tuple[Any, ...] = tuple(sorted(face.cpu().numpy()))
-                surface_counter[sorted_face] = surface_counter.get(sorted_face, 0) + 1
-        surface_sets: list[tuple[torch.Tensor, int]] = []
-        for sfidx in range(num_surfaces):
-            face_nodes = self._elems[:, face_defs[sfidx]]
-            surf_now: list[Any] = []
-            for elemidx, face in enumerate(face_nodes):
-                sorted_face = tuple(sorted(face.cpu().numpy()))
-                if surface_counter[sorted_face] == 1:
-                    surf_now.append(elemidx)
-            if len(surf_now) > 0:
-                surface_sets.append((np.array(surf_now, dtype=np.int64), sfidx))
-        return surface_sets
+        groups: list[torch.Tensor] = _capi.exterior_faces(
+            self._elems, type(self).__name__
+        )
+        return [
+            (rows.numpy(), side) for side, rows in enumerate(groups) if rows.numel()
+        ]
 
     def extract_surface(
         self, surface_ind: int, elems_ind: torch.Tensor
@@ -415,15 +327,11 @@ class Element_3D(BaseElement):
         Returns:
             Surface cells from a selected element side.
         """
-        index_now: np.ndarray = np.where(
-            np.isin(self._elems_index.cpu().numpy(), elems_ind)
-        )[0]
-        if index_now.shape[0] == 0:
-            return []
-        if surface_ind in self.surfaceid_map:
-            face_elems: torch.Tensor = self._elems[index_now][
-                :, self.surfaceid_map[surface_ind]
-            ]
-            return [initialize_surfaces(face_elems)]
-        else:
-            raise ValueError(f"Surface index {surface_ind} not found in surfaceid_map.")
+        faces: torch.Tensor = _capi.select_faces(
+            self._elems,
+            self._elems_index,
+            torch.as_tensor(elems_ind, device="cpu"),
+            type(self).__name__,
+            surface_ind,
+        )
+        return [initialize_surfaces(faces)] if faces.shape[0] else []

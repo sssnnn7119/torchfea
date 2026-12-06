@@ -5,18 +5,18 @@ from __future__ import annotations
 import ctypes as ct
 import os
 import weakref
-import zipfile
 from collections.abc import Callable
 from os import PathLike
 from typing import TYPE_CHECKING, Any, Self
 
-import numpy as np
 import torch
 from scipy.sparse import csr_matrix
 
+from torchfea import _capi, _records
+
 from ..._native import ModelHandle, ResultInfo, check, lib
-from ...io.archive import staged_archive
-from ...io.legacy import read_object
+from ...io import legacy
+from ...io.archive import read_record, write_record
 from ...model.assembly import WorkCondition
 from ..baseresult import BaseResult
 from ..sparse_solver import SparseSolver
@@ -41,7 +41,7 @@ class _ResultHandle:
             ptr: Opaque native handle retained by this wrapper.
         """
         self.ptr: ct.c_void_p = ptr
-        weakref.finalize(self, lib.torchfea_free_result, ptr)
+        weakref.finalize(self, lib.torchfea_result_free, ptr)
 
 
 class StaticResult(BaseResult):
@@ -69,11 +69,18 @@ class StaticResult(BaseResult):
             factorized
     """
 
-    displacement: torch.Tensor
-    _model: ModelHandle | None
-    _owner: Assembly | None
-    load_factor: float
     _handle: _ResultHandle | None
+    _owner: Assembly | None
+    _model: ModelHandle | None
+    K_solver: SparseSolver | None
+    K_sp: csr_matrix | None
+    load_factor: float
+    total_time: float
+    displacement: torch.Tensor
+    time_items: dict[str, list[float]]
+    if_factorized: bool
+    work_conditions: WorkCondition
+    jacobian: dict[str, torch.Tensor]
 
     def __init__(
         self,
@@ -101,9 +108,9 @@ class StaticResult(BaseResult):
             compatibility_hash: Fingerprint used to check result and model
                 compatibility.
         """
-        self.GC: torch.Tensor = GC.detach().to(device="cpu", copy=True)
-        self.work_conditions: WorkCondition = work_conditions
-        self.jacobian: dict[str, torch.Tensor] = (
+        self.GC = GC.detach().to(device="cpu", copy=True)
+        self.work_conditions = work_conditions
+        self.jacobian = (
             {}
             if jacobian is None
             else {
@@ -111,13 +118,11 @@ class StaticResult(BaseResult):
                 for name, value in jacobian.items()
             }
         )
-        self.total_time: float = total_time
-        self.time_items: dict[str, list[float]] = (
-            {} if time_items is None else time_items
-        )
-        self.converged: bool = converged
-        self.model_hash: str | None = model_hash
-        self.compatibility_hash: str | None = compatibility_hash
+        self.total_time = total_time
+        self.time_items = {} if time_items is None else time_items
+        self.converged = converged
+        self.model_hash = model_hash
+        self.compatibility_hash = compatibility_hash
         self._model = self._owner = self._handle = None
         self.remove_stored_factorization()
 
@@ -140,16 +145,16 @@ class StaticResult(BaseResult):
         self._model = None
         self._owner = None
         info: ResultInfo = ResultInfo()
-        check(lib.torchfea_get_result_info(handle.ptr, ct.byref(info)))
+        check(lib.torchfea_result_get_info(handle.ptr, ct.byref(info)))
         self.displacement = torch.empty(
             (info.node_count, 3), dtype=torch.float64, device="cpu"
         )
         check(
-            lib.torchfea_displacement(
+            lib.torchfea_result_displacement(
                 handle.ptr, self.displacement.data_ptr(), self.displacement.numel()
             )
         )
-        self.GC = self._read_vector(lib.torchfea_coordinates)
+        self.GC = self._read_vector(lib.torchfea_result_coordinates)
         converged: ct.c_bool
         factor: ct.c_double
         converged, factor = ct.c_bool(), ct.c_double()
@@ -199,10 +204,9 @@ class StaticResult(BaseResult):
         Returns:
             Getstate.
         """
-        state: dict[str, Any] = self.__dict__.copy()
-        for name in ("_handle", "_model", "_owner", "K_solver", "K_sp"):
-            state.pop(name, None)
-        return state
+        return _records.runtime_fields(
+            self, ("_handle", "_model", "_owner", "K_solver", "K_sp")
+        )
 
     def __setstate__(self, state: Any) -> None:
         """
@@ -211,7 +215,8 @@ class StaticResult(BaseResult):
         Args:
             state: State retained for restoration or objective evaluation.
         """
-        self.__dict__.update(state)
+        for name, value in state.items():
+            setattr(self, name, value)
         self._handle = self._model = self._owner = None
         self.remove_stored_factorization()
 
@@ -222,9 +227,7 @@ class StaticResult(BaseResult):
         Returns:
             An instance of this class with the requested state.
         """
-        result: Self = type(self).__new__(type(self))
-        result.__dict__ = self.__dict__.copy()
-        return result
+        return _records.copy_binding(self)
 
     def _read_vector(self, function: Callable[..., Any]) -> torch.Tensor:
         """
@@ -259,60 +262,65 @@ class StaticResult(BaseResult):
         Returns:
             An instance of this class with the requested state.
         """
-        with np.load(path, allow_pickle=False) as archive:
-            if "work_conditions" in archive.files:
-                fields: Any = read_object(path, "work_conditions")
-                conditions: WorkCondition | None = (
-                    WorkCondition._deserialize(fields) if fields is not None else None
-                )
-                return cls(
-                    GC=torch.from_numpy(archive["GC"]),
-                    work_conditions=conditions,
-                    total_time=float(archive["total_time"]),
-                    time_items=read_object(path, "time_items"),
-                    converged=bool(archive["converged"].item()),
-                    model_hash=str(archive["model_hash"].item()),
-                    compatibility_hash=str(archive["compatibility_hash"].item())
-                    if "compatibility_hash" in archive.files
-                    else None,
-                )
+        fields: dict[str, Any] | None = read_record(path, "static")
+        if fields is None:
+            fields = legacy.result_fields(path, dynamic=False)
+        conditions: WorkCondition | None = (
+            WorkCondition._deserialize(fields["work_conditions"])
+            if fields.get("work_conditions") is not None
+            else None
+        )
+        jacobian: dict[str, torch.Tensor] = {
+            k: torch.from_numpy(v) for k, v in fields.get("jacobian", {}).items()
+        }
+        if "GC" in fields:
+            return cls(
+                GC=torch.from_numpy(fields["GC"]),
+                work_conditions=conditions,
+                jacobian=jacobian,
+                total_time=fields["total_time"],
+                time_items=fields["time_items"],
+                converged=fields["converged"],
+                model_hash=fields.get("model_hash"),
+                compatibility_hash=fields.get("compatibility_hash"),
+            )
         ptr: ct.c_void_p = ct.c_void_p()
-        check(lib.torchfea_load_result(os.fsencode(path), ct.byref(ptr)))
+        check(lib.torchfea_result_load(os.fsencode(path), ct.byref(ptr)))
         result: Self = cls._from_native(_ResultHandle(ptr))
-        with np.load(path, allow_pickle=False) as archive:
-            for attr in ("model_hash", "compatibility_hash"):
-                if attr in archive.files:
-                    setattr(result, attr, str(archive[attr].item()))
-            if "assembly_work_conditions" in archive.files:
-                result.work_conditions = WorkCondition._deserialize(
-                    read_object(path, "assembly_work_conditions")
-                )
+        if conditions is not None:
+            result.work_conditions = conditions
+        result.model_hash = fields.get("model_hash")
+        result.compatibility_hash = fields.get("compatibility_hash")
+        result.jacobian.update(jacobian)
         return result
 
     def save(self, path: str | PathLike[str]) -> None:
-        """
-        Writes the native result, including GC and displacement, to an NPZ file.
+        """Write equilibrium fields, load state and model identities with the native NPZ writer.
 
         Args:
-            path: Filesystem path to the input or output file.
+            path: Destination result archive.
         """
+        if self._handle is None and not self.model_hash:
+            raise ValueError("Cannot save a result without a model hash.")
+        fields: dict[str, Any] = {
+            "kind": "static",
+            "model_hash": self.model_hash,
+            "compatibility_hash": self.compatibility_hash,
+            "work_conditions": None
+            if self.work_conditions is None
+            else self.work_conditions._definition_record(),
+            "jacobian": self.jacobian,
+        }
         if self._handle is None:
-            return self._save_fields(path)
-        with staged_archive(path) as temporary:
-            check(lib.torchfea_save_result(self._handle.ptr, os.fsencode(temporary)))
-            with zipfile.ZipFile(
-                temporary, "a", compression=zipfile.ZIP_DEFLATED
-            ) as archive:
-                for attr in ("model_hash", "compatibility_hash"):
-                    value: Any | None = getattr(self, attr, None)
-                    if value:
-                        with archive.open(attr + ".npy", "w") as stream:
-                            np.save(stream, np.array(value))
-                if self.work_conditions.ins_enabled:
-                    record: np.ndarray = np.empty((), dtype=object)
-                    record[()] = self.work_conditions._definition_record()
-                    with archive.open("assembly_work_conditions.npy", "w") as stream:
-                        np.save(stream, record)
+            fields.update(
+                GC=self.GC,
+                total_time=self.total_time,
+                time_items=self.time_items,
+                converged=self.converged,
+            )
+        write_record(
+            path, fields, result=self._handle.ptr if self._handle is not None else None
+        )
 
     def factorize_stiffness_matrix(self, assembly: Assembly) -> None:
         """
@@ -326,45 +334,19 @@ class StaticResult(BaseResult):
         K_values: torch.Tensor
         if self._model is not None and self._owner is assembly:
             with self._model.tensor_assembly() as snapshot:
-                _, K_indices, K_values = torch.ops.torchfea.get_stiffness_matrix(
-                    snapshot, self.GC
-                )
+                _, K_indices, K_values = _capi.get_stiffness_matrix(snapshot, self.GC)
         else:
             K_indices, K_values = assembly.assemble_Stiffness_Matrix(GC=self.GC)[1:]
         solver: SparseSolver = SparseSolver.from_coo(
             K_indices, K_values, self.GC.numel()
         )
         solver.factorize()
-        self.K_solver: SparseSolver | None = solver
-        self.K_sp: csr_matrix | None = solver.matrix
-        self.if_factorized: bool = True
+        self.K_solver = solver
+        self.K_sp = solver.matrix
+        self.if_factorized = True
 
     def remove_stored_factorization(self) -> None:
         """Remove the stored factorization of the stiffness matrix to free up memory."""
         self.K_solver = None
         self.K_sp = None
         self.if_factorized = False
-
-    def _save_fields(self, path: str | PathLike[str]) -> None:
-        """
-        Save the static FEA result to a file.
-
-        Args:
-            path (str): The path to the file where the result will be saved.
-        """
-        if not self.model_hash:
-            raise ValueError("Cannot save a result without a model hash.")
-        serialized_work_conditions: np.ndarray = np.empty((), dtype=object)
-        serialized_work_conditions[()] = self.work_conditions._serialize()
-
-        archive: dict[Any, Any] = {
-            "GC": self.GC.cpu().numpy(),
-            "work_conditions": serialized_work_conditions,
-            "total_time": self.total_time,
-            "time_items": self.time_items,
-            "converged": self.converged,
-            "model_hash": self.model_hash,
-        }
-        if self.compatibility_hash:
-            archive["compatibility_hash"] = self.compatibility_hash
-        np.savez_compressed(file=path, **archive)

@@ -12,7 +12,6 @@ from torchfea.solver.static.result import StaticResult
 
 if TYPE_CHECKING:
     from torchfea.controller import FEAController
-    from torchfea.model._imported_part import ImportedPart
     from torchfea.model.assembly import WorkCondition
     from torchfea.model.elements.materials.base import Materials_Base
     from torchfea.model.elements.materials.hyperelastic import Yeoh
@@ -94,6 +93,14 @@ def test_solid_and_surface_derivatives(cell_type: str) -> None:
     idx: Any
     values: Any
     force_index, force_value, idx, values = element.structural_Force(u)
+    part: Part = torchfea.Part(nodes)
+    part.add_element(element, "solid")
+    torch.testing.assert_close(
+        part.structural_stiffness(u), (force_index, force_value, idx, values)
+    )
+    torch.testing.assert_close(part.structural_force(u), (force_index, force_value))
+    torch.testing.assert_close(part.potential_energy(u), element.potential_Energy(u))
+    torch.testing.assert_close(part.get_mass_matrix(), element.get_mass_matrix())
     force: torch.Tensor = (
         torch.zeros_like(u).flatten().scatter_add(0, force_index, force_value)
     )
@@ -174,7 +181,7 @@ def test_jacobian_reuses_the_solved_tangent_after_geometry_changes() -> None:
     result: StaticResult = model.solve(need_jacobian=True)
     expected: torch.Tensor = result.jacobian["p"].clone()
     result.remove_stored_factorization()
-    part: ImportedPart = model.assembly.get_part("Tet")
+    part: Part = model.assembly.get_part("Tet")
     part.nodes = part.nodes * 1.2
 
     rebuilt: torch.Tensor = model.solver.get_jacobian(result, ["p"])["p"]
@@ -360,7 +367,7 @@ def test_body_and_reference_loads_with_edited_node_sets(tmp_path: Path) -> None:
         Path(__file__).with_name("pressure_tetra.inp")
     )
     assembly: Assembly = fe.assembly
-    part: Part | ImportedPart = assembly.get_part("Tet")
+    part: Part = assembly.get_part("Tet")
     part.add_node_set("base", part.set_nodes["Fixed"].copy())
     part.add_node_set("tip", torch.tensor([3]))
     part.delete_node_set("Fixed")
@@ -502,3 +509,54 @@ def test_solver_initial_coordinates_and_strict_tolerance() -> None:
     )
     with pytest.raises(TypeError):
         model.solve(pressures=torch.tensor([0.06]))
+
+
+def test_quadratic_mesh_preserves_shared_edges_and_node_gradients(
+    tmp_path: Path,
+) -> None:
+    """Check public mesh elevation and INP export on oppositely oriented shared edges.
+
+    Args:
+        tmp_path: Temporary directory for the exported quadratic mesh.
+    """
+    nodes: torch.Tensor = torch.tensor(
+        [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [0.0, 0.0, -1.0],
+        ],
+        dtype=torch.float64,
+        requires_grad=True,
+    )
+    part: Part = torchfea.Part(nodes)
+    for name, label, row in (("upper", 4, [0, 1, 2, 3]), ("lower", 12, [1, 0, 2, 4])):
+        part.add_element(
+            torchfea.elements.C3D4(torch.tensor([label]), torch.tensor([row])), name
+        )
+    part.set_nodes["edge"] = torch.tensor([0, 1]).numpy()
+    part.convert_linear_to_quadratic_elements(["upper", "lower"], ["upper", "lower"])
+    midpoint: int = part.mid_pt_idxmap[1, 0]
+    assert part.mid_pt_idxmap[0, 1] == midpoint
+    assert part.nodes.shape == (14, 3)
+    assert list(part.set_nodes["edge"]) == [0, 1, midpoint]
+    for element in part.elems.values():
+        assert element._elems[0, 4].item() == midpoint
+    gradient: torch.Tensor
+    (gradient,) = torch.autograd.grad(part.nodes[midpoint].sum(), nodes)
+    expected: torch.Tensor = torch.zeros_like(nodes)
+    expected[:2] = 0.5
+    torch.testing.assert_close(gradient, expected)
+    merged: Any = torchfea.elements.C3D10(
+        torch.tensor([4, 12]), torch.cat([e._elems for e in part.elems.values()])
+    )
+    assert sum(len(rows) for rows, _ in merged.extract_boundary_surface_set()) == 6
+    assert len(merged.extract_surface(0, torch.tensor([12]))) == 1
+    path: Path = tmp_path / "quadratic.inp"
+    part.export_inp(str(path), "paired")
+    document: torchfea.FEA_INP = torchfea.FEA_INP()
+    document.read_inp(path)
+    assert len(document.part[0].nodes) == len(part.nodes)
+    assert document.part[0].elements[0].element_type == "C3D10"
+    assert document.to_text() == path.read_text()

@@ -1,23 +1,134 @@
 from __future__ import annotations
 
 import inspect
+from collections.abc import Callable, MutableSequence
 from contextvars import ContextVar
+from functools import cached_property
 from typing import Any, ClassVar, Self
+from weakref import WeakValueDictionary
+
+from torchfea import _capi
+
+from . import _records
 
 _preserve_precision: ContextVar[bool] = ContextVar("preserve_precision", default=False)
 
-import numpy as np
-import torch
+
+class _IndexList(MutableSequence[int]):
+    """List view forwarding edits of component indices to a native object field."""
+
+    def __init__(
+        self, fields: _capi.DefinitionFields, read: Callable, write: Callable
+    ) -> None:
+        """Bind the live sequence to its owner's declared accessors.
+
+        Args:
+            fields: Definition owning the selection.
+            read: Getter for the selected indices.
+            write: Setter for the selected indices.
+        """
+        self._fields: _capi.DefinitionFields = fields
+        self._read: Callable = read
+        self._write: Callable = write
+
+    def __len__(self) -> int:
+        """Return the number of selected components."""
+        return len(self._read(self._fields))
+
+    def __getitem__(self, index: int | slice) -> int | list[int]:
+        """Read selected components.
+
+        Args:
+            index: Component index or slice.
+
+        Returns:
+            Selected index or indices.
+        """
+        return self._read(self._fields)[index]
+
+    def __setitem__(self, index: int | slice, value: int | list[int]) -> None:
+        """Replace selected entries.
+
+        Args:
+            index: Position or slice to update.
+            value: Replacement component indices.
+        """
+        values = self._read(self._fields)
+        values[index] = value
+        self._write(self._fields, values)
+
+    def __delitem__(self, index: int | slice) -> None:
+        """Remove selected entries.
+
+        Args:
+            index: Position or slice to remove.
+        """
+        values = self._read(self._fields)
+        del values[index]
+        self._write(self._fields, values)
+
+    def insert(self, index: int, value: int) -> None:
+        """Insert a component.
+
+        Args:
+            index: Position in the selection.
+            value: Component to insert.
+        """
+        values = self._read(self._fields)
+        values.insert(index, value)
+        self._write(self._fields, values)
+
+    def __eq__(self, other: object) -> bool:
+        """Compare the component selection with another list.
+
+        Args:
+            other: Selection to compare.
+
+        Returns:
+            Whether both selections contain the same ordered components.
+        """
+        return self._read(self._fields) == other
 
 
 class Serializable:
     """Serialize model definitions and reconstruct registered subclasses."""
 
-    _serialized_attributes: ClassVar[list[str]] = []
-    """List of attribute names to be serialized."""
+    _live_wrappers: ClassVar[WeakValueDictionary[int, Serializable]] = (
+        WeakValueDictionary()
+    )
+    """Python callback objects indexed by the identity of their native definition."""
 
-    _serialized_attributes_exclude: ClassVar[list[str]] = []
-    """List of attribute names to be excluded from serialization."""
+    @cached_property
+    def _child_wrappers(self) -> dict[Callable, Serializable | None]:
+        """Retain callbacks on native child objects for the lifetime of their parent."""
+        return {}
+
+    @cached_property
+    def _registry_wrappers(self) -> dict[Callable, dict[int, Serializable]]:
+        """Retain callbacks on objects registered with this parent."""
+        return {}
+
+    @staticmethod
+    def _wrap_fields(fields: _capi.DefinitionFields) -> Serializable:
+        """Resolve the Python methods associated with a native definition.
+
+        Args:
+            fields: C++ object returned by a registry or child attribute.
+
+        Returns:
+            Live wrapper sharing that definition.
+        """
+        identity: int = fields.identity()
+        obj = Serializable._live_wrappers.get(identity)
+        if obj is None:
+            kind: str = fields.class_name()
+            cls = next(
+                cls for cls in Serializable._subclasses.values() if cls.__name__ == kind
+            )
+            obj = cls.__new__(cls)
+            vars(obj)["_fields_handle"] = fields
+            Serializable._live_wrappers[identity] = obj
+        return obj
 
     _subclasses: ClassVar[dict[str, type[Serializable]]] = {}
     """Registry of subclasses for factory method."""
@@ -25,34 +136,60 @@ class Serializable:
     _subclass_source_code: ClassVar[dict[str, str]] = {}
     """Registry of subclass source code for debugging and reproducibility."""
 
+    @property
+    def _definition_fields(self) -> _capi.DefinitionFields:
+        """Return native storage shared with the assembly registry.
+
+        Returns:
+            Native object retaining the current field values.
+        """
+        fields: _capi.DefinitionFields | None = self.__dict__.get("_fields_handle")
+        if fields is None:
+            fields = _capi.DefinitionFields(self._get_obj_name())
+            self.__dict__["_fields_handle"] = fields
+            self._live_wrappers[fields.identity()] = self
+        return fields
+
+    def _attribute_names(self) -> list[str]:
+        """Enumerate Python and native fields used by serialization and design callbacks.
+
+        Returns:
+            Names of initialized attributes.
+        """
+        initialized = _records.attribute_names(self)
+        record_fields, _, _ = _capi.archive_fields(
+            self._get_obj_name(), initialized, *_records.class_options(type(self))
+        )
+        return list(dict.fromkeys((*initialized, *record_fields)))
+
+    def __copy__(self) -> Self:
+        """Shallow-copy a wrapper and its native field bindings.
+
+        Returns:
+            Independent wrapper sharing the original tensor values.
+        """
+        result: Self = _records.copy_binding(self)
+        if "_fields_handle" in vars(self):
+            fields = self._definition_fields.copy_fields()
+            result.__dict__["_fields_handle"] = fields
+            self._live_wrappers[fields.identity()] = result
+        return result
+
     def __init_subclass__(cls) -> None:
         """Register subclasses in the class registry for factory method."""
-        cls._subclasses[cls._get_obj_name()] = cls
-        cls._subclass_source_code[cls._get_obj_name()] = cls._get_source_code()
-        excluded: list[Any] = []
-        for klass in reversed(inspect.getmro(cls)):
-            excluded.extend(klass.__dict__.get("_serialized_attributes_exclude", ()))
-        cls._serialized_attributes_exclude = list(dict.fromkeys(excluded))
+        _records.register_class(cls)
 
     @classmethod
     def _get_source_code(cls) -> str:
         """
-        Get source code of this class and all its ancestor classes.
+        Get the source code of this registered class.
 
-        Walks the MRO (Method Resolution Order) and concatenates the source
-        code of each class from the root base down to this class.
         Uses ``inspect.getsource``, so the source file must be available.
 
         Returns:
-            str: Concatenated source code of all classes in the MRO.
+            Source text for the class definition.
         """
-        source_parts: list[str] = []
-        source_parts.append(inspect.getsource(cls))
-        return "\n".join(source_parts)
-
-    def __init__(self) -> None:
-        """Initialize Serializable with the supplied configuration."""
-        super().__init__()
+        return inspect.getsource(cls)
 
     @property
     def serialized_attributes(self) -> list[str]:
@@ -62,21 +199,11 @@ class Serializable:
         Returns:
             List of attributes to be serialized.
         """
-        serialized_attrs: list[str] = []
-        if not self._serialized_attributes:
-            serialized_attrs = [
-                attr for attr in self.__dict__ if not attr.startswith("__")
-            ]
-        else:
-            serialized_attrs = self._serialized_attributes
-
-        # Exclude any attributes that are in the exclude list
-        serialized_attrs = [
-            attr
-            for attr in serialized_attrs
-            if attr not in self._serialized_attributes_exclude
-        ]
-        return serialized_attrs
+        return _capi.archive_fields(
+            self._get_obj_name(),
+            self._attribute_names(),
+            *_records.class_options(type(self)),
+        )[1]
 
     @classmethod
     def _get_obj_name(cls) -> str:
@@ -87,15 +214,7 @@ class Serializable:
             Name of the object's class, including the mro.
         """
 
-        mro: tuple[type, ...] = inspect.getmro(cls)
-
-        name: list[str] | str = []
-        for klass in mro:
-            if klass is object:
-                continue
-            name.append(klass.__name__)
-        name = ".".join(reversed(name))
-        return name
+        return _records.class_name(cls)
 
     @staticmethod
     def _serialize_obj(obj: Any) -> tuple[Any, str]:
@@ -108,39 +227,7 @@ class Serializable:
         Returns:
             Serialized payload and class tag for reconstruction.
         """
-        if isinstance(obj, torch.Tensor):
-            obj_np: np.ndarray = obj.detach().cpu().numpy()
-            if _preserve_precision.get():
-                return (obj_np.copy(), type(obj).__name__)
-            if obj_np.dtype == np.float64 or obj_np.dtype == np.float32:
-                obj_np = obj_np.astype(np.float32)
-            elif obj_np.dtype == np.int64:
-                obj_np = obj_np.astype(np.int32)
-            return (obj_np, type(obj).__name__)
-        elif issubclass(type(obj), Serializable):
-            return obj._serialize()
-        elif isinstance(obj, (int, float, str, bool, type(None))):
-            return (obj, type(obj).__name__)
-        elif isinstance(obj, (list, tuple)):
-            return (
-                [Serializable._serialize_obj(item) for item in obj],
-                type(obj).__name__,
-            )
-        elif isinstance(obj, dict):
-            return (
-                {key: Serializable._serialize_obj(value) for key, value in obj.items()},
-                type(obj).__name__,
-            )
-        elif isinstance(obj, np.ndarray):
-            return (
-                obj.copy() if _preserve_precision.get() else obj,
-                type(obj).__name__,
-            )
-        else:
-            raise TypeError(
-                f"Cannot serialize object of type {type(obj).__module__}."
-                f"{type(obj).__qualname__}."
-            )
+        return _records.serialize_value(obj, _preserve_precision.get())
 
     def _definition_record(self) -> tuple[dict[str, Any], str]:
         """
@@ -160,28 +247,9 @@ class Serializable:
         Serialize the object to a dictionary.
 
         Returns:
-            dict: A dictionary containing the serialized attributes.
+            The field records and the registered class name.
         """
-
-        serialized_data: dict[Any, Any] = {}
-
-        all_attributes: list[str] = [
-            attr for attr in self.__dict__ if not attr.startswith("__")
-        ]
-        selected_attributes: list[str] = self.serialized_attributes
-
-        selected_attributes = list(set(selected_attributes))
-
-        for attr in all_attributes:
-            if attr in selected_attributes:
-                value: Any = getattr(self, attr)
-                sub_serialized: tuple[Any, str] = self._serialize_obj(value)
-                if sub_serialized:
-                    serialized_data[attr] = sub_serialized
-            else:
-                serialized_data[attr] = (None, "NoneType")
-
-        return (serialized_data, self._get_obj_name())
+        return _records.serialize(self, _preserve_precision.get())
 
     @staticmethod
     def _deserialize_obj(data: tuple) -> Any:
@@ -194,30 +262,7 @@ class Serializable:
         Returns:
             Deserialize obj.
         """
-        if not data:
-            return None
-        value: Any
-        type_name: Any
-        value, type_name = data
-        if type_name in Serializable._subclasses:
-            return Serializable._subclasses[type_name]._deserialize((value, type_name))
-        elif type_name == "Tensor":
-            data_now: torch.Tensor = torch.from_numpy(value)
-            if data_now.dtype == torch.float64 or data_now.dtype == torch.float32:
-                data_now = data_now.to(torch.get_default_dtype())
-            return data_now
-        elif type_name in ["int", "float", "str", "bool", "NoneType"]:
-            return value
-        elif type_name in ["list", "tuple"]:
-            return [Serializable._deserialize_obj(item) for item in value]
-        elif type_name == "dict":
-            return {
-                key: Serializable._deserialize_obj(val) for key, val in value.items()
-            }
-        elif type_name == "ndarray":
-            return value
-        else:
-            raise ValueError(f"Unknown type name '{type_name}' during deserialization.")
+        return _records.deserialize_value(data)
 
     @classmethod
     def _deserialize(cls, data: tuple[dict, str]) -> Self:
@@ -230,21 +275,7 @@ class Serializable:
         Returns:
             An instance of this class with the requested state.
         """
-        serialized_data: dict[Any, Any]
-        class_name: str
-        serialized_data, class_name = data
-        if class_name not in cls._subclasses:
-            raise ValueError(
-                f"Unknown class name '{class_name}' during deserialization."
-            )
-
-        obj: Serializable = cls._subclasses[class_name].__new__(
-            cls._subclasses[class_name]
-        )
-        for attr, value in serialized_data.items():
-            deserialized_value: Any = cls._deserialize_obj(value)
-            setattr(obj, attr, deserialized_value)
-        return obj
+        return _records.deserialize(cls, data)
 
 
 Serializable._subclass_source_code["Serializable"] = inspect.getsource(Serializable)

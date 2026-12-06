@@ -9,7 +9,7 @@
 - `src/include/detail/` 声明具有行为的内部实现类和四个组件，命名空间为 `cpgeo::detail`。`SurfaceBuilder` 构建候选状态，`SurfaceMapper` 负责曲面求值与基函数查询。`SurfaceReconstructor` 复用映射器完成采样和分片拟合，重建时调用构建器。`SurfaceSymmetry` 统一处理镜面、旋转及其组合，生成候选网格、控制点对应关系与固定点映射。面区域切割、交口扇形剖分及缝合属于 `SurfaceSymmetry` 的私有阶段。组件通过参数或构造函数取得依赖。
 - 组件的私有成员声明算法阶段。单类内部使用的中间结果、计算上下文和存储节点作为该类的私有嵌套类型，声明放在所属类头文件的 `private` 区域。跨模块共享类型在 `types/` 中单独声明。结构体继续承载数据和简单查询，复杂业务由所属类的私有函数处理。跨模块复用的公共自由函数按用途放在 `utils/`，例如共轭梯度求解和 Delaunay 三角剖分。单组件使用的辅助算法作为该组件的私有成员实现，例如对称接口最小费用匹配、交口约束剖分及重建器的样条参数域计算。参数化、分片与翻边通过 `cpgeo::HalfEdgeMesh` 遍历拓扑，分片并行读取同一轮的连接关系。
 - 所有 C 函数的定义集中放在 `src/cpgeo.cpp`，负责校验缓冲区、转换类型和捕获异常。几何算法在 C++ 层维护一份实现。Python 只包装曲面句柄、数组和资源生命周期。
-- Python 包元数据与发行配置集中在 `pyproject.toml`。`setup.py` 的 setuptools 构建命令连接 CMake，并生成 ctypes 使用的动态库；构建临时文件位于 `build/`。wheel 使用 `py3-none-<平台>` 标签，包含本次编译的目标平台动态库。GitHub 平台任务从同一源码发行包构建、修复依赖并验收安装结果。
+- Python 包元数据与发行配置集中在 `pyproject.toml`。`setup.py` 的 setuptools 构建命令连接 CMake，并生成 ctypes 使用的动态库；构建临时文件位于 `build/`。TorchFEA wheel 使用 `py3-none-<平台>` 标签，Python 通过 ctypes 加载同一个 C ABI 内核。独立 CMake SDK 只构建原生内核。GitHub 平台任务从同一源码发行包构建、修复依赖并验收安装结果。
 - 组件专用、无独立状态的单项功能优先采用所属组件的私有函数。独立类承载持久状态、资源生命周期或成组业务职责。跨组件通用算法采用 `utils/` 自由函数。 仅操作线程预算等模块状态的功能放在所属模块，以自由函数提供。阶段内部的临时数据使用局部变量，返回类型表达调用方实际需要的结果。
 
 ## 算法主流程
@@ -22,7 +22,9 @@
 - C++ 类、结构、类型别名使用 `PascalCase`，例如 `SurfaceMapper`、`Point3`。函数、参数、局部变量、结构体字段和枚举值使用 `snake_case`。成员变量统一以 `m_` 开头，例如 `m_state`、`m_reference_nodes`。该规则覆盖公有、私有、静态数据成员，以及原生 C 接口的结构体字段。文件使用 `snake_case.h` 或 `.cpp`。
 - C++ 内核与原生 C 接口的具名函数形参统一以 `p_` 开头，例如 `p_control_mesh`、`p_out_surface`。C++ 构造函数和 lambda 采用相同规则。普通局部变量直接使用语义名称，例如 `vertex_index`。声明、实现、参数注释和接口文档使用对应的前缀。
 - Python 参数、关键字参数、结果字段和公开属性直接使用语义名称，例如 `seed_size`、`control_points` 和 `max_error`。实例方法和类方法分别使用 `self`、`cls`，私有属性使用单个前导下划线，例如 `_handle`。
-- C 类型和函数使用 `cpgeo_` 前缀。函数按对象和动作命名，例如 `cpgeo_surface_set_control_points`。C 常量、宏和头文件保护宏使用 `CPGEO_` 前缀。
+- C 类型和函数使用 `cpgeo_` 前缀。函数按对象和动作命名，例如 `cpgeo_surface_set_control_points`。TorchFEA 对应使用 `torchfea_类名_方法名`，例如 `torchfea_static_solver_solve`。C 常量、宏和头文件保护宏使用 `CPGEO_` 前缀。
+- TorchFEA 的固定模型属性在 Python 类中显式声明 `@property`，读写转发到公开头文件中具名的 C 函数。例如 `BodyForce._element` 对应 `torchfea_body_force_get_element` 和 `torchfea_body_force_set_element`。C++ 在编译期指定成员，在调用边界校验句柄类型。用户自定义的集合键和归档字段可以按名称访问。
+- 原生模型类的 Python 构造函数把参数传给 `torchfea_类名_init`。默认值处理、派生量计算和求解阶段缓存的初始化由所属 C++ 模块负责。Python 属性的类型写在 getter 和 setter 上，构造函数中省略重复的成员声明。
 - C、C++、Python、构建脚本和测试使用能直接说明用途的名称。函数名写明动作和对象，例如 `project_to_chart`。变量和参数名写明所代表的量，按需注明坐标空间、单位或计数对象，例如 `reference_points`、`max_seam_angle_deg`、`triangle_count`。
 - 循环索引、lambda 参数、结构化绑定和公式中的中间量同样使用语义名称。遍历三角形角点用 `corner_index`，比较轴分量用 `p_first_axis_component` 和 `p_second_axis_component`，样条节点用 `u_knots` 和 `v_knots`。单字母及缺少语义的字母组合仅用于文档中的数学记号。
 - 物理坐标和权重使用 `double`，顶点索引使用从零开始的 `int32_t`，元素数量及 CSR 偏移使用 `size_t`。在分配、乘算长度和窄化转换前检查范围。数组按行连续，文档写明形状、顺序和单位。

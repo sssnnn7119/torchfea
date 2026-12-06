@@ -90,6 +90,12 @@ namespace torchfea
         using RegionData =
             std::tuple<Tensor, Tensor, Tensor, std::vector<std::string>, std::vector<std::string>,
                        std::vector<Tensor>, std::vector<int64_t>, std::vector<Tensor>>;
+        /// Returns owned reference coordinates for binding an archived solid mesh.
+        Tensor archived_nodes(int64_t p_id)
+        {
+            return points(get_tensor_assembly(p_id)->m_instance.m_part->m_nodes);
+        }
+
         /// Enumerates named node sets and their mesh indices.
         ///
         /// @param[in] p_id Handle identifying a registered assembly snapshot.
@@ -274,7 +280,7 @@ namespace torchfea
         /// @param[in] p_storage Time interval for recording state histories.
         /// @param[in] p_next Next.
         /// @return Sample times and corresponding coordinate, velocity and acceleration histories.
-        DynamicHistory integrate_explicit(int64_t p_id, const Tensor &p_gc, const Tensor &p_velocity,
+        ExplicitHistory integrate_explicit(int64_t p_id, const Tensor &p_gc, const Tensor &p_velocity,
                                           const Tensor &p_inverse, double p_step, double p_end,
                                           double p_storage, double p_next)
         {
@@ -304,6 +310,14 @@ namespace torchfea
             return implicit_dynamics(*get_tensor_assembly(p_id), gc, v, i, m, dt, end, beta, gamma, iterations, tol, p_assembly_gc);
         }
 
+        /// Creates an initial field directly from the size of the active coordinate reduction.
+        /// @param[in] p_id Registered assembly handle.
+        /// @param[in] p_like Reference coordinates supplying dtype and device.
+        /// @return Zero generalized coordinates.
+        Tensor zero_coordinates(int64_t p_id, const Tensor &p_like)
+        {
+            return p_like.new_zeros({ReducedCoordinates(*get_tensor_assembly(p_id)).size()});
+        }
         /// Maps coordinates between full and reduced representations.
         ///
         /// @param[in] p_id Handle identifying a registered assembly snapshot.
@@ -331,15 +345,14 @@ namespace torchfea
 
         TORCH_LIBRARY(torchfea, m)
         {
-            m.def("constraint_order", torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(constraint_order)));
-            m.def("coordinate_map",
-                  torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(coordinate_map)));
+            m.def("zero_coordinates",torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd,TORCH_FN(zero_coordinates)));
             m.def("reduced_mass",
                   torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(reduced_mass)));
             m.def("implicit_dynamics(int _0, Tensor _1, Tensor _2, Tensor _3, Tensor _4, float _5, "
                   "float _6, float _7, float _8, int _9, float _10, Tensor? assembly_gc=None) "
                   "-> (Tensor[], Tensor[], Tensor[], float[])",
                   torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(integrate_implicit)));
+            m.def("critical_timestep", TORCH_FN(critical_timestep));
             m.def("explicit_dynamics",
                   torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(integrate_explicit)));
             m.def("inverse_lumped_mass", torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd,
@@ -347,6 +360,7 @@ namespace torchfea
             m.def("node_sets",
                   torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(node_sets)));
             m.def("disabled_instances", torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(disabled_instances)));
+            m.def("archived_nodes", TORCH_FN(archived_nodes));
             m.def("placed_tables", torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(placed_tables)));
             m.def("element_data",
                   torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(element_data)));
@@ -389,7 +403,8 @@ namespace torchfea
 
     int64_t share_tensor_assembly(const Assembly &p_assembly)
     {
-        auto assembly = std::make_shared<const Assembly>(p_assembly);
+        auto assembly = std::make_shared<Assembly>(p_assembly);
+        assembly->freeze_load_parameters();
         std::lock_guard lock(snapshot_mutex);
         TORCH_CHECK(next_id < INT64_MAX, "TorchFEA assembly snapshot IDs exhausted");
         snapshots.emplace(++next_id, std::move(assembly));

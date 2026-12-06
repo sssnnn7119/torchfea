@@ -13,7 +13,12 @@ namespace torchfea
         return at::where(mass.abs() < 1e-12, at::ones_like(mass), mass).reciprocal();
     }
 
-    DynamicHistory explicit_dynamics(const Assembly &p_model, const Tensor &p_gc, const Tensor &p_velocity,
+    double critical_timestep(double p_safety_factor)
+    {
+        return p_safety_factor * 5e-6;
+    }
+
+    ExplicitHistory explicit_dynamics(const Assembly &p_model, const Tensor &p_gc, const Tensor &p_velocity,
                                      const Tensor &p_inverse_mass, double p_step, double p_end,
                                      double p_storage_interval, double p_next_storage)
     {
@@ -36,6 +41,7 @@ namespace torchfea
         std::vector<Tensor> positions{p_gc}, velocities{p_velocity}, accelerations{current_acceleration};
         std::vector<double> times{0.};
         int64_t iteration = 0;
+        const double first_storage = p_next_storage;
         double time = 0;
         while (time < p_end)
         {
@@ -63,6 +69,7 @@ namespace torchfea
                   << "Total steps: " << iteration
                   << ", Total time: " << fixed_decimal(elapsed(started, SolverClock::now())) << " s"
                   << std::endl;
-        return {positions, velocities, accelerations, times};
+        const double next_storage = first_storage + (times.size() - 1) * p_storage_interval;
+        return {std::move(positions), std::move(velocities), std::move(accelerations), std::move(times), next_storage};
     }
 } // namespace torchfea

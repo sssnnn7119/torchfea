@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import pickle
 import zipfile
+from functools import partial
 from os import PathLike
 from typing import Any
 
 import numpy as np
+
+from .. import _records
 
 
 class _ArrayReader(pickle.Unpickler):
@@ -67,3 +70,54 @@ def read_object(path: str | PathLike[str], name: str) -> Any:
         ):
             raise ValueError(f"Invalid object record for {name}")
         return value.item()
+
+
+def model_definition(path: str | PathLike[str]) -> Any:
+    """Read the optional editable definition from a pre-record model archive.
+
+    Args:
+        path: Source model archive.
+
+    Returns:
+        Serialized model definition, or None for a solver-only archive.
+    """
+    with zipfile.ZipFile(path) as archive:
+        if "definition.npy" not in archive.namelist():
+            return None
+    return read_object(path, "definition")
+
+
+def result_fields(path: str | PathLike[str], *, dynamic: bool) -> dict[str, Any]:
+    """Read state fields saved before structured result archives.
+
+    Args:
+        path: Source result archive.
+        dynamic: Select dynamic state histories or static equilibrium fields.
+
+    Returns:
+        Result fields keyed by the current binding names.
+    """
+    with np.load(path, allow_pickle=False) as archive:
+        return _records.legacy_result(archive, partial(read_object, path), dynamic)
+
+
+def source_text(path: str | PathLike[str]) -> bytes:
+    """Recover the source snapshot stored by the original Python archive writer.
+
+    Args:
+        path: Source model archive.
+
+    Returns:
+        UTF-8 text of the archived source files.
+    """
+    with np.load(path, allow_pickle=False) as archive:
+        if "source_code" not in archive.files:
+            raise ValueError("The .npz file does not contain 'source_code' key.")
+        try:
+            return archive["source_code"].tobytes()
+        except ValueError:
+            records: dict[str, str] = read_object(path, "source_code")
+            return "".join(
+                f"#========= Source code for {name} =========#\n{code}\n\n"
+                for name, code in records.items()
+            ).encode()

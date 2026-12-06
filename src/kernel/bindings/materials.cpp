@@ -69,6 +69,7 @@ namespace torchfea
         }
         TORCH_LIBRARY_FRAGMENT(torchfea, m)
         {
+            m.def("lame_parameters",torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd,TORCH_FN(lame_parameters)));
             m.def("linear_elastic_energy(Tensor F, Tensor lame_lambda, Tensor mu) -> Tensor",
                   torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(linear_energy)));
             m.def(

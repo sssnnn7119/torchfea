@@ -6,18 +6,23 @@ import torch
 class BaseResult:
     """A class to represent the results of a finite element analysis (FEA) simulation."""
 
+    converged: bool
+    model_hash: str | None
+    compatibility_hash: str | None
+    GC: torch.Tensor
+
     def __init__(self) -> None:
         """Initialize the FEA result."""
-        self.converged: bool = False
+        self.converged = False
         """Whether the solution converged."""
 
-        self.model_hash: str | None = None
+        self.model_hash = None
         """Identity of the model used to produce this result."""
 
-        self.compatibility_hash: str | None = None
+        self.compatibility_hash = None
         """Identity for viewing this result after load values change."""
 
-        self.GC: torch.Tensor = None
+        self.GC = None
         """The generalized coordinates of the solution."""
 
     def save(self, path: str) -> None:

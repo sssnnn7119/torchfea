@@ -7,6 +7,9 @@ namespace torchfea
     /// @param[in] p_rotation_vector Three exponential-map rotation coordinates.
     /// @return Rotation matrix.
     Tensor rotation(const Tensor &p_rotation_vector);
+    /// Transforms row vectors from a part's local frame to assembly coordinates.
+    Tensor placed_nodes(const Tensor &p_nodes, const std::optional<Tensor> &p_rotation,
+                        const std::optional<Tensor> &p_translation);
     /// Returns R and its analytic first and second derivatives with the derivative axes last.
     ///
     /// @param[in] p_z Z.

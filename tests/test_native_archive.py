@@ -1,0 +1,201 @@
+"""Integration tests for portable native archive records."""
+
+from pathlib import Path
+from typing import Any, ClassVar
+
+import numpy as np
+import pytest
+import torch
+import torchfea
+from torchfea import _records
+from torchfea.interfaces import Serializable
+from torchfea.io.archive import read_record, write_record
+from torchfea.solver import DynamicResult
+
+
+def test_dynamic_history_and_legacy_reader(tmp_path: Path) -> None:
+    """Compare new and legacy histories, including dtype, shape and an empty load.
+
+    Args:
+        tmp_path: Destination directory for both archive formats.
+    """
+    states: list[torch.Tensor] = [
+        torch.tensor([0.0, 1.0], dtype=torch.float32),
+        torch.tensor([2.0, 3.0], dtype=torch.float32),
+    ]
+    conditions: dict[str, torch.Tensor] = {
+        "force": torch.tensor(2.0, dtype=torch.float64),
+        "empty": torch.empty(0),
+    }
+    result: DynamicResult = DynamicResult(
+        states, states, states, [0.0, 0.125], conditions, 0.25, {"step": [0.125]}, "abc"
+    )
+    new: Path = tmp_path / "new.npz"
+    old: Path = tmp_path / "old.npz"
+    result.save(str(new))
+    with np.load(new, allow_pickle=False) as fields:
+        assert "torchfea/record" in fields.files
+        assert all(fields[key].dtype == np.uint8 for key in fields.files)
+    np.savez_compressed(
+        old,
+        GC_list=torch.stack(states).numpy(),
+        GV_list=torch.stack(states).numpy(),
+        GA_list=torch.stack(states).numpy(),
+        time_list=result.time_list,
+        load_params={k: v.numpy() for k, v in conditions.items()},
+        total_time=result.total_time,
+        time_items=result.time_items,
+        model_hash=result.model_hash,
+    )
+    for path in (new, old):
+        restored: DynamicResult = DynamicResult.load(str(path))
+        assert restored.time_items == result.time_items
+        assert restored.time_list == result.time_list
+        assert restored.model_hash == result.model_hash
+        assert restored.total_time == result.total_time
+        for key in ("GC_list", "GV_list", "GA_list"):
+            torch.testing.assert_close(getattr(restored, key), getattr(result, key))
+        torch.testing.assert_close(restored.load_params, conditions)
+
+
+def test_archive_buffer_lifetime_and_failed_write(tmp_path: Path) -> None:
+    """Check borrowed storage release, non-contiguous input and preservation after a failed save.
+
+    Args:
+        tmp_path: Destination directory for the structured record.
+    """
+    path: Path = tmp_path / "record.npz"
+    values: np.ndarray = np.arange(24, dtype=">f8").reshape(4, 6)[:, ::2]
+    key: tuple[str, np.int32] = ("nodes", np.int32(2))
+    write_record(
+        path,
+        {
+            "kind": "test",
+            "values": {key: values},
+            "scalar": np.array(3.5),
+            "empty": np.empty((2, 0)),
+        },
+    )
+    before: bytes = path.read_bytes()
+    with pytest.raises(TypeError):
+        write_record(path, {"kind": "test", "bad": object()})
+    assert path.read_bytes() == before
+    restored: dict[str, Any] | None = read_record(path, "test")
+    assert restored is not None
+    np.testing.assert_array_equal(restored["values"][key], values)
+    restored["values"][key][0, 0] = -100
+    assert values[0, 0] == 0
+    assert restored["scalar"].shape == ()
+    assert restored["empty"].shape == (2, 0)
+
+
+def test_native_source_snapshot(tmp_path: Path) -> None:
+    """Verify optional source and numerical fields share the model archive with its definition.
+
+    Args:
+        tmp_path: Destination directory for the archive and extracted text.
+    """
+    model: torchfea.FEAController = torchfea.FEAController.from_inp(
+        Path(__file__).with_name("pressure_tetra.inp")
+    )
+    path: Path = tmp_path / "model.npz"
+    source: Path = tmp_path / "source.txt"
+    model.save_model(path)
+    torchfea.retrieve_source_code(str(path), str(source))
+    with np.load(path, allow_pickle=False) as archive:
+        assert source.read_bytes() == archive["source_code"].tobytes()
+        assert "nodes" in archive.files
+        assert "torchfea/record" in archive.files
+    model.save_model(path, if_save_source_code=False)
+    with pytest.raises(ValueError, match="source_code"):
+        torchfea.retrieve_source_code(str(path), str(source))
+
+
+def test_registered_record_precision_and_exclusions() -> None:
+    """Preserve precision for model snapshots and retain historical tagged archive fields."""
+
+    class ArchiveFixture(Serializable):
+        """Exercise the public serialization protocol on an application-defined class."""
+
+        _serialized_attributes_exclude: ClassVar[list[str]] = ["temporary"]
+
+    model: ArchiveFixture = ArchiveFixture()
+    floats: torch.Tensor = torch.tensor([1 + 2**-40], dtype=torch.float64)
+    integers: torch.Tensor = torch.tensor([7], dtype=torch.int64)
+    model.nested = {"pair": (floats, integers)}
+    model.temporary = object()
+    fields, tag = model._serialize()
+    assert fields["temporary"] == (None, "NoneType")
+    (pair, kind) = fields["nested"][0]["pair"]
+    assert kind == "tuple"
+    assert pair[0][0].dtype == np.float32 and pair[1][0].dtype == np.int32
+    full, _ = model._definition_record()
+    stored = full["nested"][0]["pair"][0][0][0]
+    floats.zero_()
+    assert stored.dtype == np.float64 and stored[0] == 1 + 2**-40
+    restored: ArchiveFixture = ArchiveFixture._deserialize((fields, tag))
+    assert isinstance(restored.nested["pair"], list)
+    assert restored.temporary is None
+
+
+def test_custom_value_callbacks_round_trip() -> None:
+    """Honor custom field encoders and decoders when calling the inherited entry points."""
+
+    class CustomRecordFixture(Serializable):
+        """Translate a scalar field through a class-provided codec."""
+
+        @staticmethod
+        def _serialize_obj(value: int) -> tuple[str, str]:
+            """Encode the integer field as its textual representation."""
+            return str(value), "custom"
+
+        @staticmethod
+        def _deserialize_obj(data: tuple[str, str]) -> int:
+            """Restore the scalar from the custom record."""
+            assert data[1] == "custom"
+            return int(data[0])
+
+    model: CustomRecordFixture = CustomRecordFixture()
+    model.value = 27
+    record = model._serialize()
+    assert record[0]["value"] == ("27", "custom")
+    assert CustomRecordFixture._deserialize(record).value == 27
+
+
+def test_invalid_native_buffer_reference() -> None:
+    """Reject invalid array references before handing them to the buffer reader."""
+    for fields in ([-1, "<f8", []], [0, "<f8", [-1]], [0, "O", [1]]):
+        with pytest.raises(ValueError):
+            _records.unpack(
+                {"array": fields}, lambda _: pytest.fail("invalid buffer read")
+            )
+
+
+def test_registry_replacement_and_native_archive_fields() -> None:
+    """Keep existing registry views live and roll back an invalid replacement."""
+    assembly = torchfea.Assembly()
+    loads = assembly._loads
+    first = torchfea.loads.Pressure("Tet", "Loaded", 0.06)
+    second = torchfea.loads.Pressure("Tet", "Loaded", 0.08)
+    assembly._loads = {"before": first}
+    assembly._loads = {"after": second}
+    assert list(loads) == ["after"]
+    assert loads["after"] is second
+    with pytest.raises(ValueError, match="registry name"):
+        assembly._loads = {"candidate": first, "": second}
+    assert list(loads) == ["after"]
+    assert loads["after"] is second
+    record, _ = assembly._serialize()
+    assert (
+        set(record)
+        == set(assembly.serialized_attributes)
+        == {
+            "_parts",
+            "_instances",
+            "_reference_points",
+            "_loads",
+            "_constraints",
+            "_boundarys",
+        }
+    )
+    assert list(record["_loads"][0]) == ["after"]

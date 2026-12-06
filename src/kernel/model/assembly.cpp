@@ -47,25 +47,30 @@ namespace torchfea
             throw std::invalid_argument("Unknown instance or node set: " + p_instance + "/" + p_node_set);
         }
     }
+    void Assembly::freeze_load_parameters()
+    {
+        for (auto &load : m_loads)
+            load.m_parameters = load.m_parameters.clone();
+    }
     size_t Assembly::load_parameter_count() const
     {
         size_t count = 0;
         for (const auto &load : m_loads)
-            count += load.m_parameters.size();
+            count += load.values().size();
         return count;
     }
     std::vector<double> Assembly::load_parameters() const
     {
         std::vector<double> values;
         for (const auto &load : m_loads)
-            values.insert(values.end(), load.m_parameters.begin(), load.m_parameters.end());
+            values.insert(values.end(), load.values().begin(), load.values().end());
         return values;
     }
     void Assembly::add_load(Load p_load)
     {
         if (!m_instance.m_part ||
-            p_load.m_parameters.size() != (p_load.m_kind == LoadKind::pressure ? 1 : 3) ||
-            !std::all_of(p_load.m_parameters.begin(), p_load.m_parameters.end(),
+            p_load.values().size() != (p_load.m_kind == LoadKind::pressure ? 1 : 3) ||
+            !std::all_of(p_load.values().begin(), p_load.values().end(),
                          [](double value) { return std::isfinite(value); }))
             throw std::invalid_argument("Invalid load parameters");
         if (p_load.m_kind == LoadKind::body_force || p_load.m_kind == LoadKind::pressure)

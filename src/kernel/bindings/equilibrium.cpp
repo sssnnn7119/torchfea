@@ -1,4 +1,5 @@
 #include "bindings/tensor_assembly.h"
+#include "bindings/c_api.h"
 #include "solver/static/solver.h"
 #include "utils/tensor.h"
 #include <torch/csrc/autograd/autograd.h>
@@ -9,8 +10,8 @@ namespace torchfea
 {
     namespace
     {
-        using torch::autograd::variable_list;
         using torch::autograd::AutogradContext;
+        using torch::autograd::variable_list;
 
         /// Applies the adjoint seed to the residual graph at fixed equilibrium coordinates.
         ///
@@ -163,10 +164,7 @@ namespace torchfea
         /// @return Solution of the factorized linear system.
         Tensor solve_result_tangent(const Tensor &p_rhs)
         {
-            static const auto solve = c10::Dispatcher::singleton()
-                                          .findSchemaOrThrow("torchfea::_solve_result_tangent", "")
-                                          .typed<Tensor(const Tensor &)>();
-            return solve.call(p_rhs);
+            return host_callback(TORCHFEA_SOLVE_TANGENT, p_rhs).toTensor();
         }
 
         /// Evaluates load Jacobian columns using the caller's saved factors.
@@ -180,17 +178,66 @@ namespace torchfea
                                                        solve_result_tangent);
         }
 
+        /// Computes and groups Jacobian columns by active load name in caller order.
+        c10::Dict<std::string, Tensor> named_jacobian(int64_t p_id, const Tensor &p_gc,
+                                                       const std::optional<std::vector<std::string>> &p_requested)
+        {
+            const auto assembly = get_tensor_assembly(p_id);
+            std::map<std::string, std::pair<int64_t, int64_t>> ranges;
+            std::vector<std::string> ordered;
+            int64_t offset = 0;
+            for (const auto &load : assembly->m_loads)
+            {
+                auto name = load.m_name.empty() ? "Pressure-" + std::to_string(ordered.size()) : load.m_name;
+                const auto count = load.m_parameters.numel();
+                ordered.push_back(name);
+                ranges.emplace(std::move(name), std::pair{offset, count});
+                offset += count;
+            }
+            const auto &names = p_requested ? *p_requested : ordered;
+            std::vector<int64_t> columns, widths;
+            for (const auto &name : names)
+            {
+                TORCH_CHECK_VALUE(ranges.contains(name), "Unknown active load: ", name);
+                const auto [start, count] = ranges.at(name);
+                for (int64_t i = 0; i < count; ++i) columns.push_back(start + i);
+                widths.push_back(count);
+            }
+            const auto values = factorized_jacobian(p_id, p_gc, columns).split_with_sizes(widths, 1);
+            c10::Dict<std::string, Tensor> result;
+            for (size_t i = 0; i < names.size(); ++i)
+                result.insert_or_assign(names[i], values[i]);
+            return result;
+        }
+
+        /// Creates one independent load variable and its shaped views for a Jacobian adjoint.
+        std::tuple<Tensor, std::vector<Tensor>> adjoint_load_views(at::TensorList p_parameters, const Tensor &p_like)
+        {
+            std::vector<Tensor> parts;
+            std::vector<int64_t> widths;
+            for (const auto &parameter : p_parameters)
+            {
+                parts.push_back(parameter.flatten());
+                widths.push_back(parameter.numel());
+            }
+            auto loads = (parts.empty() ? p_like.new_empty({0}) : at::cat(parts)).detach().set_requires_grad(true);
+            auto views = loads.split_with_sizes(widths);
+            for (size_t i = 0; i < views.size(); ++i)
+                views[i] = views[i].reshape_as(p_parameters[i]);
+            return {loads, views};
+        }
+
         /// Retrieves the graphs for the next solved state from the active language binding.
         /// @return Coordinate, load and residual tensors at this step's saved working conditions.
         JacobianSensitivityStep next_jacobian_step()
         {
-            using Fields = std::tuple<Tensor, std::vector<Tensor>, Tensor, Tensor, Tensor>;
-            static const auto next = c10::Dispatcher::singleton()
-                                         .findSchemaOrThrow("torchfea::_next_jacobian_step", "")
-                                         .typed<Fields()>();
-            auto [gc, columns, loads, equilibrium_residual, residual] = next.call();
-            return {std::move(gc), std::move(columns), std::move(loads), std::move(equilibrium_residual),
-                    std::move(residual)};
+            const auto values = host_callback(TORCHFEA_NEXT_JACOBIAN_STEP, {}).toTuple();
+            const auto &items = values->elements();
+            TORCH_CHECK_VALUE(items.size() == 5, "Expected five adjoint step fields");
+            std::vector<Tensor> columns;
+            for (const auto &column : items[1].toListRef())
+                columns.push_back(column.toTensor());
+            return {items[0].toTensor(), std::move(columns), items[2].toTensor(), items[3].toTensor(), items[4].toTensor()};
         }
 
         /// Dispatches the Jacobian adjoint using the binding's saved results.
@@ -210,26 +257,21 @@ namespace torchfea
 
         TORCH_LIBRARY_FRAGMENT(torchfea, m)
         {
+            m.def("equilibrium(int model, Tensor gc, Tensor nodes, Tensor loads) -> Tensor",
+                  torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(bind_equilibrium)));
             m.def("get_jacobian(int model, Tensor gc, int[] columns) -> Tensor",
                   torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(jacobian)));
             m.def("get_stiffness_matrix(int model, Tensor gc) -> (Tensor,Tensor,Tensor)",
                   torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(stiffness)));
-            m.def("objective_partials", torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd,
-                                                        TORCH_FN(StaticImplicitSolver::objective_partials)));
-            m.def("jacobian_work", torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd,
-                                                   TORCH_FN(StaticImplicitSolver::jacobian_work)));
-            m.def("design_derivative", torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd,
-                                                       TORCH_FN(StaticImplicitSolver::design_derivative)));
-            m.def("_solve_result_tangent(Tensor rhs) -> Tensor");
             m.def(
                 "get_jacobian.factorized(int model, Tensor gc, int[] columns) -> Tensor",
                 torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(factorized_jacobian)));
-            m.def("_next_jacobian_step() -> (Tensor, Tensor[], Tensor, Tensor, Tensor)");
+            m.def("named_load_jacobian(int model, Tensor gc, str[]? names) -> Dict(str, Tensor)",
+                  torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(named_jacobian)));
+            m.def("adjoint_load_views", torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(adjoint_load_views)));
             m.def(
                 "get_jacobian_sensitivity_multistep(Tensor objective, Tensor design, int steps) -> Tensor",
                 torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(jacobian_sensitivity)));
-            m.def("equilibrium(int model, Tensor gc, Tensor nodes, Tensor loads) -> Tensor",
-                  torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(bind_equilibrium)));
             m.def("get_sensitivity(int model, int design_model, Tensor gc, Tensor design, Tensor objective, "
                   "Tensor nodes, Tensor loads) -> Tensor",
                   torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(sensitivity)));

@@ -13,6 +13,8 @@ from collections.abc import Sequence
 import numpy as np
 import torch
 
+from torchfea import _capi
+
 type RotationInput = Sequence[float] | np.ndarray | torch.Tensor
 type MatrixInput = Sequence[Sequence[float]] | np.ndarray | torch.Tensor
 
@@ -27,7 +29,7 @@ def skew_symmetric(vector: torch.Tensor) -> torch.Tensor:
     Returns:
         3x3 matrix S such that S @ v = vector cross v.
     """
-    return torch.ops.torchfea.skew_symmetric(vector.cpu())
+    return _capi.skew_symmetric(vector.cpu())
 
 
 def _vector(value: RotationInput, length: int, name: str) -> torch.Tensor:
@@ -59,11 +61,10 @@ class Rotation:
     are radians unless ``degrees=True`` is requested for Euler angles.
 
     Attributes:
-        __slots__: Slots.
         _quaternion: Normalized quaternion in scalar-first order.
     """
 
-    __slots__: tuple[str] = ("_quaternion",)
+    _quaternion: torch.Tensor
 
     def __init__(self, quaternion: torch.Tensor) -> None:
         """
@@ -72,9 +73,7 @@ class Rotation:
         Args:
             quaternion: Quaternion representing the rotation.
         """
-        self._quaternion: torch.Tensor = torch.ops.torchfea.normalize_quaternion(
-            quaternion.cpu()
-        )
+        self._quaternion = _capi.normalize_quaternion(quaternion.cpu())
 
     @classmethod
     def from_quaternion(cls, quaternion: RotationInput) -> Rotation:
@@ -101,9 +100,7 @@ class Rotation:
             From axis times angle, in radians.
         """
         return cls(
-            torch.ops.torchfea.quaternion_from_rotvec(
-                _vector(rotation_vector, 3, "rotation_vector")
-            )
+            _capi.quaternion_from_rotvec(_vector(rotation_vector, 3, "rotation_vector"))
         )
 
     @classmethod
@@ -120,7 +117,7 @@ class Rotation:
         r: torch.Tensor = torch.as_tensor(matrix, device="cpu")
         if not r.is_floating_point():
             r = r.to(torch.get_default_dtype())
-        return cls(torch.ops.torchfea.quaternion_from_matrix(r))
+        return cls(_capi.quaternion_from_matrix(r))
 
     @classmethod
     def from_euler(cls, angles: RotationInput, *, degrees: bool = False) -> Rotation:
@@ -134,11 +131,7 @@ class Rotation:
         Returns:
             From XYZ roll, pitch, yaw, with R = Rz @ Ry @ Rx.
         """
-        return cls(
-            torch.ops.torchfea.quaternion_from_euler(
-                _vector(angles, 3, "angles"), degrees
-            )
-        )
+        return cls(_capi.quaternion_from_euler(_vector(angles, 3, "angles"), degrees))
 
     def as_quaternion(self) -> torch.Tensor:
         """
@@ -156,7 +149,7 @@ class Rotation:
         Returns:
             Active 3x3 rotation matrix.
         """
-        return torch.ops.torchfea.quaternion_as_matrix(self._quaternion)
+        return _capi.quaternion_as_matrix(self._quaternion)
 
     @staticmethod
     def matrix_derivatives(
@@ -174,7 +167,7 @@ class Rotation:
         Returns:
             R, dR/dz, d²R/dz² for the supplied rotation vector z.
         """
-        return torch.ops.torchfea.rotation_derivatives(rotation_vector.cpu())
+        return _capi.rotation_derivatives(rotation_vector.cpu())
 
     def as_rotvec(self) -> torch.Tensor:
         """
@@ -183,7 +176,7 @@ class Rotation:
         Returns:
             Principal axis-angle rotation vector in radians.
         """
-        return torch.ops.torchfea.quaternion_as_rotvec(self._quaternion)
+        return _capi.quaternion_as_rotvec(self._quaternion)
 
     def as_euler(self, *, degrees: bool = False) -> torch.Tensor:
         """
@@ -195,7 +188,7 @@ class Rotation:
         Returns:
             XYZ roll, pitch, yaw; chooses roll=0 at gimbal lock.
         """
-        return torch.ops.torchfea.quaternion_as_euler(self._quaternion, degrees)
+        return _capi.quaternion_as_euler(self._quaternion, degrees)
 
     def inverse(self) -> Rotation:
         """
@@ -204,7 +197,7 @@ class Rotation:
         Returns:
             Inverse rotation.
         """
-        return Rotation(self._quaternion * self._quaternion.new_tensor([1, -1, -1, -1]))
+        return Rotation(_capi.inverse_quaternion(self._quaternion))
 
     def compose(self, other: Rotation) -> Rotation:
         """
@@ -218,9 +211,7 @@ class Rotation:
         """
         if not isinstance(other, Rotation):
             raise TypeError("other must be a Rotation.")
-        return Rotation(
-            torch.ops.torchfea.quaternion_product(self._quaternion, other._quaternion)
-        )
+        return Rotation(_capi.quaternion_product(self._quaternion, other._quaternion))
 
     def apply(self, vector: RotationInput | Sequence[Sequence[float]]) -> torch.Tensor:
         """
@@ -232,9 +223,9 @@ class Rotation:
         Returns:
             Apply.
         """
-        value: torch.Tensor = torch.as_tensor(
-            vector, device=self._quaternion.device, dtype=self._quaternion.dtype
+        return _capi.rotate_vectors(
+            self._quaternion,
+            torch.as_tensor(
+                vector, device=self._quaternion.device, dtype=self._quaternion.dtype
+            ),
         )
-        if value.ndim == 0 or value.shape[-1] != 3:
-            raise ValueError("vector must have a final dimension of length 3.")
-        return value @ self.as_matrix().T

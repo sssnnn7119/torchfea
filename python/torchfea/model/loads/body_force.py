@@ -1,16 +1,17 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, ClassVar
 
 import numpy as np
 import torch
+
+from torchfea import _capi, _records
 
 from ..elements.dimension3 import Element_3D
 from .base import ContinuousLoad
 
 if TYPE_CHECKING:
     from torchfea.model.assembly import Assembly
-    from torchfea.model.part import Instance
 
 
 class BodyForce(ContinuousLoad):
@@ -18,8 +19,6 @@ class BodyForce(ContinuousLoad):
     Integrate a force density over a solid element block.
 
     Attributes:
-        _serialized_attributes_exclude: Transient attributes excluded from the
-            serialized definition.
         force_density: Body force per unit reference volume.
         _element_name: Name identifying the loaded element block.
         _instance_name: Name of the instance owning the loaded region.
@@ -30,12 +29,115 @@ class BodyForce(ContinuousLoad):
         _parameters: Parameters consumed by the native kernel in declaration order.
     """
 
-    _serialized_attributes_exclude: ClassVar[list[str]] = [
-        "_element",
-        "_pdU_indices",
-        "_pdU_values",
-        "_instance_RGC_index",
-    ]
+    @property
+    def _instance_name(self) -> str:
+        """Return the native instance_name value.
+
+        Returns:
+            Name of the instance owning the loaded region.
+        """
+        return _capi.body_force_get_instance_name(self._definition_fields)
+
+    @_instance_name.setter
+    def _instance_name(self, value: str) -> None:
+        """Update the native instance_name value.
+
+        Args:
+            value: Name of the instance owning the loaded region.
+        """
+        _capi.body_force_set_instance_name(self._definition_fields, value)
+
+    @property
+    def _element_name(self) -> str:
+        """Return the native element_name value.
+
+        Returns:
+            Name identifying the loaded element block.
+        """
+        return _capi.body_force_get_element_name(self._definition_fields)
+
+    @_element_name.setter
+    def _element_name(self, value: str) -> None:
+        """Update the native element_name value.
+
+        Args:
+            value: Name identifying the loaded element block.
+        """
+        _capi.body_force_set_element_name(self._definition_fields, value)
+
+    @property
+    def _pdU_indices(self) -> torch.Tensor:
+        """Return the native pdU_indices value.
+
+        Returns:
+            PdU indices.
+        """
+        return _capi.body_force_get_pd_u_indices(self._definition_fields)
+
+    @_pdU_indices.setter
+    def _pdU_indices(self, value: torch.Tensor) -> None:
+        """Update the native pdU_indices value.
+
+        Args:
+            value: PdU indices.
+        """
+        _capi.body_force_set_pd_u_indices(self._definition_fields, value)
+
+    @property
+    def _pdU_values(self) -> torch.Tensor:
+        """Return the native pdU_values value.
+
+        Returns:
+            PdU values.
+        """
+        return _capi.body_force_get_pd_u_values(self._definition_fields)
+
+    @_pdU_values.setter
+    def _pdU_values(self, value: torch.Tensor) -> None:
+        """Update the native pdU_values value.
+
+        Args:
+            value: PdU values.
+        """
+        _capi.body_force_set_pd_u_values(self._definition_fields, value)
+
+    @property
+    def _instance_RGC_index(self) -> int:
+        """Return the native instance_RGC_index value.
+
+        Returns:
+            Position of the instance in the redundant coordinate fields.
+        """
+        return _capi.body_force_get_instance_rgc_index(self._definition_fields)
+
+    @_instance_RGC_index.setter
+    def _instance_RGC_index(self, value: int) -> None:
+        """Update the native instance_RGC_index value.
+
+        Args:
+            value: Position of the instance in the redundant coordinate fields.
+        """
+        _capi.body_force_set_instance_rgc_index(self._definition_fields, value)
+
+    @property
+    def _element(self) -> Element_3D | None:
+        """Resolve the element from the native definition."""
+        fields = _capi.body_force_get_element(self._definition_fields)
+        return self._wrap_fields(fields) if fields is not None else None
+
+    @_element.setter
+    def _element(self, value: Element_3D | None) -> None:
+        """Bind the element to its native owner.
+
+        Args:
+            value: Child wrapper or None to clear the field.
+        """
+        _capi.body_force_set_element(
+            self._definition_fields, None if value is None else value._definition_fields
+        )
+        self._child_wrappers[_capi.body_force_get_element] = value
+
+    _uses_native_response: ClassVar[bool] = True
 
     def __init__(
         self,
@@ -52,21 +154,9 @@ class BodyForce(ContinuousLoad):
             force_density: The body force density vector [fx, fy, fz]. (unit: force
                 per unit volume)
         """
-        super().__init__()
-        self.force_density = (
-            [0.0, 0.0, -9.81e-6] if force_density is None else force_density
+        _capi.body_force_init(
+            self._definition_fields, instance_name, element_name, force_density
         )
-
-        self._element_name: str = element_name
-
-        self._instance_name: str = instance_name
-
-        self._pdU_indices: torch.Tensor
-        self._pdU_values: torch.Tensor
-
-        self._element: Element_3D
-
-        self._instance_RGC_index: int
 
     def initialize(self, assembly: Assembly) -> None:
         """
@@ -76,34 +166,7 @@ class BodyForce(ContinuousLoad):
             assembly: Assembly providing the model geometry and registered objects.
         """
         super().initialize(assembly)
-
-        # Collect all element sets and their elements
-        self._element = assembly.get_instance(self._instance_name).elems[
-            self._element_name
-        ]
-
-        instance: Instance = assembly.get_instance(self._instance_name)
-
-        self._pdU_indices = (
-            torch.stack(
-                [
-                    self._element._elems * 3,
-                    self._element._elems * 3 + 1,
-                    self._element._elems * 3 + 2,
-                ],
-                dim=-1,
-            )
-            .to(instance.nodes.device)
-            .to(torch.int64)
-            + instance._index_start
-        )
-        self._pdU_values = torch.einsum(
-            "i, ge, gea->eai",
-            self.force_density,
-            self._element.gaussian_weight,
-            self._element.shape_function_d0_gaussian,
-        ).flatten()
-        self._instance_RGC_index = instance._RGC_index
+        _capi.initialize_load_definition(self._definition_fields, assembly._definition)
 
     @property
     def force_density(self) -> torch.Tensor:
@@ -113,7 +176,7 @@ class BodyForce(ContinuousLoad):
         Returns:
             Body force density vector.
         """
-        return self._parameters
+        return _capi.body_force_get_force_density(self._definition_fields)
 
     @force_density.setter
     def force_density(self, value: list[float] | torch.Tensor) -> None:
@@ -123,83 +186,7 @@ class BodyForce(ContinuousLoad):
         Args:
             value: Value to store or convert.
         """
-        self._parameters: torch.Tensor = torch.as_tensor(
-            value, dtype=torch.float64, device="cpu"
-        )
-
-    def _get_stiffness(
-        self,
-        RGC: list[torch.Tensor],
-        if_onlyforce: bool = False,
-        *args: Any,
-        **kwargs: Any,
-    ) -> (
-        tuple[torch.Tensor, torch.Tensor]
-        | tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]
-    ):
-        """
-        Get the body force vector. Body forces don't contribute to stiffness matrix.
-
-        Args:
-            RGC: Current configuration.
-            if_onlyforce: Whether to omit assembly of the tangent matrix.
-            *args: Additional positional arguments accepted by the underlying
-                implementation.
-            **kwargs: Additional keyword arguments accepted by the underlying
-                implementation.
-
-        Returns:
-            (F_indices, F_values, K_indices, K_values) - F_indices: Indices for
-            force vector - F_values: Force values distributed from elements to nodes
-            - K_indices: Empty tensor (body forces don't affect stiffness) -
-            K_values: Empty tensor (body forces don't affect stiffness)
-        """
-        # Current node positions for volume calculation
-
-        if if_onlyforce:
-            return (self._pdU_indices.flatten(), self._pdU_values)
-
-        return (
-            self._pdU_indices.flatten(),
-            self._pdU_values,
-            torch.zeros([2, 0], dtype=torch.int64, device=self._pdU_values.device),
-            torch.zeros([0], device=self._pdU_values.device),
-        )
-
-    def _get_potential_energy(self, RGC: list[torch.Tensor]) -> torch.Tensor:
-        """
-        Get the body force potential energy: U = -∫(f·r)dV
-
-        Args:
-            RGC (list[torch.Tensor]): Current configuration.
-
-        Returns:
-            torch.Tensor: Body force potential energy.
-        """
-        # Current node positions
-        U: torch.Tensor = (
-            RGC[self._instance_RGC_index]
-            + self._assembly.get_instance(self._instance_name).nodes
-        )
-        elems: Element_3D = self._element
-        displacement_gaussian: torch.Tensor = torch.zeros(
-            elems._num_gaussian, elems._elems.shape[0], 3
-        )
-        for i in range(elems.num_nodes_per_elem):
-            displacement_gaussian = displacement_gaussian + torch.einsum(
-                "ge, ei->gei",
-                elems.shape_function_d0_gaussian[:, :, i],
-                U[elems._elems[:, i]],
-            )
-
-        potential_energy: torch.Tensor = torch.einsum(
-            "gei, i, ge->",
-            displacement_gaussian,
-            self.force_density,
-            elems.gaussian_weight,
-        )
-
-        return potential_energy
+        _capi.body_force_set_force_density(self._definition_fields, value)
 
     def set_required_DoFs(self, RGC_remain_index: list[np.ndarray]) -> list[np.ndarray]:
         """
@@ -211,6 +198,4 @@ class BodyForce(ContinuousLoad):
         Returns:
             list[np.ndarray]: Updated DOF activation flags.
         """
-        # Body forces affect nodes that belong to elements with volume
-        RGC_remain_index[0][self._element._elems.flatten().cpu()] = True
-        return RGC_remain_index
+        return _records.modify_masks(self._definition_fields, RGC_remain_index)

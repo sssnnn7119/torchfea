@@ -8,20 +8,21 @@ from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
 from contextvars import ContextVar, Token
 from copy import copy
-from typing import TYPE_CHECKING, Any, ClassVar, Self
+from typing import TYPE_CHECKING, Any, Self
 
 import torch
 
+from torchfea import _capi
+
+from ... import _records
 from ..._native import Continuation, check, cpu_tensors, lib
 from ...model.assembly import Assembly
 from ...model.fields import Field, evaluate_field
-from ...model.loads import BodyForce
 from ..basesolver import BaseSolver
 from .result import StaticResult, _ResultHandle
 
 if TYPE_CHECKING:
     from torchfea._native import ModelHandle
-    from torchfea.model.loads.base import BaseLoad
     from torchfea.solver.sparse_solver import SparseSolver
 
 
@@ -39,7 +40,6 @@ _step_fields: ContextVar[Iterator[_StepFields]] = ContextVar("torchfea_jacobian_
 """Iterator over the solved states of the current Jacobian objective."""
 
 
-@torch.library.impl("torchfea::_next_jacobian_step", "CompositeImplicitAutograd")
 def _next_jacobian_step() -> _StepFields:
     """Restore the next saved state for the native multi-step adjoint.
 
@@ -68,7 +68,6 @@ def _use_result_factor(result: StaticResult) -> Iterator[None]:
         _result_factor.reset(token)
 
 
-@torch.library.impl("torchfea::_solve_result_tangent", "CompositeImplicitAutograd")
 def _solve_result_tangent(rhs: torch.Tensor) -> torch.Tensor:
     """Apply the result's configured sparse solver to the native right-hand side.
 
@@ -81,13 +80,16 @@ def _solve_result_tangent(rhs: torch.Tensor) -> torch.Tensor:
     return _result_factor.get().solve(rhs)
 
 
+def _adjoint_callback(operation: int, field: Any) -> Any:
+    """Serve a tangent solve or a saved Jacobian state for this synchronous C ABI call."""
+    return _solve_result_tangent(field) if operation == 0 else _next_jacobian_step()
+
+
 class StaticImplicitSolver(BaseSolver):
     """
     Solve static equilibrium by load continuation and Newton iteration.
 
     Attributes:
-        _serialized_attributes_exclude: Transient attributes excluded from the
-            serialized definition.
         device: Device on which the native kernels execute.
         maximum_iteration: Maximum nonlinear iterations allowed per solve increment.
         tol_error: Residual tolerance for the legacy convergence criterion.
@@ -101,7 +103,187 @@ class StaticImplicitSolver(BaseSolver):
         assembly: Assembly providing the model geometry and registered objects.
     """
 
-    _serialized_attributes_exclude: ClassVar[list[str]] = ["device"]
+    @property
+    def maximum_iteration(self) -> int:
+        """Return the native maximum_iteration value.
+
+        Returns:
+            Maximum nonlinear iterations allowed per solve increment.
+        """
+        return _capi.static_implicit_solver_get_maximum_iteration(
+            self._definition_fields
+        )
+
+    @maximum_iteration.setter
+    def maximum_iteration(self, value: int) -> None:
+        """Update the native maximum_iteration value.
+
+        Args:
+            value: Maximum nonlinear iterations allowed per solve increment.
+        """
+        _capi.static_implicit_solver_set_maximum_iteration(
+            self._definition_fields, value
+        )
+
+    @property
+    def tol_error(self) -> float:
+        """Return the native tol_error value.
+
+        Returns:
+            Residual tolerance for the legacy convergence criterion.
+        """
+        return _capi.static_implicit_solver_get_tol_error(self._definition_fields)
+
+    @tol_error.setter
+    def tol_error(self, value: float) -> None:
+        """Update the native tol_error value.
+
+        Args:
+            value: Residual tolerance for the legacy convergence criterion.
+        """
+        _capi.static_implicit_solver_set_tol_error(self._definition_fields, value)
+
+    @property
+    def initial_increment(self) -> float:
+        """Return the native initial_increment value.
+
+        Returns:
+            Load-factor increment attempted at the first continuation.
+        """
+        return _capi.static_implicit_solver_get_initial_increment(
+            self._definition_fields
+        )
+
+    @initial_increment.setter
+    def initial_increment(self, value: float) -> None:
+        """Update the native initial_increment value.
+
+        Args:
+            value: Load-factor increment attempted at the first continuation.
+        """
+        _capi.static_implicit_solver_set_initial_increment(
+            self._definition_fields, value
+        )
+
+    @property
+    def maximum_increment(self) -> float:
+        """Return the native maximum_increment value.
+
+        Returns:
+            Largest permitted load-factor increment.
+        """
+        return _capi.static_implicit_solver_get_maximum_increment(
+            self._definition_fields
+        )
+
+    @maximum_increment.setter
+    def maximum_increment(self, value: float) -> None:
+        """Update the native maximum_increment value.
+
+        Args:
+            value: Largest permitted load-factor increment.
+        """
+        _capi.static_implicit_solver_set_maximum_increment(
+            self._definition_fields, value
+        )
+
+    @property
+    def minimum_increment(self) -> float:
+        """Return the native minimum_increment value.
+
+        Returns:
+            Smallest permitted load-factor increment after cutback.
+        """
+        return _capi.static_implicit_solver_get_minimum_increment(
+            self._definition_fields
+        )
+
+    @minimum_increment.setter
+    def minimum_increment(self, value: float) -> None:
+        """Update the native minimum_increment value.
+
+        Args:
+            value: Smallest permitted load-factor increment after cutback.
+        """
+        _capi.static_implicit_solver_set_minimum_increment(
+            self._definition_fields, value
+        )
+
+    @property
+    def maximum_cutbacks(self) -> int:
+        """Return the native maximum_cutbacks value.
+
+        Returns:
+            Maximum number of retries with a smaller load increment.
+        """
+        return _capi.static_implicit_solver_get_maximum_cutbacks(
+            self._definition_fields
+        )
+
+    @maximum_cutbacks.setter
+    def maximum_cutbacks(self, value: int) -> None:
+        """Update the native maximum_cutbacks value.
+
+        Args:
+            value: Maximum number of retries with a smaller load increment.
+        """
+        _capi.static_implicit_solver_set_maximum_cutbacks(
+            self._definition_fields, value
+        )
+
+    @property
+    def cutback_factor(self) -> float:
+        """Return the native cutback_factor value.
+
+        Returns:
+            Multiplier applied to an increment after a failed solve.
+        """
+        return _capi.static_implicit_solver_get_cutback_factor(self._definition_fields)
+
+    @cutback_factor.setter
+    def cutback_factor(self, value: float) -> None:
+        """Update the native cutback_factor value.
+
+        Args:
+            value: Multiplier applied to an increment after a failed solve.
+        """
+        _capi.static_implicit_solver_set_cutback_factor(self._definition_fields, value)
+
+    @property
+    def growth_factor(self) -> float:
+        """Return the native growth_factor value.
+
+        Returns:
+            Multiplier for the next increment following convergence.
+        """
+        return _capi.static_implicit_solver_get_growth_factor(self._definition_fields)
+
+    @growth_factor.setter
+    def growth_factor(self, value: float) -> None:
+        """Update the native growth_factor value.
+
+        Args:
+            value: Multiplier for the next increment following convergence.
+        """
+        _capi.static_implicit_solver_set_growth_factor(self._definition_fields, value)
+
+    @property
+    def device(self) -> str:
+        """Return the native device value.
+
+        Returns:
+            Device on which the native kernels execute.
+        """
+        return _capi.static_implicit_solver_get_device(self._definition_fields)
+
+    @device.setter
+    def device(self, value: str) -> None:
+        """Update the native device value.
+
+        Args:
+            value: Device on which the native kernels execute.
+        """
+        _capi.static_implicit_solver_set_device(self._definition_fields, value)
 
     def __init__(
         self,
@@ -134,23 +316,19 @@ class StaticImplicitSolver(BaseSolver):
                 increment.
             device: Device on which the native kernels execute.
         """
-        self.device: str = str(torch.device(device))
-        self.maximum_iteration: int = maximum_iteration
-        self.tol_error: float = tol_error
-        if (
-            not 0 < initial_increment <= 1
-            or not 0 < minimum_increment <= maximum_increment <= 1
-        ):
-            raise ValueError("Invalid load increment limits")
-        if not 0 < cutback_factor < 1 or growth_factor < 1 or maximum_cutbacks < 0:
-            raise ValueError("Invalid load cutback or growth controls")
-        self.initial_increment: float = initial_increment
-        self.maximum_increment: float = maximum_increment
-        self.minimum_increment: float = minimum_increment
-        self.cutback_factor: float = cutback_factor
-        self.growth_factor: float = growth_factor
-        self.maximum_cutbacks: int = maximum_cutbacks
-        self.assembly: Assembly | None = None
+        super().__init__()
+        _capi.static_implicit_solver_init(
+            self._definition_fields,
+            maximum_iteration,
+            tol_error,
+            initial_increment,
+            maximum_increment,
+            minimum_increment,
+            cutback_factor,
+            growth_factor,
+            maximum_cutbacks,
+            device,
+        )
 
     @classmethod
     def _deserialize(cls, data: tuple[Any, Any]) -> Self:
@@ -174,7 +352,7 @@ class StaticImplicitSolver(BaseSolver):
             "maximum_cutbacks": 12,
         }
         for name, value in defaults.items():
-            if name not in solver.__dict__:
+            if not hasattr(solver, name):
                 setattr(solver, name, value)
         return solver
 
@@ -185,7 +363,9 @@ class StaticImplicitSolver(BaseSolver):
         Args:
             model: Handle to the native model definition.
         """
-        check(lib.torchfea_set_solver_device(model.ptr, str(self.device).encode()))
+        check(
+            lib.torchfea_static_solver_set_device(model.ptr, str(self.device).encode())
+        )
 
     def _configure(self) -> Assembly:
         """
@@ -199,15 +379,22 @@ class StaticImplicitSolver(BaseSolver):
         self.assembly._ensure_model()
         self._set_device(self.assembly._model)
         check(
-            lib.torchfea_set_solver_options(
+            lib.torchfea_static_solver_set_options(
                 self.assembly._model.ptr, self.tol_error, self.maximum_iteration
             )
         )
         controls: Continuation = Continuation(
-            *(getattr(self, name) for name, _ in Continuation._fields_)
+            initial_increment=self.initial_increment,
+            maximum_increment=self.maximum_increment,
+            minimum_increment=self.minimum_increment,
+            cutback_factor=self.cutback_factor,
+            growth_factor=self.growth_factor,
+            maximum_cutbacks=self.maximum_cutbacks,
         )
         check(
-            lib.torchfea_set_continuation(self.assembly._model.ptr, ct.byref(controls))
+            lib.torchfea_static_solver_set_continuation(
+                self.assembly._model.ptr, ct.byref(controls)
+            )
         )
         return self.assembly
 
@@ -236,14 +423,14 @@ class StaticImplicitSolver(BaseSolver):
         model: ModelHandle = assembly._snapshot()
         ptr: ct.c_void_p = ct.c_void_p()
         initial: torch.Tensor | None = None
-        if GC0 is None and assembly._authored:
+        if GC0 is None:
             GC0 = assembly._GC
         if GC0 is not None:
             if GC0.ndim != 1 or GC0.dtype != torch.float64:
                 raise ValueError("Expected a float64 initial coordinate vector")
             initial = GC0.cpu().contiguous()
         check(
-            lib.torchfea_solve_equilibrium(
+            lib.torchfea_static_solver_solve_equilibrium(
                 model.ptr,
                 initial.data_ptr() if initial is not None else None,
                 initial.numel() if initial is not None else 0,
@@ -259,16 +446,13 @@ class StaticImplicitSolver(BaseSolver):
             and (nodes.requires_grad or loads.requires_grad)
         ):
             with model.tensor_assembly() as snapshot:
-                result.GC = torch.ops.torchfea.equilibrium(
-                    snapshot, result.GC, nodes, loads
-                )
+                result.GC = _capi.equilibrium(snapshot, result.GC, nodes, loads)
             result.displacement = evaluate_field(
                 Field.DISPLACEMENT, model, result.GC, nodes, loads
             )
-        if assembly._authored:
-            assembly._initial_coordinates = result.GC.detach().clone()
-            assembly._RGC = assembly._GC2RGC(assembly._initial_coordinates)
-            result.work_conditions = assembly.get_work_conditions()
+        assembly._initial_coordinates = result.GC.detach().clone()
+        assembly._RGC = assembly._GC2RGC(assembly._initial_coordinates)
+        result.work_conditions = assembly.get_work_conditions()
         if need_jacobian:
             result.jacobian = self.get_jacobian(result)
         return result
@@ -290,25 +474,13 @@ class StaticImplicitSolver(BaseSolver):
         if result._owner is not None and result._owner is not assembly:
             raise ValueError("The result belongs to a different model")
         assembly.set_work_conditions(result.work_conditions)
-        load_info: dict[str, torch.Tensor] = assembly.get_work_conditions().load_info
-        names: list[str] = list(load_info)
-        selected: list[str] = names if load_names is None else load_names
-        ranges: dict[str, range] = {}
-        offset: int = 0
-        for name in names:
-            count: int = load_info[name].numel()
-            ranges[name] = range(offset, offset + count)
-            offset += count
-        columns: list[int] = [col for name in selected for col in ranges[name]]
         model: ModelHandle = result._model or assembly._snapshot()
         if not result.if_factorized:
             result.factorize_stiffness_matrix(assembly)
         with model.tensor_assembly() as snapshot, _use_result_factor(result):
-            jacobian: torch.Tensor = torch.ops.torchfea.get_jacobian.factorized(
-                snapshot, result.GC, columns
+            return _capi.named_load_jacobian(
+                snapshot, result.GC, load_names, callback=_adjoint_callback
             )
-        widths: list[int] = [len(ranges[name]) for name in selected]
-        return dict(zip(selected, jacobian.split(widths, dim=1)))
 
     def get_total_energy(self, GC_now: torch.Tensor) -> torch.Tensor:
         """
@@ -369,17 +541,9 @@ class StaticImplicitSolver(BaseSolver):
             raise ValueError("The result belongs to a different model")
 
         # Restore the solved work conditions before factorizing, including for archive replay.
-        if self.assembly._authored:
-            assembly: Assembly = self.assembly.design_copy()
-            assembly.set_work_conditions(fe_result.work_conditions)
-            model: ModelHandle | None = fe_result._model or assembly._snapshot()
-        elif fe_result._model is None:
-            assembly = Assembly(self.assembly._snapshot())
-            assembly.set_work_conditions(fe_result.work_conditions)
-            model = assembly._model
-        else:
-            model = fe_result._model
-            assembly = Assembly(model.clone())
+        assembly: Assembly = self.assembly.design_copy()
+        assembly.set_work_conditions(fe_result.work_conditions)
+        model: ModelHandle = fe_result._model or assembly._snapshot()
         if fe_result._model is None:
             self._set_device(model)
         result: StaticResult = copy(fe_result)
@@ -395,7 +559,7 @@ class StaticImplicitSolver(BaseSolver):
             applied_model: ModelHandle = assembly._snapshot()
             self._set_device(applied_model)
             with applied_model.tensor_assembly() as applied:
-                return torch.ops.torchfea.get_sensitivity(
+                return _capi.get_sensitivity(
                     equilibrium,
                     applied,
                     result.GC,
@@ -478,21 +642,9 @@ class StaticImplicitSolver(BaseSolver):
             assembly.initialize()
         results: list[StaticResult] = [copy(result) for result in fe_results]
         try:
-            for result in results:
-                assembly.set_work_conditions(result.work_conditions)
-                if not result.if_factorized:
-                    result.factorize_stiffness_matrix(assembly)
-                blocks: dict[str, torch.Tensor] = result.jacobian
-                if not blocks.keys() >= set(load_names):
-                    blocks = self.get_jacobian(result, load_names)
-                result.jacobian = {
-                    key: value.detach().clone().requires_grad_(True)
-                    for key, value in blocks.items()
-                }
-                result.GC = result.GC.detach().clone().requires_grad_(True)
-                if native:
-                    result.displacement = assembly.displacement(result.GC)
-
+            _records.prepare_jacobian_results(
+                self, assembly, results, load_names, native
+            )
             objective: torch.Tensor = compute_objective_funcs(results, assembly)
             logger.info("Computing Jacobian sensitivity for each step:")
             logger.info(" -Step 0/%d sensitivity computed.\r", len(results))
@@ -500,8 +652,8 @@ class StaticImplicitSolver(BaseSolver):
                 token: Token = _step_fields.set(steps)
                 try:
                     sensitivity: torch.Tensor = (
-                        torch.ops.torchfea.get_jacobian_sensitivity_multistep(
-                            objective, design, len(results)
+                        _capi.get_jacobian_sensitivity_multistep(
+                            objective, design, len(results), callback=_adjoint_callback
                         )
                     )
                     # Resume the final yield to release its factors and report completion.
@@ -512,7 +664,7 @@ class StaticImplicitSolver(BaseSolver):
             for result in results:
                 result.remove_stored_factorization()
             if not native:
-                self._detach_recursive(assembly)
+                _records.detach_graph(assembly, None)
         logger.info("All steps sensitivity computation completed.")
         return sensitivity
 
@@ -532,84 +684,10 @@ class StaticImplicitSolver(BaseSolver):
         """
         native: bool = isinstance(assembly, Assembly)
         for step, result in enumerate(results, start=1):
-            assembly.set_work_conditions(result.work_conditions)
-            columns: list[torch.Tensor] = [result.jacobian[name] for name in load_names]
-            if native:
-                parameters: list[torch.Tensor] = [
-                    assembly.get_load(name)._parameters.reshape(-1)
-                    for name in load_names
-                ]
-            else:
-                parameters = [
-                    assembly._loads[name]._parameters.flatten() for name in load_names
-                ]
-            loads: torch.Tensor = (
-                (torch.cat(parameters) if parameters else result.GC.new_empty(0))
-                .detach()
-                .requires_grad_(True)
-            )
-            equilibrium_residual: torch.Tensor = assembly.assemble_force(GC=result.GC)
-            offset: int = 0
-            for name, parameter in zip(load_names, parameters):
-                value: torch.Tensor = loads.narrow(0, offset, parameter.numel())
-                if native:
-                    load: BaseLoad = assembly.get_load(name)
-                    if not isinstance(load, BodyForce):
-                        load._parameters = value
-                else:
-                    assembly._loads[name]._parameters = value.reshape_as(
-                        assembly._loads[name]._parameters
-                    )
-                offset += parameter.numel()
-            residual: torch.Tensor = assembly.assemble_force(GC=result.GC)
+            fields = _records.jacobian_step_fields(assembly, result, load_names, native)
             with _use_result_factor(result):
-                yield result.GC, columns, loads, equilibrium_residual, residual
+                yield fields
             logger.info(" -Step %d/%d sensitivity computed.", step, len(results))
-
-    @classmethod
-    def _detach_recursive(cls, obj: object, visited: set | None = None) -> None:
-        """
-        Recursively detach tensors to clean up the computation graph.
-
-        For mutable containers (list, dict, objects), replaces tensors with detached versions.
-        This avoids inplace detach_() errors on views.
-
-        Args:
-            obj: Object being inspected or serialized.
-            visited: Identities already visited while traversing the object graph.
-        """
-        if visited is None:
-            visited = set()
-
-        obj_id: int = id(obj)
-        if obj_id in visited:
-            return
-        visited.add(obj_id)
-
-        if isinstance(obj, dict):
-            for k, v in obj.items():
-                if isinstance(v, torch.Tensor):
-                    obj[k] = v.detach()
-                else:
-                    cls._detach_recursive(v, visited)
-        elif isinstance(obj, list):
-            for i, v in enumerate(obj):
-                if isinstance(v, torch.Tensor):
-                    obj[i] = v.detach()
-                else:
-                    cls._detach_recursive(v, visited)
-        elif isinstance(obj, tuple):
-            for v in obj:
-                cls._detach_recursive(v, visited)
-        elif hasattr(obj, "__dict__"):
-            # Iterate over a copy of items to avoid modification issues
-            for k, v in list(obj.__dict__.items()):
-                if k.startswith("__"):
-                    continue
-                if isinstance(v, torch.Tensor):
-                    setattr(obj, k, v.detach())
-                else:
-                    cls._detach_recursive(v, visited)
 
     # endregion
 

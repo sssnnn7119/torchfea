@@ -1,5 +1,4 @@
 #include "utils/tensor.h"
-#include <torch/library.h>
 namespace torchfea
 {
     /// Adds one rigid coupling's reference-point residual, cross terms and 6x6 tangent to a COO assembly.
@@ -14,7 +13,7 @@ namespace torchfea
     /// @param[in] p_indices Zero-based indices into the corresponding data.
     /// @param[in] p_values Values corresponding to the entries in index order.
     /// @return Residual and COO tangent contributions from this coupling.
-    static std::tuple<Tensor, Tensor, Tensor> reduce_couple(const Tensor &p_nodes, const Tensor &p_first,
+    std::tuple<Tensor, Tensor, Tensor> reduce_couple(const Tensor &p_nodes, const Tensor &p_first,
                                                      const Tensor &p_second, const Tensor &p_residual,
                                                      int64_t p_node_start, int64_t p_rp_start,
                                                      int64_t p_node_count,
@@ -60,10 +59,5 @@ namespace torchfea
         const auto indices = at::stack({six.repeat_interleave(6), six.repeat({6})});
         return {force, at::cat({cross, indices}, 1),
                 at::cat({(coeff * p_values->index({boundary}).unsqueeze(1)).flatten(), block.flatten()})};
-    }
-    TORCH_LIBRARY_FRAGMENT(torchfea, m)
-    {
-        m.def("reduce_couple",
-              torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(reduce_couple)));
     }
 } // namespace torchfea

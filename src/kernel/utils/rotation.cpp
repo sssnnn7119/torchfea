@@ -185,8 +185,57 @@ namespace torchfea
         return {eye + a * s + b * s2, first.permute({1, 2, 0}), second.permute({2, 3, 0, 1})};
     }
 
+    /// Contracts both analytic rotation derivatives against the slave nodes' reference offsets.
+    std::tuple<Tensor, Tensor> offset_derivatives(const Tensor &p_vector, const Tensor &p_offsets)
+    {
+        const auto [matrix, first, second] = rotation_derivatives(p_vector);
+        const auto offsets = p_offsets.to(p_vector);
+        return {at::einsum("abi,nb->nai", {first, offsets}).contiguous(),
+                at::einsum("abij,nb->naij", {second, offsets})};
+    }
+
+    /// Updates selected node displacements from a reference translation and rotation vector.
+    /// @param[in] p_nodes Current node displacements.
+    /// @param[in] p_indices Local rows constrained to the reference point.
+    /// @param[in] p_reference Reference point's six generalized coordinates.
+    /// @param[in] p_offsets Reference positions measured from the rotation center.
+    /// @return Updated nodal displacements, preserving the caller's storage.
+    Tensor rigid_displacement(const Tensor &p_nodes, const Tensor &p_indices,
+                                     const Tensor &p_reference, const Tensor &p_offsets)
+    {
+        const auto matrix = rotation(p_reference.slice(0, 3));
+        const auto values = p_reference.slice(0, 0, 3) + p_offsets.to(matrix).matmul(matrix.t()) - p_offsets;
+        return p_nodes.index_put({p_indices}, values);
+    }
+
+    /// Applies a scalar-first quaternion to Cartesian row vectors.
+    Tensor rotate_vectors(const Tensor &p_quaternion, const Tensor &p_vectors)
+    {
+        TORCH_CHECK_VALUE(p_vectors.dim() && p_vectors.size(-1) == 3, "vector must have a final dimension of length 3.");
+        return p_vectors.to(p_quaternion).matmul(as_matrix(p_quaternion).t());
+    }
+
+    /// Returns the quaternion conjugate used for an inverse active rotation.
+    Tensor inverse_quaternion(const Tensor &p_quaternion)
+    {
+        return at::cat({p_quaternion.slice(0, 0, 1), -p_quaternion.slice(0, 1)});
+    }
+
+    /// Places part coordinates using the same exponential-map rotation as the numerical assembly.
+    Tensor placed_nodes(const Tensor &p_nodes, const std::optional<Tensor> &p_rotation,
+                        const std::optional<Tensor> &p_translation)
+    {
+        auto nodes = p_nodes.view({-1, 3});
+        if (p_rotation)
+            nodes = nodes.matmul(rotation(p_rotation->to(nodes)).t());
+        return p_translation ? nodes + p_translation->to(nodes) : nodes;
+    }
+
     TORCH_LIBRARY_FRAGMENT(torchfea, m)
     {
+        m.def("rotate_vectors", torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(rotate_vectors)));
+        m.def("inverse_quaternion", torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(inverse_quaternion)));
+        m.def("placed_nodes", torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(placed_nodes)));
         m.def("skew_symmetric", torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(skew)));
         m.def("normalize_quaternion",
               torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(normalized)));

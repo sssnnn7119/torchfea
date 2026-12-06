@@ -52,11 +52,11 @@ namespace torchfea
                     for (int axis = 0; axis < 3; ++axis)
                         terms.push_back({std::make_unique<BodyForceBlock>(
                                              part.block_type(key), part.m_cells.at(key), p_reference, axis),
-                                         load.m_parameters[axis],
+                                         load.values()[axis],
                                          {},
                                          load_index + axis});
                 }
-                load_index += load.m_parameters.size();
+                load_index += load.values().size();
                 continue;
             }
             const auto &faces = part.m_surface_cells.at(part.table_name(load.m_instance, load.m_set));
@@ -64,10 +64,10 @@ namespace torchfea
             {
                 if (width == 3)
                     terms.push_back(
-                        {std::make_unique<PressureBlock>(indices), load.m_parameters[0], {}, load_index});
+                        {std::make_unique<PressureBlock>(indices), load.values()[0], {}, load_index});
                 else
                     terms.push_back({std::make_unique<IsoparametricPressure>(width, indices, p_reference.device()),
-                                     load.m_parameters[0],
+                                     load.values()[0],
                                      {},
                                      load_index});
             }

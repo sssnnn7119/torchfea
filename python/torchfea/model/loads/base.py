@@ -1,56 +1,98 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import Any, ClassVar
 
 import torch
 
-from ..obj_base import BaseObj
+from torchfea import _capi
 
-if TYPE_CHECKING:
-    from ..assembly import Assembly
+from ..obj_base import BaseObj
 
 
 class BaseLoad(BaseObj):
     """
     Define how a load contributes external potential, force and tangent.
 
-    Attributes:
-        _index: Native load index after registration, or None for an unbound load.
-        _serialized_attributes_exclude: Transient attributes excluded from the
-            serialized definition.
     """
 
-    _serialized_attributes_exclude: ClassVar[list[str]] = [
-        "_indices_matrix",
-        "_indices_force",
-        "_index_matrix_coalesce",
-        "_continuation_factor",
-    ]
+    @property
+    def _parameter_storage(self) -> torch.Tensor:
+        """Return the native parameter_storage value.
 
-    _index: int | None
+        Returns:
+            Parameter storage.
+        """
+        return _capi.base_load_get_parameter_storage(self._definition_fields)
+
+    @_parameter_storage.setter
+    def _parameter_storage(self, value: torch.Tensor) -> None:
+        """Update the native parameter_storage value.
+
+        Args:
+            value: Parameter storage.
+        """
+        _capi.base_load_set_parameter_storage(self._definition_fields, value)
+
+    @property
+    def _indices_force(self) -> torch.Tensor:
+        """Return the native indices_force value.
+
+        Returns:
+            Indices force.
+        """
+        return _capi.base_load_get_indices_force(self._definition_fields)
+
+    @_indices_force.setter
+    def _indices_force(self, value: torch.Tensor) -> None:
+        """Update the native indices_force value.
+
+        Args:
+            value: Indices force.
+        """
+        _capi.base_load_set_indices_force(self._definition_fields, value)
+
+    @property
+    def _indices_matrix(self) -> torch.Tensor:
+        """Return the native indices_matrix value.
+
+        Returns:
+            Indices matrix.
+        """
+        return _capi.base_load_get_indices_matrix(self._definition_fields)
+
+    @_indices_matrix.setter
+    def _indices_matrix(self, value: torch.Tensor) -> None:
+        """Update the native indices_matrix value.
+
+        Args:
+            value: Indices matrix.
+        """
+        _capi.base_load_set_indices_matrix(self._definition_fields, value)
+
+    @property
+    def _index_matrix_coalesce(self) -> torch.Tensor:
+        """Return the native index_matrix_coalesce value.
+
+        Returns:
+            Index matrix coalesce.
+        """
+        return _capi.base_load_get_index_matrix_coalesce(self._definition_fields)
+
+    @_index_matrix_coalesce.setter
+    def _index_matrix_coalesce(self, value: torch.Tensor) -> None:
+        """Update the native index_matrix_coalesce value.
+
+        Args:
+            value: Index matrix coalesce.
+        """
+        _capi.base_load_set_index_matrix_coalesce(self._definition_fields, value)
+
+    _uses_native_response: ClassVar[bool] = False
+    """Whether the concrete load delegates its response hooks to the C++ kernel."""
 
     def __init__(self) -> None:
         """Initialize Base Load with the supplied configuration."""
-        super().__init__()
-        self._indices_matrix: torch.Tensor = torch.zeros([2, 0], dtype=torch.int)
-        """
-            the coo index of the stiffness matricx of structural stress
-        """
-
-        self._indices_force: torch.Tensor
-        """
-            the coo index of the tructural stress
-        """
-
-        self._index_matrix_coalesce: torch.Tensor = torch.zeros([0], dtype=torch.int)
-        """
-            the start index of the stiffness matricx of structural stress
-        """
-
-        self._parameters: torch.Tensor = torch.zeros(0, dtype=torch.float64)
-        """The parameters of this object.
-        This is a 1D tensor containing all the parameters of this object.
-        """
+        _capi.base_load_init(self._definition_fields)
 
     @property
     def _parameters(self) -> torch.Tensor:
@@ -60,8 +102,6 @@ class BaseLoad(BaseObj):
         Returns:
             Parameter values in the order expected by the native kernel.
         """
-        if getattr(self, "_index", None) is not None:
-            return self._assembly._load_values(self._index)
         return self._parameter_storage
 
     @_parameters.setter
@@ -72,34 +112,7 @@ class BaseLoad(BaseObj):
         Args:
             values: Values in the order required by the receiving object.
         """
-        if getattr(self, "_index", None) is not None:
-            self._assembly._set_load_values(self._index, values)
-        else:
-            self._parameter_storage = values
-
-    def _serialize(self) -> tuple[dict[str, Any], str]:
-        """
-        Collect persistent fields and class information for the model archive.
-
-        Returns:
-            Serialized values and type information used for reconstruction.
-        """
-        fields: dict[str, Any]
-        name: str
-        fields, name = super()._serialize()
-        fields.pop("_parameter_storage", None)
-        fields.pop("_index", None)
-        fields["_parameters"] = self._serialize_obj(self._parameters)
-        return fields, name
-
-    def initialize(self, assembly: Assembly) -> None:
-        """
-        Bind model data and prepare the cached quantities used during assembly.
-
-        Args:
-            assembly: Assembly providing the model geometry and registered objects.
-        """
-        super().initialize(assembly)
+        self._parameter_storage = values
 
     def get_stiffness(
         self,
@@ -150,7 +163,16 @@ class BaseLoad(BaseObj):
         Returns:
             Force indices and values, followed by tangent indices and values when requested.
         """
-        raise NotImplementedError("_get_stiffness method not implemented")
+        if not self._uses_native_response:
+            raise NotImplementedError("_get_stiffness method not implemented")
+        return tuple(
+            _capi.load_definition_response(
+                self._definition_fields,
+                self._assembly._definition,
+                RGC,
+                1 if if_onlyforce else 2,
+            )
+        )
 
     def get_potential_energy(self, RGC: list[torch.Tensor]) -> torch.Tensor:
         """
@@ -174,7 +196,11 @@ class BaseLoad(BaseObj):
         Returns:
             External load potential at the supplied state.
         """
-        raise NotImplementedError("get_potential_energy method not implemented")
+        if not self._uses_native_response:
+            raise NotImplementedError("get_potential_energy method not implemented")
+        return _capi.load_definition_response(
+            self._definition_fields, self._assembly._definition, RGC, 0
+        )[0]
 
     @staticmethod
     def get_F0() -> torch.Tensor:
@@ -201,10 +227,27 @@ class ContinuousLoad(BaseLoad):
             increment.
     """
 
+    @property
+    def _continuation_factor(self) -> torch.Tensor | float | int:
+        """Return the native continuation_factor value.
+
+        Returns:
+            Scale applied to the prescribed load at the current.
+        """
+        return _capi.continuous_load_get_continuation_factor(self._definition_fields)
+
+    @_continuation_factor.setter
+    def _continuation_factor(self, value: torch.Tensor | float) -> None:
+        """Update the native continuation_factor value.
+
+        Args:
+            value: Scale applied to the prescribed load at the current.
+        """
+        _capi.continuous_load_set_continuation_factor(self._definition_fields, value)
+
     def __init__(self) -> None:
         """Initialize Continuous Load with the supplied configuration."""
-        super().__init__()
-        self._continuation_factor: float | torch.Tensor = 1.0
+        _capi.continuous_load_init(self._definition_fields)
 
     @property
     def continuation_factor(self) -> float | torch.Tensor:
@@ -224,12 +267,7 @@ class ContinuousLoad(BaseLoad):
         Args:
             value: New value to assign.
         """
-        if isinstance(value, torch.Tensor):
-            if value.numel() != 1:
-                raise ValueError("continuation_factor must be a scalar")
-            self._continuation_factor = value
-        else:
-            self._continuation_factor = float(value)
+        _capi.continuous_load_set_continuation_factor(self._definition_fields, value)
 
     def get_stiffness(
         self,
@@ -256,23 +294,7 @@ class ContinuousLoad(BaseLoad):
         response: tuple[torch.Tensor, ...] = super().get_stiffness(
             *args, RGC=RGC, if_onlyforce=if_onlyforce, **kwargs
         )
-        if if_onlyforce:
-            force_indices: torch.Tensor
-            force_values: torch.Tensor
-            force_indices, force_values = response
-            factor: torch.Tensor = self._factor_like(force_values)
-            return force_indices, force_values * factor
-
-        K_indices: torch.Tensor
-        K_values: torch.Tensor
-        force_indices, force_values, K_indices, K_values = response
-        factor = self._factor_like(force_values)
-        return (
-            force_indices,
-            force_values * factor,
-            K_indices,
-            K_values * factor,
-        )
+        return tuple(_capi.scale_load(response, self._definition_fields))
 
     def get_potential_energy(self, RGC: list[torch.Tensor]) -> torch.Tensor:
         """
@@ -285,24 +307,7 @@ class ContinuousLoad(BaseLoad):
             Load potential for the supplied redundant coordinates.
         """
         energy: torch.Tensor = super().get_potential_energy(RGC=RGC)
-        return energy * self._factor_like(energy)
-
-    def _factor_like(self, reference: torch.Tensor) -> torch.Tensor:
-        """
-        Create a continuation factor with the dtype and device of the reference tensor.
-
-        Args:
-            reference: Reference value used to select the tensor dtype and device.
-
-        Returns:
-            Continuation factor with the dtype and device of the reference tensor.
-        """
-        if isinstance(self.continuation_factor, torch.Tensor):
-            return self.continuation_factor.to(
-                device=reference.device,
-                dtype=reference.dtype,
-            )
-        return reference.new_tensor(self.continuation_factor)
+        return _capi.scale_load([energy], self._definition_fields)[0]
 
 
 # Both names are useful in user code; keep one implementation.

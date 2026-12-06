@@ -20,7 +20,7 @@ class _NativeHandler(logging.Handler):
         """
         try:
             check(
-                lib.torchfea_log_message(
+                lib.torchfea_logger_log(
                     record.levelno, record.name.encode(), self.format(record).encode()
                 )
             )
@@ -52,7 +52,7 @@ def enable_logging(
         Enable logging.
     """
     path: bytes | None = os.fsencode(log_file) if log_file else None
-    check(lib.torchfea_enable_logging(level, path, file_log_level))
+    check(lib.torchfea_logger_enable(level, path, file_log_level))
     _logger.setLevel(min(level, file_log_level) if path else level)
     _logger.addHandler(_handler)
     return _logger
@@ -60,4 +60,4 @@ def enable_logging(
 
 def disable_logging() -> None:
     """Closes the native log file and stops TorchFEA output to its configured sinks."""
-    lib.torchfea_disable_logging()
+    lib.torchfea_logger_disable()

@@ -5,6 +5,9 @@ from typing import TYPE_CHECKING
 import numpy as np
 import torch
 
+from torchfea import _capi, _records
+from torchfea.interfaces import _IndexList
+
 from .base import BaseBoundary
 
 if TYPE_CHECKING:
@@ -23,6 +26,110 @@ class Boundary_Condition(BaseBoundary):
         index_nodes: Local node indices affected by the condition.
     """
 
+    @property
+    def instance_name(self) -> str:
+        """Return the native instance_name value.
+
+        Returns:
+            Name of the placed part in the assembly.
+        """
+        return _capi.boundary_condition_get_instance_name(self._definition_fields)
+
+    @instance_name.setter
+    def instance_name(self, value: str) -> None:
+        """Update the native instance_name value.
+
+        Args:
+            value: Name of the placed part in the assembly.
+        """
+        _capi.boundary_condition_set_instance_name(self._definition_fields, value)
+
+    @property
+    def indexDoF(self) -> _IndexList | tuple[int, ...]:
+        """Return the native indexDoF value.
+
+        Returns:
+            Component indices for the constrained degrees of freedom.
+        """
+        value = _capi.boundary_condition_get_index_do_f(self._definition_fields)
+        if isinstance(value, list):
+            return _IndexList(
+                self._definition_fields,
+                _capi.boundary_condition_get_index_do_f,
+                _capi.boundary_condition_set_index_do_f,
+            )
+        return value
+
+    @indexDoF.setter
+    def indexDoF(self, value: _IndexList | tuple[int, ...] | list[int]) -> None:
+        """Update the native indexDoF value.
+
+        Args:
+            value: Component indices for the constrained degrees of freedom.
+        """
+        _capi.boundary_condition_set_index_do_f(
+            self._definition_fields,
+            list(value) if isinstance(value, _IndexList) else value,
+        )
+
+    @property
+    def set_nodes_name(self) -> str:
+        """Return the native set_nodes_name value.
+
+        Returns:
+            Name of the participating nodal set.
+        """
+        return _capi.boundary_condition_get_set_nodes_name(self._definition_fields)
+
+    @set_nodes_name.setter
+    def set_nodes_name(self, value: str) -> None:
+        """Update the native set_nodes_name value.
+
+        Args:
+            value: Name of the participating nodal set.
+        """
+        _capi.boundary_condition_set_set_nodes_name(self._definition_fields, value)
+
+    @property
+    def _constraint_index(self) -> int:
+        """Return the native constraint_index value.
+
+        Returns:
+            Coordinate block to which the constraint applies.
+        """
+        return _capi.boundary_condition_get_constraint_index(self._definition_fields)
+
+    @_constraint_index.setter
+    def _constraint_index(self, value: int) -> None:
+        """Update the native constraint_index value.
+
+        Args:
+            value: Coordinate block to which the constraint applies.
+        """
+        _capi.boundary_condition_set_constraint_index(self._definition_fields, value)
+
+    @property
+    def index_nodes(self) -> np.ndarray | None:
+        """Return the native index_nodes value.
+
+        Returns:
+            Local node indices affected by the condition.
+        """
+        value = _capi.boundary_condition_get_index_nodes(self._definition_fields)
+        return value.numpy() if value is not None else None
+
+    @index_nodes.setter
+    def index_nodes(self, value: np.ndarray | None) -> None:
+        """Update the native index_nodes value.
+
+        Args:
+            value: Local node indices affected by the condition.
+        """
+        _capi.boundary_condition_set_index_nodes(
+            self._definition_fields,
+            torch.as_tensor(value, device="cpu") if value is not None else None,
+        )
+
     def __init__(
         self,
         instance_name: str,
@@ -37,12 +144,9 @@ class Boundary_Condition(BaseBoundary):
             set_nodes_name: Name of the participating nodal set.
             indexDoF: Component indices for the constrained degrees of freedom.
         """
-        super().__init__()
-        self.set_nodes_name: str = set_nodes_name
-        self.instance_name: str = instance_name
-        self.indexDoF: list[int] = [0, 1, 2] if indexDoF is None else indexDoF
-        self._constraint_index: int
-        self.index_nodes: np.ndarray
+        _capi.boundary_condition_init(
+            self._definition_fields, instance_name, set_nodes_name, indexDoF
+        )
 
     def __eq__(self, other: object) -> bool:
         """
@@ -69,12 +173,7 @@ class Boundary_Condition(BaseBoundary):
             assembly: Assembly providing the model geometry and registered objects.
         """
         super().initialize(assembly)
-        self.index_nodes = self._assembly.get_instance(self.instance_name).set_nodes[
-            self.set_nodes_name
-        ]
-        self._constraint_index = self._assembly.get_instance(
-            self.instance_name
-        )._RGC_index
+        _capi.initialize_condition(self._definition_fields, assembly._definition)
 
     def modify_RGC(self, RGC: list[torch.Tensor]) -> list[torch.Tensor]:
         """
@@ -86,10 +185,7 @@ class Boundary_Condition(BaseBoundary):
         Returns:
             Redundant coordinate fields after applying the constraint.
         """
-        for i in self.indexDoF:
-            RGC[self._constraint_index] = RGC[self._constraint_index].clone()
-            RGC[self._constraint_index][self.index_nodes, i] = 0.0
-        return RGC
+        return _records.modify_coordinates(self._definition_fields, RGC)
 
     def set_required_DoFs(self, RGC_remain_index: list[np.ndarray]) -> list[np.ndarray]:
         """
@@ -102,6 +198,4 @@ class Boundary_Condition(BaseBoundary):
         Returns:
             Updated masks identifying the retained redundant coordinate components.
         """
-        for i in self.indexDoF:
-            RGC_remain_index[self._constraint_index][self.index_nodes, i] = False
-        return RGC_remain_index
+        return _records.modify_masks(self._definition_fields, RGC_remain_index)

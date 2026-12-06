@@ -24,30 +24,30 @@ int main(int p_argc, char **p_argv)
     torchfea_model *model = NULL, *restored = NULL;
     torchfea_result *solution = NULL;
     int status = 1;
-    if (torchfea_create_assembly(instances, 2, tables, 4, &model))
+    if (torchfea_assembly_create(instances, 2, tables, 4, &model))
         goto finish;
     for (size_t i = 0; i < 2; ++i)
     {
         const char *name = instances[i].m_name;
-        if (torchfea_set_block_material(model, name, "solid", "elastic", "LinearElastic", NULL, 0,
+        if (torchfea_assembly_set_block_material(model, name, "solid", "elastic", "LinearElastic", NULL, 0,
                                         parameters, 2) ||
-            torchfea_fix_nodes(model, name, "base"))
+            torchfea_assembly_fix_nodes(model, name, "base"))
             goto finish;
     }
-    if (torchfea_add_vector_load(model, 1, "right", "solid", -1, density, "body") ||
-        torchfea_save_model_options(model, p_argv[1], false) || torchfea_load_model(p_argv[1], &restored) ||
-        torchfea_solve(restored, NULL, 0, 1e-12, NULL, &solution))
+    if (torchfea_assembly_add_vector_load(model, 1, "right", "solid", -1, density, "body") ||
+        torchfea_model_save_with_options(model, p_argv[1], false) || torchfea_model_load(p_argv[1], &restored) ||
+        torchfea_static_solver_solve(restored, NULL, 0, 1e-12, NULL, &solution))
         goto finish;
     double displacement[24];
-    if (torchfea_displacement(solution, displacement, 24))
+    if (torchfea_result_displacement(solution, displacement, 24))
         goto finish;
     if (fabs(displacement[11]) < 1e-13 && displacement[23] > 0)
         status = 0;
 finish:
     if (status)
-        fprintf(stderr, "Placed assembly failed: %s\n", torchfea_error());
-    torchfea_free_result(solution);
-    torchfea_free_model(restored);
-    torchfea_free_model(model);
+        fprintf(stderr, "Placed assembly failed: %s\n", torchfea_library_error());
+    torchfea_result_free(solution);
+    torchfea_model_free(restored);
+    torchfea_model_free(model);
     return status;
 }

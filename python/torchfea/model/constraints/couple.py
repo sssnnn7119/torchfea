@@ -1,17 +1,17 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import torch
 from numpy.typing import NDArray
 
-from ...utils import Rotation
+from torchfea import _capi, _records
+
 from .base import BaseConstraint
 
 if TYPE_CHECKING:
     from torchfea.model.assembly import Assembly
-    from torchfea.model.part import Instance
 
 
 class Couple(BaseConstraint):
@@ -19,9 +19,6 @@ class Couple(BaseConstraint):
     Constrain a node set to follow the rigid motion of a reference point.
 
     Attributes:
-        _serialized_attributes: Attributes included in the serialized definition.
-        _serialized_attributes_exclude: Transient attributes excluded from the
-            serialized definition.
         instance_name: Name of the placed part in the assembly.
         set_nodes_name: Name of the participating nodal set.
         rp_name: Assembly name of the reference point.
@@ -34,12 +31,171 @@ class Couple(BaseConstraint):
         _indexNodes: Local node indices participating in the coupling.
     """
 
-    _serialized_attributes: ClassVar[list[str]] = [
-        "instance_name",
-        "set_nodes_name",
-        "rp_name",
-    ]
-    _serialized_attributes_exclude: ClassVar[list[str]] = ["_node_lookup"]
+    @property
+    def rp_name(self) -> str:
+        """Return the native rp_name value.
+
+        Returns:
+            Assembly name of the reference point.
+        """
+        return _capi.couple_get_rp_name(self._definition_fields)
+
+    @rp_name.setter
+    def rp_name(self, value: str) -> None:
+        """Update the native rp_name value.
+
+        Args:
+            value: Assembly name of the reference point.
+        """
+        _capi.couple_set_rp_name(self._definition_fields, value)
+
+    @property
+    def instance_name(self) -> str:
+        """Return the native instance_name value.
+
+        Returns:
+            Name of the placed part in the assembly.
+        """
+        return _capi.couple_get_instance_name(self._definition_fields)
+
+    @instance_name.setter
+    def instance_name(self, value: str) -> None:
+        """Update the native instance_name value.
+
+        Args:
+            value: Name of the placed part in the assembly.
+        """
+        _capi.couple_set_instance_name(self._definition_fields, value)
+
+    @property
+    def set_nodes_name(self) -> str:
+        """Return the native set_nodes_name value.
+
+        Returns:
+            Name of the participating nodal set.
+        """
+        return _capi.couple_get_set_nodes_name(self._definition_fields)
+
+    @set_nodes_name.setter
+    def set_nodes_name(self, value: str) -> None:
+        """Update the native set_nodes_name value.
+
+        Args:
+            value: Name of the participating nodal set.
+        """
+        _capi.couple_set_set_nodes_name(self._definition_fields, value)
+
+    @property
+    def _couple_index(self) -> int:
+        """Return the native couple_index value.
+
+        Returns:
+            Index of the coordinate block of the coupled instance.
+        """
+        return _capi.couple_get_couple_index(self._definition_fields)
+
+    @_couple_index.setter
+    def _couple_index(self, value: int) -> None:
+        """Update the native couple_index value.
+
+        Args:
+            value: Index of the coordinate block of the coupled instance.
+        """
+        _capi.couple_set_couple_index(self._definition_fields, value)
+
+    @property
+    def _rp_index(self) -> int:
+        """Return the native rp_index value.
+
+        Returns:
+            Coordinate block of the associated reference point.
+        """
+        return _capi.couple_get_rp_index(self._definition_fields)
+
+    @_rp_index.setter
+    def _rp_index(self, value: int) -> None:
+        """Update the native rp_index value.
+
+        Args:
+            value: Coordinate block of the associated reference point.
+        """
+        _capi.couple_set_rp_index(self._definition_fields, value)
+
+    @property
+    def _indexNodes(self) -> np.ndarray | None:
+        """Return the native indexNodes value.
+
+        Returns:
+            Local node indices participating in the coupling.
+        """
+        value = _capi.couple_get_index_nodes(self._definition_fields)
+        return value.numpy() if value is not None else None
+
+    @_indexNodes.setter
+    def _indexNodes(self, value: np.ndarray | None) -> None:
+        """Update the native indexNodes value.
+
+        Args:
+            value: Local node indices participating in the coupling.
+        """
+        _capi.couple_set_index_nodes(
+            self._definition_fields,
+            torch.as_tensor(value, device="cpu") if value is not None else None,
+        )
+
+    @property
+    def _instance_RGC_index(self) -> int:
+        """Return the native instance_RGC_index value.
+
+        Returns:
+            Position of the instance in the redundant coordinate fields.
+        """
+        return _capi.couple_get_instance_rgc_index(self._definition_fields)
+
+    @_instance_RGC_index.setter
+    def _instance_RGC_index(self, value: int) -> None:
+        """Update the native instance_RGC_index value.
+
+        Args:
+            value: Position of the instance in the redundant coordinate fields.
+        """
+        _capi.couple_set_instance_rgc_index(self._definition_fields, value)
+
+    @property
+    def _node_lookup(self) -> torch.Tensor | None:
+        """Return the native node_lookup value.
+
+        Returns:
+            Map from source node labels to local rows.
+        """
+        return _capi.couple_get_node_lookup(self._definition_fields)
+
+    @_node_lookup.setter
+    def _node_lookup(self, value: torch.Tensor | None) -> None:
+        """Update the native node_lookup value.
+
+        Args:
+            value: Map from source node labels to local rows.
+        """
+        _capi.couple_set_node_lookup(self._definition_fields, value)
+
+    @property
+    def _ref_location(self) -> torch.Tensor:
+        """Return the native ref_location value.
+
+        Returns:
+            Reference offset from the coupling point to the selected.
+        """
+        return _capi.couple_get_ref_location(self._definition_fields)
+
+    @_ref_location.setter
+    def _ref_location(self, value: torch.Tensor) -> None:
+        """Update the native ref_location value.
+
+        Args:
+            value: Reference offset from the coupling point to the selected.
+        """
+        _capi.couple_set_ref_location(self._definition_fields, value)
 
     def __init__(self, instance_name: str, set_nodes_name: str, rp_name: str) -> None:
         """
@@ -50,18 +206,9 @@ class Couple(BaseConstraint):
             set_nodes_name: Name of the participating nodal set.
             rp_name: Assembly name of the reference point.
         """
-        super().__init__()
-        self.instance_name: str = instance_name
-        self.set_nodes_name: str = set_nodes_name
-        self.rp_name: str = rp_name
-        self._node_lookup: torch.Tensor | None = None
-
-        self._ref_location: torch.Tensor
-
-        self._couple_index: int
-        self._rp_index: int
-        self._instance_RGC_index: int
-        self._indexNodes: np.ndarray
+        _capi.couple_init(
+            self._definition_fields, instance_name, set_nodes_name, rp_name
+        )
 
     def initialize(self, assembly: Assembly) -> None:
         """
@@ -71,22 +218,7 @@ class Couple(BaseConstraint):
             assembly: Assembly providing the model geometry and registered objects.
         """
         super().initialize(assembly)
-        self._node_lookup = None
-        self._indexNodes = np.sort(
-            self._assembly.get_instance(self.instance_name).set_nodes[
-                self.set_nodes_name
-            ]
-        )
-        self._rp_index = self._assembly.get_reference_point(self.rp_name)._RGC_index
-        self._couple_index = self._assembly.get_instance(self.instance_name)._RGC_index
-
-        instance: Instance = self._assembly.get_instance(self.instance_name)
-        self._instance_RGC_index = instance._RGC_index
-
-        index_global: torch.Tensor = instance.nodes[self._indexNodes]
-        self._ref_location = (
-            index_global - self._assembly.get_reference_point(self.rp_name).node
-        )
+        _capi.initialize_condition(self._definition_fields, assembly._definition)
 
     def get_input_dofs(self) -> NDArray[np.int64]:
         """
@@ -95,8 +227,9 @@ class Couple(BaseConstraint):
         Returns:
             Get input dofs.
         """
-        start: int = self._assembly._RGC_list_indexStart[self._rp_index]
-        return np.arange(start, start + 6, dtype=np.int64)
+        return _capi.couple_dofs(
+            self._definition_fields, self._assembly._RGC_list_indexStart, True
+        ).numpy()
 
     def get_output_dofs(self) -> NDArray[np.int64]:
         """
@@ -105,10 +238,9 @@ class Couple(BaseConstraint):
         Returns:
             Get output dofs.
         """
-        start: int = self._assembly._RGC_list_indexStart[self._instance_RGC_index]
-        return (
-            start + self._indexNodes[:, None] * 3 + np.arange(3, dtype=np.int64)
-        ).reshape(-1)
+        return _capi.couple_dofs(
+            self._definition_fields, self._assembly._RGC_list_indexStart, False
+        ).numpy()
 
     def modify_RGC(self, RGC: list[torch.Tensor]) -> list[torch.Tensor]:
         """
@@ -120,14 +252,7 @@ class Couple(BaseConstraint):
         Returns:
             Redundant coordinate fields after applying the constraint.
         """
-        RGC[self._couple_index] = RGC[self._couple_index].clone()
-        RGC[self._couple_index][self._indexNodes] = (
-            RGC[self._rp_index][:3]
-            + Rotation.from_rotvec(RGC[self._rp_index][3:]).apply(self._ref_location)
-            - self._ref_location
-        )
-
-        return RGC
+        return _records.modify_coordinates(self._definition_fields, RGC)
 
     def modify_mass_matrix(
         self,
@@ -156,9 +281,7 @@ class Couple(BaseConstraint):
         Returns:
             Updated masks identifying the retained redundant coordinate components.
         """
-        RGC_remain_index[self._couple_index][self._indexNodes] = False
-        RGC_remain_index[self._rp_index][:] = True
-        return RGC_remain_index
+        return _records.modify_masks(self._definition_fields, RGC_remain_index)
 
     def modify_R_K(
         self,
@@ -193,54 +316,12 @@ class Couple(BaseConstraint):
         Returns:
             Additive residual and COO tangent contributions for elimination.
         """
-        if not if_onlyforce and (K_indices is None or K_values is None):
-            raise ValueError(
-                "K_indices and K_values must be provided when if_onlyforce is False"
-            )
-
-        starts: list[int] = self._assembly._RGC_list_indexStart
-        node_start: int = int(starts[self._instance_RGC_index])
-        rp_start: int = int(starts[self._rp_index])
-        nodes: torch.Tensor = torch.as_tensor(
-            self._indexNodes, device=R0.device, dtype=torch.int64
-        )
-        first: torch.Tensor
-        second: torch.Tensor
-        first, second = self._calculate_Ydotz(RGC)
-        node_count: int = (int(starts[self._instance_RGC_index + 1]) - node_start) // 3
-        result: tuple[torch.Tensor, torch.Tensor, torch.Tensor] = (
-            torch.ops.torchfea.reduce_couple(
-                nodes,
-                first,
-                second,
-                R0,
-                node_start,
-                rp_start,
-                node_count,
-                None if if_onlyforce else K_indices,
-                None if if_onlyforce else K_values,
-            )
-        )
-        return result[0] if if_onlyforce else result
-
-    def _calculate_Ydotz(
-        self, RGC: list[torch.Tensor]
-    ) -> tuple[torch.Tensor, torch.Tensor]:
-        """
-        First and second derivatives of rotated reference offsets.
-
-        Args:
-            RGC: Per-object redundant coordinate fields before reduction.
-
-        Returns:
-            Calculate Ydotz.
-        """
-        z: torch.Tensor = RGC[self._rp_index][3:]
-        first: torch.Tensor
-        second: torch.Tensor
-        _, first, second = Rotation.matrix_derivatives(z)
-        offsets: torch.Tensor = self._ref_location.to(z)
-        return (
-            torch.einsum("abi,nb->nai", first, offsets).contiguous(),
-            torch.einsum("abij,nb->naij", second, offsets),
+        return _capi.couple_response(
+            self._definition_fields,
+            self._assembly._RGC_list_indexStart,
+            RGC,
+            R0,
+            K_indices,
+            K_values,
+            if_onlyforce,
         )

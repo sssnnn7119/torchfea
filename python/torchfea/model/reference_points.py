@@ -4,6 +4,8 @@ from collections.abc import Sequence
 
 import torch
 
+from torchfea import _capi
+
 from .obj_base import BaseObj
 
 
@@ -19,6 +21,20 @@ class ReferencePoint(BaseObj):
             coordinates.
     """
 
+    @property
+    def node(self) -> torch.Tensor | None:
+        """Return the reference position shared with the native assembly."""
+        return _capi.reference_point_get_node(self._definition_fields)
+
+    @node.setter
+    def node(self, value: Sequence[float] | torch.Tensor | None) -> None:
+        """Set the undeformed reference position.
+
+        Args:
+            value: Three Cartesian coordinates on the public CPU device.
+        """
+        _capi.reference_point_set_node(self._definition_fields, value)
+
     def __init__(self, node: Sequence[float] | torch.Tensor | None = None) -> None:
         """
         Initialize the ReferencePoints class.
@@ -27,10 +43,4 @@ class ReferencePoint(BaseObj):
         Args:
             node: Cartesian coordinates of the reference point.
         """
-        super().__init__()
-        self.node: torch.Tensor | None = (
-            None
-            if node is None
-            else torch.as_tensor(node, dtype=torch.float64, device="cpu")
-        )
-        self._RGC_requirements: int | list[int] = 6
+        _capi.reference_point_init(self._definition_fields, node)

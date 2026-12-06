@@ -167,8 +167,26 @@ namespace torchfea
             return {p_residual.index_add(0, p_mass_indices[1], inertia * p_delta.index({p_mass_indices[0]})),
                     at::cat({p_indices, p_mass_indices}, 1), at::cat({p_values, inertia})};
         }
+        /// Adds the Newmark inertia potential for a displacement relative to the predicted coordinates.
+        /// @param[in] p_potential Mechanical potential at the current displacement.
+        /// @param[in] p_current Current generalized coordinates.
+        /// @param[in] p_predictor Predicted generalized coordinates.
+        /// @param[in] p_indices Sparse mass indices.
+        /// @param[in] p_values Sparse mass entries.
+        /// @param[in] p_step Time step.
+        /// @param[in] p_beta Newmark displacement coefficient.
+        /// @return Incremental scalar potential.
+        Tensor incremental_energy(const Tensor &p_potential, const Tensor &p_current,
+                                  const Tensor &p_predictor, const Tensor &p_indices, const Tensor &p_values,
+                                  double p_step, double p_beta)
+        {
+            return p_potential +
+                   kinetic_energy(p_current - p_predictor, p_indices, p_values) / (p_beta * p_step * p_step);
+        }
         TORCH_LIBRARY_FRAGMENT(torchfea, m)
         {
+            m.def("incremental_energy",
+                  torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(incremental_energy)));
             m.def("newmark_update", torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd,
                                                     TORCH_FN(velocity_acceleration)));
             m.def("kinetic_energy",

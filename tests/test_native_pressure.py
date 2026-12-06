@@ -7,6 +7,7 @@ import pytest
 import torch
 import torchfea
 from torchfea.model.assembly import Assembly
+from torchfea.model_hash import controller_hashes
 from torchfea.solver.static.result import StaticResult
 
 if TYPE_CHECKING:
@@ -688,3 +689,41 @@ def test_cuda_equilibrium_and_pressure_adjoint(tmp_path: Path) -> None:
         assert torch.empty(0).device.type == "cuda"
     for actual, reference in zip(gpu_results, solve("cpu")):
         torch.testing.assert_close(actual, reference, rtol=1e-8, atol=1e-12)
+
+
+def test_editable_input_and_hashes_follow_model_changes(tmp_path: Path) -> None:
+    """Exercise lossless INP editing and native model identities through the public API.
+
+    Args:
+        tmp_path: Directory for the round-tripped input file.
+    """
+    source: bytes = (
+        Path(__file__)
+        .with_name("pressure_tetra.inp")
+        .read_bytes()
+        .replace(b"\n", b"\r\n")
+    )
+    unknown: bytes = b"*USER KEYWORD, extra=yes\r\n** raw \xff\r\n"
+    document: FEA_INP = torchfea.FEA_INP.from_text(
+        (source + unknown).decode("utf-8", "surrogateescape")
+    )
+    path: Path = tmp_path / "editable.inp"
+    document.write_inp(path)
+    assert path.read_bytes() == source + unknown
+    document.part[0].node_blocks[0].coordinates[1, 0] = 2.0
+    document.write_inp(path)
+    assert path.read_bytes().endswith(unknown)
+    assert b"20, 2, 0, 0" in path.read_bytes()
+    model: FEAController = torchfea.from_inp(document)
+    model.add_pressure("Tet", "Loaded", 0.06, "p")
+    strict, compatible = controller_hashes(model)
+    assert strict == model.model_hash == model.get_model_hash()
+    assert compatible == model.get_result_compatibility_hash()
+    model.assembly.get_load("p").pressure = 0.09
+    updated_strict, updated_compatible = controller_hashes(model)
+    assert updated_strict != strict
+    assert updated_compatible == compatible
+    document.part[0].node_blocks[0].coordinates[1, 0] = 3.0
+    other: FEAController = torchfea.from_inp(document)
+    other.add_pressure("Tet", "Loaded", 0.09, "p")
+    assert other.get_result_compatibility_hash() != compatible

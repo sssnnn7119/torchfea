@@ -5,6 +5,9 @@ from typing import TYPE_CHECKING
 import numpy as np
 import torch
 
+from torchfea import _capi, _records
+from torchfea.interfaces import _IndexList
+
 from .base import BaseBoundary
 
 if TYPE_CHECKING:
@@ -21,6 +24,70 @@ class Boundary_Condition_RP(BaseBoundary):
         _constraint_index: Coordinate block to which the constraint applies.
     """
 
+    @property
+    def rp_name(self) -> str:
+        """Return the native rp_name value.
+
+        Returns:
+            Assembly name of the reference point.
+        """
+        return _capi.boundary_condition_rp_get_rp_name(self._definition_fields)
+
+    @rp_name.setter
+    def rp_name(self, value: str) -> None:
+        """Update the native rp_name value.
+
+        Args:
+            value: Assembly name of the reference point.
+        """
+        _capi.boundary_condition_rp_set_rp_name(self._definition_fields, value)
+
+    @property
+    def indexDoF(self) -> _IndexList | tuple[int, ...]:
+        """Return the native indexDoF value.
+
+        Returns:
+            Component indices for the constrained degrees of freedom.
+        """
+        value = _capi.boundary_condition_rp_get_index_do_f(self._definition_fields)
+        if isinstance(value, list):
+            return _IndexList(
+                self._definition_fields,
+                _capi.boundary_condition_rp_get_index_do_f,
+                _capi.boundary_condition_rp_set_index_do_f,
+            )
+        return value
+
+    @indexDoF.setter
+    def indexDoF(self, value: _IndexList | tuple[int, ...] | list[int]) -> None:
+        """Update the native indexDoF value.
+
+        Args:
+            value: Component indices for the constrained degrees of freedom.
+        """
+        _capi.boundary_condition_rp_set_index_do_f(
+            self._definition_fields,
+            list(value) if isinstance(value, _IndexList) else value,
+        )
+
+    @property
+    def _constraint_index(self) -> int:
+        """Return the native constraint_index value.
+
+        Returns:
+            Coordinate block to which the constraint applies.
+        """
+        return _capi.boundary_condition_rp_get_constraint_index(self._definition_fields)
+
+    @_constraint_index.setter
+    def _constraint_index(self, value: int) -> None:
+        """Update the native constraint_index value.
+
+        Args:
+            value: Coordinate block to which the constraint applies.
+        """
+        _capi.boundary_condition_rp_set_constraint_index(self._definition_fields, value)
+
     def __init__(
         self,
         rp_name: str,
@@ -33,10 +100,7 @@ class Boundary_Condition_RP(BaseBoundary):
             rp_name: Assembly name of the reference point.
             indexDoF: Component indices for the constrained degrees of freedom.
         """
-        super().__init__()
-        self.rp_name: str = rp_name
-        self.indexDoF: list[int] = [0, 1, 2, 3, 4, 5] if indexDoF is None else indexDoF
-        self._constraint_index: int
+        _capi.boundary_condition_rp_init(self._definition_fields, rp_name, indexDoF)
 
     def initialize(self, assembly: Assembly) -> None:
         """
@@ -46,9 +110,7 @@ class Boundary_Condition_RP(BaseBoundary):
             assembly: Assembly providing the model geometry and registered objects.
         """
         super().initialize(assembly)
-        self._constraint_index = self._assembly.get_reference_point(
-            self.rp_name
-        )._RGC_index
+        _capi.initialize_condition(self._definition_fields, assembly._definition)
 
     def modify_RGC(self, RGC: list[torch.Tensor]) -> list[torch.Tensor]:
         """
@@ -60,10 +122,7 @@ class Boundary_Condition_RP(BaseBoundary):
         Returns:
             Redundant coordinate fields after applying the constraint.
         """
-        for i in self.indexDoF:
-            RGC[self._constraint_index] = RGC[self._constraint_index].clone()
-            RGC[self._constraint_index][i] = 0.0
-        return RGC
+        return _records.modify_coordinates(self._definition_fields, RGC)
 
     def set_required_DoFs(self, RGC_remain_index: list[np.ndarray]) -> list[np.ndarray]:
         """
@@ -76,6 +135,4 @@ class Boundary_Condition_RP(BaseBoundary):
         Returns:
             Updated masks identifying the retained redundant coordinate components.
         """
-        for i in self.indexDoF:
-            RGC_remain_index[self._constraint_index][i] = False
-        return RGC_remain_index
+        return _records.modify_masks(self._definition_fields, RGC_remain_index)

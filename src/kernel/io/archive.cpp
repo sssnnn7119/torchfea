@@ -4,6 +4,7 @@
 #include "controller.h"
 #include "source.hpp"
 #include <zip.h>
+#include <nlohmann/json.hpp>
 #include <bit>
 #include <algorithm>
 #include <cmath>
@@ -35,7 +36,10 @@ namespace torchfea
             result.push_back(0);
             result.push_back(static_cast<char>(header.size() % 256));
             result.push_back(static_cast<char>(header.size() / 256));
-            return result + header + std::string(p_bytes);
+            result.reserve(result.size() + header.size() + p_bytes.size());
+            result.append(header);
+            result.append(p_bytes);
+            return result;
         }
         /// Encodes a byte array without Python object serialization.
         /// @param[in] p_data Contiguous values in storage order.
@@ -51,17 +55,39 @@ namespace torchfea
         template <class Value> std::string doubles(std::span<const Value> p_data, std::string p_shape)
         {
             const std::string_view dtype = std::endian::native == std::endian::little ? "<f8" : ">f8";
-            const auto bytes = std::as_bytes(p_data);
-            std::string storage(bytes.size(), 0);
-            std::transform(bytes.begin(), bytes.end(), storage.begin(),
-                           [](std::byte p_byte) { return static_cast<char>(p_byte); });
-            return npy(dtype, p_shape, storage);
+            return npy(dtype, std::move(p_shape),
+                       p_data.empty() ? std::string_view{}
+                                      : std::string_view(reinterpret_cast<const char *>(p_data.data()),
+                                                         p_data.size_bytes()));
+        }
+        /// Encodes the versioned descriptor and its raw arrays as portable NPZ fields.
+        /// @param[in,out] p_fields Entries to publish in this archive.
+        /// @param[in] p_record Caller-owned definition tree and numerical arrays.
+        void add_record(Fields &p_fields, const ArchiveRecordInput &p_record)
+        {
+            const auto root = nlohmann::json::parse(p_record.m_document);
+            const nlohmann::json manifest{
+                {"version", 1}, {"buffer_count", p_record.m_arrays.size()}, {"root", root}};
+            p_fields.emplace("torchfea/record", byte_array(manifest.dump()));
+            for (size_t i = 0; i < p_record.m_arrays.size(); ++i)
+            {
+                const auto &array = p_record.m_arrays[i];
+                if (!array.data && array.count)
+                    throw std::invalid_argument("Null archive array buffer");
+                const auto bytes =
+                    array.count ? std::string_view(reinterpret_cast<const char *>(array.data), array.count)
+                                : std::string_view{};
+                p_fields.emplace("torchfea/buffer_" + std::to_string(i), byte_array(bytes));
+            }
         }
         /// Writes named arrays and commits the ZIP archive.
         /// @param[in] p_path Filesystem path to the native input or archive.
-        /// @param[in] p_fields Mapping of array names to NPY records.
-        void save(const std::filesystem::path &p_path, const Fields &p_fields)
+        /// @param[in,out] p_fields Mapping of array names to NPY records.
+        /// @param[in] p_record Optional metadata saved in the same libzip transaction.
+        void save(const std::filesystem::path &p_path, Fields &p_fields, const ArchiveRecordInput *p_record)
         {
+            if (p_record)
+                add_record(p_fields, *p_record);
             std::unique_ptr<zip_t, decltype(&zip_discard)> archive(
                 zip_open(p_path.string().c_str(), ZIP_CREATE | ZIP_TRUNCATE, nullptr), zip_discard);
             if (!archive)
@@ -103,25 +129,37 @@ namespace torchfea
             {
                 throw std::runtime_error(zip_strerror(&p_archive));
             }
-            std::string bytes(stat.size, '\0');
-            const auto got = zip_fread(file.get(), bytes.data(), stat.size);
-
-            if (got < 0 || size_t(got) != bytes.size() || bytes.size() < 10 ||
-                bytes.substr(0, 6) != "\x93NUMPY")
-            {
-                throw std::runtime_error("Invalid model NPZ field");
-            }
-            size_t offset =
-                10 + static_cast<unsigned char>(bytes[8]) + 256 * static_cast<unsigned char>(bytes[9]);
-            if (offset > bytes.size())
-            {
-                throw std::runtime_error("Truncated NPY header");
-            }
+            auto read = [&](char *destination, size_t length) {
+                while (length)
+                {
+                    const auto got = zip_fread(file.get(), destination, length);
+                    if (got <= 0)
+                        throw std::runtime_error("Truncated NPZ field: " + p_name);
+                    destination += got;
+                    length -= static_cast<size_t>(got);
+                }
+            };
+            std::array<char, 8> prefix;
+            read(prefix.data(), prefix.size());
+            if (std::string_view(prefix.data(), 6) != "\x93NUMPY" || prefix[6] < 1 || prefix[6] > 3 ||
+                prefix[7] != 0)
+                throw std::runtime_error("Invalid NPY header in " + p_name);
+            const size_t width = prefix[6] == 1 ? 2 : 4;
+            std::array<uint8_t, 4> encoded{};
+            read(reinterpret_cast<char *>(encoded.data()), width);
+            uint32_t length = 0;
+            for (size_t i = 0; i < width; ++i)
+                length |= uint32_t(encoded[i]) << (8 * i);
+            const uint64_t offset = prefix.size() + width + static_cast<uint64_t>(length);
+            if (offset > stat.size || stat.size - offset > std::string{}.max_size())
+                throw std::runtime_error("Invalid NPY field size: " + p_name);
+            std::string header(length, '\0');
+            read(header.data(), header.size());
             if (p_header)
-            {
-                *p_header = bytes.substr(10, offset - 10);
-            }
-            return bytes.substr(offset);
+                *p_header = std::move(header);
+            std::string bytes(static_cast<size_t>(stat.size - offset), '\0');
+            read(bytes.data(), bytes.size());
+            return bytes;
         }
         /// Reads a numeric array in the layout emitted by the native result writer.
         ///
@@ -154,8 +192,50 @@ namespace torchfea
             return values;
         }
     } // namespace
+    void write_archive_record(const std::filesystem::path &p_path, const ArchiveRecordInput &p_record)
+    {
+        Fields fields;
+        save(p_path, fields, &p_record);
+    }
+
+    std::vector<std::string> read_archive_record(const std::filesystem::path &p_path)
+    {
+        std::unique_ptr<zip_t, decltype(&zip_discard)> archive(
+            zip_open(p_path.string().c_str(), ZIP_RDONLY, nullptr), zip_discard);
+        if (!archive)
+            throw std::runtime_error("Cannot open " + p_path.string());
+        if (zip_name_locate(archive.get(), "torchfea/record.npy", 0) < 0)
+            return {};
+        const auto manifest = nlohmann::json::parse(read_bytes(*archive, "torchfea/record.npy"));
+        if (manifest.at("version") != 1)
+            throw std::invalid_argument("Unsupported TorchFEA archive record version");
+        const auto count = manifest.at("buffer_count").get<size_t>();
+        if (count >= static_cast<size_t>(zip_get_num_entries(archive.get(), 0)))
+            throw std::invalid_argument("Incomplete TorchFEA archive record");
+        std::vector<std::string> fields{manifest.at("root").dump()};
+        fields.reserve(count + 1);
+        for (size_t i = 0; i < count; ++i)
+            fields.push_back(read_bytes(*archive, "torchfea/buffer_" + std::to_string(i) + ".npy"));
+        return fields;
+    }
+
+    std::optional<std::string> archive_source(const std::filesystem::path &p_path)
+    {
+        std::unique_ptr<zip_t, decltype(&zip_discard)> archive(
+            zip_open(p_path.string().c_str(), ZIP_RDONLY, nullptr), zip_discard);
+        if (!archive)
+            throw std::runtime_error("Cannot open " + p_path.string());
+        if (zip_name_locate(archive.get(), "source_code.npy", 0) < 0)
+            return {};
+        std::string header;
+        auto bytes = read_bytes(*archive, "source_code.npy", &header);
+        if (header.find("'descr': '|u1'") == std::string::npos)
+            return {};
+        return bytes;
+    }
+
     void save_model_archive(const FEAController &p_model, const std::filesystem::path &p_path,
-                            bool p_include_source)
+                            bool p_include_source, const ArchiveRecordInput *p_record)
     {
         std::ostringstream output_stream;
         output_stream << std::setprecision(17) << "solver " << p_model.m_solver.m_tolerance << ' '
@@ -203,7 +283,7 @@ namespace torchfea
             output_stream << "load " << static_cast<int>(load.m_kind) << ' ' << std::quoted(load.m_instance)
                           << ' ' << std::quoted(load.m_set) << ' ' << load.m_reference << ' '
                           << std::quoted(load.m_name);
-            for (double value : load.m_parameters)
+            for (double value : load.values())
                 output_stream << ' ' << value;
             output_stream << '\n';
         }
@@ -234,7 +314,7 @@ namespace torchfea
         {
             fields["source_code"] = byte_array(kernel_source());
         }
-        save(p_path, fields);
+        save(p_path, fields, p_record);
     }
     FEAController load_model_archive(const std::filesystem::path &p_path)
     {
@@ -363,16 +443,19 @@ namespace torchfea
                     kind < 0 || kind > 3)
                     throw std::runtime_error("Invalid archived load kind");
                 load.m_kind = static_cast<LoadKind>(kind);
-                load.m_parameters.resize(kind == 0 ? 1 : 3);
-                for (auto &value : load.m_parameters)
+                std::vector<double> values(kind == 0 ? 1 : 3);
+                for (auto &value : values)
                     input_stream >> value;
+                load.m_parameters = at::tensor(values, at::kDouble);
                 controller.m_assembly.m_loads.push_back(std::move(load));
             }
             else if (key == "pressure")
             {
-                Load load{.m_kind = LoadKind::pressure, .m_parameters = {0.0}};
+                Load load{.m_kind = LoadKind::pressure};
+                double value = 0.0;
                 input_stream >> std::quoted(load.m_instance) >> std::quoted(load.m_set) >>
-                    load.m_parameters.front() >> std::quoted(load.m_name);
+                    value >> std::quoted(load.m_name);
+                load.m_parameters = at::tensor({value}, at::kDouble);
                 controller.m_assembly.add_load(std::move(load));
             }
             else if (key == "boundary")
@@ -471,7 +554,8 @@ namespace torchfea
         }
         return result;
     }
-    void save_result_archive(const StaticResult &p_result, const std::filesystem::path &p_path)
+    void save_result_archive(const StaticResult &p_result, const std::filesystem::path &p_path,
+                             const ArchiveRecordInput *p_record)
     {
         const int32_t iterations = p_result.m_iterations;
         Fields fields{
@@ -502,6 +586,6 @@ namespace torchfea
                 names << std::quoted(name) << '\n';
             fields["load_names"] = byte_array(names.str());
         }
-        torchfea::save(p_path, fields);
+        torchfea::save(p_path, fields, p_record);
     }
 } // namespace torchfea

@@ -6,9 +6,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import numpy as np
+import pytest
 import torch
 import torchfea as fe
+from torchfea import _capi
 from torchfea.model.assembly import Assembly
+from torchfea.utils.rotation import Rotation
 
 if TYPE_CHECKING:
     from torchfea.controller import FEAController
@@ -179,3 +182,287 @@ def test_instance_work_conditions_preserve_coordinate_segments() -> None:
     assert residual[-1].abs() > 0
     assembly.set_work_conditions(original)
     assert assembly.get_instance("extra").enabled
+
+
+def test_live_native_fields_and_independent_solver_snapshot() -> None:
+    """Check that both bindings edit the same definition and numerical snapshots retain solved values."""
+    model: FEAController = fe.FEAController.from_inp(
+        Path(__file__).with_name("pressure_tetra.inp")
+    )
+    assembly: Assembly = model.assembly
+    pressure: Pressure = fe.loads.Pressure("Tet", "Loaded", 0.03)
+    assembly.add_load(pressure, "p")
+    boundary: fe.boundarys.Boundary_Condition = fe.boundarys.Boundary_Condition(
+        "Tet", "Fixed", [0, 1]
+    )
+    assembly.add_boundary(boundary, "fixed")
+    assembly.get_boundary("fixed").indexDoF.append(2)
+    assert assembly._definition.registry("boundary").get("fixed").get("indexDoF") == [
+        0,
+        1,
+        2,
+    ]
+
+    part: Part = assembly.get_part("Tet")
+    block: C3D4 = part.elems["C3D4"]
+    native_block: torch.ScriptObject = (
+        assembly._definition.registry("part").get("Tet").children("elems").get("C3D4")
+    )
+    assert native_block.get("_elems").data_ptr() == block._elems.data_ptr()
+    material_name: str = next(iter(block.materials))
+    assert (
+        native_block.children("materials").get(material_name).identity()
+        == block.materials[material_name]._definition_fields.identity()
+    )
+    original: np.ndarray = part.set_nodes["Fixed"].copy()
+    part.set_nodes["Fixed"][0] = original[1]
+    assert part._definition_fields.table("set_nodes", "Fixed")[0].item() == original[1]
+    part.set_nodes["Fixed"] = original
+
+    design: torch.Tensor = torch.tensor(0.025, requires_grad=True)
+    assembly._definition.registry("load").get("p").set(
+        "_parameter_storage", (2 * design).reshape(1)
+    )
+    assert assembly.get_object("p") is pressure
+    torch.testing.assert_close(pressure.pressure, 2 * design)
+    result: BaseResult = model.solve(tolerance=1e-10)
+    assert result.converged
+    gradient: torch.Tensor = torch.autograd.grad(result.GC.square().sum(), design)[0]
+    assert torch.isfinite(gradient) and gradient.abs() > 0
+    snapshot: Assembly = Assembly(result._model)
+    frozen: torch.Tensor = snapshot.get_load("p").pressure.clone()
+    with torch.no_grad():
+        pressure.pressure.fill_(0.09)
+    torch.testing.assert_close(assembly._definition.parameters(), torch.tensor([0.09]))
+    torch.testing.assert_close(snapshot.get_load("p").pressure, frozen)
+    assembly.delete_load("p")
+    assert not assembly._definition.registry("load").contains("p")
+
+
+def test_part_properties_share_native_state_across_import_and_restore(
+    tmp_path: Path,
+) -> None:
+    """Check both directions of editing an imported, compiled and restored part.
+
+    Args:
+        tmp_path: Destination for a native-only archive.
+    """
+    import os
+
+    from torchfea._native import check, lib
+    from torchfea.model.part import Part
+
+    model: FEAController = fe.FEAController.from_inp(
+        Path(__file__).with_name("pressure_tetra.inp")
+    )
+    assembly: Assembly = model.assembly
+    part: Part = assembly.get_part("Tet")
+    assert type(part) is Part and assembly.get_instance("Tet").part is part
+    native = assembly._definition.registry("part").get("Tet")
+    scale = torch.tensor(1.2, requires_grad=True)
+    native.set("nodes", part.nodes * scale)
+    torch.testing.assert_close(
+        torch.autograd.grad(part.nodes.sum(), scale)[0], torch.tensor(3.0)
+    )
+    native.set_midpoint((1, 2), 7)
+    assert part.mid_pt_idxmap[1, 2] == 7
+    part.mid_pt_idxmap[2, 1] = 7
+    assert native.midpoint((2, 1)) == 7
+
+    surface = native.get("surfaces")
+    labels: torch.Tensor = part.elems["C3D4"]._elems_index
+    surface.set_face("extra", [(labels, 0)])
+    face = part.surfaces["extra"]
+    assert face[0][1] == 0 and face[0][0][0] == labels.item()
+    face[0] = (labels.numpy(), 1)
+    assert surface.faces("extra")[0][1] == 1
+    compiled = native.named_surface("extra")
+    torch.testing.assert_close(compiled[0], part.extract_surfaces("extra")[0]._elems)
+
+    assembly.initialize()
+    saved: Path = tmp_path / "native-only.npz"
+    snapshot = assembly._snapshot()
+    check(lib.torchfea_model_save(snapshot.ptr, os.fsencode(saved)))
+    restored: Part = fe.load_model(saved).assembly.get_part("Tet")
+    assert type(restored) is Part
+    torch.testing.assert_close(restored.nodes, part.nodes)
+    torch.testing.assert_close(
+        restored.extract_surfaces("extra")[0]._elems, compiled[0]
+    )
+
+
+def test_constraint_forwards_native_state_and_mutates_original_list() -> None:
+    """Check the same list, field identity and rotation gradient through the public couple API."""
+    model: FEAController = fe.FEAController.from_inp(
+        Path(__file__).with_name("pressure_tetra.inp")
+    )
+    assembly: Assembly = model.assembly
+    reference: str = assembly.add_reference_point(
+        fe.ReferencePoint([0.0, 0.0, 0.0]), "head"
+    )
+    couple = fe.constraints.Couple("Tet", "Fixed", reference)
+    assembly.add_constraint(couple, "joint")
+    assembly.initialize()
+    native = assembly._definition.registry("constraint").get("joint")
+    fields = assembly._RGC
+    rp: int = native.get("_rp_index")
+    nodes: int = native.get("_couple_index")
+    rotation = torch.tensor([0.03, -0.02, 0.01, 0.1, 0.2, -0.15], requires_grad=True)
+    fields[rp] = rotation
+    before = fields[nodes]
+    offsets = native.get("_ref_location")
+    expected = before.index_put(
+        (native.get("_indexNodes"),),
+        rotation[:3] + Rotation.from_rotvec(rotation[3:]).apply(offsets) - offsets,
+    )
+    assert couple.modify_RGC(fields) is fields
+    assert fields[rp] is rotation
+    torch.testing.assert_close(fields[nodes], expected)
+    torch.testing.assert_close(
+        torch.autograd.grad(fields[nodes].square().sum(), rotation, retain_graph=True)[
+            0
+        ],
+        torch.autograd.grad(expected.square().sum(), rotation)[0],
+    )
+    assert set(vars(couple)) <= {"_binding_handle", "_fields_handle"}
+    masks = [np.ones(field.shape, dtype=bool) for field in fields]
+    masks[rp][:] = False
+    assert couple.set_required_DoFs(masks) is masks
+    assert not masks[nodes][couple._indexNodes].any()
+    assert masks[rp].all()
+
+
+def test_couple_tangent_through_public_displacement() -> None:
+    """Compare the reduced force and tangent to derivatives of the public rigid motion."""
+    model = fe.FEAController.from_inp(Path(__file__).with_name("pressure_tetra.inp"))
+    assembly = model.assembly
+    assembly.add_reference_point(fe.ReferencePoint([0.0, 0.0, 0.0]), "head")
+    couple = fe.constraints.Couple("Tet", "Fixed", "head")
+    assembly.add_constraint(couple, "joint")
+    assembly.initialize()
+    # Use the full coordinates including the dependent DOFs. The public mask
+    # selects the system retained by the analytic sparse reduction.
+    sizes = [block.numel() for block in assembly._RGC]
+    shapes = [block.shape for block in assembly._RGC]
+
+    def fields(q: torch.Tensor) -> list[torch.Tensor]:
+        """Recover the model's coordinate blocks from a flat input."""
+        return [block.reshape(shape) for block, shape in zip(q.split(sizes), shapes)]
+
+    def displacement(q: torch.Tensor) -> torch.Tensor:
+        """Evaluate the public kinematic mapping in the original coordinate order."""
+        return torch.cat([block.flatten() for block in couple.modify_RGC(fields(q))])
+
+    q = torch.linspace(-0.2, 0.4, sum(sizes), dtype=torch.float64)
+    values = displacement(q)
+    generator = torch.Generator().manual_seed(137)
+    residual = torch.randn(values.shape, generator=generator, dtype=q.dtype)
+    # A nonsymmetric matrix checks both directions of the transformation.
+    matrix = torch.randn((q.numel(), q.numel()), generator=generator, dtype=q.dtype)
+    active = torch.ones_like(q, dtype=torch.bool)
+    active[couple.get_output_dofs()] = False
+
+    def projected_force(x: torch.Tensor) -> torch.Tensor:
+        """Pull the linearized residual back through the public coordinate map."""
+        mapped = displacement(x)
+        force = residual + matrix @ (mapped - values)
+        return torch.autograd.grad(mapped, x, force, create_graph=True)[0]
+
+    independent = q.detach().requires_grad_()
+    expected_force = projected_force(independent)
+    expected_tangent = torch.autograd.functional.jacobian(projected_force, independent)
+    rows = matrix.nonzero().T
+    f, indices, data = couple.modify_R_K(fields(q), residual, rows, matrix[tuple(rows)])
+    tangent = matrix.index_put(tuple(indices), data, accumulate=True)
+    torch.testing.assert_close((residual + f)[active], expected_force[active])
+    torch.testing.assert_close(
+        tangent[active][:, active], expected_tangent[active][:, active]
+    )
+
+
+def test_named_accessors_preserve_graph_and_validate_child_types(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Exercise model properties with the generic field and namespace entry points disabled.
+
+    Args:
+        monkeypatch: Temporarily disables extension-field access for this test.
+    """
+
+    def generic_access(*_args: object) -> None:
+        """Fail when a fixed property tries to dispatch on a field name."""
+        pytest.fail("Fixed properties must call the named C ABI")
+
+    for method in ("get", "set", "children", "set_children", "table", "set_tables"):
+        monkeypatch.setattr(_capi.DefinitionFields, method, generic_access)
+    monkeypatch.setattr(_capi.AssemblyDefinition, "registry", generic_access)
+
+    block = fe.elements.C3D4(torch.tensor([1]), torch.tensor([[0, 1, 2, 3]]))
+    load = fe.loads.BodyForce("mesh", "solid")
+    load._element = block
+    assert load._element is block
+    with pytest.raises(ValueError, match="child definition"):
+        _capi.body_force_set_element(load._definition_fields, load._definition_fields)
+    assert load._element is block
+    with pytest.raises(ValueError, match="definition class"):
+        _capi.body_force_get_element(block._definition_fields)
+    load._element = None
+    assert load._element is None
+
+    nodes = torch.arange(12, dtype=torch.float64, requires_grad=True)
+    part = fe.Part(nodes.reshape(4, 3))
+    part.elems = {"solid": block}
+    part.set_nodes = {"fixed": np.array([0, 3])}
+    assembly = fe.Assembly()
+    parts = assembly._parts
+    assembly._parts = {"mesh": part}
+    assert parts["mesh"] is part
+    assert part.elems["solid"] is block
+    np.testing.assert_array_equal(part.set_nodes["fixed"], [0, 3])
+    torch.testing.assert_close(
+        torch.autograd.grad(part.nodes.sum(), nodes)[0], torch.ones_like(nodes)
+    )
+
+
+def test_body_force_native_construction_and_element_binding() -> None:
+    """Check the native defaults, deferred fields, element identity and design gradient."""
+    model = fe.FEAController.from_inp(Path(__file__).with_name("pressure_tetra.inp"))
+    load = fe.loads.BodyForce("Tet", "C3D4")
+    expected = torch.tensor([0.0, 0.0, -9.81e-6], dtype=torch.float64)
+    torch.testing.assert_close(load.force_density, expected, atol=0, rtol=0)
+    assert load.enabled and load.continuation_factor == 1.0
+    assert not hasattr(load, "_element")
+    assert not hasattr(load, "_pdU_indices")
+    model.assembly.add_load(load, "gravity")
+    model.assembly.initialize()
+    assert load._element is model.assembly.get_part("Tet").elems["C3D4"]
+    assert load._pdU_indices.numel() == load._pdU_values.numel() > 0
+
+    design = torch.tensor([1.0, 2.0, 3.0], dtype=torch.float32, requires_grad=True)
+    from_tensor = fe.loads.BodyForce("Tet", "C3D4", design)
+    assert from_tensor.force_density.device.type == "cpu"
+    assert from_tensor.force_density.dtype == torch.float64
+    torch.testing.assert_close(
+        torch.autograd.grad(from_tensor.force_density.sum(), design)[0],
+        torch.ones_like(design),
+    )
+
+
+def test_native_initialization_preserves_registered_state_on_error() -> None:
+    """A failed constructor call on a registered handle leaves the prior definition intact."""
+    load = fe.loads.Pressure("Tet", "Loaded", 0.05)
+    assembly = fe.Assembly()
+    assembly.add_load(load, "p")
+    with pytest.raises((ValueError, RuntimeError)):
+        _capi.pressure_init(
+            load._definition_fields, "different", "replacement", [1.0, 2.0]
+        )
+    registered = assembly.get_load("p")
+    assert registered is load
+    assert (
+        registered.instance_name,
+        registered.surface_set,
+        registered.pressure.item(),
+    ) == ("Tet", "Loaded", 0.05)
+    assert list(fe.boundarys.Boundary_Condition("Tet", "Fixed", []).indexDoF) == []
+    assert list(fe.boundarys.Boundary_Condition_RP("head").indexDoF) == list(range(6))

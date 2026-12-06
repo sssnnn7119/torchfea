@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import torch
 
+from torchfea import _capi
+
 from .basesurface import BaseSurface
 
 
@@ -22,7 +24,7 @@ class T6(BaseSurface):
         Returns:
             Circular elements of the surface.
         """
-        return self._elems[:, [0, 3, 1, 4, 2, 5]]
+        return _capi.display_faces(self._elems, True)
 
     @property
     def trimesh(self) -> torch.Tensor:
@@ -33,8 +35,4 @@ class T6(BaseSurface):
         Returns:
             torch.Tensor: The triangular mesh elements. size: [num_tri_elems, 3]
         """
-        tri_elems_1: torch.Tensor = self._elems[:, [0, 3, 5]]
-        tri_elems_2: torch.Tensor = self._elems[:, [1, 4, 3]]
-        tri_elems_3: torch.Tensor = self._elems[:, [2, 5, 4]]
-        tri_elems_4: torch.Tensor = self._elems[:, [3, 4, 5]]
-        return torch.cat([tri_elems_1, tri_elems_2, tri_elems_3, tri_elems_4], dim=0)
+        return _capi.display_faces(self._elems, False)

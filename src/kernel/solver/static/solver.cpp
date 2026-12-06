@@ -94,7 +94,7 @@ namespace torchfea
         // replaces the live load parameters after initialization, leaving that integral fixed.
         std::vector<uint8_t> cached;
         for (const auto &load : p_assembly.m_loads)
-            cached.insert(cached.end(), load.m_parameters.size(), load.m_kind == LoadKind::body_force);
+            cached.insert(cached.end(), load.values().size(), load.m_kind == LoadKind::body_force);
         const auto effective = at::where(at::tensor(cached, at::kByte).to(at::kBool), loads.detach(), loads);
         const auto residual =
             p_assembly.assemble_force(gc, points(p_assembly.m_instance.m_part->m_nodes), effective);
@@ -380,7 +380,7 @@ namespace torchfea
                     displacement.nbytes());
         for (const auto &load : assembly.m_loads)
         {
-            for (double value : load.m_parameters)
+            for (double value : load.values())
             {
                 result.m_work_conditions.m_load_names.push_back(load.m_name);
                 result.m_work_conditions.m_load_values.push_back(value);

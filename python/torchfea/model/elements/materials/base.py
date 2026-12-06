@@ -2,15 +2,31 @@ from __future__ import annotations
 
 import torch
 
+from torchfea import _capi
+
 from ....interfaces import Serializable
 
 
 class Materials_Base(Serializable):
     """Define strain-energy and constitutive response interfaces for solid materials."""
 
-    def __init__(self) -> None:
-        """Initialize Materials Base with the supplied configuration."""
-        super().__init__()
+    @property
+    def type(self) -> int:
+        """Return the native type value.
+
+        Returns:
+            Type.
+        """
+        return _capi.materials_base_get_type(self._definition_fields)
+
+    @type.setter
+    def type(self, value: int) -> None:
+        """Update the native type value.
+
+        Args:
+            value: Type.
+        """
+        _capi.materials_base_set_type(self._definition_fields, value)
 
     def material_Constitutive_C3(
         self,

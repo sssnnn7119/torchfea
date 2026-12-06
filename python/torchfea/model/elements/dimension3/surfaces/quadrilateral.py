@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import torch
 
+from torchfea import _capi
+
 from .basesurface import BaseSurface
 
 
@@ -18,7 +20,7 @@ class Q4(BaseSurface):
         Returns:
             Triangular mesh representation of the surface.
         """
-        return torch.cat([self._elems[:, [0, 1, 2]], self._elems[:, [0, 2, 3]]], dim=0)
+        return _capi.display_faces(self._elems, False)
 
 
 class Q8(BaseSurface):
@@ -34,7 +36,7 @@ class Q8(BaseSurface):
         Returns:
             Circular elements of the surface.
         """
-        return self._elems[:, [0, 4, 1, 5, 2, 6, 3, 7]]
+        return _capi.display_faces(self._elems, True)
 
     @property
     def trimesh(self) -> torch.Tensor:
@@ -46,14 +48,4 @@ class Q8(BaseSurface):
         Returns:
             Triangular mesh representation of the surface.
         """
-        return torch.cat(
-            [
-                self._elems[:, [0, 4, 7]],
-                self._elems[:, [1, 5, 4]],
-                self._elems[:, [2, 6, 5]],
-                self._elems[:, [3, 7, 6]],
-                self._elems[:, [7, 4, 5]],
-                self._elems[:, [7, 5, 6]],
-            ],
-            dim=0,
-        )
+        return _capi.display_faces(self._elems, False)

@@ -50,9 +50,12 @@ class NativeBuild(build_ext):
         build: Path = Path(self.build_temp).resolve() / "native"
         stage: Path = build / "stage"
         arguments: list[str] = [
+            "-Utorch_cpu",
+            "-Uc10",
             "-DTORCHFEA_EXAMPLES=OFF",
             "-DBUILD_TESTING=OFF",
             "-DCMAKE_BUILD_TYPE=Release",
+            f"-DEIGEN_INCLUDE_DIR={root / 'thirdparty' / 'eigen'}",
             f"-DTORCHFEA_TORCH_ROOT={Path(torch.__file__).resolve().parent}",
         ]
         try:
@@ -65,6 +68,8 @@ class NativeBuild(build_ext):
             )
             arguments.extend(
                 [
+                    "-UMKL_*",
+                    "-Umkl_*_file",
                     f"-DMKL_DIR={mkl.locate_file(config).resolve().parent}",
                     "-DMKL_LINK=sdl",
                 ]
@@ -107,15 +112,17 @@ class NativeWheel(bdist_wheel):
 
     def get_tag(self) -> tuple[str, str, str]:
         """
-        Returns the Python-independent platform tag for the ctypes ABI.
+        Returns the platform tag for the ctypes package.
 
         Returns:
-            Python-independent platform tag for the ctypes ABI.
+            Python 3, no Python extension ABI, and the native library platform.
         """
         return "py3", "none", super().get_tag()[2]
 
 
 setup(
-    ext_modules=[Extension("torchfea._native", sources=[])],
+    ext_modules=[
+        Extension("torchfea._native", sources=[]),
+    ],
     cmdclass={"build_ext": NativeBuild, "bdist_wheel": NativeWheel},
 )

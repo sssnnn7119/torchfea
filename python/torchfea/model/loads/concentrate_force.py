@@ -1,9 +1,11 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, ClassVar
 
 import numpy as np
 import torch
+
+from torchfea import _capi, _records
 
 from .base import ContinuousLoad
 
@@ -16,8 +18,6 @@ class Concentrate_Force(ContinuousLoad):
     Apply a concentrated force to the translational degrees of freedom of a reference point.
 
     Attributes:
-        _serialized_attributes_exclude: Transient attributes excluded from the
-            serialized definition.
         rp_name: Assembly name of the reference point.
         rp_index: Index of the associated reference point.
         force: Applied force components along the global axes.
@@ -26,7 +26,43 @@ class Concentrate_Force(ContinuousLoad):
             entries.
     """
 
-    _serialized_attributes_exclude: ClassVar[list[str]] = ["rp_index"]
+    @property
+    def rp_name(self) -> str:
+        """Return the native rp_name value.
+
+        Returns:
+            Assembly name of the reference point.
+        """
+        return _capi.concentrate_force_get_rp_name(self._definition_fields)
+
+    @rp_name.setter
+    def rp_name(self, value: str) -> None:
+        """Update the native rp_name value.
+
+        Args:
+            value: Assembly name of the reference point.
+        """
+        _capi.concentrate_force_set_rp_name(self._definition_fields, value)
+
+    @property
+    def rp_index(self) -> int:
+        """Return the native rp_index value.
+
+        Returns:
+            Index of the associated reference point.
+        """
+        return _capi.concentrate_force_get_rp_index(self._definition_fields)
+
+    @rp_index.setter
+    def rp_index(self, value: int) -> None:
+        """Update the native rp_index value.
+
+        Args:
+            value: Index of the associated reference point.
+        """
+        _capi.concentrate_force_set_rp_index(self._definition_fields, value)
+
+    _uses_native_response: ClassVar[bool] = True
 
     def __init__(self, rp_name: str, force: list[float]) -> None:
         """
@@ -36,10 +72,7 @@ class Concentrate_Force(ContinuousLoad):
             rp_name: Assembly name of the reference point.
             force: Applied force components along the global axes.
         """
-        super().__init__()
-        self.rp_name: str = rp_name
-        self.rp_index: int = None
-        self.force = force
+        _capi.concentrate_force_init(self._definition_fields, rp_name, force)
 
     @property
     def force(self) -> torch.Tensor:
@@ -49,7 +82,7 @@ class Concentrate_Force(ContinuousLoad):
         Returns:
             Force.
         """
-        return self._parameters
+        return _capi.concentrate_force_get_force(self._definition_fields)
 
     @force.setter
     def force(self, value: list[float] | torch.Tensor) -> None:
@@ -59,9 +92,7 @@ class Concentrate_Force(ContinuousLoad):
         Args:
             value: Applied force components along the global axes.
         """
-        self._parameters: torch.Tensor = torch.as_tensor(
-            value, dtype=torch.float64, device="cpu"
-        )
+        _capi.concentrate_force_set_force(self._definition_fields, value)
 
     def initialize(self, assembly: Assembly) -> None:
         """
@@ -71,60 +102,7 @@ class Concentrate_Force(ContinuousLoad):
             assembly: Assembly providing the model geometry and registered objects.
         """
         super().initialize(assembly)
-        self.rp_index = assembly.get_reference_point(self.rp_name)._RGC_index
-        self._indices_force: torch.Tensor = torch.arange(
-            assembly._RGC_list_indexStart[self.rp_index],
-            assembly._RGC_list_indexStart[self.rp_index] + 3,
-        )
-
-    def _get_stiffness(
-        self,
-        RGC: list[torch.Tensor],
-        if_onlyforce: bool = False,
-        *args: Any,
-        **kwargs: Any,
-    ) -> (
-        tuple[torch.Tensor, torch.Tensor]
-        | tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]
-    ):
-        """
-        Assemble the indexed load force and optional analytic tangent.
-
-        Args:
-            RGC: Per-object redundant coordinate fields before reduction.
-            if_onlyforce: Whether to omit assembly of the tangent matrix.
-            *args: Additional positional arguments accepted by the underlying
-                implementation.
-            **kwargs: Additional keyword arguments accepted by the underlying
-                implementation.
-
-        Returns:
-            Force indices and entries, followed by tangent indices and entries when
-            requested.
-        """
-        if if_onlyforce:
-            return self._indices_force, self.force
-
-        return (
-            self._indices_force,
-            self.force,
-            torch.zeros([2, 0], dtype=torch.int),
-            torch.zeros([0]),
-        )
-
-    def _get_potential_energy(self, RGC: list[torch.Tensor]) -> torch.Tensor:
-        """
-        Compute the contribution of this load to the external potential.
-
-        Args:
-            RGC: Per-object redundant coordinate fields before reduction.
-
-        Returns:
-            External load potential at the supplied state.
-        """
-        if type(self.force) == list:
-            self.force = torch.tensor(self.force)
-        return (self.force * RGC[self.rp_index][:3]).sum()
+        _capi.initialize_load_definition(self._definition_fields, assembly._definition)
 
     def set_required_DoFs(self, RGC_remain_index: list[np.ndarray]) -> list[np.ndarray]:
         """
@@ -137,5 +115,4 @@ class Concentrate_Force(ContinuousLoad):
         Returns:
             Updated masks identifying the retained redundant coordinate components.
         """
-        RGC_remain_index[self.rp_index][:3] = True
-        return RGC_remain_index
+        return _records.modify_masks(self._definition_fields, RGC_remain_index)

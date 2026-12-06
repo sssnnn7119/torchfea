@@ -17,6 +17,8 @@ import torch  # Load the matching LibTorch runtime before the native library.
 if TYPE_CHECKING:
     from importlib.metadata import Distribution
 
+    import numpy as np
+
 
 @contextmanager
 def cpu_tensors() -> Iterator[None]:
@@ -193,6 +195,7 @@ class Array(ct.Structure):
     if TYPE_CHECKING:
         data: int | None
         count: int
+        _owner: torch.Tensor
 
     _fields_: ClassVar[list[tuple[str, type]]] = [
         ("data", ct.c_void_p),
@@ -202,7 +205,7 @@ class Array(ct.Structure):
     @classmethod
     def borrow(cls, tensor: torch.Tensor) -> Self:
         """
-        Returns a checked view; callers retain the tensor until the call returns.
+        Return a checked view retaining its tensor until the native call returns.
 
         Args:
             tensor: Tensor whose storage or values are passed to the operation.
@@ -216,7 +219,43 @@ class Array(ct.Structure):
             or not tensor.is_contiguous()
         ):
             raise ValueError("Expected a contiguous CPU float64 tensor")
-        return cls(tensor.data_ptr(), tensor.numel())
+        view: Self = cls(tensor.data_ptr(), tensor.numel())
+        view._owner = tensor
+        return view
+
+
+class Bytes(ct.Structure):
+    """Borrow raw bytes of a typed array for native definition hashing.
+
+    Attributes:
+        data: Address of contiguous little-endian array storage.
+        count: Length of the buffer in bytes.
+    """
+
+    if TYPE_CHECKING:
+        data: int | None
+        count: int
+
+    _fields_: ClassVar[list[tuple[str, type]]] = [
+        ("data", ct.c_void_p),
+        ("count", ct.c_size_t),
+    ]
+
+    @classmethod
+    def borrow_arrays(cls, arrays: list[np.ndarray]) -> ct.Array[Bytes]:
+        """Build byte spans for contiguous arrays and retain their owners.
+
+        Args:
+            arrays: Arrays referenced by the native hash or archive descriptor.
+
+        Returns:
+            C array whose buffers remain valid for the lifetime of the view.
+        """
+        views = (cls * len(arrays))(
+            *(cls(array.ctypes.data, array.nbytes) for array in arrays)
+        )
+        views._owners = tuple(arrays)
+        return views
 
 
 class InstanceMesh(ct.Structure):
@@ -286,7 +325,7 @@ class ModelHandle:
         """
         self.ptr: ct.c_void_p = ct.c_void_p()
         check(function(*arguments, ct.byref(self.ptr)))
-        weakref.finalize(self, lib.torchfea_free_model, self.ptr)
+        weakref.finalize(self, lib.torchfea_model_free, self.ptr)
 
     def clone(self) -> ModelHandle:
         """
@@ -295,7 +334,7 @@ class ModelHandle:
         Returns:
             Clone.
         """
-        return ModelHandle(lib.torchfea_clone_model, self.ptr)
+        return ModelHandle(lib.torchfea_model_clone, self.ptr)
 
     @contextmanager
     def tensor_assembly(self) -> Iterator[int]:
@@ -306,11 +345,11 @@ class ModelHandle:
             Tensor assembly.
         """
         key: ct.c_int64 = ct.c_int64()
-        check(lib.torchfea_share_tensor_assembly(self.ptr, ct.byref(key)))
+        check(lib.torchfea_assembly_share_snapshot(self.ptr, ct.byref(key)))
         try:
             yield key.value
         finally:
-            lib.torchfea_release_tensor_assembly(key)
+            lib.torchfea_assembly_release_snapshot(key)
 
 
 def _load_library() -> ct.CDLL:
@@ -338,49 +377,63 @@ def _load_library() -> ct.CDLL:
     index: type[ct.c_int32]
     out_handle, real, index = ct.POINTER(handle), ct.c_double, ct.c_int32
     status: type[ct.c_int] = ct.c_int
-    library.torchfea_abi_version.restype = ct.c_uint32
-    if library.torchfea_abi_version() != 2:
+    version_query = getattr(library, "torchfea_library_version", None)
+    if version_query is not None:
+        version_query.argtypes = []
+        version_query.restype = ct.c_uint32
+    if version_query is None or version_query() != 3:
         raise ImportError(
-            "TorchFEA requires native ABI 2; rebuild the library and Python package together"
+            "TorchFEA requires native ABI 3; rebuild the library and Python package together"
+        )
+    if not hasattr(library, "torchfea_body_force_init"):
+        raise ImportError(
+            "Rebuild the TorchFEA native library to install the native model constructors."
         )
     signatures: dict[str, Any] = {
-        "abi_version": (ct.c_uint32, []),
-        "error": (string, []),
-        "enable_logging": (status, [index, string, index]),
-        "disable_logging": (None, []),
-        "log_message": (status, [index, string, string]),
-        "create_assembly": (
+        "library_version": (ct.c_uint32, []),
+        "library_error": (string, []),
+        "logger_enable": (status, [index, string, index]),
+        "logger_disable": (None, []),
+        "logger_log": (status, [index, string, string]),
+        "assembly_create": (
             status,
             [ct.POINTER(InstanceMesh), size, ct.POINTER(MeshTable), size, out_handle],
         ),
-        "set_instance_enabled": (status, [handle, string, ct.c_bool]),
-        "input_text": (status, [handle, out_handle, ct.POINTER(size)]),
-        "clone_model": (status, [handle, out_handle]),
-        "solve_equilibrium": (
+        "assembly_set_instance_enabled": (status, [handle, string, ct.c_bool]),
+        "model_input_text": (status, [handle, out_handle, ct.POINTER(size)]),
+        "model_clone": (status, [handle, out_handle]),
+        "pardiso_lu_available": (ct.c_bool, []),
+        "static_solver_solve_equilibrium": (
             status,
             [handle, handle, size, ct.POINTER(real), out_handle],
         ),
-        "solve_from": (status, [handle, handle, size, real, out_handle]),
-        "get_continuation": (status, [handle, ct.POINTER(Continuation)]),
-        "set_continuation": (status, [handle, ct.POINTER(Continuation)]),
+        "static_solver_solve_from": (status, [handle, handle, size, real, out_handle]),
+        "static_solver_get_continuation": (status, [handle, ct.POINTER(Continuation)]),
+        "static_solver_set_continuation": (status, [handle, ct.POINTER(Continuation)]),
         "result_convergence": (
             status,
             [handle, ct.POINTER(ct.c_bool), ct.POINTER(real)],
         ),
         "result_timings": (status, [handle, index, handle, size, ct.POINTER(size)]),
-        "get_solver_options": (status, [handle, ct.POINTER(real), ct.POINTER(index)]),
-        "set_solver_device": (status, [handle, string]),
-        "set_solver_options": (status, [handle, real, index]),
-        "mesh_cells": (
+        "static_solver_get_options": (
+            status,
+            [handle, ct.POINTER(real), ct.POINTER(index)],
+        ),
+        "static_solver_set_device": (status, [handle, string]),
+        "static_solver_set_options": (status, [handle, real, index]),
+        "assembly_mesh_cells": (
             status,
             [handle, string, out_handle, ct.POINTER(size), ct.POINTER(size)],
         ),
-        "mesh": (status, [handle, string, ct.POINTER(MeshView)]),
-        "instance_name": (status, [handle, ct.POINTER(string)]),
-        "positions": (status, [handle, handle, size, handle, size]),
-        "item_count": (status, [handle, ct.c_int, ct.POINTER(size)]),
-        "get_item_info": (status, [handle, ct.c_int, size, ct.POINTER(ItemInfo)]),
-        "add_vector_load": (
+        "assembly_get_mesh": (status, [handle, string, ct.POINTER(MeshView)]),
+        "assembly_instance_name": (status, [handle, ct.POINTER(string)]),
+        "assembly_positions": (status, [handle, handle, size, handle, size]),
+        "assembly_item_count": (status, [handle, ct.c_int, ct.POINTER(size)]),
+        "assembly_get_item_info": (
+            status,
+            [handle, ct.c_int, size, ct.POINTER(ItemInfo)],
+        ),
+        "assembly_add_vector_load": (
             status,
             [
                 handle,
@@ -392,48 +445,86 @@ def _load_library() -> ct.CDLL:
                 string,
             ],
         ),
-        "set_node_set": (status, [handle, string, ct.POINTER(ct.c_int32), size, index]),
-        "set_load_parameters": (status, [handle, size, Array]),
-        "load_kind": (status, [handle, size, ct.POINTER(ct.c_int32)]),
-        "set_pressure": (status, [handle, size, real]),
-        "add_boundary_components": (
+        "assembly_set_node_set": (
+            status,
+            [handle, string, ct.POINTER(ct.c_int32), size, index],
+        ),
+        "assembly_get_load_tensor": (status, [handle, size, out_handle]),
+        "assembly_set_load_tensor": (status, [handle, size, handle]),
+        "assembly_set_all_load_parameters": (status, [handle, Array]),
+        "assembly_set_load_parameters": (status, [handle, size, Array]),
+        "assembly_load_kind": (status, [handle, size, ct.POINTER(ct.c_int32)]),
+        "assembly_set_pressure": (status, [handle, size, real]),
+        "assembly_add_boundary_components": (
             status,
             [handle, string, string, index, index, string],
         ),
-        "add_named_boundary": (status, [handle, string, string, string]),
-        "add_named_reference": (
+        "assembly_add_named_boundary": (status, [handle, string, string, string]),
+        "assembly_add_named_reference_point": (
             status,
             [handle, real, real, real, string, ct.POINTER(index)],
         ),
-        "add_named_couple": (status, [handle, string, string, index, string]),
-        "save_model_options": (status, [handle, string, ct.c_bool]),
-        "load_result": (status, [string, out_handle]),
+        "assembly_add_named_couple": (status, [handle, string, string, index, string]),
+        "model_save_with_options": (status, [handle, string, ct.c_bool]),
+        "result_load": (status, [string, out_handle]),
         "result_time": (status, [handle, ct.POINTER(real)]),
-        "save_result": (status, [handle, string]),
-        "coordinates": (status, [handle, handle, size, ct.POINTER(size)]),
-        "with_nodes": (status, [handle, Array, out_handle]),
+        "result_save": (status, [handle, string]),
+        "result_coordinates": (status, [handle, handle, size, ct.POINTER(size)]),
+        "assembly_with_nodes": (status, [handle, Array, out_handle]),
         "result_load_name": (status, [handle, size, ct.POINTER(string)]),
         "result_loads": (status, [handle, handle, size, ct.POINTER(size)]),
-        "apply_material_snapshot": (status, [handle, ct.c_int64]),
-        "share_tensor_assembly": (status, [handle, ct.POINTER(ct.c_int64)]),
-        "release_tensor_assembly": (None, [ct.c_int64]),
-        "read_inp_text": (status, [string, size, out_handle]),
+        "model_from_definition": (status, [ct.c_int64, out_handle]),
+        "model_apply_definition": (status, [handle, ct.c_int64]),
+        "assembly_apply_material_snapshot": (status, [handle, ct.c_int64]),
+        "assembly_share_snapshot": (status, [handle, ct.POINTER(ct.c_int64)]),
+        "assembly_release_snapshot": (None, [ct.c_int64]),
+        "model_read_inp_text": (status, [string, size, out_handle]),
+        "archive_write_record": (
+            status,
+            [string, string, size, ct.POINTER(Bytes), size, handle, handle, ct.c_bool],
+        ),
+        "archive_read_record": (status, [string, out_handle]),
+        "archive_record_view": (status, [handle, size, ct.POINTER(Bytes)]),
+        "archive_free_record": (None, [handle]),
+        "archive_source": (status, [string, out_handle, ct.POINTER(size)]),
+        "definition_hash": (
+            status,
+            [string, size, ct.POINTER(Bytes), size, ct.c_bool, ct.POINTER(ct.c_uint32)],
+        ),
+        "inp_classify_line": (status, [string, size, out_handle, ct.POINTER(size)]),
+        "inp_parse_document": (status, [string, size, out_handle, ct.POINTER(size)]),
+        "inp_format_record": (
+            status,
+            [string, size, ct.c_int, out_handle, ct.POINTER(size)],
+        ),
+        "inp_views": (status, [string, size, out_handle, ct.POINTER(size)]),
+        "inp_set_labels": (status, [string, size, out_handle, ct.POINTER(size)]),
+        "inp_placement": (status, [handle, handle, handle]),
+        "inp_editable_parts": (status, [string, size, out_handle, ct.POINTER(size)]),
+        "inp_export_part": (status, [string, size, out_handle, ct.POINTER(size)]),
+        "library_free_bytes": (None, [handle]),
         "inp_records": (
             status,
             [string, size, ct.POINTER(size), size, ct.POINTER(size)],
         ),
-        "read_inp": (status, [string, out_handle]),
-        "load_model": (status, [string, out_handle]),
-        "free_model": (None, [handle]),
-        "free_result": (None, [handle]),
-        "add_pressure": (status, [handle, string, string, real, string]),
-        "fix_nodes": (status, [handle, string, string]),
-        "add_reference_point": (status, [handle, real, real, real, ct.POINTER(index)]),
-        "couple": (status, [handle, string, string, index]),
-        "save_model": (status, [handle, string]),
-        "solve": (status, [handle, handle, size, real, string, out_handle]),
-        "get_result_info": (status, [handle, ct.POINTER(ResultInfo)]),
-        "displacement": (status, [handle, handle, size]),
+        "model_read_inp": (status, [string, out_handle]),
+        "model_load": (status, [string, out_handle]),
+        "model_free": (None, [handle]),
+        "result_free": (None, [handle]),
+        "assembly_add_pressure": (status, [handle, string, string, real, string]),
+        "assembly_fix_nodes": (status, [handle, string, string]),
+        "assembly_add_reference_point": (
+            status,
+            [handle, real, real, real, ct.POINTER(index)],
+        ),
+        "assembly_couple": (status, [handle, string, string, index]),
+        "model_save": (status, [handle, string]),
+        "static_solver_solve": (
+            status,
+            [handle, handle, size, real, string, out_handle],
+        ),
+        "result_get_info": (status, [handle, ct.POINTER(ResultInfo)]),
+        "result_displacement": (status, [handle, handle, size]),
     }
     for symbol, (return_type, argument_types) in signatures.items():
         function: Any = getattr(library, "torchfea_" + symbol)
@@ -453,4 +544,4 @@ def check(status: int) -> None:
         status: Status code returned by the native C interface.
     """
     if status:
-        raise RuntimeError(lib.torchfea_error().decode(errors="replace"))
+        raise RuntimeError(lib.torchfea_library_error().decode(errors="replace"))

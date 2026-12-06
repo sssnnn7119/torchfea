@@ -1,6 +1,7 @@
 #include <torchfea.h>
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 
 /// Seeds the objective J = GC[-1], with zero direct dependence on the design.
 ///
@@ -29,12 +30,167 @@ static bool objective(void *context, double *gc, size_t n, double *design, size_
 /// @return W.T R through the graph retained by the native assembly.
 static bool work(void *context, const double *w, size_t n, double *design, size_t count)
 {
-    return count == 1 && torchfea_backward(context, (torchfea_array){w,n}, NULL, NULL, design) == TORCHFEA_OK;
+    return count == 1 && torchfea_graph_backward(context, (torchfea_array){w,n}, NULL, NULL, design) == TORCHFEA_OK;
+}
+
+/// Checks that the C99 archive API owns its inputs and preserves an existing file after a failed save.
+/// @param[in] p_path Output path in the test build directory.
+/// @return True when the descriptor and raw array are intact.
+static bool archive_round_trip(const char *p_path)
+{
+    const char descriptor[] = "{\"array\":[0,\"|u1\",[3]]}";
+    const uint8_t values[] = {7, 0, 255};
+    const torchfea_bytes buffer = {values, sizeof(values)};
+    torchfea_bytes field = {0};
+    torchfea_archive_record *record = NULL;
+    const bool ok =
+        torchfea_archive_write_record(p_path, descriptor, sizeof(descriptor)-1, &buffer, 1, NULL, NULL, false) == TORCHFEA_OK &&
+        torchfea_archive_write_record(p_path, "{", 1, NULL, 0, NULL, NULL, false) != TORCHFEA_OK &&
+        torchfea_archive_read_record(p_path, &record) == TORCHFEA_OK && record &&
+        torchfea_archive_record_view(record, 0, &field) == TORCHFEA_OK &&
+        field.count == sizeof(descriptor)-1 && memcmp(field.data, descriptor, field.count) == 0 &&
+        torchfea_archive_record_view(record, 1, &field) == TORCHFEA_OK &&
+        field.count == sizeof(values) && memcmp(field.data, values, field.count) == 0 &&
+        torchfea_archive_record_view(record, 2, &field) != TORCHFEA_OK;
+    torchfea_archive_free_record(record);
+    return ok;
+}
+
+/// Supplies a scalar from slot zero to the standalone document writer.
+static int scalar_source(void *p_context, int p_operation, const torchfea_value *p_input,
+                         torchfea_value_result **p_output)
+{
+    (void)p_context;
+    if (p_operation != TORCHFEA_RECORD_SOURCE || p_input->kind != TORCHFEA_INTEGER || p_input->integer != 0)
+        return 0;
+    const torchfea_value fields[] = {{.kind = TORCHFEA_STRING, .data = "json", .count = 4},
+                                     {.kind = TORCHFEA_STRING, .data = "42", .count = 2}};
+    const torchfea_value source = {.kind = TORCHFEA_TUPLE, .data = fields, .count = 2};
+    return torchfea_value_copy(&source, p_output) == TORCHFEA_OK;
+}
+
+/// Checks that class persistence rules and portable document encoding work in a C-only process.
+static bool native_record_schema(void)
+{
+    const char tag[] = "Serializable.Assembly";
+    const torchfea_value args[] = {{.kind = TORCHFEA_STRING, .data = tag, .count = sizeof(tag) - 1},
+                                   {.kind = TORCHFEA_LIST}, {.kind = TORCHFEA_LIST}, {.kind = TORCHFEA_LIST}};
+    const torchfea_call schema_call = {args, 4, NULL, NULL};
+    const torchfea_call writer = {NULL, 0, scalar_source, NULL};
+    torchfea_value_result *result = NULL;
+    if (torchfea_archive_fields(&schema_call, &result) != TORCHFEA_OK)
+        return false;
+    const torchfea_value *schema = torchfea_value_view(result);
+    bool ok = schema->kind == TORCHFEA_TUPLE && schema->count == 3;
+    if (ok)
+    {
+        const torchfea_value *fields = schema->data;
+        ok = fields[0].count == 6 && fields[1].count == 6;
+    }
+    torchfea_value_free(result);
+    result = NULL;
+    if (ok && torchfea_archive_encode_document(&writer, &result) == TORCHFEA_OK)
+    {
+        const torchfea_value *document = torchfea_value_view(result);
+        ok = document->kind == TORCHFEA_STRING && document->count == 2 && memcmp(document->data, "42", 2) == 0;
+    }
+    else ok = false;
+    torchfea_value_free(result);
+    return ok;
+}
+
+/// Exercises editable objects and tensor ownership through the public C header alone.
+/// @param[in] p_model Model with an initialized pressure load at index zero.
+/// @return True if releasing the original references leaves the field readable.
+static bool tensor_field_round_trip(const torchfea_model *p_model)
+{
+    void *load = NULL, *managed = NULL, *restored = NULL, *fields = NULL;
+    torchfea_value_result *owner = NULL, *reply = NULL;
+    torchfea_value args[3] = {{0}};
+    torchfea_call call = {args, 1, NULL, NULL};
+    bool ok = false;
+    args[0] = (torchfea_value){.kind = TORCHFEA_STRING, .data = "Pressure", .count = 8};
+    if (torchfea_definition_fields_create(&call, &owner) != TORCHFEA_OK)
+        goto finish;
+    fields = torchfea_object_retain(torchfea_value_view(owner)->data);
+    torchfea_value_free(owner);
+    owner = NULL;
+    if (!fields || strcmp(torchfea_object_type(fields), "DefinitionFields") ||
+        torchfea_assembly_get_load_tensor(p_model, 0, &load) != TORCHFEA_OK ||
+        torchfea_tensor_to_dlpack(load, &managed) != TORCHFEA_OK ||
+        torchfea_tensor_from_dlpack(managed, &restored) != TORCHFEA_OK)
+        goto finish;
+    args[0] = (torchfea_value){.kind = TORCHFEA_OBJECT, .data = fields};
+    args[1] = (torchfea_value){.kind = TORCHFEA_STRING, .data = "load", .count = 4};
+    args[2] = (torchfea_value){.kind = TORCHFEA_TENSOR, .data = restored};
+    call.count = 3;
+    if (torchfea_definition_fields_set(&call, &reply) != TORCHFEA_OK)
+        goto finish;
+    torchfea_value_free(reply);
+    reply = NULL;
+    args[1] = args[2];
+    call.count = 2;
+    if (torchfea_base_load_set_parameter_storage(&call, &reply) != TORCHFEA_OK)
+        goto finish;
+    torchfea_value_free(reply);
+    reply = NULL;
+    torchfea_tensor_free(restored);
+    restored = NULL;
+    torchfea_tensor_free(load);
+    load = NULL;
+    call.count = 2;
+    args[1] = (torchfea_value){.kind = TORCHFEA_STRING, .data = "load", .count = 4};
+    if (torchfea_definition_fields_get(&call, &reply) != TORCHFEA_OK ||
+        torchfea_value_view(reply)->kind != TORCHFEA_TENSOR)
+        goto finish;
+    torchfea_value_free(reply);
+    reply = NULL;
+    call.count = 1;
+    if (torchfea_body_force_get_element(&call, &reply) != TORCHFEA_INVALID_ARGUMENT)
+        goto finish;
+    if (torchfea_base_load_get_parameter_storage(&call, &reply) == TORCHFEA_OK)
+        ok = torchfea_value_view(reply)->kind == TORCHFEA_TENSOR;
+finish:
+    torchfea_value_free(reply);
+    torchfea_value_free(owner);
+    torchfea_object_free(fields);
+    torchfea_tensor_free(restored);
+    torchfea_tensor_free(load);
+    return ok;
+}
+
+/// Constructs a default body load from C and reads its initialized definition.
+static bool construct_body_force(void)
+{
+    torchfea_value args[4] = {{.kind = TORCHFEA_STRING, .data = "BodyForce", .count = 9}};
+    torchfea_call call = {args, 1, NULL, NULL};
+    torchfea_value_result *owner = NULL, *reply = NULL;
+    bool ok = false;
+    if (torchfea_definition_fields_create(&call, &owner) != TORCHFEA_OK) goto finish;
+    args[0] = *torchfea_value_view(owner);
+    args[1] = (torchfea_value){.kind = TORCHFEA_STRING, .data = "mesh", .count = 4};
+    args[2] = (torchfea_value){.kind = TORCHFEA_STRING, .data = "solid", .count = 5};
+    call.count = 4;
+    if (torchfea_body_force_init(&call, &reply) != TORCHFEA_OK) goto finish;
+    torchfea_value_free(reply);
+    reply = NULL;
+    call.count = 1;
+    if (torchfea_body_force_get_element_name(&call, &reply) != TORCHFEA_OK) goto finish;
+    const torchfea_value *name = torchfea_value_view(reply);
+    if (name->kind != TORCHFEA_STRING || name->count != 5 || memcmp(name->data, "solid", 5)) goto finish;
+    torchfea_value_free(reply);
+    reply = NULL;
+    ok = torchfea_body_force_get_force_density(&call, &reply) == TORCHFEA_OK &&
+         torchfea_value_view(reply)->kind == TORCHFEA_TENSOR;
+finish:
+    torchfea_value_free(reply);
+    torchfea_value_free(owner);
+    return ok;
 }
 
 /// Checks header compatibility, owned result lifetime and an equilibrium pressure adjoint.
 /// @param[in] p_argc Number of arguments, including the executable.
-/// @param[in] p_argv Fixture path in argument one.
+/// @param[in] p_argv Fixture path in argument one and temporary archive path in argument two.
 /// @return Zero on success, or a nonzero exit code on failure.
 int main(int p_argc, char **p_argv)
 {
@@ -48,32 +204,46 @@ int main(int p_argc, char **p_argv)
     torchfea_graph *graph = NULL;
     double gradient = 0;
     int status = 1;
-    if (p_argc != 2 || torchfea_abi_version() != TORCHFEA_ABI_VERSION)
+    if (p_argc != 3 || torchfea_library_version() != TORCHFEA_ABI_VERSION || !construct_body_force() || !native_record_schema() || !archive_round_trip(p_argv[2]))
     {
         return 1;
     }
-    if (torchfea_read_inp(p_argv[1], &model) != TORCHFEA_OK ||
-        torchfea_mesh(model, "Loaded", &mesh) != TORCHFEA_OK || mesh.m_node_count != 4 ||
-        mesh.m_face_count != 1 || torchfea_fix_nodes(model, "Tet", "Fixed") != TORCHFEA_OK ||
-        torchfea_add_pressure(model, "Tet", "Loaded", 0.06, "pressure-1") != TORCHFEA_OK ||
-        torchfea_add_pressure(model, "Tet", "Loaded", 0.06, "pressure-1") !=
+    const char definition[] = "{\"root\":7,\"classes\":{}}";
+    const char source[] = "*Node\n1, 0, 0, 0\n";
+    uint32_t hashes[2];
+    char *document = NULL;
+    size_t length = 0;
+    if (torchfea_definition_hash(definition, sizeof(definition)-1, NULL, 0, false, hashes) != TORCHFEA_OK ||
+        hashes[0] != hashes[1] ||
+        torchfea_inp_parse_document(source, sizeof(source)-1, &document, &length) != TORCHFEA_OK ||
+        length == 0 || document[0] != '[')
+    {
+        torchfea_library_free_bytes(document);
+        goto finish;
+    }
+    torchfea_library_free_bytes(document);
+    if (torchfea_model_read_inp(p_argv[1], &model) != TORCHFEA_OK ||
+        torchfea_assembly_get_mesh(model, "Loaded", &mesh) != TORCHFEA_OK || mesh.m_node_count != 4 ||
+        mesh.m_face_count != 1 || torchfea_assembly_fix_nodes(model, "Tet", "Fixed") != TORCHFEA_OK ||
+        torchfea_assembly_add_pressure(model, "Tet", "Loaded", 0.06, "pressure-1") != TORCHFEA_OK ||
+        torchfea_assembly_add_pressure(model, "Tet", "Loaded", 0.06, "pressure-1") !=
             TORCHFEA_INVALID_ARGUMENT ||
-        torchfea_solve(model, NULL, 0, 1e-12, NULL, &result) != TORCHFEA_OK)
+        torchfea_static_solver_solve(model, NULL, 0, 1e-12, NULL, &result) != TORCHFEA_OK)
     {
         goto finish;
     }
-    if (torchfea_coordinates(result, gc, 3, &size) != TORCHFEA_OK || size != 3 ||
+    if (!tensor_field_round_trip(model) || torchfea_result_coordinates(result, gc, 3, &size) != TORCHFEA_OK || size != 3 ||
         torchfea_assembly_field(model, TORCHFEA_FORCE, (torchfea_array){gc,3},
                                (torchfea_array){mesh.m_nodes,12}, (torchfea_array){&load,1},
                                residual, 3, &graph) != TORCHFEA_OK ||
-        torchfea_get_sensitivity(model, (torchfea_array){gc,3}, objective, work, graph, &gradient, 1) != TORCHFEA_OK)
+        torchfea_static_solver_get_sensitivity(model, (torchfea_array){gc,3}, objective, work, graph, &gradient, 1) != TORCHFEA_OK)
         goto finish;
-    torchfea_free_model(model);
+    torchfea_model_free(model);
     model = NULL;
-    if (torchfea_get_result_info(result, &info) == TORCHFEA_OK && info.m_node_count == 4 &&
+    if (torchfea_result_get_info(result, &info) == TORCHFEA_OK && info.m_node_count == 4 &&
         info.m_max_residual < 1e-12 &&
-        torchfea_displacement(result, displacement, 11) == TORCHFEA_INVALID_ARGUMENT &&
-        torchfea_displacement(result, displacement, 12) == TORCHFEA_OK && displacement[11] < 0 &&
+        torchfea_result_displacement(result, displacement, 11) == TORCHFEA_INVALID_ARGUMENT &&
+        torchfea_result_displacement(result, displacement, 12) == TORCHFEA_OK && displacement[11] < 0 &&
         isfinite(gradient) &&
         gradient < 0)
     {
@@ -82,10 +252,10 @@ int main(int p_argc, char **p_argv)
 finish:
     if (status)
     {
-        fprintf(stderr, "Native ABI test failed: %s\n", torchfea_error());
+        fprintf(stderr, "Native ABI test failed: %s\n", torchfea_library_error());
     }
-    torchfea_free_graph(graph);
-    torchfea_free_result(result);
-    torchfea_free_model(model);
+    torchfea_graph_free(graph);
+    torchfea_result_free(result);
+    torchfea_model_free(model);
     return status;
 }

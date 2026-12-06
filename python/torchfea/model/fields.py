@@ -7,6 +7,8 @@ from typing import TYPE_CHECKING
 
 import torch
 
+from torchfea import _capi
+
 if TYPE_CHECKING:
     from torchfea._native import ModelHandle
 
@@ -45,6 +47,4 @@ def evaluate_field(
         LibTorch field on the caller's tensors and returns its graph.
     """
     with model.tensor_assembly() as snapshot:
-        return torch.ops.torchfea.assembly_field(
-            snapshot, field == Field.FORCE, gc, nodes, loads
-        )
+        return _capi.assembly_field(snapshot, field == Field.FORCE, gc, nodes, loads)

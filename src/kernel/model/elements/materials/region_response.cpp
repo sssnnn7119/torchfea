@@ -29,10 +29,10 @@ namespace torchfea
         }
         if (p_region.m_law == "LinearElastic")
         {
-            const auto young = parameters.at(0), nu = parameters.at(1);
+            const auto [lambda, mu] = lame_parameters(parameters.at(0), parameters.at(1));
             return linear_elastic_response(p_gradient.transpose(-2, -1).reshape({-1, 3, 3}),
-                                           (young * nu / ((1 + nu) * (1 - 2 * nu))).reshape({-1}),
-                                           (young / (2 * (1 + nu))).reshape({-1}), p_derivatives, p_tangent);
+                                           lambda.reshape({-1}),
+                                           mu.reshape({-1}), p_derivatives, p_tangent);
         }
         if (p_region.m_law == "NeoHookean")
             return neo_hookean_response(p_gradient.transpose(-2, -1).reshape({-1, 3, 3}),

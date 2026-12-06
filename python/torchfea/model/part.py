@@ -1,13 +1,24 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, ClassVar
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any, Self
 
 import numpy as np
 import torch
 
+from torchfea import _capi, _records
+
 from ..interfaces import Serializable
-from ..utils import Rotation
 from . import elements
+from ._registry import (
+    ElementSets,
+    FaceSets,
+    IndexSets,
+    Midpoints,
+    NodeSets,
+    Registry,
+    registry_view,
+)
 from .elements import BaseElement, BaseSurface, Element_3D, surfaces
 from .obj_base import BaseObj
 
@@ -16,32 +27,88 @@ if TYPE_CHECKING:
 
     from pyvista import PolyData
 
-    from .. import Assembly
-    from ._imported_part import ImportedPart
-
 
 class _Surfaces(Serializable):
     """
     Class representing a set of surfaces in the finite element model.
 
     Attributes:
-        _serialized_attributes_exclude: Transient attributes excluded from the
-            serialized definition.
         _surface_dict: Named surface definitions and their face references.
         _surface_elements: Cached integration cells for each named surface.
         _initialized: Whether the model's transient data have been initialized.
     """
 
-    _serialized_attributes_exclude: ClassVar[list[str]] = [
-        "_surface_elements",
-        "_initialized",
-    ]
+    @property
+    def _initialized(self) -> bool:
+        """Return the native initialized value.
+
+        Returns:
+            Whether the model's transient data have been initialized.
+        """
+        return _capi.surfaces_get_initialized(self._definition_fields)
+
+    @_initialized.setter
+    def _initialized(self, value: bool) -> None:
+        """Update the native initialized value.
+
+        Args:
+            value: Whether the model's transient data have been initialized.
+        """
+        _capi.surfaces_set_initialized(self._definition_fields, value)
+
+    _surface_elements: dict[str, list[BaseSurface]]
+
+    @property
+    def _surface_dict(self) -> FaceSets:
+        """Return writable native face selections."""
+        return FaceSets(self._definition_fields)
+
+    @_surface_dict.setter
+    def _surface_dict(
+        self, selections: Mapping[str, list[tuple[np.ndarray, int]]]
+    ) -> None:
+        """Replace all named oriented face selections.
+
+        Args:
+            selections: Element labels and side numbers in each surface.
+        """
+        _capi.surfaces_replace_faces(
+            self._definition_fields,
+            {
+                name: [
+                    (torch.from_numpy(np.ascontiguousarray(rows)), side)
+                    for rows, side in faces
+                ]
+                for name, faces in selections.items()
+            },
+        )
+
+    @property
+    def _connectivity(self) -> dict[str, list[torch.Tensor]]:
+        """Read explicit face blocks from a native archive."""
+        try:
+            return _capi.surfaces_get_connectivity(self._definition_fields)
+        except (IndexError, RuntimeError) as error:
+            raise AttributeError("_connectivity") from error
+
+    @_connectivity.setter
+    def _connectivity(self, cells: dict[str, list[torch.Tensor]]) -> None:
+        """Restore archived face connectivity.
+
+        Args:
+            cells: Face blocks grouped by surface name.
+        """
+        _capi.surfaces_set_connectivity(self._definition_fields, cells)
+
+    def __new__(cls) -> Self:
+        """Allocate a wrapper with a cache for Python integration-face objects."""
+        obj = super().__new__(cls)
+        obj._surface_elements = {}
+        return obj
 
     def __init__(self) -> None:
         """Initialize Surfaces with the supplied configuration."""
-        self._surface_dict: dict[str, list[tuple[np.ndarray, int]]] = {}
-        self._surface_elements: dict[str, list[BaseSurface]] = {}
-        self._initialized: bool = False
+        _capi.surfaces_init(self._definition_fields)
 
     def initialize(self, part: Part) -> None:
         """
@@ -50,15 +117,7 @@ class _Surfaces(Serializable):
         Args:
             part: Part definition providing local geometry and element blocks.
         """
-        self._surface_elements = {}
-        for name in self._surface_dict:
-            element_now: list[BaseSurface] = part.extract_surfaces(name)
-            self._surface_elements[name] = element_now
-
-            # initialize the surface elements
-            for se in element_now:
-                se.initialize(part)
-                self._initialized = True
+        _records.initialize_surfaces(self, part)
 
     def get_elements(self, name: str) -> list[BaseSurface]:
         """
@@ -82,14 +141,7 @@ class _Surfaces(Serializable):
         Returns:
             torch.Tensor: Triangles of the surface set.
         """
-        surface_elements: list[BaseSurface] = self.get_elements(name)
-        if len(surface_elements) == 0:
-            raise ValueError(f"Surface set '{name}' not found in the model.")
-
-        triangles: list[Any] = []
-        for se in surface_elements:
-            triangles.append(se.trimesh)
-        return torch.cat(triangles, dim=0)
+        return _records.surface_triangles(self, name)
 
     def __getitem__(self, key: str) -> list[tuple[np.ndarray, int]]:
         """
@@ -111,7 +163,6 @@ class _Surfaces(Serializable):
             key (str): The name of the surface.
             value (list[tuple[np.ndarray, int]]): The surface data.
         """
-        getattr(self, "_connectivity", {}).pop(key, None)
         self._surface_dict[key] = value
 
     def __delitem__(self, key: str) -> None:
@@ -121,7 +172,6 @@ class _Surfaces(Serializable):
         Args:
             key: Name used to look up the stored entry.
         """
-        getattr(self, "_connectivity", {}).pop(key, None)
         del self._surface_dict[key]
         self._surface_elements.pop(key, None)
         self._initialized = False
@@ -160,20 +210,190 @@ class Part(Serializable):
     """
     Store a reusable mesh, its element blocks, named node sets and surfaces.
 
-    Attributes:
-        _serialized_attributes_exclude: Transient attributes excluded from the
-            serialized definition.
     """
 
-    _serialized_attributes_exclude: ClassVar[list[str]] = [
-        "mass_matrix_indices",
-        "mass_matrix_values",
-        "mid_pt_idxmap_torch",
-        "_gmsh_surface_sets",
-        "_gmsh_surface_nodes",
-        "_gmsh_volume_elements",
-        "_gmsh_vertex_nodes",
-    ]
+    @property
+    def nodes(self) -> torch.Tensor:
+        """Return the native nodes value.
+
+        Returns:
+            Nodes.
+        """
+        return _capi.part_get_nodes(self._definition_fields)
+
+    @nodes.setter
+    def nodes(self, value: torch.Tensor) -> None:
+        """Update the native nodes value.
+
+        Args:
+            value: Nodes.
+        """
+        _capi.part_set_nodes(self._definition_fields, value)
+
+    @property
+    def exterior_surface(self) -> str:
+        """Return the native exterior_surface value.
+
+        Returns:
+            Exterior surface.
+        """
+        return _capi.part_get_exterior_surface(self._definition_fields)
+
+    @exterior_surface.setter
+    def exterior_surface(self, value: str) -> None:
+        """Update the native exterior_surface value.
+
+        Args:
+            value: Exterior surface.
+        """
+        _capi.part_set_exterior_surface(self._definition_fields, value)
+
+    @property
+    def mass_matrix_indices(self) -> torch.Tensor | None:
+        """Return the native mass_matrix_indices value.
+
+        Returns:
+            Mass matrix indices.
+        """
+        return _capi.part_get_mass_matrix_indices(self._definition_fields)
+
+    @mass_matrix_indices.setter
+    def mass_matrix_indices(self, value: torch.Tensor | None) -> None:
+        """Update the native mass_matrix_indices value.
+
+        Args:
+            value: Mass matrix indices.
+        """
+        _capi.part_set_mass_matrix_indices(self._definition_fields, value)
+
+    @property
+    def mass_matrix_values(self) -> torch.Tensor | None:
+        """Return the native mass_matrix_values value.
+
+        Returns:
+            Mass matrix values.
+        """
+        return _capi.part_get_mass_matrix_values(self._definition_fields)
+
+    @mass_matrix_values.setter
+    def mass_matrix_values(self, value: torch.Tensor | None) -> None:
+        """Update the native mass_matrix_values value.
+
+        Args:
+            value: Mass matrix values.
+        """
+        _capi.part_set_mass_matrix_values(self._definition_fields, value)
+
+    @property
+    def mid_pt_idxmap_torch(self) -> torch.Tensor | None:
+        """Return the native mid_pt_idxmap_torch value.
+
+        Returns:
+            Mid pt idxmap torch.
+        """
+        return _capi.part_get_mid_pt_idxmap_torch(self._definition_fields)
+
+    @mid_pt_idxmap_torch.setter
+    def mid_pt_idxmap_torch(self, value: torch.Tensor | None) -> None:
+        """Update the native mid_pt_idxmap_torch value.
+
+        Args:
+            value: Mid pt idxmap torch.
+        """
+        _capi.part_set_mid_pt_idxmap_torch(self._definition_fields, value)
+
+    @property
+    def set_elements(self) -> IndexSets:
+        """Return the registered element sets.
+
+        Returns:
+            Live mapping of set names to local indices.
+        """
+        return ElementSets(self._definition_fields)
+
+    @set_elements.setter
+    def set_elements(self, tables: Mapping[str, np.ndarray]) -> None:
+        """Replace the element sets.
+
+        Args:
+            tables: Named local index arrays.
+        """
+        _capi.part_replace_set_elements(
+            self._definition_fields, _records.index_tensors(tables)
+        )
+
+    @property
+    def set_nodes(self) -> IndexSets:
+        """Return the registered node sets.
+
+        Returns:
+            Live mapping of set names to local indices.
+        """
+        return NodeSets(self._definition_fields)
+
+    @set_nodes.setter
+    def set_nodes(self, tables: Mapping[str, np.ndarray]) -> None:
+        """Replace the node sets.
+
+        Args:
+            tables: Named local index arrays.
+        """
+        _capi.part_replace_set_nodes(
+            self._definition_fields, _records.index_tensors(tables)
+        )
+
+    @property
+    def surfaces(self) -> _Surfaces | None:
+        """Resolve the surfaces from the native definition."""
+        fields = _capi.part_get_surfaces(self._definition_fields)
+        surface = None if fields is None else self._wrap_fields(fields)
+        self._child_wrappers[_capi.part_get_surfaces] = surface
+        return surface
+
+    @surfaces.setter
+    def surfaces(self, value: _Surfaces | None) -> None:
+        """Bind the surfaces to its native owner.
+
+        Args:
+            value: Child wrapper or None to clear the field.
+        """
+        _capi.part_set_surfaces(
+            self._definition_fields, None if value is None else value._definition_fields
+        )
+        self._child_wrappers[_capi.part_get_surfaces] = value
+
+    @property
+    def mid_pt_idxmap(self) -> Midpoints:
+        """Return the editable edge-to-midpoint mapping."""
+        return Midpoints(self._definition_fields)
+
+    @mid_pt_idxmap.setter
+    def mid_pt_idxmap(self, mapping: Mapping[tuple[int, int], int]) -> None:
+        """Replace the midpoints of all directed edges.
+
+        Args:
+            mapping: Directed edge keys and midpoint node indices.
+        """
+        _records.replace_midpoints(self._definition_fields, mapping)
+
+    @property
+    def elems(self) -> Registry[Element_3D]:
+        """Return the live elems collection on the native definition."""
+        return registry_view(
+            self, _capi.part_get_elems, _capi.part_get_elems(self._definition_fields)
+        )
+
+    @elems.setter
+    def elems(self, values: Mapping[str, Element_3D]) -> None:
+        """Replace the elems registered on this definition.
+
+        Args:
+            values: Child objects keyed by registration name.
+        """
+        registry = Registry(_capi.DefinitionRegistry())
+        registry.replace(values)
+        _capi.part_set_elems(self._definition_fields, registry._native)
+        self._registry_wrappers[_capi.part_get_elems] = registry._bindings
 
     def __init__(self, nodes: torch.Tensor) -> None:
         """
@@ -182,53 +402,11 @@ class Part(Serializable):
         Args:
             nodes: Nodal coordinates in connectivity order.
         """
-        self.nodes: torch.Tensor = nodes.cpu()
-        """
-        Nodes of the part.
-        Shape: (num_nodes, 3)
-        """
-        self.elems: dict[str, Element_3D] = {}
-        """
-        Elements of the part.
-        """
-
-        self.set_nodes: dict[str, np.ndarray] = {}
-        """Set of nodes for the part."""
-
-        self.set_elements: dict[str, np.ndarray] = {}
-        """Named element sets for selection, export, and CAE preprocessing."""
-
-        self.surfaces: _Surfaces = _Surfaces()
-        """Surfaces of the part."""
-
-        self.exterior_surface: str = "extern"
-        """Name of the immutable all-boundary surface set for this Part."""
-
-        self.mass_matrix_indices: torch.Tensor = None
-        """
-        Indices of the mass matrix.
-        """
-        self.mass_matrix_values: torch.Tensor = None
-        """
-        Values of the mass matrix.
-        """
-
-        self.mid_pt_idxmap: dict[tuple[int, int], int] = {}
-        """A mapping from edge (node index pair) to midpoint node index, used for quadratic element conversion."""
-
-        self.mid_pt_idxmap_torch: torch.Tensor = None
-        """Same mapping as mid_pt_idxmap but in torch.Tensor format for efficient lookup during FEA calculations.
-
-        [0]: node index 0 of the edge
-        [1]: node index 1 of the edge
-        [2]: midpoint node index corresponding to the edge
-        """
+        _capi.part_init(self._definition_fields, nodes)
 
     def initialize(self) -> None:
         """Bind model data and prepare the cached quantities used during assembly."""
-        for e in self.elems.values():
-            e.initialize(self.nodes)
-        self.surfaces.initialize(self)
+        _records.initialize_part(self)
 
     # region CAD
     def add_element(self, element: BaseElement, name: str | None = None) -> str:
@@ -243,10 +421,7 @@ class Part(Serializable):
             The name of the element.
         """
         if name is None:
-            number: int = len(self.elems)
-            while f"element-{number}" in self.elems:
-                number += 1
-            name = f"element-{number}"
+            return self.elems.add(None, element, "element")
         self.elems[name] = element
         return name
 
@@ -370,10 +545,7 @@ class Part(Serializable):
         Returns:
             Refine RGC.
         """
-        RGC_out: torch.Tensor = RGC
-        for e in self.elems.values():
-            RGC_out = e.refine_RGC(RGC_out, self.nodes)
-        return RGC_out
+        return _records.refine_part(self, RGC)
 
     def merge_elements(
         self, element_name_list: list[str], element_name_new: str
@@ -388,48 +560,9 @@ class Part(Serializable):
         Raises:
             ValueError: If elements are of different types or if any element name is not found.
         """
-        if len(element_name_list) < 2:
-            elems0: Element_3D = self.elems[element_name_list[0]]
-            self.add_element(elems0, name=element_name_new)
-            self.delete_element(element_name_list[0])
-            return
-
-        # Check if all elements exist
-        for name in element_name_list:
-            if name not in self.elems:
-                raise ValueError(f"Element '{name}' not found in the model")
-
-        # Check if all elements are of the same type
-        element_type: str = self.elems[element_name_list[0]].__class__.__name__
-        for name in element_name_list[1:]:
-            if self.elems[name].__class__.__name__ != element_type:
-                raise ValueError(
-                    f"Cannot merge elements of different types: {type(self.elems[name])} and {element_type}"
-                )
-
-        # Create a new element of the same type
-        merged_elems: list[Any] | torch.Tensor = []
-        merged_index: list[Any] | torch.Tensor = []
-        for name in element_name_list:
-            merged_elems.append(self.elems[name]._elems)
-            merged_index.append(self.elems[name]._elems_index)
-        merged_elems = torch.cat(merged_elems, dim=0)
-        merged_index = torch.cat(merged_index, dim=0)
-        merged_element: BaseElement = elements.initialize_element(
-            element_type=element_type,
-            elems_index=merged_index,
-            elems=merged_elems,
-            nodes=self.nodes,
+        _records.merge_part_blocks(
+            self, element_name_list, element_name_new, elements.initialize_element
         )
-
-        # Add merged element to the model
-        self.add_element(merged_element, name=element_name_new)
-
-        # Clean up the original elements if needed
-        for name in element_name_list:
-            self.delete_element(name)
-
-        return
 
     def convert_linear_to_quadratic_elements(
         self,
@@ -445,274 +578,12 @@ class Part(Serializable):
             new_element_name_list: Names for the new quadratic elements.
             if_update_setnodes: Whether to update node-set membership when modifying connectivity.
         """
-        if len(element_name_list) != len(new_element_name_list):
-            raise ValueError(
-                "element_name_list and new_element_name_list must have the same length."
-            )
-
-        if len(set(new_element_name_list)) != len(new_element_name_list):
-            raise ValueError("new_element_name_list contains duplicate names.")
-
-        supported_conversion: dict[str, str] = {
-            "C3D4": "C3D10",
-            "C3D6": "C3D15",
-            "C3D8": "C3D20",
-            "C3D8R": "C3D20",
-        }
-
-        selected: list[tuple[str, str, BaseElement]] = []
-        reserved_new_names: set[str] = set(self.elems.keys())
-
-        for old_name, new_name in zip(element_name_list, new_element_name_list):
-            if old_name not in self.elems:
-                raise ValueError(f"Element '{old_name}' not found in the model.")
-            if new_name in reserved_new_names and new_name != old_name:
-                raise ValueError(
-                    f"New element name '{new_name}' already exists in the model."
-                )
-
-            element: BaseElement = self.elems[old_name]
-            old_type: str = element.__class__.__name__
-            if old_type not in supported_conversion:
-                raise ValueError(f"Unsupported linear element type '{old_type}'.")
-
-            expected_new_type: str = supported_conversion[old_type]
-            if new_name != expected_new_type and new_name != old_name:
-                # We only verify the class type, not the text of the name,
-                # because user may pass an arbitrary new element name.
-                pass
-
-            selected.append((old_name, new_name, element))
-
-        edge_to_mid_index: dict[tuple[int, int], int] = {}
-        node_count: int = self.nodes.shape[0]
-
-        # extract all edges
-        edges_all: list[Any] | np.ndarray = []
-        for _, _, element in selected:
-            linear_edges_idx: list[list[int]] = self._get_linear_edges_for_element_type(
-                element.__class__.__name__
-            )
-            elems: torch.Tensor = element._elems
-            linear_edges: np.ndarray = elems[:, linear_edges_idx].cpu().numpy()
-            edges_all.append(linear_edges.reshape(-1, 2))
-        edges_all = np.concatenate(edges_all, axis=0)
-        edges_all = np.sort(
-            edges_all, axis=1
-        )  # sort node indices in each edge to avoid duplicates like (1,2) and (2,1)
-        large_number: Any = edges_all.max() + 1
-        edge_hash: Any = edges_all[:, 0] * large_number + edges_all[:, 1]
-        unique_indices: Any
-        _, unique_indices = np.unique(edge_hash, return_index=True)
-        unique_edges: np.ndarray = edges_all[unique_indices]
-
-        # create the mapping from edge to midpoint node index
-        for i, (n1, n2) in enumerate(unique_edges):
-            edge_to_mid_index[(n1.item(), n2.item())] = node_count + i
-            edge_to_mid_index[(n2.item(), n1.item())] = (
-                node_count + i
-            )  # add both directions for easy lookup
-
-        # create mid nodes for unique edges
-        new_node_tensor: torch.Tensor = self.nodes[unique_edges].mean(dim=1)
-        self.nodes = torch.cat([self.nodes, new_node_tensor], dim=0)
-
-        for old_name, new_name, element in selected:
-            old_type = element.__class__.__name__
-            new_type: str = supported_conversion[old_type]
-            new_connectivity: torch.Tensor = self._build_quadratic_connectivity(
-                old_type, element._elems, edge_to_mid_index
-            )
-
-            new_element: BaseElement = elements.initialize_element(
-                element_type=new_type,
-                elems_index=element._elems_index,
-                elems=new_connectivity,
-                part=self,
-            )
-            new_element.density = element.density
-            if isinstance(element.materials, dict):
-                new_element.materials = dict(element.materials)
-            else:
-                new_element.materials = element.materials
-            if hasattr(element, "material_element_indices"):
-                new_element.material_element_indices = {
-                    name: np.asarray(indices, dtype=int).copy()
-                    for name, indices in element.material_element_indices.items()
-                }
-
-            if new_name == old_name:
-                self.delete_element(old_name)
-                self.add_element(new_element, name=new_name)
-            else:
-                self.delete_element(old_name)
-                self.add_element(new_element, name=new_name)
-
-        self.mid_pt_idxmap = edge_to_mid_index
-        self.mid_pt_idxmap_torch = torch.tensor(
-            [[n1, n2, mid_idx] for (n1, n2), mid_idx in edge_to_mid_index.items()],
-            dtype=torch.long,
-        )
-
-        if if_update_setnodes:
-            for key in self.set_nodes:
-                set_nodes: np.ndarray = self.set_nodes[key]
-                new_set_nodes: set[Any] = set(set_nodes.tolist())
-                for n1, n2 in unique_edges:
-                    if n1 in new_set_nodes and n2 in new_set_nodes:
-                        mid_idx: int = edge_to_mid_index[(n1, n2)]
-                        new_set_nodes.add(mid_idx)
-                self.set_nodes[key] = np.sort(np.array(list(new_set_nodes)))
-
-    def _get_linear_edges_for_element_type(self, element_type: str) -> list[list[int]]:
-        """
-        Look up the vertex pairs that bound each edge of a linear cell.
-
-        Args:
-            element_type: Abaqus element type identifying the block.
-
-        Returns:
-            Get linear edges for element type.
-        """
-        if element_type == "C3D4":
-            return [[0, 1], [1, 2], [0, 2], [0, 3], [1, 3], [2, 3]]
-        if element_type == "C3D6":
-            return [
-                [0, 1],
-                [1, 2],
-                [0, 2],
-                [3, 4],
-                [4, 5],
-                [3, 5],
-                [0, 3],
-                [1, 4],
-                [2, 5],
-            ]
-        if element_type in ["C3D8", "C3D8R"]:
-            return [
-                [0, 1],
-                [1, 2],
-                [2, 3],
-                [3, 0],
-                [4, 5],
-                [5, 6],
-                [6, 7],
-                [7, 4],
-                [0, 4],
-                [1, 5],
-                [2, 6],
-                [3, 7],
-            ]
-        raise ValueError(
-            f"Unsupported element type '{element_type}' for edge extraction."
-        )
-
-    def _build_quadratic_connectivity(
-        self,
-        element_type: str,
-        elems: torch.Tensor,
-        edge_to_mid_index: dict[tuple[int, int], int],
-    ) -> torch.Tensor:
-        """
-        Insert edge midpoints into the quadratic element connectivity.
-
-        Args:
-            element_type: Abaqus element type identifying the block.
-            elems: Zero-based element connectivity in node order.
-            edge_to_mid_index: Mapping from an undirected edge to its shared midpoint node index.
-
-        Returns:
-            Build quadratic connectivity.
-        """
-
-        def mid(i: int, j: int) -> torch.Tensor:
-            """
-            Mid.
-
-            Args:
-                i: I.
-                j: J.
-
-            Returns:
-                Mid.
-            """
-            edge0: np.ndarray = elems[:, i].cpu().numpy()
-            edge1: np.ndarray = elems[:, j].cpu().numpy()
-            mid_idx: torch.Tensor = torch.tensor(
-                [edge_to_mid_index[(n1, n2)] for n1, n2 in zip(edge0, edge1)],
-                dtype=torch.long,
-                device=elems.device,
-            )
-            return mid_idx
-
-        if element_type == "C3D4":
-            return torch.stack(
-                [
-                    elems[:, 0],
-                    elems[:, 1],
-                    elems[:, 2],
-                    elems[:, 3],
-                    mid(0, 1),
-                    mid(1, 2),
-                    mid(0, 2),
-                    mid(0, 3),
-                    mid(1, 3),
-                    mid(2, 3),
-                ],
-                dim=1,
-            )
-
-        if element_type == "C3D6":
-            return torch.stack(
-                [
-                    elems[:, 0],
-                    elems[:, 1],
-                    elems[:, 2],
-                    elems[:, 3],
-                    elems[:, 4],
-                    elems[:, 5],
-                    mid(0, 1),
-                    mid(1, 2),
-                    mid(0, 2),
-                    mid(3, 4),
-                    mid(4, 5),
-                    mid(3, 5),
-                    mid(0, 3),
-                    mid(1, 4),
-                    mid(2, 5),
-                ],
-                dim=1,
-            )
-
-        if element_type in ["C3D8", "C3D8R"]:
-            return torch.stack(
-                [
-                    elems[:, 0],
-                    elems[:, 1],
-                    elems[:, 2],
-                    elems[:, 3],
-                    elems[:, 4],
-                    elems[:, 5],
-                    elems[:, 6],
-                    elems[:, 7],
-                    mid(0, 1),
-                    mid(1, 2),
-                    mid(2, 3),
-                    mid(3, 0),
-                    mid(4, 5),
-                    mid(5, 6),
-                    mid(6, 7),
-                    mid(7, 4),
-                    mid(0, 4),
-                    mid(1, 5),
-                    mid(2, 6),
-                    mid(3, 7),
-                ],
-                dim=1,
-            )
-
-        raise ValueError(
-            f"Unsupported element type '{element_type}' for quadratic connectivity."
+        _records.elevate_part(
+            self,
+            element_name_list,
+            new_element_name_list,
+            if_update_setnodes,
+            elements.initialize_element,
         )
 
     def extract_surfaces(self, name: str) -> list[BaseSurface]:
@@ -728,22 +599,7 @@ class Part(Serializable):
         Raises:
             ValueError: If the surface set is not found.
         """
-        if name in getattr(self.surfaces, "_connectivity", {}):
-            return [
-                surfaces.initialize_surfaces(rows)
-                for rows in self.surfaces._connectivity[name]
-            ]
-        surface: list[Any] = []
-        for surf_index in self.surfaces[name]:
-            elem_ind: np.ndarray = surf_index[0]
-            surf_ind: int = surf_index[1]
-            for e in self.elems.values():
-                s_now: list[BaseSurface] = e.extract_surface(surf_ind, elem_ind)
-                surface += s_now
-        if len(surface) == 0:
-            raise ValueError(f"Surface {surf_ind} not found in the model.")
-        else:
-            return surfaces.merge_surfaces(surface)
+        return _records.extract_part_surfaces(self, name, surfaces.initialize_surfaces)
 
     def export_inp(self, file_path: str, part_name: str = "Part-1") -> None:
         """
@@ -760,82 +616,16 @@ class Part(Serializable):
             file_path: Filesystem path for the requested operation.
             part_name: Name of the part definition used by this instance.
         """
-        with open(file_path, "w", encoding="utf-8", newline="\n") as f:
-            f.write("** Generated by torchfea Part.export_inp\n")
-            f.write(f"*Part, name={part_name}\n")
+        from pathlib import Path
 
-            # Write nodes
-            f.write("*Node\n")
-            for node_id, node in enumerate(self.nodes, start=1):
-                coords: list[Any] = node.tolist()
-                f.write(f"{node_id}, {coords[0]}, {coords[1]}, {coords[2]}\n")
+        from .._native import lib
+        from ..inp import _document_result, _encode_fields
 
-            # Write elements grouped by Abaqus element type
-            elements_by_type: dict[str, list[BaseElement]] = {}
-            for element in self.elems.values():
-                elem_type: str = element.__class__.__name__
-                elements_by_type.setdefault(elem_type, []).append(element)
-
-            for elem_type, element_list in elements_by_type.items():
-                f.write(f"*Element, type={elem_type}\n")
-                for element in element_list:
-                    connectivity: torch.Tensor = element._elems
-                    element_ids: torch.Tensor = element._elems_index
-                    for elem_row, elem_id in zip(connectivity, element_ids):
-                        node_ids: list[str] = [
-                            str(int(node_id.item()) + 1) for node_id in elem_row
-                        ]
-                        f.write(
-                            f"{int(elem_id.item()) + 1}, " + ", ".join(node_ids) + "\n"
-                        )
-
-            # Write node sets
-            for set_name, node_list in self.set_nodes.items():
-                sorted_nodes: list[Any] = sorted(
-                    np.asarray(node_list, dtype=int).tolist()
-                )
-                if len(sorted_nodes) == 0:
-                    continue
-                f.write(f"*Nset, nset={set_name}\n")
-                for i in range(0, len(sorted_nodes), 10):
-                    line_nodes: list[Any] = sorted_nodes[i : i + 10]
-                    f.write(
-                        ", ".join(str(node_id + 1) for node_id in line_nodes) + "\n"
-                    )
-
-            # Write surfaces
-            for set_name, element_list in self.set_elements.items():
-                sorted_elements: list[Any] = sorted(
-                    np.asarray(element_list, dtype=int).tolist()
-                )
-                if not sorted_elements:
-                    continue
-                f.write(f"*Elset, elset={set_name}\n")
-                for i in range(0, len(sorted_elements), 10):
-                    f.write(
-                        ", ".join(
-                            str(element_id + 1)
-                            for element_id in sorted_elements[i : i + 10]
-                        )
-                        + "\n"
-                    )
-
-            for surface_name in self.surfaces:
-                surface_items: Any = self.surfaces[surface_name]
-                if len(surface_items) == 0:
-                    continue
-                f.write(f"*Surface, type=ELEMENT, name={surface_name}\n")
-                for elem_ids, surface_index in surface_items:
-                    if isinstance(elem_ids, np.ndarray):
-                        elem_ids_iter: list[int] = elem_ids.ravel().tolist()
-                    elif isinstance(elem_ids, (list, tuple)):
-                        elem_ids_iter = list(elem_ids)
-                    else:
-                        elem_ids_iter = [int(elem_ids)]
-                    for elem_id in elem_ids_iter:
-                        f.write(f"{int(elem_id) + 1}, S{int(surface_index) + 1}\n")
-
-            f.write("*End Part\n")
+        tables = _records.part_export_fields(self, part_name)
+        source: str = _document_result(
+            lib.torchfea_inp_export_part, _encode_fields(tables)
+        )
+        Path(file_path).write_bytes(source.encode("utf-8", "surrogateescape"))
 
     # endregion
 
@@ -855,10 +645,7 @@ class Part(Serializable):
         Returns:
             Potential energy at the supplied displacement.
         """
-        p: torch.Tensor = torch.tensor(0.0)
-        for e in self.elems.values():
-            p = p + e.potential_Energy(RGC, rotation_matrix=rotation_matrix)
-        return p
+        return _records.part_response(self, RGC, rotation_matrix, "energy")
 
     def structural_stiffness(
         self, RGC: torch.Tensor, rotation_matrix: torch.Tensor | None = None
@@ -874,28 +661,7 @@ class Part(Serializable):
         Returns:
             Sparse structural tangent at the supplied displacement.
         """
-        K_values: list[Any] | torch.Tensor = []
-        K_indices: list[Any] | torch.Tensor = []
-        R_values: list[Any] | torch.Tensor = []
-        R_indices: list[Any] | torch.Tensor = []
-        for e in self.elems.values():
-            Ra_indice: torch.Tensor
-            Ra_values: torch.Tensor
-            Ka_indice: torch.Tensor
-            Ka_value: torch.Tensor
-            Ra_indice, Ra_values, Ka_indice, Ka_value = e.structural_Force(
-                RGC=RGC, rotation_matrix=rotation_matrix
-            )
-            K_values.append(Ka_value)
-            K_indices.append(Ka_indice)
-            R_values.append(Ra_values)
-            R_indices.append(Ra_indice)
-
-        K_indices = torch.cat(K_indices, dim=1)
-        K_values = torch.cat(K_values, dim=0)
-        R_indices = torch.cat(R_indices, dim=0)
-        R_values = torch.cat(R_values, dim=0)
-        return R_indices, R_values, K_indices, K_values
+        return _records.part_response(self, RGC, rotation_matrix, "tangent")
 
     def structural_force(
         self, RGC: torch.Tensor, rotation_matrix: torch.Tensor | None = None
@@ -911,19 +677,7 @@ class Part(Serializable):
         Returns:
             Internal force for the part at its current displacement.
         """
-        R_values: list[Any] | torch.Tensor = []
-        R_indices: list[Any] | torch.Tensor = []
-        for e in self.elems.values():
-            Ra_indice: torch.Tensor
-            Ra_values: torch.Tensor
-            Ra_indice, Ra_values = e.structural_Force(
-                RGC=RGC, rotation_matrix=rotation_matrix, if_onlyforce=True
-            )
-            R_values.append(Ra_values)
-            R_indices.append(Ra_indice)
-        R_indices = torch.cat(R_indices, dim=0)
-        R_values = torch.cat(R_values, dim=0)
-        return R_indices, R_values
+        return _records.part_response(self, RGC, rotation_matrix, "force")
 
     # endregion
 
@@ -942,19 +696,7 @@ class Part(Serializable):
         Returns:
             Sparse mass indices and their corresponding values.
         """
-        M_indices: list[Any] | torch.Tensor = []
-        M_values: list[Any] | torch.Tensor = []
-        for e in self.elems.values():
-            Me_indice: torch.Tensor
-            Me_value: torch.Tensor
-            Me_indice, Me_value = e.get_mass_matrix(rotation_matrix=rotation_matrix)
-            M_indices.append(Me_indice)
-            M_values.append(Me_value)
-
-        M_indices = torch.cat(M_indices, dim=1)
-        M_values = torch.cat(M_values, dim=0)
-
-        return M_indices, M_values
+        return _records.part_response(self, None, rotation_matrix, "mass")
 
     # endregion
 
@@ -967,20 +709,7 @@ class Part(Serializable):
         Returns:
             pv.PolyData: The mesh of the Part.
         """
-        import pyvista as pv
-
-        if surf_name is None:
-            surf_name = getattr(self, "exterior_surface", "extern")
-            triangles: np.ndarray = self.surfaces.get_trimesh(surf_name).cpu().numpy()
-        else:
-            triangles = self.surfaces.get_trimesh(surf_name).cpu().numpy()
-        nodes_transformed: np.ndarray = self.nodes.detach().cpu().numpy()
-
-        mesh: PolyData = pv.PolyData(
-            nodes_transformed,
-            np.hstack([np.full((triangles.shape[0], 1), 3), triangles]),
-        )
-        return mesh
+        return _records.part_mesh_view(self, surf_name, None, False)
 
 
 class Instance(BaseObj):
@@ -988,8 +717,6 @@ class Instance(BaseObj):
     Place a part in an assembly with a translation and rotation.
 
     Attributes:
-        _serialized_attributes_exclude: Transient attributes excluded from the
-            serialized definition.
         part_name: Name of the part definition used by this instance.
         part: Part definition providing local geometry and element blocks.
         rotation_matrix: Rotation mapping local vector components into the global
@@ -998,9 +725,95 @@ class Instance(BaseObj):
         _rotation: Rotation vector placing the part in global axes.
     """
 
-    _serialized_attributes_exclude: ClassVar[list[str]] = [
-        "part",
-    ]
+    @property
+    def part_name(self) -> str:
+        """Return the native part_name value.
+
+        Returns:
+            Name of the part definition used by this instance.
+        """
+        return _capi.instance_get_part_name(self._definition_fields)
+
+    @part_name.setter
+    def part_name(self, value: str) -> None:
+        """Update the native part_name value.
+
+        Args:
+            value: Name of the part definition used by this instance.
+        """
+        _capi.instance_set_part_name(self._definition_fields, value)
+
+    @property
+    def _translation(self) -> torch.Tensor:
+        """Return the native translation value.
+
+        Returns:
+            Translation from part to assembly coordinates.
+        """
+        return _capi.instance_get_translation(self._definition_fields)
+
+    @_translation.setter
+    def _translation(self, value: torch.Tensor) -> None:
+        """Update the native translation value.
+
+        Args:
+            value: Translation from part to assembly coordinates.
+        """
+        _capi.instance_set_translation(self._definition_fields, value)
+
+    @property
+    def _rotation(self) -> torch.Tensor:
+        """Return the native rotation value.
+
+        Returns:
+            Rotation vector placing the part in global axes.
+        """
+        return _capi.instance_get_rotation(self._definition_fields)
+
+    @_rotation.setter
+    def _rotation(self, value: torch.Tensor) -> None:
+        """Update the native rotation value.
+
+        Args:
+            value: Rotation vector placing the part in global axes.
+        """
+        _capi.instance_set_rotation(self._definition_fields, value)
+
+    @property
+    def rotation_matrix(self) -> torch.Tensor | None:
+        """Return the native rotation_matrix value.
+
+        Returns:
+            Rotation mapping local vector components into the global.
+        """
+        return _capi.instance_get_rotation_matrix(self._definition_fields)
+
+    @rotation_matrix.setter
+    def rotation_matrix(self, value: torch.Tensor | None) -> None:
+        """Update the native rotation_matrix value.
+
+        Args:
+            value: Rotation mapping local vector components into the global.
+        """
+        _capi.instance_set_rotation_matrix(self._definition_fields, value)
+
+    @property
+    def part(self) -> Part | None:
+        """Resolve the part from the native definition."""
+        fields = _capi.instance_get_part(self._definition_fields)
+        return self._wrap_fields(fields) if fields is not None else None
+
+    @part.setter
+    def part(self, value: Part | None) -> None:
+        """Bind the part to its native owner.
+
+        Args:
+            value: Child wrapper or None to clear the field.
+        """
+        _capi.instance_set_part(
+            self._definition_fields, None if value is None else value._definition_fields
+        )
+        self._child_wrappers[_capi.instance_get_part] = value
 
     def __init__(
         self,
@@ -1016,34 +829,7 @@ class Instance(BaseObj):
             translation: Optional instance translation vector.
             rotation: Optional instance rotation vector.
         """
-
-        super().__init__()
-
-        self.part_name: str = part_name
-
-        self.part: Part | ImportedPart | None = None
-
-        if translation is not None:
-            self._translation: torch.Tensor = torch.as_tensor(
-                translation, dtype=torch.get_default_dtype(), device="cpu"
-            )
-        else:
-            self._translation: torch.Tensor = torch.zeros(3, device="cpu")
-            """the translation vector of the instance"""
-
-        if rotation is not None:
-            self._rotation: torch.Tensor = torch.as_tensor(
-                rotation, dtype=torch.get_default_dtype(), device="cpu"
-            )
-        else:
-            self._rotation: torch.Tensor = torch.zeros(3, device="cpu")
-            """the rotation vector of the instance defined in exponential map"""
-
-        self.rotation_matrix: torch.Tensor = (
-            Rotation.from_rotvec(self._rotation).as_matrix()
-            if torch.any(self._rotation != 0)
-            else None
-        )
+        _capi.instance_init(self._definition_fields, part_name, translation, rotation)
 
     @property
     def exterior_surface(self) -> str | None:
@@ -1093,9 +879,7 @@ class Instance(BaseObj):
         Returns:
             Nodes.
         """
-        return self._transform(self.part.nodes, self._rotation) + self._translation.to(
-            self.part.nodes
-        )
+        return _capi.placed_nodes(self.part.nodes, self._rotation, self._translation)
 
     @property
     def surfaces(self) -> _Surfaces:
@@ -1117,26 +901,6 @@ class Instance(BaseObj):
         """
         return self.part.set_nodes
 
-    @staticmethod
-    def _transform(
-        vector0: torch.Tensor, rotation_vector: torch.Tensor | None = None
-    ) -> torch.Tensor:
-        """
-        Rotate a 3D vector by a rotation vector
-
-        Args:
-            vector0: 3D vector (n, 3)
-            rotation_vector: rotation vector (3,)
-
-        Returns:
-            3D vector (n, 3)
-        """
-        vector0 = vector0.view(-1, 3)
-        if rotation_vector is None:
-            return vector0
-
-        return Rotation.from_rotvec(rotation_vector.to(vector0)).apply(vector0)
-
     def set_required_DoFs(self, RGC_remain_index: list[np.ndarray]) -> list[np.ndarray]:
         """
         Update the masks identifying independent degrees of freedom.
@@ -1148,29 +912,7 @@ class Instance(BaseObj):
         Returns:
             Updated masks identifying the retained redundant coordinate components.
         """
-        for e in self.part.elems.values():
-            RGC_remain_index[self._RGC_index] = e.set_required_DoFs(
-                RGC_remain_index[self._RGC_index]
-            )
-        return RGC_remain_index
-
-    def set_RGC_index(self, index: int) -> None:
-        """
-        Record the object's position in the list of coordinate fields.
-
-        Args:
-            index: Zero-based position in the requested collection.
-        """
-        super().set_RGC_index(index)
-
-    def initialize(self, assembly: Assembly) -> None:
-        """
-        Bind model data and prepare the cached quantities used during assembly.
-
-        Args:
-            assembly: Assembly providing the model geometry and registered objects.
-        """
-        super().initialize(assembly=assembly)
+        return _records.instance_fields(self, RGC_remain_index, True)
 
     def get_mass_matrix(self) -> tuple[torch.Tensor, torch.Tensor]:
         """
@@ -1179,10 +921,7 @@ class Instance(BaseObj):
         Returns:
             Sparse mass indices and their corresponding values.
         """
-        mass_indices: torch.Tensor
-        mass_values: torch.Tensor
-        mass_indices, mass_values = self.part.get_mass_matrix(self.rotation_matrix)
-        return mass_indices + self._index_start, mass_values
+        return _records.instance_response(self, None, "mass")
 
     def refine_RGC(self, RGC: list[torch.Tensor]) -> list[torch.Tensor]:
         """
@@ -1194,9 +933,7 @@ class Instance(BaseObj):
         Returns:
             Refine RGC.
         """
-        RGC_out: list[torch.Tensor] = RGC
-        RGC_out[self._RGC_index] = self.part.refine_RGC(RGC[self._RGC_index])
-        return RGC_out
+        return _records.instance_fields(self, RGC, False)
 
     def potential_energy(self, RGC: list[torch.Tensor]) -> torch.Tensor:
         """
@@ -1208,9 +945,7 @@ class Instance(BaseObj):
         Returns:
             Potential energy at the supplied displacement.
         """
-        return self.part.potential_energy(
-            RGC=RGC[self._RGC_index], rotation_matrix=self.rotation_matrix
-        )
+        return _records.instance_response(self, RGC, "energy")
 
     def structural_stiffness(
         self,
@@ -1233,24 +968,8 @@ class Instance(BaseObj):
         Returns:
             Sparse structural tangent at the supplied displacement.
         """
-        if if_onlyforce:
-            R_indices: torch.Tensor
-            R_values: torch.Tensor
-            R_indices, R_values = self.part.structural_force(
-                RGC[self._RGC_index], rotation_matrix=self.rotation_matrix
-            )
-            return R_indices + self._index_start, R_values
-
-        K_indices: torch.Tensor
-        K_values: torch.Tensor
-        R_indices, R_values, K_indices, K_values = self.part.structural_stiffness(
-            RGC[self._RGC_index], rotation_matrix=self.rotation_matrix
-        )
-        return (
-            R_indices + self._index_start,
-            R_values,
-            K_indices + self._index_start,
-            K_values,
+        return _records.instance_response(
+            self, RGC, "force" if if_onlyforce else "tangent"
         )
 
     def extract_surfaces(self, name: str) -> list[BaseSurface]:
@@ -1280,36 +999,7 @@ class Instance(BaseObj):
         Returns:
             The mesh of the instance.
         """
-        import pyvista as pv
-
-        if hasattr(self.part, "_view"):
-            mesh: PolyData = self.part.get_mesh(surf_name)
-            if RGC is not None:
-                rows: Any = mesh.point_data.get(
-                    "vtkOriginalPointIds", np.arange(mesh.n_points)
-                )
-                mesh.points = (
-                    mesh.points + RGC[self._RGC_index][rows].detach().cpu().numpy()
-                )
-            return mesh
-        if surf_name is None:
-            surf_name = self.exterior_surface
-        if surf_name == "":
-            return pv.PolyData()
-
-        triangles: np.ndarray = self.surfaces.get_trimesh(surf_name).cpu().numpy()
-        nodes_transformed: np.ndarray = self.nodes.detach().cpu().numpy()
-
-        if RGC is not None:
-            nodes_transformed = (
-                nodes_transformed + RGC[self._RGC_index].detach().cpu().numpy()
-            )
-
-        mesh = pv.PolyData(
-            nodes_transformed,
-            np.hstack([np.full((triangles.shape[0], 1), 3), triangles]),
-        )
-        return mesh
+        return _records.part_mesh_view(self, surf_name, RGC, True)
 
     def show(
         self, RGC: list[torch.Tensor] | None = None, surf_name: str | None = None

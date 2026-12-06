@@ -22,7 +22,7 @@ CMake 通过 oneMKL 的官方配置链接 LP64 接口。oneMKL 安装在自定�
 ./build/pressure_benchmark --device cuda --headless --output /tmp/pressure
 ```
 
-两个压力算例默认选择 CUDA，使用 CPU 时传入 `--device cpu`，指定显卡时传入 `--device cuda:1`。其他模型的静力求解器默认使用 CPU。Python 通过 `StaticImplicitSolver(device="cuda")` 选择设备，其他语言通过 `torchfea_set_solver_device(model, "cuda")` 设置。CUDA 运行需要 NVIDIA 驱动和带 CUDA 的 LibTorch，独立 C++ 程序从运行库搜索路径加载 Linux 的 `libtorch_cuda.so` 或 Windows 的 `torch_cuda.dll`。
+两个压力算例默认选择 CUDA，使用 CPU 时传入 `--device cpu`，指定显卡时传入 `--device cuda:1`。其他模型的静力求解器默认使用 CPU。Python 通过 `StaticImplicitSolver(device="cuda")` 选择设备，其他语言通过 `torchfea_static_solver_set_device(model, "cuda")` 设置。CUDA 运行需要 NVIDIA 驱动和带 CUDA 的 LibTorch，独立 C++ 程序从运行库搜索路径加载 Linux 的 `libtorch_cuda.so` 或 Windows 的 `torch_cuda.dll`。
 
 CUDA 模式在显卡上计算单元和压力的能量、解析残差、切线与节点稀疏组装。约束矩阵的约化在 CPU 上完成。Newton 步按旧版判据在 CUDA CG 与 CPU 稀疏直接求解之间切换，伴随方程使用 CPU 直接分解，残差对设计变量的导数沿同一条 LibTorch 计算图反传。C ABI 通过主机缓冲区交换数据。Python 侧的模型、压力和设计变量均使用 CPU 张量。即使选择 `device="cuda"`，`result.GC`、`result.displacement`、载荷雅可比和伴随灵敏度也都在 CPU；设计映射和目标函数回调直接操作 CPU 张量。
 
@@ -30,7 +30,7 @@ CUDA 模式在显卡上计算单元和压力的能量、解析残差、切线与
 
 ## 求解日志
 
-日志默认关闭。C 和 C++ 可用 `torchfea_enable_logging(TORCHFEA_LOG_INFO, "fea.log", TORCHFEA_LOG_DEBUG)` 配置日志。Python 沿用旧版接口，直接配置同一个 C++ 日志系统。
+日志默认关闭。C 和 C++ 可用 `torchfea_logger_enable(TORCHFEA_LOG_INFO, "fea.log", TORCHFEA_LOG_DEBUG)` 配置日志。Python 沿用旧版接口，直接配置同一个 C++ 日志系统。
 
 ```python
 import logging
@@ -45,7 +45,7 @@ logger = torchfea.enable_logging(
 
 ## Python 绑定
 
-从仓库运行 `uv sync` 可创建开发环境，也可以用 `python -m pip install .` 安装。Eigen 头文件随源码包分发。wheel 中已编译的内核无需在运行时加载 Eigen。Linux / Windows x86-64 源码构建还会安装配套的 oneMKL 开发包与运行库。本机需要 C++20 编译器、CMake 和 libzip 开发包。独立 CMake 构建仍按上面的原生 SDK 步骤配置。本地测试还可通过环境变量 `TORCHFEA_LIBRARY` 指定已构建的动态库，并设置 `PYTHONPATH=python`。
+从仓库运行 `uv sync` 可创建开发环境，也可以用 `python -m pip install .` 安装。Eigen 头文件随源码包分发。wheel 中已编译的内核无需在运行时加载 Eigen。Linux / Windows x86-64 源码构建还会安装配套的 oneMKL 开发包与运行库。本机需要 C++20 编译器、CMake 和 libzip 开发包。独立 CMake 构建仍按上面的原生 SDK 步骤配置。Python wheel 包含与独立 SDK 相同的动态库，以及通过 `ctypes` 调用它的 Python 包。导出的函数统一命名为 `torchfea_类名_方法名`，类名与方法名均使用 snake_case。本地测试还可通过环境变量 `TORCHFEA_LIBRARY` 指定已构建的动态库，并设置 `PYTHONPATH=python`。
 
 使用 uv 时，在仓库根目录执行 `uv run python examples/pressure_test/pressure_gradient.py --device cuda` 可运行完整的 C3D4 算例，输出位移分量的均方值及其对压力的导数。[Python 算例源码](examples/pressure_test/pressure_gradient.py)
 
@@ -75,9 +75,9 @@ print(pressure.grad)
 
 `fe.solve(GC0)` 的位置参数是初始广义坐标。载荷通过 `fe.assembly.add_load(...)` 和 `fe.assembly.get_load(name)` 设置。静力求解默认沿用旧版收敛判据，显式传入 `tolerance=` 时要求无穷范数残差达到该值。
 
-`fe.solve()` 返回 `torchfea.solver.StaticResult`。用 `result.GC` 访问约化自由度，用 `result.displacement` 访问节点位移。压力算例沿用旧版的 `fe.solver.get_sensitivity(result, design_vars, apply_func, compute_objective_func)`。在 `apply_func` 中可以把设计变量赋给部件的 `nodes`、已注册的载荷值，或同时赋给两者。求解器计算目标对约化坐标和设计变量的偏导，求解 `K W = -∂J/∂GC`，再对 `WᵀR` 求设计导数。节点位移通过约束运动学关联到 `GC`。Python 只调用用户定义的设计映射和目标函数。它们生成的张量通过 `torch.ops.torchfea` 直接传入 LibTorch，C++ 在同一张计算图上计算目标偏导和残差功导数。对求解结果调用 PyTorch `backward()` 时，C++ 的平衡态反向节点使用同一套伴随求解。
+`fe.solve()` 返回 `torchfea.solver.StaticResult`。用 `result.GC` 访问约化自由度，用 `result.displacement` 访问节点位移。压力算例沿用旧版的 `fe.solver.get_sensitivity(result, design_vars, apply_func, compute_objective_func)`。在 `apply_func` 中可以把设计变量赋给部件的 `nodes`、已注册的载荷值，或同时赋给两者。求解器计算目标对约化坐标和设计变量的偏导，求解 `K W = -∂J/∂GC`，再对 `WᵀR` 求设计导数。节点位移通过约束运动学关联到 `GC`。Python 只调用用户定义的设计映射和目标函数。它们生成的张量通过 C ABI 的张量句柄传入 LibTorch，C++ 在同一张计算图上计算目标偏导和残差功导数。对求解结果调用 PyTorch `backward()` 时，C++ 的平衡态反向节点使用同一套伴随求解。
 
-`result.save(path)` 和 `torchfea.solver.StaticResult.load(path)` 保存和读取平衡态。用匹配的模型对读回的结果调用 `get_sensitivity` 时，求解器恢复当时的载荷，在已有平衡态重新分解刚度矩阵。`torchfea_get_sensitivity` 是 C ABI 2 的通用入口，调用方提供目标偏导和残差功求导回调。更新旧的动态库时需要同步更新绑定并重新编译 C 调用方。需要用 `get_mesh()` 或 `show_all()` 可视化时，在 Python 环境中安装 PyVista。
+`result.save(path)` 和 `torchfea.solver.StaticResult.load(path)` 保存和读取平衡态。用匹配的模型对读回的结果调用 `get_sensitivity` 时，求解器恢复当时的载荷，在已有平衡态重新分解刚度矩阵。`torchfea_static_solver_get_sensitivity` 是 C ABI 3 的通用入口，调用方提供目标偏导和残差功求导回调。更新旧的动态库时需要同步更新绑定并重新编译 C 调用方。需要用 `get_mesh()` 或 `show_all()` 可视化时，在 Python 环境中安装 PyVista。
 
 ## 代码组织
 
@@ -85,7 +85,7 @@ print(pressure.grad)
 - `src/include/` 存放内核的私有声明，`src/kernel/` 以相同相对路径和文件名存放实现。内部模块沿用旧 Python 包的分工。
 - `model/elements/dimension3/` 放实体单元，`model/elements/materials/` 放本构，`model/loads/`、`model/boundarys/` 和 `model/constraints/` 分别管理载荷、边界和约束。
 - `model/assembly/` 负责能量、切线装配和自由度约化，`solver/static/` 负责 Newton 迭代、静力结果与伴随，`solver/sparse_solver` 封装稀疏直接求解。
-- `python/torchfea/` 管理模型句柄，通过 ctypes 调用 C ABI，通过 PyTorch 注册算子传递带计算图的张量。
+- `python/torchfea/` 管理模型句柄，通过 ctypes 调用 C ABI。Python 张量桥使用项目锁定的 PyTorch 版本提供的私有 `torch._C._aoti` 接口交换同一个 LibTorch 张量，保留稀疏布局和计算图。其他语言可以使用 DLPack 交换张量存储，通过 C ABI 的伴随接口使用求解导数。
 - `examples/pressure_test/` 包含 C++ 压力算例和 Python 压力梯度算例，`tests/` 包含小型非连续编号网格、归档往返和有限差分梯度回归。
 
 代码规范沿用 [cpgeo 编码规范原文](docs/CODING_RULES.md)。其中的曲面重建和网格拓扑算法描述属于 cpgeo，TorchFEA 的数值模块见 [内核模块说明](docs/cpp_kernel.md)。

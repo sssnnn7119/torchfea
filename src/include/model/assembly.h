@@ -45,6 +45,8 @@ namespace torchfea
         ///
         /// @param[in] p_load Load definition to register or evaluate.
         void add_load(Load p_load);
+        /// Copies load tensors before lending or cloning a numerical model.
+        void freeze_load_parameters();
         /// Counts the scalar parameters across registered loads.
         ///
         /// @return Number of scalar load parameters.

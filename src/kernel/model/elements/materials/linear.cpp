@@ -2,6 +2,11 @@
 
 namespace torchfea
 {
+    std::tuple<Tensor,Tensor> lame_parameters(const Tensor &p_young, const Tensor &p_poisson)
+    {
+        return {p_young*p_poisson/((1+p_poisson)*(1-2*p_poisson)), p_young/(2*(1+p_poisson))};
+    }
+
     MaterialResponse linear_elastic_response(const Tensor &p_gradient, const Tensor &p_lambda,
                                              const Tensor &p_mu, bool p_derivatives, bool p_tangent)
     {

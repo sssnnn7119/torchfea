@@ -7,6 +7,8 @@ from typing import TYPE_CHECKING, Any
 
 import torch
 
+from torchfea import _capi
+
 from ..basesolver import BaseSolver
 from .result import DynamicResult
 
@@ -30,6 +32,104 @@ class DynamicExplicitSolver(BaseSolver):
         GC: Independent generalized coordinates in assembly order.
     """
 
+    @property
+    def _time_end(self) -> float:
+        """Return the native time_end value.
+
+        Returns:
+            Final simulation time.
+        """
+        return _capi.dynamic_explicit_solver_get_time_end(self._definition_fields)
+
+    @_time_end.setter
+    def _time_end(self, value: float) -> None:
+        """Update the native time_end value.
+
+        Args:
+            value: Final simulation time.
+        """
+        _capi.dynamic_explicit_solver_set_time_end(self._definition_fields, value)
+
+    @property
+    def _time_per_storage(self) -> float:
+        """Return the native time_per_storage value.
+
+        Returns:
+            Time interval between recorded states.
+        """
+        return _capi.dynamic_explicit_solver_get_time_per_storage(
+            self._definition_fields
+        )
+
+    @_time_per_storage.setter
+    def _time_per_storage(self, value: float) -> None:
+        """Update the native time_per_storage value.
+
+        Args:
+            value: Time interval between recorded states.
+        """
+        _capi.dynamic_explicit_solver_set_time_per_storage(
+            self._definition_fields, value
+        )
+
+    @property
+    def _next_storage_time(self) -> float:
+        """Return the native next_storage_time value.
+
+        Returns:
+            Next simulation time at which a state is saved.
+        """
+        return _capi.dynamic_explicit_solver_get_next_storage_time(
+            self._definition_fields
+        )
+
+    @_next_storage_time.setter
+    def _next_storage_time(self, value: float) -> None:
+        """Update the native next_storage_time value.
+
+        Args:
+            value: Next simulation time at which a state is saved.
+        """
+        _capi.dynamic_explicit_solver_set_next_storage_time(
+            self._definition_fields, value
+        )
+
+    @property
+    def _deltaT(self) -> float:
+        """Return the native deltaT value.
+
+        Returns:
+            Current integration time step.
+        """
+        return _capi.dynamic_explicit_solver_get_delta_t(self._definition_fields)
+
+    @_deltaT.setter
+    def _deltaT(self, value: float) -> None:
+        """Update the native deltaT value.
+
+        Args:
+            value: Current integration time step.
+        """
+        _capi.dynamic_explicit_solver_set_delta_t(self._definition_fields, value)
+
+    @property
+    def GC(self) -> torch.Tensor:
+        """Return the native GC value.
+
+        Returns:
+            Independent generalized coordinates in assembly order.
+        """
+        return _capi.dynamic_explicit_solver_get_gc(self._definition_fields)
+
+    @GC.setter
+    def GC(self, value: torch.Tensor) -> None:
+        """Update the native GC value.
+
+        Args:
+            value: Independent generalized coordinates in assembly order.
+        """
+        _capi.dynamic_explicit_solver_set_gc(self._definition_fields, value)
+
     _GC_list: list[torch.Tensor]
     _GV_list: list[torch.Tensor]
     _GA_list: list[torch.Tensor]
@@ -44,10 +144,9 @@ class DynamicExplicitSolver(BaseSolver):
             time_per_storage: Time interval between saved states.
         """
         super().__init__()
-        self._time_end: float = time_end
-        self._time_per_storage: float = time_per_storage
-        self._next_storage_time: float = 0.0
-        self._deltaT: float = 0.0
+        _capi.dynamic_explicit_solver_init(
+            self._definition_fields, time_end, time_per_storage
+        )
 
     def estimate_critical_timestep(self, safety_factor: float = 0.8) -> float:
         """
@@ -59,7 +158,7 @@ class DynamicExplicitSolver(BaseSolver):
         Returns:
             Estimate critical timestep.
         """
-        return safety_factor * 5.0e-6
+        return _capi.critical_timestep(safety_factor)
 
     def initialize(self, assembly: Assembly) -> None:
         """
@@ -90,7 +189,7 @@ class DynamicExplicitSolver(BaseSolver):
         indices: torch.Tensor
         values: torch.Tensor
         indices, values = self.assembly.assemble_mass_matrix(GC)
-        return torch.ops.torchfea.inverse_lumped_mass(GC, indices, values)
+        return _capi.inverse_lumped_mass(GC, indices, values)
 
     def solve(
         self,
@@ -124,8 +223,8 @@ class DynamicExplicitSolver(BaseSolver):
             velocities: Any
             accelerations: Any
             times: Any
-            positions, velocities, accelerations, times = (
-                torch.ops.torchfea.explicit_dynamics(
+            positions, velocities, accelerations, times, self._next_storage_time = (
+                _capi.explicit_dynamics(
                     model,
                     GC0,
                     GV0,
@@ -140,8 +239,7 @@ class DynamicExplicitSolver(BaseSolver):
         self._GV_list.extend(velocities)
         self._GA_list.extend(accelerations)
         self._time_list.extend(times)
-        self._next_storage_time += (len(times) - 1) * self._time_per_storage
-        self.GC: torch.Tensor = positions[-1]
+        self.GC = positions[-1]
         return DynamicResult(
             self._GC_list,
             self._GV_list,

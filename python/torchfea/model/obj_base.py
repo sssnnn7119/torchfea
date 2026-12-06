@@ -1,9 +1,12 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, ClassVar
+from typing import TYPE_CHECKING, Self
 
 import numpy as np
 import torch
+
+from torchfea import _capi
+from torchfea.interfaces import _IndexList
 
 from ..interfaces import Serializable
 
@@ -15,43 +18,112 @@ class BaseObj(Serializable):
     """
     Share coordinate indexing and serialization across assembly objects.
 
-    Attributes:
-        _serialized_attributes_exclude: Transient attributes excluded from the
-            serialized definition.
     """
 
-    _serialized_attributes_exclude: ClassVar[list[str]] = [
-        "_assembly",
-        "_RGC_index",
-        "_index_start",
-    ]
+    @property
+    def enabled(self) -> bool | None:
+        """Return the native enabled value.
+
+        Returns:
+            Enabled.
+        """
+        return _capi.base_obj_get_enabled(self._definition_fields)
+
+    @enabled.setter
+    def enabled(self, value: bool | None) -> None:
+        """Update the native enabled value.
+
+        Args:
+            value: Enabled.
+        """
+        _capi.base_obj_set_enabled(self._definition_fields, value)
+
+    @property
+    def _index_start(self) -> int | None:
+        """Return the native index_start value.
+
+        Returns:
+            Index start.
+        """
+        return _capi.base_obj_get_index_start(self._definition_fields)
+
+    @_index_start.setter
+    def _index_start(self, value: int | None) -> None:
+        """Update the native index_start value.
+
+        Args:
+            value: Index start.
+        """
+        _capi.base_obj_set_index_start(self._definition_fields, value)
+
+    @property
+    def _RGC_requirements(self) -> int | _IndexList | tuple[int, ...]:
+        """Return the native RGC_requirements value.
+
+        Returns:
+            RGC requirements.
+        """
+        value = _capi.base_obj_get_rgc_requirements(self._definition_fields)
+        if isinstance(value, list):
+            return _IndexList(
+                self._definition_fields,
+                _capi.base_obj_get_rgc_requirements,
+                _capi.base_obj_set_rgc_requirements,
+            )
+        return value
+
+    @_RGC_requirements.setter
+    def _RGC_requirements(
+        self, value: int | _IndexList | tuple[int, ...] | list[int]
+    ) -> None:
+        """Update the native RGC_requirements value.
+
+        Args:
+            value: RGC requirements.
+        """
+        _capi.base_obj_set_rgc_requirements(
+            self._definition_fields,
+            list(value) if isinstance(value, _IndexList) else value,
+        )
+
+    @property
+    def _RGC_index(self) -> int | None:
+        """Return the native RGC_index value.
+
+        Returns:
+            RGC index.
+        """
+        return _capi.base_obj_get_rgc_index(self._definition_fields)
+
+    @_RGC_index.setter
+    def _RGC_index(self, value: int | None) -> None:
+        """Update the native RGC_index value.
+
+        Args:
+            value: RGC index.
+        """
+        _capi.base_obj_set_rgc_index(self._definition_fields, value)
+
+    __slots__ = ("_assembly",)
+    _assembly: Assembly | None
+
+    def __new__(cls, *args: object, **kwargs: object) -> Self:
+        """Allocate the wrapper before binding it to an assembly.
+
+        Args:
+            *args: Positional arguments consumed by the concrete constructor.
+            **kwargs: Keyword arguments consumed by the concrete constructor.
+
+        Returns:
+            Wrapper with an empty assembly backlink.
+        """
+        obj = super().__new__(cls)
+        obj._assembly = None
+        return obj
 
     def __init__(self) -> None:
         """Initialize Base Obj with the supplied configuration."""
-        super().__init__()
-        self._RGC_requirements: int | list[int] = [0]
-        """Number of redundant generalized coordinates required by this object."""
-        self._RGC_index: int = None
-        """Index of this object's redundant generalized coordinates."""
-        self._index_start: int = None
-        """Start index of this object's redundant generalized coordinates."""
-        self._assembly: Assembly = None
-        """Assembly containing this object."""
-        self.enabled: bool = True
-        """Whether this object participates in analysis."""
-
-    @property
-    def serialized_attributes(self) -> list[str]:
-        """
-        Return persistent object attributes.
-
-        Returns:
-            Persistent object attributes.
-        """
-        serialized_attrs: list[str] = super().serialized_attributes
-        serialized_attrs = [attr for attr in serialized_attrs if attr != "_assembly"]
-        serialized_attrs.append("_RGC_requirements")
-        return serialized_attrs
+        _capi.base_obj_init(self._definition_fields)
 
     def set_RGC_index(self, index: int) -> None:
         """

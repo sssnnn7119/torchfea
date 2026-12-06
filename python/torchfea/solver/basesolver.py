@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, Any
 
 import torch
 
@@ -15,19 +15,9 @@ class BaseSolver(Serializable):
     """
     Base class for all solvers in the FEA module.
 
-    Attributes:
-        _serialized_attributes_exclude: Transient attributes excluded from the
-            serialized definition.
     """
 
-    _serialized_attributes_exclude: ClassVar[list[str]] = [
-        "assembly",
-        "_iter_now",
-        "K_solver",
-        "K_sp",
-        "if_factorized",
-        "__low_alpha_count",
-    ]
+    assembly: Assembly
 
     def __init__(self) -> None:
         """
@@ -37,7 +27,7 @@ class BaseSolver(Serializable):
             nodes (torch.Tensor): The nodes of the finite element model.
         """
 
-        self.assembly: Assembly = None
+        self.assembly = None
         """ The assembly of the finite element model. """
 
     def initialize(self, assembly: Assembly, *args: Any, **kwargs: Any) -> None:

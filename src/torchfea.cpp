@@ -1,11 +1,16 @@
 #include "torchfea.h"
+#include "bindings/c_api.h"
 #include "bindings/tensor_assembly.h"
 #include "controller.h"
+#include "converters/inp.h"
+#include "model_hash.h"
 #include "model/assembly/mesh_builder.h"
 #include "model/elements/reference_cell.h"
 #include "utils/logger.h"
 #include "io/archive.h"
 #include "io/inp_records.h"
+#include "io/inp_document.h"
+#include "io/inp_views.h"
 #include "model/assembly/potential.h"
 #include <torch/csrc/autograd/autograd.h>
 #include <ATen/DynamicLibrary.h>
@@ -27,6 +32,10 @@ struct torchfea_result
 {
     StaticResult m_result;
 };
+struct torchfea_archive_record
+{
+    std::vector<std::string> m_fields;
+};
 struct torchfea_graph
 {
     std::vector<Tensor> m_inputs;
@@ -44,6 +53,17 @@ namespace
         {
             throw std::invalid_argument("Invalid TorchFEA handle, name, buffer or argument");
         }
+    }
+    /// Copies a document response into an owned C buffer released by torchfea_library_free_bytes.
+    /// @param[in] p_value Complete output bytes.
+    /// @param[out] p_fields Owned bytes.
+    /// @param[out] p_size Output byte count.
+    void copy_document_bytes(const std::string &p_value, char **p_fields, size_t *p_size)
+    {
+        auto bytes = std::make_unique<char[]>(p_value.size());
+        std::copy(p_value.begin(), p_value.end(), bytes.get());
+        *p_fields = bytes.release();
+        *p_size = p_value.size();
     }
     /// Converts a borrowed UTF-8 filename into a platform path.
     /// @param[in] p_utf8 Null-terminated input.
@@ -74,8 +94,26 @@ namespace
             return TORCHFEA_FAILURE;
         }
     }
+    /// Validates a length-delimited document request and returns native-owned response bytes.
+    template <class Operation>
+    torchfea_status document_result(const char *p_input, size_t p_length, char **p_output, size_t *p_size,
+                                    Operation p_operation)
+    {
+        return guarded([&] {
+            require(p_output && p_size);
+            *p_output = nullptr;
+            *p_size = 0;
+            require(p_input);
+            copy_document_bytes(p_operation(std::string_view(p_input, p_length)), p_output, p_size);
+        });
+    }
 } // namespace
-torchfea_status torchfea_create_assembly(const torchfea_instance_mesh *p_instances, size_t p_count,
+torchfea_status torchfea::set_api_error(const char *p_message, torchfea_status p_status)
+{
+    std::snprintf(last_error.data(), last_error.size(), "%s", p_message);
+    return p_status;
+}
+torchfea_status torchfea_assembly_create(const torchfea_instance_mesh *p_instances, size_t p_count,
                                          const torchfea_mesh_table *p_tables, size_t p_table_count,
                                          torchfea_model **p_out_model)
 {
@@ -101,7 +139,7 @@ torchfea_status torchfea_create_assembly(const torchfea_instance_mesh *p_instanc
         *p_out_model = model.release();
     });
 }
-torchfea_status torchfea_set_instance_enabled(torchfea_model *p_model, const char *p_name, bool p_enabled)
+torchfea_status torchfea_assembly_set_instance_enabled(torchfea_model *p_model, const char *p_name, bool p_enabled)
 {
     return guarded([&] {
         require(p_model && p_name);
@@ -115,7 +153,7 @@ torchfea_status torchfea_set_instance_enabled(torchfea_model *p_model, const cha
             assembly.m_disabled_instances.emplace(p_name);
     });
 }
-torchfea_status torchfea_input_text(const torchfea_model *p_model, const char **p_text, size_t *p_size)
+torchfea_status torchfea_model_input_text(const torchfea_model *p_model, const char **p_text, size_t *p_size)
 {
     return guarded([&] {
         require(p_model && p_text && p_size);
@@ -125,7 +163,7 @@ torchfea_status torchfea_input_text(const torchfea_model *p_model, const char **
         *p_size = input.size();
     });
 }
-torchfea_status torchfea_set_block_material(torchfea_model *p_model, const char *p_instance,
+torchfea_status torchfea_assembly_set_block_material(torchfea_model *p_model, const char *p_instance,
                                             const char *p_block, const char *p_region, const char *p_law,
                                             const int32_t *p_rows, size_t p_row_count,
                                             const torchfea_material_parameter *p_parameters, size_t p_count)
@@ -175,41 +213,41 @@ torchfea_status torchfea_set_block_material(torchfea_model *p_model, const char 
             *found = std::move(region);
     });
 }
-uint32_t torchfea_abi_version(void)
+uint32_t torchfea_library_version(void)
 {
     return TORCHFEA_ABI_VERSION;
 }
-const char *torchfea_error(void)
+const char *torchfea_library_error(void)
 {
     return last_error.data();
 }
-torchfea_status torchfea_enable_logging(int32_t p_level, const char *p_log_path, int32_t p_file_level)
+torchfea_status torchfea_logger_enable(int32_t p_level, const char *p_log_path, int32_t p_file_level)
 {
     return guarded([&] {
         Logger::instance().configure(p_level, p_log_path ? native_path(p_log_path) : std::filesystem::path{},
                                      p_file_level);
     });
 }
-void torchfea_disable_logging(void)
+void torchfea_logger_disable(void)
 {
     Logger::instance().disable();
 }
-torchfea_status torchfea_log_message(int32_t p_level, const char *p_name, const char *p_message)
+torchfea_status torchfea_logger_log(int32_t p_level, const char *p_name, const char *p_message)
 {
     return guarded([&] {
         require(p_name && p_message);
         Logger::instance().write(p_level, p_name, p_message);
     });
 }
-void torchfea_free_model(torchfea_model *p_model)
+void torchfea_model_free(torchfea_model *p_model)
 {
     delete p_model;
 }
-void torchfea_free_result(torchfea_result *p_result)
+void torchfea_result_free(torchfea_result *p_result)
 {
     delete p_result;
 }
-torchfea_status torchfea_read_inp(const char *p_path, torchfea_model **p_out_model)
+torchfea_status torchfea_model_read_inp(const char *p_path, torchfea_model **p_out_model)
 {
     return guarded([&] {
         require(p_out_model);
@@ -218,7 +256,7 @@ torchfea_status torchfea_read_inp(const char *p_path, torchfea_model **p_out_mod
         *p_out_model = new torchfea_model{FEAController::from_inp(FeaInp::read(native_path(p_path)))};
     });
 }
-torchfea_status torchfea_read_inp_text(const char *p_text, size_t p_length, torchfea_model **p_out_model)
+torchfea_status torchfea_model_read_inp_text(const char *p_text, size_t p_length, torchfea_model **p_out_model)
 {
     return guarded([&] {
         require(p_out_model);
@@ -226,6 +264,122 @@ torchfea_status torchfea_read_inp_text(const char *p_text, size_t p_length, torc
         require(p_text);
         *p_out_model = new torchfea_model{FEAController::from_inp(FeaInp{std::string(p_text, p_length)})};
     });
+}
+torchfea_status torchfea_archive_write_record(const char *p_path, const char *p_document, size_t p_length,
+                                              const torchfea_bytes *p_arrays, size_t p_count,
+                                              const torchfea_model *p_model, const torchfea_result *p_result,
+                                              bool p_include_source)
+{
+    return guarded([&] {
+        require(p_path && p_document && (p_arrays || p_count == 0));
+        require(!p_model || !p_result);
+        const ArchiveRecordInput record{{p_document, p_length}, {p_arrays, p_count}};
+        const auto path = native_path(p_path);
+        if (p_model)
+        {
+            std::shared_lock lock(p_model->m_mutex);
+            save_model_archive(p_model->m_model, path, p_include_source, &record);
+        }
+        else if (p_result)
+            save_result_archive(p_result->m_result, path, &record);
+        else
+            write_archive_record(path, record);
+    });
+}
+
+torchfea_status torchfea_archive_read_record(const char *p_path, torchfea_archive_record **p_record)
+{
+    return guarded([&] {
+        require(p_record);
+        *p_record = nullptr;
+        require(p_path);
+        auto fields = read_archive_record(native_path(p_path));
+        if (!fields.empty())
+            *p_record = new torchfea_archive_record{std::move(fields)};
+    });
+}
+
+torchfea_status torchfea_archive_record_view(const torchfea_archive_record *p_record, size_t p_index,
+                                             torchfea_bytes *p_view)
+{
+    return guarded([&] {
+        require(p_record && p_view);
+        const auto &field = p_record->m_fields.at(p_index);
+        *p_view = {reinterpret_cast<const uint8_t *>(field.data()), field.size()};
+    });
+}
+
+void torchfea_archive_free_record(torchfea_archive_record *p_record)
+{
+    delete p_record;
+}
+
+torchfea_status torchfea_archive_source(const char *p_path, char **p_text, size_t *p_length)
+{
+    return guarded([&] {
+        require(p_text && p_length);
+        *p_text = nullptr;
+        *p_length = 0;
+        require(p_path);
+        if (const auto source = archive_source(native_path(p_path)))
+            copy_document_bytes(*source, p_text, p_length);
+    });
+}
+
+torchfea_status torchfea_definition_hash(const char *p_document, size_t p_length,
+                                         const torchfea_bytes *p_arrays, size_t p_count, bool p_model,
+                                         uint32_t p_hashes[2])
+{
+    return guarded([&] {
+        require(p_document && p_hashes && (p_arrays || !p_count));
+        const auto hashes = definition_hash({p_document, p_length}, {p_arrays, p_count}, p_model);
+        std::copy(hashes.begin(), hashes.end(), p_hashes);
+    });
+}
+torchfea_status torchfea_inp_classify_line(const char *p_text, size_t p_length, char **p_fields, size_t *p_size)
+{
+    return document_result(p_text, p_length, p_fields, p_size, classify_inp_line);
+}
+torchfea_status torchfea_inp_parse_document(const char *p_text, size_t p_length, char **p_fields,
+                                            size_t *p_size)
+{
+    return document_result(p_text, p_length, p_fields, p_size, parse_inp_document);
+}
+torchfea_status torchfea_inp_format_record(const char *p_record, size_t p_length, int p_mode, char **p_fields,
+                                           size_t *p_size)
+{
+    return document_result(p_record, p_length, p_fields, p_size,
+                           [p_mode](auto record) { return format_inp_record(record, p_mode); });
+}
+torchfea_status torchfea_inp_views(const char *p_request, size_t p_length, char **p_data, size_t *p_size)
+{
+    return document_result(p_request, p_length, p_data, p_size, inp_views);
+}
+torchfea_status torchfea_inp_set_labels(const char *p_request, size_t p_length, char **p_data, size_t *p_size)
+{
+    return document_result(p_request, p_length, p_data, p_size, inp_set_labels);
+}
+torchfea_status torchfea_inp_placement(const double *p_translation, const double *p_rotation,
+                                       double *p_matrix)
+{
+    return guarded([&] {
+        require(p_matrix);
+        inp_placement(p_translation, p_rotation, p_matrix);
+    });
+}
+torchfea_status torchfea_inp_editable_parts(const char *p_text, size_t p_length, char **p_data,
+                                            size_t *p_size)
+{
+    return document_result(p_text, p_length, p_data, p_size,
+                           [](auto source) { return editable_inp_parts(FeaInp{std::string(source)}); });
+}
+torchfea_status torchfea_inp_export_part(const char *p_fields, size_t p_length, char **p_data, size_t *p_size)
+{
+    return document_result(p_fields, p_length, p_data, p_size, export_inp_part);
+}
+void torchfea_library_free_bytes(char *p_data)
+{
+    delete[] p_data;
 }
 torchfea_status torchfea_inp_records(const char *p_text, size_t p_length, size_t *p_offsets,
                                      size_t p_capacity, size_t *p_count)
@@ -244,7 +398,7 @@ torchfea_status torchfea_inp_records(const char *p_text, size_t p_length, size_t
             p_offsets = std::copy(record.begin(), record.end(), p_offsets);
     });
 }
-torchfea_status torchfea_load_model(const char *p_path, torchfea_model **p_out_model)
+torchfea_status torchfea_model_load(const char *p_path, torchfea_model **p_out_model)
 {
     return guarded([&] {
         require(p_out_model);
@@ -253,7 +407,7 @@ torchfea_status torchfea_load_model(const char *p_path, torchfea_model **p_out_m
         *p_out_model = new torchfea_model{FEAController::load_model(native_path(p_path))};
     });
 }
-torchfea_status torchfea_add_pressure(torchfea_model *p_model, const char *p_instance, const char *p_surface,
+torchfea_status torchfea_assembly_add_pressure(torchfea_model *p_model, const char *p_instance, const char *p_surface,
                                       double p_pressure, const char *p_name)
 {
     return guarded([&] {
@@ -261,14 +415,14 @@ torchfea_status torchfea_add_pressure(torchfea_model *p_model, const char *p_ins
         std::unique_lock lock(p_model->m_mutex);
         auto &assembly = p_model->m_model.m_assembly;
         const std::string name = p_name ? p_name : "pressure-" + std::to_string(assembly.m_loads.size() + 1);
-        assembly.add_load({LoadKind::pressure, p_instance, p_surface, name, {p_pressure}});
+        assembly.add_load({LoadKind::pressure, p_instance, p_surface, name, at::tensor({p_pressure}, at::kDouble)});
     });
 }
-torchfea_status torchfea_fix_nodes(torchfea_model *p_model, const char *p_instance, const char *p_node_set)
+torchfea_status torchfea_assembly_fix_nodes(torchfea_model *p_model, const char *p_instance, const char *p_node_set)
 {
-    return torchfea_add_named_boundary(p_model, p_instance, p_node_set, nullptr);
+    return torchfea_assembly_add_named_boundary(p_model, p_instance, p_node_set, nullptr);
 }
-torchfea_status torchfea_add_named_boundary(torchfea_model *p_model, const char *p_instance,
+torchfea_status torchfea_assembly_add_named_boundary(torchfea_model *p_model, const char *p_instance,
                                             const char *p_node_set, const char *p_name)
 {
     return guarded([&] {
@@ -277,7 +431,7 @@ torchfea_status torchfea_add_named_boundary(torchfea_model *p_model, const char 
         p_model->m_model.m_assembly.add_boundary({p_instance, p_node_set, p_name ? p_name : ""});
     });
 }
-torchfea_status torchfea_add_boundary_components(torchfea_model *p_model, const char *p_instance,
+torchfea_status torchfea_assembly_add_boundary_components(torchfea_model *p_model, const char *p_instance,
                                                  const char *p_node_set, int32_t p_reference, int32_t p_axes,
                                                  const char *p_name)
 {
@@ -288,12 +442,12 @@ torchfea_status torchfea_add_boundary_components(torchfea_model *p_model, const 
             {p_instance ? p_instance : "", p_node_set ? p_node_set : "", p_name, p_axes, p_reference});
     });
 }
-torchfea_status torchfea_add_reference_point(torchfea_model *p_model, double p_x, double p_y, double p_z,
+torchfea_status torchfea_assembly_add_reference_point(torchfea_model *p_model, double p_x, double p_y, double p_z,
                                              int32_t *p_out_index)
 {
-    return torchfea_add_named_reference(p_model, p_x, p_y, p_z, nullptr, p_out_index);
+    return torchfea_assembly_add_named_reference_point(p_model, p_x, p_y, p_z, nullptr, p_out_index);
 }
-torchfea_status torchfea_add_named_reference(torchfea_model *p_model, double p_x, double p_y, double p_z,
+torchfea_status torchfea_assembly_add_named_reference_point(torchfea_model *p_model, double p_x, double p_y, double p_z,
                                              const char *p_name, int32_t *p_out_index)
 {
     return guarded([&] {
@@ -303,12 +457,12 @@ torchfea_status torchfea_add_named_reference(torchfea_model *p_model, double p_x
             p_model->m_model.m_assembly.add_reference_point({{p_x, p_y, p_z}, p_name ? p_name : ""});
     });
 }
-torchfea_status torchfea_couple(torchfea_model *p_model, const char *p_instance, const char *p_node_set,
+torchfea_status torchfea_assembly_couple(torchfea_model *p_model, const char *p_instance, const char *p_node_set,
                                 int32_t p_reference)
 {
-    return torchfea_add_named_couple(p_model, p_instance, p_node_set, p_reference, nullptr);
+    return torchfea_assembly_add_named_couple(p_model, p_instance, p_node_set, p_reference, nullptr);
 }
-torchfea_status torchfea_add_named_couple(torchfea_model *p_model, const char *p_instance,
+torchfea_status torchfea_assembly_add_named_couple(torchfea_model *p_model, const char *p_instance,
                                           const char *p_node_set, int32_t p_reference, const char *p_name)
 {
     return guarded([&] {
@@ -318,11 +472,11 @@ torchfea_status torchfea_add_named_couple(torchfea_model *p_model, const char *p
             {p_instance, p_node_set, p_reference, p_name ? p_name : ""});
     });
 }
-torchfea_status torchfea_save_model(const torchfea_model *p_model, const char *p_path)
+torchfea_status torchfea_model_save(const torchfea_model *p_model, const char *p_path)
 {
-    return torchfea_save_model_options(p_model, p_path, true);
+    return torchfea_model_save_with_options(p_model, p_path, true);
 }
-torchfea_status torchfea_save_model_options(const torchfea_model *p_model, const char *p_path,
+torchfea_status torchfea_model_save_with_options(const torchfea_model *p_model, const char *p_path,
                                             bool p_include_source)
 {
     return guarded([&] {
@@ -331,7 +485,7 @@ torchfea_status torchfea_save_model_options(const torchfea_model *p_model, const
         p_model->m_model.save_model(native_path(p_path), p_include_source);
     });
 }
-torchfea_status torchfea_mesh_cells(const torchfea_model *p_model, const char *p_type,
+torchfea_status torchfea_assembly_mesh_cells(const torchfea_model *p_model, const char *p_type,
                                     const int32_t **p_indices, size_t *p_count, size_t *p_width)
 {
     return guarded([&] {
@@ -344,7 +498,7 @@ torchfea_status torchfea_mesh_cells(const torchfea_model *p_model, const char *p
         *p_indices = found == cells.end() ? nullptr : found->second.data();
     });
 }
-torchfea_status torchfea_mesh(const torchfea_model *p_model, const char *p_surface,
+torchfea_status torchfea_assembly_get_mesh(const torchfea_model *p_model, const char *p_surface,
                               torchfea_mesh_view *p_out_view)
 {
     return guarded([&] {
@@ -371,7 +525,7 @@ torchfea_status torchfea_mesh(const torchfea_model *p_model, const char *p_surfa
         *p_out_view = view;
     });
 }
-torchfea_status torchfea_solve(const torchfea_model *p_model, const double *p_load_parameters, size_t p_count,
+torchfea_status torchfea_static_solver_solve(const torchfea_model *p_model, const double *p_load_parameters, size_t p_count,
                                double p_tolerance, const char *p_log_path, torchfea_result **p_out_result)
 {
     return guarded([&] {
@@ -390,8 +544,11 @@ torchfea_status torchfea_solve(const torchfea_model *p_model, const double *p_lo
         {
             size_t index = 0;
             for (auto &load : assembly.m_loads)
-                for (auto &value : load.m_parameters)
-                    value = p_load_parameters[index++];
+                {
+                const auto width = load.values().size();
+                load.m_parameters = at::tensor(at::ArrayRef<double>(p_load_parameters + index, width), at::kDouble);
+                index += width;
+            }
         }
         solver.m_tolerance = p_tolerance;
         solver.m_strict_tolerance = true;
@@ -407,12 +564,12 @@ torchfea_status torchfea_solve(const torchfea_model *p_model, const double *p_lo
         *p_out_result = new torchfea_result{std::move(result)};
     });
 }
-torchfea_status torchfea_solve_from(const torchfea_model *p_model, const double *p_initial, size_t p_count,
+torchfea_status torchfea_static_solver_solve_from(const torchfea_model *p_model, const double *p_initial, size_t p_count,
                                     double p_tolerance, torchfea_result **p_out_result)
 {
-    return torchfea_solve_equilibrium(p_model, p_initial, p_count, &p_tolerance, p_out_result);
+    return torchfea_static_solver_solve_equilibrium(p_model, p_initial, p_count, &p_tolerance, p_out_result);
 }
-torchfea_status torchfea_solve_equilibrium(const torchfea_model *p_model, const double *p_initial,
+torchfea_status torchfea_static_solver_solve_equilibrium(const torchfea_model *p_model, const double *p_initial,
                                            size_t p_count, const double *p_tolerance,
                                            torchfea_result **p_out_result)
 {
@@ -435,7 +592,7 @@ torchfea_status torchfea_solve_equilibrium(const torchfea_model *p_model, const 
             model.m_assembly, std::nullopt, Eigen::Map<const Vector>(p_initial, p_count))};
     });
 }
-torchfea_status torchfea_set_continuation(torchfea_model *p_model, const torchfea_continuation *p_options)
+torchfea_status torchfea_static_solver_set_continuation(torchfea_model *p_model, const torchfea_continuation *p_options)
 {
     return guarded([&] {
         require(p_model && p_options);
@@ -447,7 +604,7 @@ torchfea_status torchfea_set_continuation(torchfea_model *p_model, const torchfe
         p_model->m_model.m_solver.m_continuation = controls;
     });
 }
-torchfea_status torchfea_get_continuation(const torchfea_model *p_model, torchfea_continuation *p_options)
+torchfea_status torchfea_static_solver_get_continuation(const torchfea_model *p_model, torchfea_continuation *p_options)
 {
     return guarded([&] {
         require(p_model && p_options);
@@ -478,7 +635,7 @@ torchfea_status torchfea_result_timings(const torchfea_result *p_result, int32_t
             std::copy(times.begin(), times.end(), p_out);
     });
 }
-torchfea_status torchfea_get_result_info(const torchfea_result *p_result, torchfea_result_info *p_out_info)
+torchfea_status torchfea_result_get_info(const torchfea_result *p_result, torchfea_result_info *p_out_info)
 {
     return guarded([&] {
         require(p_result && p_out_info);
@@ -486,14 +643,14 @@ torchfea_status torchfea_get_result_info(const torchfea_result *p_result, torchf
         *p_out_info = {result.m_displacement.size(), result.m_iterations, result.m_energy, result.m_residual};
     });
 }
-torchfea_status torchfea_save_result(const torchfea_result *p_result, const char *p_path)
+torchfea_status torchfea_result_save(const torchfea_result *p_result, const char *p_path)
 {
     return guarded([&] {
         require(p_result && p_path);
         p_result->m_result.save(native_path(p_path));
     });
 }
-torchfea_status torchfea_displacement(const torchfea_result *p_result, double *p_out, size_t p_count)
+torchfea_status torchfea_result_displacement(const torchfea_result *p_result, double *p_out, size_t p_count)
 {
     return guarded([&] {
         require(p_result && p_out && p_count == 3 * p_result->m_result.m_displacement.size());
@@ -501,7 +658,27 @@ torchfea_status torchfea_displacement(const torchfea_result *p_result, double *p
     });
 }
 
-torchfea_status torchfea_apply_material_snapshot(torchfea_model *p_model, int64_t p_id)
+torchfea_status torchfea_model_from_definition(int64_t p_id, torchfea_model **p_out)
+{
+    return guarded([&] {
+        require(p_out);
+        *p_out = nullptr;
+        auto result = std::make_unique<torchfea_model>();
+        result->m_model.m_assembly = *get_tensor_assembly(p_id);
+        *p_out = result.release();
+    });
+}
+torchfea_status torchfea_model_apply_definition(torchfea_model *p_model, int64_t p_id)
+{
+    return guarded([&] {
+        require(p_model);
+        auto definition = get_tensor_assembly(p_id);
+        std::unique_lock lock(p_model->m_mutex);
+        require(p_model->m_model.m_assembly.m_instance.m_part == definition->m_instance.m_part);
+        p_model->m_model.m_assembly = *definition;
+    });
+}
+torchfea_status torchfea_assembly_apply_material_snapshot(torchfea_model *p_model, int64_t p_id)
 {
     return guarded([&] {
         require(p_model);
@@ -509,7 +686,7 @@ torchfea_status torchfea_apply_material_snapshot(torchfea_model *p_model, int64_
         apply_material_snapshot(p_model->m_model.m_assembly, p_id);
     });
 }
-torchfea_status torchfea_share_tensor_assembly(const torchfea_model *p_model, int64_t *p_id)
+torchfea_status torchfea_assembly_share_snapshot(const torchfea_model *p_model, int64_t *p_id)
 {
     return guarded([&] {
         require(p_model && p_id);
@@ -517,22 +694,24 @@ torchfea_status torchfea_share_tensor_assembly(const torchfea_model *p_model, in
         *p_id = share_tensor_assembly(p_model->m_model.m_assembly);
     });
 }
-void torchfea_release_tensor_assembly(int64_t p_id)
+void torchfea_assembly_release_snapshot(int64_t p_id)
 {
     release_tensor_assembly(p_id);
 }
 
-torchfea_status torchfea_clone_model(const torchfea_model *p_model, torchfea_model **p_out)
+torchfea_status torchfea_model_clone(const torchfea_model *p_model, torchfea_model **p_out)
 {
     return guarded([&] {
         require(p_out);
         *p_out = nullptr;
         require(p_model);
         std::shared_lock lock(p_model->m_mutex);
-        *p_out = new torchfea_model{p_model->m_model};
+        auto model = p_model->m_model;
+        model.m_assembly.freeze_load_parameters();
+        *p_out = new torchfea_model{std::move(model)};
     });
 }
-torchfea_status torchfea_item_count(const torchfea_model *p_model, torchfea_item_kind p_kind, size_t *p_out)
+torchfea_status torchfea_assembly_item_count(const torchfea_model *p_model, torchfea_item_kind p_kind, size_t *p_out)
 {
     return guarded([&] {
         require(p_model && p_out);
@@ -557,7 +736,7 @@ torchfea_status torchfea_item_count(const torchfea_model *p_model, torchfea_item
         }
     });
 }
-torchfea_status torchfea_get_item_info(const torchfea_model *p_model, torchfea_item_kind p_kind,
+torchfea_status torchfea_assembly_get_item_info(const torchfea_model *p_model, torchfea_item_kind p_kind,
                                        size_t p_index, torchfea_item_info *p_out)
 {
     return guarded([&] {
@@ -571,9 +750,9 @@ torchfea_status torchfea_get_item_info(const torchfea_model *p_model, torchfea_i
         case TORCHFEA_PRESSURE: {
             const auto &load = assembly.m_loads.at(p_index);
             names = {load.m_name, load.m_instance, load.m_set};
-            p_out->value = load.m_parameters[0];
+            p_out->value = load.values()[0];
             p_out->reference = load.m_reference;
-            std::copy(load.m_parameters.begin(), load.m_parameters.end(), p_out->location);
+            std::copy(load.values().begin(), load.values().end(), p_out->location);
             break;
         }
         case TORCHFEA_BOUNDARY: {
@@ -603,7 +782,7 @@ torchfea_status torchfea_get_item_info(const torchfea_model *p_model, torchfea_i
         p_out->set_name = names[2].c_str();
     });
 }
-torchfea_status torchfea_add_vector_load(torchfea_model *p_model, int32_t p_kind, const char *p_instance,
+torchfea_status torchfea_assembly_add_vector_load(torchfea_model *p_model, int32_t p_kind, const char *p_instance,
                                          const char *p_set, int32_t p_reference, const double *p_values,
                                          const char *p_name)
 {
@@ -612,10 +791,10 @@ torchfea_status torchfea_add_vector_load(torchfea_model *p_model, int32_t p_kind
         std::unique_lock lock(p_model->m_mutex);
         p_model->m_model.m_assembly.add_load(Load{static_cast<LoadKind>(p_kind), p_instance ? p_instance : "",
                                                   p_set ? p_set : "", p_name,
-                                                  std::vector<double>(p_values, p_values + 3), p_reference});
+                                                  at::tensor(at::ArrayRef<double>(p_values, 3), at::kDouble), p_reference});
     });
 }
-torchfea_status torchfea_load_kind(const torchfea_model *p_model, size_t p_index, int32_t *p_kind)
+torchfea_status torchfea_assembly_load_kind(const torchfea_model *p_model, size_t p_index, int32_t *p_kind)
 {
     return guarded([&] {
         require(p_model && p_kind);
@@ -623,7 +802,7 @@ torchfea_status torchfea_load_kind(const torchfea_model *p_model, size_t p_index
         *p_kind = static_cast<int>(p_model->m_model.m_assembly.m_loads.at(p_index).m_kind);
     });
 }
-torchfea_status torchfea_set_node_set(torchfea_model *p_model, const char *p_name, const int32_t *p_nodes,
+torchfea_status torchfea_assembly_set_node_set(torchfea_model *p_model, const char *p_name, const int32_t *p_nodes,
                                       size_t p_count, int32_t p_delete)
 {
     return guarded([&] {
@@ -647,29 +826,72 @@ torchfea_status torchfea_set_node_set(torchfea_model *p_model, const char *p_nam
         }
     });
 }
-torchfea_status torchfea_set_load_parameters(torchfea_model *p_model, size_t p_index, torchfea_array p_values)
+torchfea_status torchfea_assembly_get_load_tensor(const torchfea_model *p_model, size_t p_index, void **p_tensor)
+{
+    return guarded([&] {
+        require(p_tensor);
+        *p_tensor = nullptr;
+        require(p_model);
+        std::shared_lock lock(p_model->m_mutex);
+        *p_tensor = new Tensor(p_model->m_model.m_assembly.m_loads.at(p_index).m_parameters);
+    });
+}
+torchfea_status torchfea_assembly_set_load_tensor(torchfea_model *p_model, size_t p_index, const void *p_tensor)
+{
+    return guarded([&] {
+        require(p_tensor);
+        auto tensor = *static_cast<const Tensor *>(p_tensor);
+        require(p_model && tensor.device().is_cpu() && tensor.scalar_type() == at::kDouble &&
+                tensor.dim() == 1 && tensor.is_contiguous() && at::isfinite(tensor).all().item<bool>());
+        std::unique_lock lock(p_model->m_mutex);
+        auto &load = p_model->m_model.m_assembly.m_loads.at(p_index);
+        require(tensor.numel() == load.m_parameters.numel());
+        load.m_parameters = std::move(tensor);
+    });
+}
+torchfea_status torchfea_assembly_set_all_load_parameters(torchfea_model *p_model, torchfea_array p_values)
+{
+    return guarded([&] {
+        require(p_model && (p_values.data || !p_values.count));
+        std::unique_lock lock(p_model->m_mutex);
+        auto &assembly = p_model->m_model.m_assembly;
+        require(p_values.count == assembly.load_parameter_count());
+        if (!p_values.count)
+            return;
+        require(std::all_of(p_values.data, p_values.data + p_values.count, [](double v) { return std::isfinite(v); }));
+        auto values = at::tensor(at::ArrayRef<double>(p_values.data, p_values.count), at::kDouble);
+        int64_t offset = 0;
+        for (auto &load : assembly.m_loads)
+        {
+            const auto width = load.m_parameters.numel();
+            load.m_parameters = values.narrow(0, offset, width);
+            offset += width;
+        }
+    });
+}
+torchfea_status torchfea_assembly_set_load_parameters(torchfea_model *p_model, size_t p_index, torchfea_array p_values)
 {
     return guarded([&] {
         require(p_model && p_values.data);
         std::unique_lock lock(p_model->m_mutex);
         auto &values = p_model->m_model.m_assembly.m_loads.at(p_index).m_parameters;
-        require(values.size() == p_values.count &&
+        require(static_cast<size_t>(values.numel()) == p_values.count &&
                 std::all_of(p_values.data, p_values.data + p_values.count,
                             [](double value) { return std::isfinite(value); }));
-        std::copy_n(p_values.data, p_values.count, values.begin());
+        values = at::tensor(at::ArrayRef<double>(p_values.data, p_values.count), at::kDouble);
     });
 }
-torchfea_status torchfea_set_pressure(torchfea_model *p_model, size_t p_index, double p_value)
+torchfea_status torchfea_assembly_set_pressure(torchfea_model *p_model, size_t p_index, double p_value)
 {
     return guarded([&] {
         require(p_model && std::isfinite(p_value));
         std::unique_lock lock(p_model->m_mutex);
         auto &load = p_model->m_model.m_assembly.m_loads.at(p_index);
         require(load.m_kind == LoadKind::pressure);
-        load.m_parameters[0] = p_value;
+        load.m_parameters = at::tensor({p_value}, at::kDouble);
     });
 }
-torchfea_status torchfea_get_solver_options(const torchfea_model *p_model, double *p_tolerance,
+torchfea_status torchfea_static_solver_get_options(const torchfea_model *p_model, double *p_tolerance,
                                             int32_t *p_iterations)
 {
     return guarded([&] {
@@ -679,7 +901,7 @@ torchfea_status torchfea_get_solver_options(const torchfea_model *p_model, doubl
         *p_iterations = p_model->m_model.m_solver.m_max_iterations;
     });
 }
-torchfea_status torchfea_set_solver_options(torchfea_model *p_model, double p_tolerance, int32_t p_iterations)
+torchfea_status torchfea_static_solver_set_options(torchfea_model *p_model, double p_tolerance, int32_t p_iterations)
 {
     return guarded([&] {
         require(p_model && p_tolerance > 0 && std::isfinite(p_tolerance) && p_iterations > 0);
@@ -688,7 +910,7 @@ torchfea_status torchfea_set_solver_options(torchfea_model *p_model, double p_to
         p_model->m_model.m_solver.m_max_iterations = p_iterations;
     });
 }
-torchfea_status torchfea_set_solver_device(torchfea_model *p_model, const char *p_device)
+torchfea_status torchfea_static_solver_set_device(torchfea_model *p_model, const char *p_device)
 {
     return guarded([&] {
         require(p_model && p_device);
@@ -708,7 +930,7 @@ torchfea_status torchfea_set_solver_device(torchfea_model *p_model, const char *
         p_model->m_model.m_assembly.m_device = device;
     });
 }
-torchfea_status torchfea_coordinates(const torchfea_result *p_result, double *p_out, size_t p_count,
+torchfea_status torchfea_result_coordinates(const torchfea_result *p_result, double *p_out, size_t p_count,
                                      size_t *p_out_count)
 {
     return guarded([&] {
@@ -723,7 +945,7 @@ torchfea_status torchfea_coordinates(const torchfea_result *p_result, double *p_
     });
 }
 
-torchfea_status torchfea_instance_name(const torchfea_model *p_model, const char **p_out)
+torchfea_status torchfea_assembly_instance_name(const torchfea_model *p_model, const char **p_out)
 {
     return guarded([&] {
         require(p_model && p_out);
@@ -731,7 +953,7 @@ torchfea_status torchfea_instance_name(const torchfea_model *p_model, const char
         *p_out = p_model->m_model.m_assembly.m_instance.m_name.c_str();
     });
 }
-torchfea_status torchfea_positions(const torchfea_model *p_model, const double *p_gc, size_t p_count,
+torchfea_status torchfea_assembly_positions(const torchfea_model *p_model, const double *p_gc, size_t p_count,
                                    double *p_out, size_t p_out_count)
 {
     return guarded([&] {
@@ -747,7 +969,7 @@ torchfea_status torchfea_positions(const torchfea_model *p_model, const double *
     });
 }
 
-torchfea_status torchfea_load_result(const char *p_path, torchfea_result **p_out)
+torchfea_status torchfea_result_load(const char *p_path, torchfea_result **p_out)
 {
     return guarded([&] {
         require(p_out);
@@ -765,7 +987,7 @@ torchfea_status torchfea_result_time(const torchfea_result *p_result, double *p_
     });
 }
 
-torchfea_status torchfea_with_nodes(const torchfea_model *p_model, torchfea_array p_nodes,
+torchfea_status torchfea_assembly_with_nodes(const torchfea_model *p_model, torchfea_array p_nodes,
                                     torchfea_model **p_out)
 {
     return guarded([&] {
@@ -774,6 +996,7 @@ torchfea_status torchfea_with_nodes(const torchfea_model *p_model, torchfea_arra
         require(p_model && (p_nodes.data || !p_nodes.count));
         std::shared_lock lock(p_model->m_mutex);
         auto model = p_model->m_model;
+        model.m_assembly.freeze_load_parameters();
         auto &instance = model.m_assembly.m_instance;
         require(p_nodes.count == 3 * instance.m_part->m_nodes.size());
         auto part = std::make_shared<Part>(*instance.m_part);
@@ -803,7 +1026,7 @@ torchfea_status torchfea_result_load_name(const torchfea_result *p_result, size_
         *p_out = names.empty() ? nullptr : names.at(p_index).c_str();
     });
 }
-torchfea_status torchfea_get_sensitivity(const torchfea_model *p_model, torchfea_array p_gc,
+torchfea_status torchfea_static_solver_get_sensitivity(const torchfea_model *p_model, torchfea_array p_gc,
                                          torchfea_objective_derivatives p_objective,
                                          torchfea_work_derivative p_work, void *p_context, double *p_out,
                                          size_t p_design_count)
@@ -870,7 +1093,7 @@ torchfea_status torchfea_assembly_field(const torchfea_model *p_model, torchfea_
             *p_graph = graph.release();
     });
 }
-torchfea_status torchfea_backward(const torchfea_graph *p_graph, torchfea_array p_seed, double *p_gc,
+torchfea_status torchfea_graph_backward(const torchfea_graph *p_graph, torchfea_array p_seed, double *p_gc,
                                   double *p_nodes, double *p_loads)
 {
     return guarded([&] {
@@ -902,7 +1125,7 @@ torchfea_status torchfea_backward(const torchfea_graph *p_graph, torchfea_array 
         }
     });
 }
-void torchfea_free_graph(torchfea_graph *p_graph)
+void torchfea_graph_free(torchfea_graph *p_graph)
 {
     delete p_graph;
 }

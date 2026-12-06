@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import numpy as np
 import torch
@@ -8,25 +8,9 @@ from numpy.typing import NDArray
 
 from ..obj_base import BaseObj
 
-if TYPE_CHECKING:
-    from torchfea.model.assembly import Assembly
-
 
 class BaseConstraint(BaseObj):
     """Constraints base class"""
-
-    def __init__(self) -> None:
-        """Initialize the Constraints_Base class."""
-        super().__init__()
-
-    def initialize(self, assembly: Assembly) -> None:
-        """
-        Bind model data and prepare the cached quantities used during assembly.
-
-        Args:
-            assembly: Assembly providing the model geometry and registered objects.
-        """
-        super().initialize(assembly)
 
     def get_input_dofs(self) -> NDArray[np.int64]:
         """

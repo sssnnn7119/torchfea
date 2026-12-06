@@ -7,10 +7,9 @@ from typing import TYPE_CHECKING, ClassVar
 import numpy as np
 import torch
 
-if TYPE_CHECKING:
-    from typing import Any
+from torchfea import _capi, _records
 
-    from torchfea.model._imported_part import ImportedPart
+if TYPE_CHECKING:
     from torchfea.model.part import Part
 
 
@@ -31,7 +30,10 @@ class BaseSurface:
         det_Jacobian: Surface or volume measure induced by the geometry map.
     """
 
+    _elems: torch.Tensor
     gaussian_weight: torch.Tensor
+    shape_function_gaussian: list[torch.Tensor]
+
     _subclasses: ClassVar[dict[str, type[BaseSurface]]] = {}
 
     def __init_subclass__(cls) -> None:
@@ -45,8 +47,8 @@ class BaseSurface:
         Args:
             elems: Zero-based element connectivity in node order.
         """
-        self._elems: torch.Tensor = torch.as_tensor(elems, device="cpu")
-        self.shape_function_gaussian: list[torch.Tensor] = []
+        self._elems = torch.as_tensor(elems, device="cpu")
+        self.shape_function_gaussian = []
 
     def initialize(self, part: Part) -> None:
         """
@@ -55,18 +57,7 @@ class BaseSurface:
         Args:
             part: Part definition providing local geometry and element blocks.
         """
-        self._part: Part | ImportedPart = part
-        coeff: Any
-        local: Any
-        coeff, local, self.gaussian_weight, _ = torch.ops.torchfea.cell_data(
-            part.nodes, type(self).__name__
-        )
-        self.num_nodes_per_elem: int = coeff.shape[0]
-        self._num_gaussian: int = len(local)
-        self.shape_function: list[torch.Tensor] = torch.ops.torchfea.cell_coefficients(
-            coeff, 2
-        )[:2]
-        self._pre_load_gaussian(local, part.nodes)
+        _records.initialize_surface(self, part)
 
     def evaluate_shape_functions(
         self, local_coordinates: torch.Tensor
@@ -82,31 +73,10 @@ class BaseSurface:
         """
         if local_coordinates.shape[-1] != 2:
             raise ValueError("Surface local coordinates must have two components.")
-        coefficients: list[torch.Tensor] = torch.ops.torchfea.cell_coefficients(
+        coefficients: list[torch.Tensor] = _capi.cell_coefficients(
             self.shape_function[0].to(local_coordinates), 2
         )
-        return torch.ops.torchfea.cell_interpolate(local_coordinates, coefficients)
-
-    def _pre_load_gaussian(
-        self, gauss_coordinates: torch.Tensor, nodes: torch.Tensor
-    ) -> None:
-        """
-        load the guassian points and its weight
-
-        Args:
-            gauss_coordinates: Quadrature-point coordinates in the reference cell.
-            nodes: Nodal coordinates in connectivity order.
-        """
-        values: torch.Tensor
-        gradients: torch.Tensor
-        values, gradients, _ = self.evaluate_shape_functions(gauss_coordinates)
-        self.shape_function_gaussian = [values, gradients]
-        tangents: torch.Tensor = torch.einsum(
-            "gma,eai->geim", gradients, nodes[self._elems]
-        )
-        self.det_Jacobian: torch.Tensor = (
-            (tangents.transpose(-1, -2) @ tangents).det().sqrt()
-        )
+        return _capi.cell_interpolate(local_coordinates, coefficients)
 
     def gaussian_points_position(self, nodes: torch.Tensor) -> torch.Tensor:
         """
@@ -118,8 +88,8 @@ class BaseSurface:
         Returns:
             Positions of the Gaussian points on the surface.
         """
-        return torch.einsum(
-            "ga,eai->gei", self.shape_function_gaussian[0], nodes[self._elems]
+        return _capi.quadrature_positions(
+            nodes, self._elems, self.shape_function_gaussian[0]
         )
 
     def get_gaussian_normal(self, nodes: torch.Tensor) -> torch.Tensor:
@@ -132,9 +102,7 @@ class BaseSurface:
         Returns:
             Normals of the Gaussian points on the surface.
         """
-        return torch.ops.torchfea.surface_normal(
-            nodes, self._elems, self.shape_function_gaussian[1]
-        )
+        return _capi.surface_normal(nodes, self._elems, self.shape_function_gaussian[1])
 
     @property
     def surf_elems_circ(self) -> torch.Tensor:

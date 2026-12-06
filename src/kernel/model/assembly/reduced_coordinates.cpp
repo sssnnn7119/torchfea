@@ -81,7 +81,7 @@ namespace torchfea
                         m_reference_load_columns.push_back(offset + axis);
                     }
             }
-            offset += load.m_parameters.size();
+            offset += load.values().size();
         }
     }
     Tensor ReducedCoordinates::reference_load_residual(const Tensor &p_loads) const

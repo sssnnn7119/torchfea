@@ -1,15 +1,12 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
 import torch
+
+from torchfea import _capi
 
 from .basesurface import BaseSurface
 from .quadrilateral import Q4, Q8
 from .triangle import T3, T6
-
-if TYPE_CHECKING:
-    from typing import Any
 
 
 def initialize_surfaces(surface_elems: torch.Tensor) -> BaseSurface:
@@ -57,56 +54,7 @@ def merge_surfaces(surfaces: list[T3 | T6 | Q4 | Q8]) -> list[T3 | T6 | Q4 | Q8]
     if len(surfaces) <= 1:
         return surfaces
 
-    merged_elems_T3: list[Any] | torch.Tensor = []
-    merged_elems_T6: list[Any] | torch.Tensor = []
-    merged_elems_Q4: list[Any] | torch.Tensor = []
-    merged_elems_Q8: list[Any] | torch.Tensor = []
-
-    for i in range(len(surfaces)):
-        if surfaces[i].__class__.__name__ == "T3":
-            merged_elems_T3.append(surfaces[i]._elems)
-        elif surfaces[i].__class__.__name__ == "T6":
-            merged_elems_T6.append(surfaces[i]._elems)
-        elif surfaces[i].__class__.__name__ == "Q4":
-            merged_elems_Q4.append(surfaces[i]._elems)
-        elif surfaces[i].__class__.__name__ == "Q8":
-            merged_elems_Q8.append(surfaces[i]._elems)
-        else:
-            raise ValueError(
-                f"Unsupported surface element type: {surfaces[i].__class__.__name__}."
-            )
-
-    # Concatenate the elements of each type
-    merged_elems_T3 = (
-        torch.cat(merged_elems_T3, dim=0)
-        if merged_elems_T3
-        else torch.empty((0, 3), dtype=torch.int64)
-    )
-    merged_elems_T6 = (
-        torch.cat(merged_elems_T6, dim=0)
-        if merged_elems_T6
-        else torch.empty((0, 6), dtype=torch.int64)
-    )
-    merged_elems_Q4 = (
-        torch.cat(merged_elems_Q4, dim=0)
-        if merged_elems_Q4
-        else torch.empty((0, 4), dtype=torch.int64)
-    )
-    merged_elems_Q8 = (
-        torch.cat(merged_elems_Q8, dim=0)
-        if merged_elems_Q8
-        else torch.empty((0, 8), dtype=torch.int64)
-    )
-
-    # Discard empty surfaces
-    surfaces = []
-    if merged_elems_T3.numel() > 0:
-        surfaces.append(T3(merged_elems_T3))
-    if merged_elems_T6.numel() > 0:
-        surfaces.append(T6(merged_elems_T6))
-    if merged_elems_Q4.numel() > 0:
-        surfaces.append(Q4(merged_elems_Q4))
-    if merged_elems_Q8.numel() > 0:
-        surfaces.append(Q8(merged_elems_Q8))
-
-    return surfaces
+    return [
+        initialize_surfaces(rows)
+        for rows in _capi.merge_surface_cells([surface._elems for surface in surfaces])
+    ]

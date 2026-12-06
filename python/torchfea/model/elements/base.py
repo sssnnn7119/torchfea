@@ -1,12 +1,15 @@
 from __future__ import annotations
 
-from collections.abc import Iterator, ValuesView
-from typing import TYPE_CHECKING, Any, ClassVar
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import torch
 
+from torchfea import _capi, _records
+
 from ...interfaces import Serializable
+from .._registry import IndexSets, MaterialRows, Registry, registry_view
 from . import materials
 
 if TYPE_CHECKING:
@@ -18,19 +21,158 @@ class BaseElement(Serializable):
     Define element connectivity, material regions and assembly interfaces.
 
     Attributes:
-        _serialized_attributes_exclude: Transient attributes excluded from the
-            serialized definition.
         materials: Named constitutive definitions associated with this model or block.
         material_element_indices: Local element rows assigned to each material region.
     """
 
-    _serialized_attributes_exclude: ClassVar[list[str]] = [
-        "_indices_matrix",
-        "_indices_force",
-        "_index_matrix_coalesce",
-        "gaussian_weight",
-        "shape_function_gaussian",
-    ]
+    @property
+    def _elems(self) -> torch.Tensor:
+        """Return the native elems value.
+
+        Returns:
+            Elems.
+        """
+        return _capi.base_element_get_elems(self._definition_fields)
+
+    @_elems.setter
+    def _elems(self, value: torch.Tensor) -> None:
+        """Update the native elems value.
+
+        Args:
+            value: Elems.
+        """
+        _capi.base_element_set_elems(self._definition_fields, value)
+
+    @property
+    def _elems_index(self) -> torch.Tensor:
+        """Return the native elems_index value.
+
+        Returns:
+            Elems index.
+        """
+        return _capi.base_element_get_elems_index(self._definition_fields)
+
+    @_elems_index.setter
+    def _elems_index(self, value: torch.Tensor) -> None:
+        """Update the native elems_index value.
+
+        Args:
+            value: Elems index.
+        """
+        _capi.base_element_set_elems_index(self._definition_fields, value)
+
+    @property
+    def _density(self) -> torch.Tensor | float | int | None:
+        """Return the native density value.
+
+        Returns:
+            Density.
+        """
+        return _capi.base_element_get_density(self._definition_fields)
+
+    @_density.setter
+    def _density(self, value: torch.Tensor | float | None) -> None:
+        """Update the native density value.
+
+        Args:
+            value: Density.
+        """
+        _capi.base_element_set_density(self._definition_fields, value)
+
+    @property
+    def gaussian_weight(self) -> torch.Tensor:
+        """Return the native gaussian_weight value.
+
+        Returns:
+            Gaussian weight.
+        """
+        return _capi.base_element_get_gaussian_weight(self._definition_fields)
+
+    @gaussian_weight.setter
+    def gaussian_weight(self, value: torch.Tensor) -> None:
+        """Update the native gaussian_weight value.
+
+        Args:
+            value: Gaussian weight.
+        """
+        _capi.base_element_set_gaussian_weight(self._definition_fields, value)
+
+    @property
+    def _indices_force(self) -> torch.Tensor:
+        """Return the native indices_force value.
+
+        Returns:
+            Indices force.
+        """
+        return _capi.base_element_get_indices_force(self._definition_fields)
+
+    @_indices_force.setter
+    def _indices_force(self, value: torch.Tensor) -> None:
+        """Update the native indices_force value.
+
+        Args:
+            value: Indices force.
+        """
+        _capi.base_element_set_indices_force(self._definition_fields, value)
+
+    @property
+    def _indices_matrix(self) -> torch.Tensor:
+        """Return the native indices_matrix value.
+
+        Returns:
+            Indices matrix.
+        """
+        return _capi.base_element_get_indices_matrix(self._definition_fields)
+
+    @_indices_matrix.setter
+    def _indices_matrix(self, value: torch.Tensor) -> None:
+        """Update the native indices_matrix value.
+
+        Args:
+            value: Indices matrix.
+        """
+        _capi.base_element_set_indices_matrix(self._definition_fields, value)
+
+    @property
+    def _index_matrix_coalesce(self) -> torch.Tensor:
+        """Return the native index_matrix_coalesce value.
+
+        Returns:
+            Index matrix coalesce.
+        """
+        return _capi.base_element_get_index_matrix_coalesce(self._definition_fields)
+
+    @_index_matrix_coalesce.setter
+    def _index_matrix_coalesce(self, value: torch.Tensor) -> None:
+        """Update the native index_matrix_coalesce value.
+
+        Args:
+            value: Index matrix coalesce.
+        """
+        _capi.base_element_set_index_matrix_coalesce(self._definition_fields, value)
+
+    shape_function_gaussian: list[torch.Tensor]
+
+    @property
+    def materials(self) -> Registry[Materials_Base]:
+        """Return the live materials collection on the native definition."""
+        return registry_view(
+            self,
+            _capi.base_element_get_materials,
+            _capi.base_element_get_materials(self._definition_fields),
+        )
+
+    @materials.setter
+    def materials(self, values: Mapping[str, Materials_Base]) -> None:
+        """Replace the materials registered on this definition.
+
+        Args:
+            values: Child objects keyed by registration name.
+        """
+        registry = Registry(_capi.DefinitionRegistry())
+        registry.replace(values)
+        _capi.base_element_set_materials(self._definition_fields, registry._native)
+        self._registry_wrappers[_capi.base_element_get_materials] = registry._bindings
 
     shape_function: list[torch.Tensor]
     """
@@ -61,43 +203,11 @@ class BaseElement(Serializable):
             elems_index: Element indices within the parent part.
             elems: Zero-based element connectivity in node order.
         """
-        super().__init__()
-
-        self.shape_function_gaussian: list[torch.Tensor]
-        """
-            the shape of shape_function at each guassian point
-        """
-
-        self.gaussian_weight: torch.Tensor
-        """
-        the weight of each guassian point
-            [
-                g, the num of guassian point
-            ]
-        """
-        self._elems_index: torch.Tensor = torch.as_tensor(elems_index, device="cpu")
-        """
-            the index of the element
-        """
-        self._elems: torch.Tensor = torch.as_tensor(elems, device="cpu")
-        """
-            [elem, N]\n
-            the element connectivity 
-        """
-
-        # Materials are managed as a dict so one element can aggregate multiple
-        # material contributions in energy/force/stiffness calculations.
-        self.materials: dict[str, materials.Materials_Base] = {}
-        # Optional element-local material regions.  When populated, each
-        # element contributes through exactly one named material instead of
-        # summing every material in the block.  The UI uses this for Abaqus
-        # style material-to-element-set assignments.
-        self.material_element_indices: dict[str, np.ndarray] = {}
-
-        self._density: torch.Tensor = None
-        """
-            the density of the element
-        """
+        _capi.base_element_init(
+            self._definition_fields,
+            torch.as_tensor(elems_index, device="cpu"),
+            torch.as_tensor(elems, device="cpu"),
+        )
 
     @property
     def density(self) -> torch.Tensor:
@@ -201,37 +311,21 @@ class BaseElement(Serializable):
             Indexed internal forces and, when requested, the sparse element tangent.
         """
 
-    def _iter_material_values(self) -> ValuesView[Materials_Base]:
-        """
-        Iterate the named materials assigned to this element block.
+    @property
+    def material_element_indices(self) -> IndexSets:
+        """Return the live material-region rows owned by this native block."""
+        return MaterialRows(self._definition_fields)
 
-        Returns:
-            Iter material values.
-        """
-        if not isinstance(self.materials, dict):
-            raise TypeError("materials must be a dict[str, Materials_Base]")
-        return self.materials.values()
+    @material_element_indices.setter
+    def material_element_indices(self, tables: Mapping[str, np.ndarray]) -> None:
+        """Replace the material-region rows.
 
-    def _iter_material_contributions(
-        self,
-    ) -> Iterator[tuple[Materials_Base, np.ndarray | None]]:
+        Args:
+            tables: Local element rows for each material.
         """
-        Yield ``(material, local element indices)`` contributions.
-
-        Empty assignments apply every named material to the whole element
-        block; populated assignments select element regions.
-
-        Yields:
-            ``(material, local element indices)`` contributions.
-        """
-        assignments: Any = self.material_element_indices
-        if not assignments:
-            yield from ((material, None) for material in self._iter_material_values())
-            return
-        for name, material in self.materials.items():
-            indices: np.ndarray = np.asarray(assignments[name], dtype=int).ravel()
-            if len(indices):
-                yield material, indices
+        _capi.base_element_replace_material_element_indices(
+            self._definition_fields, _records.index_tensors(tables)
+        )
 
     def set_materials(
         self,
@@ -248,13 +342,13 @@ class BaseElement(Serializable):
             element_indices: optional local element ids assigned to this material
         """
 
-        if isinstance(mat, dict):
-            self.materials = dict(mat)
-            self.material_element_indices = {}
+        if isinstance(mat, Mapping):
             if element_indices is not None:
                 raise ValueError(
                     "element_indices cannot accompany a material dictionary."
                 )
+            self.materials = dict(mat)
+            self.material_element_indices = {}
             return
 
         if not isinstance(mat, materials.Materials_Base):
@@ -263,14 +357,12 @@ class BaseElement(Serializable):
         if name is None:
             name = f"material-{len(self.materials)}"
 
-        self.materials[name] = mat
         if element_indices is not None:
-            indices: np.ndarray = np.asarray(element_indices, dtype=int).ravel()
-            if np.any(indices < 0) or np.any(indices >= len(self._elems)):
-                raise ValueError(
-                    f"Material '{name}' contains an out-of-range element index."
-                )
-            self.material_element_indices[name] = np.unique(indices)
+            indices: torch.Tensor = torch.as_tensor(element_indices, device="cpu")
+            self.material_element_indices[name] = _capi.material_rows(
+                indices, len(self._elems), name
+            ).numpy()
+        self.materials[name] = mat
 
     def delete_material(self, name: str | None = None) -> None:
         """
