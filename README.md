@@ -4,7 +4,7 @@ TorchFEA 的 C++ 内核支持多部件、多实例的静力平衡、显式中心
 
 ## 构建原生算例
 
-需要支持 C++20 的编译器、CMake 3.22+、LibTorch 和 libzip 开发包。原生 CMake 和 Python 源码构建默认使用仓库自带的 Eigen 3.4.1 头文件（见 [thirdparty/eigen](thirdparty/eigen/README.torchfea.md)）。默认启用 PARDISO 的平台还需要 Intel oneMKL 开发包（含 `MKLConfig.cmake`）。默认构建的交互算例还依赖 VTK 的 OpenGL 和交互模块。在仓库根目录执行：
+需要 C 编译器、支持 C++20 的编译器、CMake 3.22+、LibTorch 和 zlib 开发包。原生 CMake 和 Python 源码构建默认使用仓库自带的 [Eigen 3.4.1 头文件](thirdparty/eigen/README.torchfea.md)，并静态链接 [libzip 1.12.1](thirdparty/libzip/README.torchfea.md)。默认启用 PARDISO 的平台还需要 Intel oneMKL 开发包（含 `MKLConfig.cmake`）。默认构建的交互算例还依赖 VTK 的 OpenGL 和交互模块。在仓库根目录执行：
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=/path/to/libtorch
@@ -26,7 +26,28 @@ CMake 通过 oneMKL 的官方配置链接 LP64 接口。oneMKL 安装在自定�
 
 CUDA 模式在显卡上计算单元和压力的能量、解析残差、切线与节点稀疏组装。约束矩阵的约化在 CPU 上完成。Newton 步按旧版判据在 CUDA CG 与 CPU 稀疏直接求解之间切换，伴随方程使用 CPU 直接分解，残差对设计变量的导数沿同一条 LibTorch 计算图反传。C ABI 通过主机缓冲区交换数据。Python 侧的模型、压力和设计变量均使用 CPU 张量。即使选择 `device="cuda"`，`result.GC`、`result.displacement`、载荷雅可比和伴随灵敏度也都在 CPU；设计映射和目标函数回调直接操作 CPU 张量。
 
-图形版支持 `--render`，会离屏渲染这两个视图并将 PNG 写到输出目录。无 VTK 的机器可配置 `-DTORCHFEA_VIEWER=OFF`，并使用 `--headless`。原生程序通过 [torchfea.h](include/torchfea.h) 调用 C99 ABI，同一接口适用于 C、C++ 和其他 FFI 调用方。运行时需提供与构建匹配的 LibTorch、libzip 及其依赖。启用 PARDISO 的动态链接构建还需要对应的 oneMKL 运行库和线程运行库，原生 SDK 和 Python wheel 遵循同一要求。
+图形版支持 `--render`，会离屏渲染这两个视图并将 PNG 写到输出目录。无 VTK 的机器可配置 `-DTORCHFEA_VIEWER=OFF`，并使用 `--headless`。原生程序通过 [torchfea.h](include/torchfea.h) 调用 C99 ABI，同一接口适用于 C、C++ 和其他 FFI 调用方。运行时需提供与构建匹配的 LibTorch 和 zlib。启用 PARDISO 的动态链接构建还需要对应的 oneMKL 运行库和线程运行库，原生 SDK 和 Python wheel 遵循同一要求。
+
+内置 libzip 支持 NPZ 使用的 Store 和 Deflate 压缩方式。如需系统 libzip 提供的其他压缩方式，可传入 `-DTORCHFEA_USE_SYSTEM_LIBZIP=ON`。动态链接系统 libzip 时也需提供其运行库。
+
+### macOS（Apple Silicon）
+
+使用 Xcode 命令行工具中的 Apple Clang 编译，使用 `uv` 安装锁定的 Python 依赖。PyTorch wheel 自带 LibTorch 的头文件和动态库，可以直接用于原生构建。zlib 由 macOS SDK 提供。在仓库根目录执行以下命令。
+
+```sh
+brew install cmake
+CMAKE_ARGS="-DCMAKE_C_COMPILER=/usr/bin/clang -DCMAKE_CXX_COMPILER=/usr/bin/clang++" uv sync --locked
+
+torch_root="$(uv run --no-sync python -c 'from pathlib import Path; import torch; print(Path(torch.__file__).parent)')"
+cmake -S . -B build/macos-arm64 -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_CXX_COMPILER=/usr/bin/clang++ -DCMAKE_C_COMPILER=/usr/bin/clang \
+  -DTORCHFEA_TORCH_ROOT="$torch_root" -DTORCHFEA_VIEWER=OFF
+cmake --build build/macos-arm64 --parallel
+ctest --test-dir build/macos-arm64 --output-on-failure
+./build/macos-arm64/pressure_benchmark --device cpu --headless
+```
+
+`uv` 安装的 Python VTK wheel 可供 PyVista 使用。构建原生 C++ 查看器需另装 VTK 开发包，例如 `brew install vtk`，然后用 `-DTORCHFEA_VIEWER=ON` 重新配置。
 
 ## 求解日志
 
@@ -45,7 +66,7 @@ logger = torchfea.enable_logging(
 
 ## Python 绑定
 
-从仓库运行 `uv sync` 可创建开发环境，也可以用 `python -m pip install .` 安装。Eigen 头文件随源码包分发。wheel 中已编译的内核无需在运行时加载 Eigen。Linux / Windows x86-64 源码构建还会安装配套的 oneMKL 开发包与运行库。本机需要 C++20 编译器、CMake 和 libzip 开发包。独立 CMake 构建仍按上面的原生 SDK 步骤配置。Python wheel 包含与独立 SDK 相同的动态库，以及通过 `ctypes` 调用它的 Python 包。导出的函数统一命名为 `torchfea_类名_方法名`，类名与方法名均使用 snake_case。本地测试还可通过环境变量 `TORCHFEA_LIBRARY` 指定已构建的动态库，并设置 `PYTHONPATH=python`。
+从仓库运行 `uv sync` 可创建开发环境，也可以用 `python -m pip install .` 安装。Eigen 头文件和 libzip 源码随源码包分发。源码构建需要 C 编译器、支持 C++20 的编译器、CMake 和 zlib 开发包。Linux / Windows x86-64 源码构建还会安装配套的 oneMKL 开发包与运行库。独立 CMake 构建仍按上面的原生 SDK 步骤配置。Python wheel 包含与独立 SDK 相同的动态库，以及通过 `ctypes` 调用它的 Python 包。导出的函数统一命名为 `torchfea_类名_方法名`，类名与方法名均使用 snake_case。本地测试还可通过环境变量 `TORCHFEA_LIBRARY` 指定已构建的动态库，并设置 `PYTHONPATH=python`。
 
 使用 uv 时，在仓库根目录执行 `uv run python examples/pressure_test/pressure_gradient.py --device cuda` 可运行完整的 C3D4 算例，输出位移分量的均方值及其对压力的导数。[Python 算例源码](examples/pressure_test/pressure_gradient.py)
 

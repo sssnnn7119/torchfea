@@ -4,5 +4,6 @@ recursive-include include *.h *.hpp
 recursive-include src *.h *.cpp *.inc
 graft thirdparty/eigen
 graft thirdparty/json
+graft thirdparty/libzip
 recursive-include examples *.h *.cpp *.inp *.py
 include tests/native_abi.c tests/placed_assembly.c tests/cell_derivatives.cpp tests/pressure_tetra.inp

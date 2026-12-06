@@ -14,7 +14,7 @@ def main() -> None:
     """Builds the pressure model and differentiates the converged equilibrium."""
     parser: argparse.ArgumentParser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--device", default="cuda", help="内部计算设备：cuda、cuda:N 或 cpu"
+        "--device", default="cpu", help="内部计算设备：cuda、cuda:N 或 cpu"
     )
     compute_device: str = parser.parse_args().device
     torchfea.enable_logging()

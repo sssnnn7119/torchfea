@@ -3,7 +3,7 @@ name = "torchfea"
 version = "1.1.7"
 description = "Native differentiable finite element analysis with LibTorch"
 readme = "README.md"
-license-files = ["thirdparty/eigen/COPYING.*", "thirdparty/json/LICENSE.MIT"]
+license-files = ["thirdparty/eigen/COPYING.*", "thirdparty/json/LICENSE.MIT", "thirdparty/libzip/LICENSE"]
 requires-python = ">=3.12"
 dependencies = [
     "torch==2.14.1",
@@ -29,7 +29,7 @@ cache-keys = [
     { file = "pyproject.toml" }, { file = "setup.py" }, { file = "CMakeLists.txt" },
     { file = "cmake/*.in" }, { file = "include/*.h" }, { file = "src/**/*.h" },
     { file = "src/**/*.cpp" }, { file = "python/**/*.py" }, { file = "python/**/*.pyi" }, { file = "src/**/*.inc" }, { file = "thirdparty/eigen/README.torchfea.md" },
-    { file = "thirdparty/json/nlohmann/**/*.hpp" },
+    { file = "thirdparty/json/nlohmann/**/*.hpp" }, { file = "thirdparty/libzip/**/*" },
 ]
 
 [tool.pytest.ini_options]
