@@ -9,6 +9,8 @@ namespace torchfea
     /// Owns local solid elements and initializes the integration data shared by instances.
     class Part
     {
+        friend class Instance;
+
       public:
         /// Stores the local reference positions of a part.
         /// @param[in] nodes Reference coordinates in local node order.
@@ -83,9 +85,7 @@ namespace torchfea
         /// @param[in] p_part Part initialized in its local reference frame.
         /// @param[in] RGC_index Index of this instance's coordinate block.
         /// @param[in] p_first_node Offset of the first node in the placed mesh.
-        /// @param[in] p_reference Tensor supplying the shape and device for this instance's coordinates.
-        void initialize(std::shared_ptr<const Part> p_part, int64_t RGC_index, int64_t p_first_node,
-                        const Tensor &p_reference);
+        void initialize(std::shared_ptr<const Part> p_part, int64_t RGC_index, int64_t p_first_node);
 
         std::string part_name; ///< Name of the source part in the assembly.
         std::optional<Tensor> _translation; ///< Cartesian translation from the part origin.

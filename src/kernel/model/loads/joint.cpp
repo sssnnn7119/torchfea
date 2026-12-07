@@ -165,8 +165,8 @@ namespace torchfea
     {
         const auto points = assembly.reference_points();
         const auto &reference = assembly.reference_nodes();
-        _node1 = at::tensor(points[m_reference].node, at::kDouble).to(reference);
-        _node2 = at::tensor(points[m_second_reference].node, at::kDouble).to(reference);
+        _node1 = points[m_reference].node.to(reference);
+        _node2 = points[m_second_reference].node.to(reference);
         _rp_index1 = assembly.reference_point_RGC_index(m_reference);
         _rp_index2 = assembly.reference_point_RGC_index(m_second_reference);
         const auto start1 = assembly.index_start(_rp_index1);

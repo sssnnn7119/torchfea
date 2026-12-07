@@ -14,15 +14,14 @@ namespace torchfea
         return placed_nodes(p_nodes, _rotation, _translation);
     }
 
-    void Instance::initialize(std::shared_ptr<const Part> p_part, int64_t RGC_index, int64_t p_first_node,
-                              const Tensor &p_reference)
+    void Instance::initialize(std::shared_ptr<const Part> p_part, int64_t RGC_index, int64_t p_first_node)
     {
         part = std::move(p_part);
-        _RGC_requirements = p_reference.sizes().vec();
+        _RGC_requirements = part->nodes.sizes().vec();
         set_RGC_index(RGC_index);
         _index_start = 3 * p_first_node;
         if (_rotation && _rotation->count_nonzero().item<int64_t>() != 0)
-            rotation_matrix = torchfea::rotation(_rotation->to(p_reference));
+            rotation_matrix = torchfea::rotation(_rotation->to(part->nodes));
     }
 
     Tensor Instance::potential_energy(at::TensorList RGC) const

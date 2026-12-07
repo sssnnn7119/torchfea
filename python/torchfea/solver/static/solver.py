@@ -15,7 +15,6 @@ import torch
 from torchfea import _native
 
 from ...model.assembly import Assembly
-from ...model.fields import Field, evaluate_field
 from ..basesolver import BaseSolver
 from .result import StaticResult, _ResultHandle
 
@@ -424,9 +423,6 @@ class StaticImplicitSolver(BaseSolver):
             Saved equilibrium and its convergence diagnostics.
         """
         assembly: Assembly = self._configure()
-        nodes: torch.Tensor
-        loads: torch.Tensor
-        nodes, loads = assembly._kernel.variables()
         model: _native.ModelHandle = assembly._snapshot()
         ptr: ct.c_void_p = ct.c_void_p()
         initial: torch.Tensor | None = None
@@ -447,16 +443,11 @@ class StaticImplicitSolver(BaseSolver):
         )
         result: StaticResult = StaticResult._from_native(_ResultHandle(ptr))
         result._model, result._owner = model, assembly
-        if (
-            result.converged
-            and torch.is_grad_enabled()
-            and (nodes.requires_grad or loads.requires_grad)
-        ):
+        if result.converged and torch.is_grad_enabled():
             with model.tensor_assembly() as snapshot:
-                result.GC = _native.equilibrium(snapshot, result.GC, nodes, loads)
-            result.displacement = evaluate_field(
-                Field.DISPLACEMENT, model, result.GC, nodes, loads
-            )
+                result.GC = _native.equilibrium(snapshot, result.GC)
+                if result.GC.requires_grad:
+                    result.displacement = _native.assembly_field(snapshot, False, result.GC)
         assembly._kernel.set_generalized_coordinates(result.GC)
         result.work_conditions = assembly.get_work_conditions()
         if need_jacobian:
@@ -560,6 +551,7 @@ class StaticImplicitSolver(BaseSolver):
 
         with model.tensor_assembly() as equilibrium:
             apply_func(assembly, design)
+            assembly.initialize()
             result.displacement = assembly.displacement(result.GC)
             objective: torch.Tensor = compute_objective_func(result, assembly)
             applied_model: _native.ModelHandle = assembly._snapshot()
@@ -571,7 +563,6 @@ class StaticImplicitSolver(BaseSolver):
                     result.GC,
                     design,
                     objective,
-                    *assembly._kernel.variables(),
                 )
 
     def get_jacobian_sensitivity(
@@ -642,6 +633,7 @@ class StaticImplicitSolver(BaseSolver):
             design_vars.detach().to(device="cpu", copy=True).requires_grad_(True)
         )
         apply_func(assembly, design)
+        assembly.initialize()
         results: list[StaticResult] = [copy(result) for result in fe_results]
         try:
             _prepare_jacobian_results(self, assembly, results, load_names)

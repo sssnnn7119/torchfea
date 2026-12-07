@@ -12,6 +12,7 @@
 #include <torch/custom_class.h>
 #include <deque>
 #include <limits>
+#include <string_view>
 
 namespace
 {
@@ -1400,7 +1401,21 @@ namespace torchfea
             .def("erase", &DefinitionRegistry::erase);
         m.class_<Assembly>("Assembly")
             .def(torch::init<>())
-            .def("registry", &Assembly::registry)
+            .def("registry", [](const c10::intrusive_ptr<Assembly> &p_assembly, const std::string &p_kind) {
+                using Getter = c10::intrusive_ptr<DefinitionRegistry> (Assembly::*)() const;
+                constexpr std::pair<std::string_view, Getter> registries[] = {
+                    {"part", &Assembly::get_parts},
+                    {"instance", &Assembly::get_instances},
+                    {"load", &Assembly::get_loads},
+                    {"boundary", &Assembly::get_boundaries},
+                    {"constraint", &Assembly::get_constraints},
+                    {"rp", &Assembly::get_reference_points},
+                };
+                for (const auto &[kind, get] : registries)
+                    if (kind == p_kind)
+                        return ((*p_assembly).*get)();
+                TORCH_CHECK_VALUE(false, "Unknown assembly namespace: ", p_kind);
+            })
             .def("resolve", &Assembly::resolve)
             .def("initialize", [](const c10::intrusive_ptr<Assembly> &p_assembly) {
                 p_assembly->initialize();

@@ -238,6 +238,24 @@ def test_rotated_instance_response_uses_its_rgc_segment(first_enabled: bool) -> 
     assert tangent[:pressure_dofs, pressure_dofs:].count_nonzero() == 0
 
 
+def test_assembly_evaluates_the_supplied_redundant_coordinates() -> None:
+    """Keep explicitly supplied constrained entries when assembling a response."""
+    model = fe.FEAController.from_inp(Path(__file__).with_name("pressure_tetra.inp"))
+    model.fix_nodes("Tet", "Fixed")
+    assembly = model.assembly
+    assembly.initialize()
+    GC = assembly.get_GC()
+    RGC = assembly.get_RGC(GC)
+    RGC[0][1, 0] = 0.1
+
+    torch.testing.assert_close(assembly.get_GC(RGC), GC)
+    force = assembly.assemble_force(RGC=RGC)
+    residual, _, _ = assembly.assemble_Stiffness_Matrix(RGC=RGC)
+    torch.testing.assert_close(residual, force)
+    assert not torch.allclose(force, assembly.assemble_force(GC=GC))
+    assert assembly.get_potential_energy(RGC=RGC) > assembly.get_potential_energy(GC=GC)
+
+
 def test_live_native_fields_and_independent_solver_snapshot() -> None:
     """Check that both bindings edit the same definition and numerical snapshots retain solved values."""
     model: FEAController = fe.FEAController.from_inp(
@@ -609,3 +627,10 @@ def test_springs_couple_reference_translations_in_coo(tmp_path: Path) -> None:
     model.save_model(path)
     restored = fe.FEAController.load_model(path)
     torch.testing.assert_close(restored.assembly.assemble_force(GC=state), residual)
+
+    point = torch.tensor([2.0, 0.0, 0.0], dtype=torch.float64, requires_grad=True)
+    assembly.get_reference_point("right").node = point
+    assembly.get_load("between").rest_length = 2.0
+    force = assembly.assemble_force(GC=state)
+    (point_gradient,) = torch.autograd.grad(force[0], point)
+    torch.testing.assert_close(point_gradient, point.new_tensor([-10.0, 0.0, 0.0]))

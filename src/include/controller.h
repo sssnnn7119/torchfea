@@ -15,10 +15,11 @@ namespace torchfea
         /// Solves static equilibrium using the configured assembly and solver.
         /// @param[in] p_log Optional stream borrowed for the duration of the solve.
         /// @param[in] p_initial Starting coordinates in reduced degree-of-freedom order.
+        /// @param[in] if_initialize Reinitializes the model or refreshes its active coordinates.
         /// @return Converged result.
         /// @throws std::runtime_error If equilibrium or factorization fails.
         StaticResult solve(std::optional<std::reference_wrapper<std::ostream>> p_log = std::nullopt,
-                           const Vector &p_initial = Vector{});
+                           const Vector &p_initial = Vector{}, bool if_initialize = true);
         /// Saves the reproducible model definition.
         /// @param[in] p_path Destination model archive.
         /// @param[in] p_include_source Includes the source snapshot used to build the library.
@@ -29,7 +30,7 @@ namespace torchfea
                         Archive::Fields p_metadata = {}) const;
         /// Restores an archived model.
         /// @param[in] p_archive Open archive containing the native model data.
-        /// @return Controller with the archived analysis configuration.
+        /// @return Controller holding the archived numerical assembly and solver settings.
         static FEAController load_model(const Archive &p_archive);
     };
 

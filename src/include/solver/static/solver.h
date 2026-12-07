@@ -49,9 +49,10 @@ namespace torchfea
         ///
         /// @param[in] p_assembly Geometry, constraints and loads of the analysis.
         /// @param[in] p_gc Independent generalized coordinates.
+        /// @param[in] RGC Optional full state at which to assemble forces and tangent.
         /// @return Reduced residual and the COO indices and values of its analytic tangent.
         std::tuple<Tensor, Tensor, Tensor> get_stiffness_matrix(const Assembly &p_assembly,
-                                                                const Tensor &p_gc) const;
+                                                                const Tensor &p_gc, const Tensor &RGC = {}) const;
 
         /// Differentiates a scalar objective of the equilibrium coordinates and load Jacobian.
         /// @param[in] p_objective Objective on the retained autograd graph.

@@ -29,17 +29,18 @@ namespace torchfea
         ///
         /// @param[in] p_assembly Geometry, constraints and loads of the analysis.
         /// @param[in] p_gc Independent generalized coordinates.
+        /// @param[in] RGC Optional full state used for the assembled response.
         /// @return Energy and the requested derivative fields.
-        Evaluation evaluate_tangent(const Assembly &p_assembly, const Tensor &p_gc)
+        Evaluation evaluate_tangent(const Assembly &p_assembly, const Tensor &p_gc, const Tensor &RGC = {})
         {
             auto potential = p_assembly.analysis_copy();
-            potential.initialize_evaluation();
+            potential.initialize_placed_mesh();
             TORCH_CHECK_VALUE(p_gc.device().is_cpu() && p_gc.scalar_type() == at::kDouble &&
                                   p_gc.dim() == 1 && p_gc.numel() == potential.size(),
                               "Invalid equilibrium coordinates");
             const auto gc = p_gc.contiguous();
             return potential.evaluate(Eigen::Map<const Vector>(gc.const_data_ptr<double>(), gc.numel()),
-                                      true);
+                                      true, RGC);
         }
 
         using Tensors = torch::autograd::variable_list;
@@ -66,9 +67,10 @@ namespace torchfea
     } // namespace
 
     std::tuple<Tensor, Tensor, Tensor> StaticImplicitSolver::get_stiffness_matrix(const Assembly &p_assembly,
-                                                                                  const Tensor &p_gc) const
+                                                                                  const Tensor &p_gc,
+                                                                                  const Tensor &RGC) const
     {
-        const auto state = evaluate_tangent(p_assembly, p_gc);
+        const auto state = evaluate_tangent(p_assembly, p_gc, RGC);
         const auto &matrix = state.m_tangent;
         auto indices = at::empty({2, matrix.nonZeros()}, at::kLong);
         auto rows = indices.accessor<int64_t, 2>();
@@ -108,8 +110,10 @@ namespace torchfea
             cached.insert(cached.end(), load.values().size(), load.kind() == LoadKind::body_force);
         }
         const auto effective = at::where(at::tensor(cached, at::kByte).to(at::kBool), loads.detach(), loads);
-        const auto residual =
-            p_assembly.assemble_force(gc, points(p_assembly.m_placed_mesh->m_nodes), effective);
+        auto assembly = p_assembly.analysis_copy();
+        assembly.set_load_parameters(effective);
+        assembly.initialize_placed_mesh(false);
+        const auto residual = assembly.assemble_force(gc);
         const auto seed = at::zeros_like(gc).set_requires_grad(true);
         // Reverse-over-reverse JVP, as in torch.autograd.functional.jvp in the reference solver.
         const auto weighted = torch::autograd::grad({residual}, {loads}, {seed}, true, true).front();
@@ -348,6 +352,7 @@ namespace torchfea
         auto &logger = Logger::instance();
         double factor = 0, increment = std::min(m_continuation.m_initial, m_continuation.m_maximum);
         int cutbacks = 0;
+        analysis.set_load_factor(factor);
         // Scale continuous loads on each attempt; keep the last GC coordinates and timings.
         while (factor < 1 - 1e-14)
         {
@@ -375,6 +380,7 @@ namespace torchfea
                 increment = std::min(m_continuation.m_maximum, trial_increment * m_continuation.m_growth);
                 continue;
             }
+            analysis.set_load_factor(factor);
             if (++cutbacks >= m_continuation.m_max_cutbacks ||
                 trial_increment <= m_continuation.m_minimum * (1 + 1e-12))
             {

@@ -609,8 +609,9 @@ torchfea_status torchfea_static_solver_solve(const torchfea_model *p_model, cons
         {
             log = Logger::instance().open_iteration_trace(native_path(p_log_path));
         }
-        auto result = model.solve(p_log_path ? std::optional<std::reference_wrapper<std::ostream>>(log)
-                                             : std::nullopt);
+        assembly.initialize_placed_mesh();
+        auto result = model.solver.solve(assembly, {}, p_log_path ? std::optional<std::reference_wrapper<std::ostream>>(log)
+                                                                  : std::nullopt);
         if (!result.converged)
             throw std::runtime_error("Static equilibrium did not converge");
         *p_out_result = new torchfea_result{std::move(result)};
@@ -640,8 +641,9 @@ torchfea_status torchfea_static_solver_solve_equilibrium(const torchfea_model *p
             model.solver.tol_error = *p_tolerance;
             model.solver.m_strict_tolerance = true;
         }
-        *p_out_result = new torchfea_result{model.solve(std::nullopt,
-                                                        Eigen::Map<const Vector>(p_initial, p_count))};
+        model.assembly.initialize_placed_mesh();
+        *p_out_result = new torchfea_result{
+            model.solver.solve(model.assembly, Eigen::Map<const Vector>(p_initial, p_count))};
     });
 }
 torchfea_status torchfea_static_solver_set_continuation(torchfea_model *p_model, const torchfea_continuation *p_options)
@@ -861,7 +863,7 @@ torchfea_status torchfea_assembly_get_item_info(const torchfea_model *p_model, t
         case TORCHFEA_REFERENCE_POINT: {
             const auto &rp = assembly.m_reference_points.at(p_index);
             names = {rp.m_name, "", ""};
-            std::copy(rp.node.begin(), rp.node.end(), p_out->location);
+            std::copy_n(rp.node.const_data_ptr<double>(), 3, p_out->location);
             break;
         }
         case TORCHFEA_COUPLE: {
@@ -1103,11 +1105,8 @@ torchfea_status torchfea_assembly_with_nodes(const torchfea_model *p_model, torc
         model.assembly = p_model->m_model.assembly.analysis_copy();
         auto &assembly = model.assembly;
         require(p_nodes.count == 3 * assembly.m_placed_mesh->m_nodes.size());
-        auto part = std::make_shared<PlacedMesh>(*assembly.m_placed_mesh);
-        if (p_nodes.count)
-            std::memcpy(part->m_nodes.data(), p_nodes.data, p_nodes.count * sizeof(double));
-        assembly.m_placed_mesh = std::move(part);
-        assembly.invalidate_part_geometry();
+        assembly.set_placed_nodes(at::tensor(at::ArrayRef<double>(p_nodes.data, p_nodes.count), at::kDouble)
+                                      .reshape({-1, 3}));
         *p_out = new torchfea_model{std::move(model), p_model->m_original_input};
     });
 }
@@ -1195,7 +1194,7 @@ torchfea_status torchfea_assembly_field(const torchfea_model *p_model, torchfea_
             *p_graph = nullptr;
         require(p_model && p_gc.data && p_nodes.data && (p_loads.data || !p_loads.count) && p_out);
         std::shared_lock lock(p_model->m_mutex);
-        const auto &assembly = p_model->m_model.assembly;
+        auto assembly = p_model->m_model.assembly.analysis_copy();
         require(p_nodes.count == 3 * assembly.m_placed_mesh->m_nodes.size() &&
                 p_loads.count == assembly.load_parameter_count());
         require((p_field == TORCHFEA_FORCE && p_count == p_gc.count) ||
@@ -1210,9 +1209,15 @@ torchfea_status torchfea_assembly_field(const torchfea_model *p_model, torchfea_
             graph->m_inputs.push_back(tensor.set_requires_grad(p_graph || graph->m_inputs.empty()));
         }
         const auto &gc = graph->m_inputs[0];
-        const auto nodes = graph->m_inputs[1].view({-1, 3});
-        graph->m_output = p_field == TORCHFEA_FORCE ? assembly.assemble_force(gc, nodes, graph->m_inputs[2])
-                                                    : ReducedCoordinates(assembly).displacement(gc, nodes);
+        assembly.set_placed_nodes(graph->m_inputs[1].view({-1, 3}));
+        if (p_field == TORCHFEA_FORCE)
+        {
+            assembly.set_load_parameters(graph->m_inputs[2]);
+            assembly.initialize_placed_mesh(false);
+            graph->m_output = assembly.assemble_force(gc);
+        }
+        else
+            graph->m_output = ReducedCoordinates(assembly).displacement(gc);
         const auto values = graph->m_output.contiguous();
         std::memcpy(p_out, values.data_ptr<double>(), p_count * sizeof(double));
         if (p_graph)

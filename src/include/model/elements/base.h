@@ -89,11 +89,11 @@ namespace torchfea
 
     /// Constructs the concrete solid element registered for a block.
     /// @param[in] p_block Connectivity and material properties in element order.
-    /// @param[in] p_reference Undeformed nodal coordinates in mesh order.
+    /// @param[in] p_nodes Undeformed nodal coordinates in mesh order.
     /// @param[in] p_region Optional material assignment for these cells.
     /// @param[in] p_with_tangent Whether to prepare the tangent indices.
     /// @return Owned solid element.
-    std::unique_ptr<BaseElement> make_element(const ElementBlock &p_block, const Tensor &p_reference,
+    std::unique_ptr<BaseElement> make_element(const ElementBlock &p_block, const Tensor &p_nodes,
                                               const std::optional<MaterialRegion> &p_region = {},
                                               bool p_with_tangent = true);
     /// Returns the static reference rule of a registered solid element.

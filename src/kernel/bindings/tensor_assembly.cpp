@@ -6,6 +6,7 @@
 #include "solver/dynamic/explicit.h"
 #include "solver/dynamic/implicit.h"
 #include <torch/library.h>
+#include <algorithm>
 #include <mutex>
 #include <unordered_map>
 
@@ -22,22 +23,26 @@ namespace torchfea
         /// @param[in] p_id Handle identifying a registered assembly snapshot.
         /// @param[in] p_force Force.
         /// @param[in] p_gc Independent generalized coordinates.
-        /// @param[in] p_nodes Nodal coordinates in mesh order.
-        /// @param[in] p_loads Load parameters in native assembly order.
+        /// @param[in] p_nodes Optional undeformed nodes in mesh order.
+        /// @param[in] p_loads Optional load parameters in assembly order.
+        /// @param[in] p_rgc Optional full state for force evaluation.
         /// @return Requested field on the assembly snapshot.
-        Tensor assembly_field(int64_t p_id, bool p_force, const Tensor &p_gc, const Tensor &p_nodes,
-                              const Tensor &p_loads)
+        Tensor assembly_field(int64_t p_id, bool p_force, const Tensor &p_gc,
+                              const std::optional<Tensor> &p_nodes, const std::optional<Tensor> &p_loads,
+                              const std::optional<Tensor> &p_rgc)
         {
-            const auto assembly = get_tensor_assembly(p_id);
-            check_assembly_inputs(*assembly, p_gc, p_nodes, p_loads);
+            check_generalized_coordinates(p_gc);
+            auto assembly = copy_assembly(*get_tensor_assembly(p_id), p_nodes, p_loads);
             if (!p_force)
-                return ReducedCoordinates(*assembly).displacement(p_gc, p_nodes);
+                return ReducedCoordinates(assembly).displacement(p_gc);
 
             const bool record = at::GradMode::is_enabled() &&
-                                (p_gc.requires_grad() || p_nodes.requires_grad() || p_loads.requires_grad());
+                                (p_gc.requires_grad() || (p_rgc && p_rgc->requires_grad()) ||
+                                 assembly_requires_grad(assembly));
             at::AutoGradMode grad(true);
             const auto gc = p_gc.requires_grad() ? p_gc : p_gc.detach().set_requires_grad(true);
-            auto force = assembly->assemble_force(gc, p_nodes, p_loads);
+            assembly.initialize_placed_mesh(false);
+            auto force = assembly.assemble_force(gc, p_rgc.value_or(Tensor{}));
             return record ? force : force.detach();
         }
 
@@ -45,25 +50,30 @@ namespace torchfea
         ///
         /// @param[in] p_id Handle identifying a registered assembly snapshot.
         /// @param[in] p_gc Independent generalized coordinates.
-        /// @param[in] p_nodes Nodal coordinates in mesh order.
-        /// @param[in] p_loads Load parameters in native assembly order.
+        /// @param[in] p_nodes Optional undeformed nodes in mesh order.
+        /// @param[in] p_loads Optional load parameters in assembly order.
+        /// @param[in] p_rgc Optional full state for energy evaluation.
         /// @return Strain or potential energy for the supplied state.
-        Tensor energy(int64_t p_id, const Tensor &p_gc, const Tensor &p_nodes, const Tensor &p_loads)
+        Tensor energy(int64_t p_id, const Tensor &p_gc, const std::optional<Tensor> &p_nodes,
+                      const std::optional<Tensor> &p_loads, const std::optional<Tensor> &p_rgc)
         {
-            const auto assembly = get_tensor_assembly(p_id);
-            check_assembly_inputs(*assembly, p_gc, p_nodes, p_loads);
-            return assembly->potential_energy(p_gc, p_nodes, p_loads);
+            check_generalized_coordinates(p_gc);
+            auto assembly = copy_assembly(*get_tensor_assembly(p_id), p_nodes, p_loads);
+            assembly.initialize_placed_mesh(false);
+            return assembly.potential_energy(p_gc, p_rgc.value_or(Tensor{}));
         }
 
         /// Expands a reduced vector into per-object fields.
         ///
         /// @param[in] p_id Handle identifying a registered assembly snapshot.
         /// @param[in] p_gc Independent generalized coordinates.
-        /// @param[in] p_nodes Nodal coordinates in mesh order.
+        /// @param[in] p_nodes Optional undeformed nodes in mesh order.
         /// @return Reduced vector into per-object fields.
-        std::vector<Tensor> redundant_coordinates(int64_t p_id, const Tensor &p_gc, const Tensor &p_nodes)
+        std::vector<Tensor> redundant_coordinates(int64_t p_id, const Tensor &p_gc,
+                                                  const std::optional<Tensor> &p_nodes)
         {
-            return ReducedCoordinates(*get_tensor_assembly(p_id)).redundant(p_gc, p_nodes);
+            check_generalized_coordinates(p_gc);
+            return ReducedCoordinates(copy_assembly(*get_tensor_assembly(p_id), p_nodes)).redundant(p_gc);
         }
 
         /// Packs redundant fields into a reduced coordinate vector.
@@ -361,15 +371,17 @@ namespace torchfea
                   torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(element_data)));
             m.def("with_materials",
                   torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(with_materials)));
-            m.def("redundant_coordinates(int model, Tensor gc, Tensor nodes) -> Tensor[]",
+            m.def("redundant_coordinates(int model, Tensor gc, Tensor? nodes=None) -> Tensor[]",
                   torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd,
                                   TORCH_FN(redundant_coordinates)));
             m.def(
                 "reduced_coordinates(int model, Tensor[] fields) -> Tensor",
                 torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(reduced_coordinates)));
-            m.def("potential_energy(int model, Tensor gc, Tensor nodes, Tensor loads) -> Tensor",
+            m.def("potential_energy(int model, Tensor gc, Tensor? nodes=None, Tensor? loads=None, "
+                  "Tensor? rgc=None) -> Tensor",
                   torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(energy)));
-            m.def("assembly_field(int model, bool force, Tensor gc, Tensor nodes, Tensor loads) -> Tensor",
+            m.def("assembly_field(int model, bool force, Tensor gc, Tensor? nodes=None, Tensor? loads=None, "
+                  "Tensor? rgc=None) -> Tensor",
                   torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(assembly_field)));
         }
     } // namespace
@@ -382,18 +394,43 @@ namespace torchfea
         return found->second;
     }
 
-    void check_assembly_inputs(const Assembly &p_assembly, const Tensor &p_gc, const Tensor &p_nodes,
-                               const Tensor &p_loads)
+    void check_generalized_coordinates(const Tensor &p_gc)
     {
-        for (const auto &input : {p_gc, p_nodes, p_loads})
-            TORCH_CHECK(input.device().is_cpu() && input.scalar_type() == at::kDouble,
-                        "Expected CPU float64 model tensors");
-        TORCH_CHECK(p_gc.dim() == 1 && p_nodes.dim() == 2 && p_nodes.size(1) == 3 &&
-                        p_nodes.size(0) ==
-                            static_cast<int64_t>(p_assembly.m_placed_mesh->m_nodes.size()) &&
-                        p_loads.dim() == 1 &&
-                        p_loads.numel() == static_cast<int64_t>(p_assembly.load_parameter_count()),
-                    "Invalid TorchFEA model tensor dimensions");
+        TORCH_CHECK(p_gc.device().is_cpu() && p_gc.scalar_type() == at::kDouble && p_gc.dim() == 1,
+                    "Expected a CPU float64 generalized coordinate vector");
+    }
+
+    Assembly copy_assembly(const Assembly &p_assembly, const std::optional<Tensor> &p_nodes,
+                           const std::optional<Tensor> &p_loads)
+    {
+        auto assembly = p_assembly.analysis_copy();
+        if (p_nodes)
+            assembly.set_placed_nodes(*p_nodes);
+        if (p_loads)
+        {
+            TORCH_CHECK(p_loads->dim() == 1, "Expected a flat load parameter vector");
+            assembly.set_load_parameters(*p_loads);
+        }
+        return assembly;
+    }
+
+    bool assembly_requires_grad(const Assembly &p_assembly)
+    {
+        if (p_assembly.placed_nodes().requires_grad() ||
+            std::ranges::any_of(p_assembly.reference_points(), [](const ReferencePoint &point) {
+                return point.node.requires_grad();
+            }) ||
+            std::ranges::any_of(p_assembly.m_loads, [](const RegisteredLoad &load) {
+                return load.object().parameters().requires_grad();
+            }))
+            return true;
+        for (const auto &[block, regions] : p_assembly.m_material_overrides)
+            for (const auto &region : regions)
+                if (std::ranges::any_of(region.m_parameters, [](const Tensor &parameter) {
+                        return parameter.requires_grad();
+                    }))
+                    return true;
+        return false;
     }
 
     int64_t share_tensor_assembly(Assembly p_assembly)

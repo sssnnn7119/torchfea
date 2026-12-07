@@ -45,69 +45,54 @@ namespace torchfea
         class Equilibrium : public torch::autograd::Function<Equilibrium>
         {
           public:
-            /// Records the converged equilibrium state for reverse differentiation.
-            ///
+            /// Attaches the assembled residual graph to the converged state.
             /// @param[in,out] p_ctx Autograd context retaining the forward state.
-            /// @param[in] p_assembly Geometry, constraints and loads of the analysis.
-            /// @param[in] p_gc Independent generalized coordinates.
-            /// @param[in] p_nodes Nodal coordinates in mesh order.
-            /// @param[in] p_loads Load parameters in native assembly order.
-            /// @return Equilibrium coordinates attached to the autograd graph.
+            /// @param[in] p_assembly Numerical assembly providing the equilibrium tangent.
+            /// @param[in] p_gc Independent generalized coordinates at equilibrium.
+            /// @param[in] p_residual Residual assembled from the model's differentiable objects at fixed GC.
+            /// @return Equilibrium coordinates carrying the adjoint rule.
             static Tensor forward(AutogradContext *p_ctx, std::shared_ptr<const Assembly> p_assembly,
-                                  const Tensor &p_gc, const Tensor &p_nodes, const Tensor &p_loads)
+                                  const Tensor &p_gc, const Tensor &p_residual)
             {
                 p_ctx->saved_data["assembly"] = at::IValue::make_capsule(
                     c10::make_intrusive<SavedAssembly>(std::move(p_assembly)));
-                p_ctx->save_for_backward({p_gc, p_nodes, p_loads});
+                p_ctx->save_for_backward({p_gc});
                 return p_gc.view_as(p_gc);
             }
 
-            /// Applies the equilibrium adjoint to upstream gradients.
-            ///
+            /// Applies the equilibrium adjoint as the gradient of the assembled residual.
             /// @param[in,out] p_ctx Autograd context retaining the forward state.
             /// @param[in] p_seeds Upstream derivatives for the forward outputs.
             /// @return Input gradients in forward argument order.
             static variable_list backward(AutogradContext *p_ctx, variable_list p_seeds)
             {
-                at::AutoGradMode grad(true);
                 const auto snapshot = p_ctx->saved_data.at("assembly").toCapsule();
                 const auto &assembly = *static_cast<SavedAssembly &>(*snapshot).m_assembly;
-                const auto saved = p_ctx->get_saved_variables();
-                const auto gc = saved[0].detach().set_requires_grad(true);
-                variable_list inputs, result(4);
-                const auto nodes = saved[1].detach().set_requires_grad(saved[1].requires_grad());
-                const auto loads = saved[2].detach().set_requires_grad(saved[2].requires_grad());
-                if (nodes.requires_grad())
-                    inputs.push_back(nodes);
-                if (loads.requires_grad())
-                    inputs.push_back(loads);
-                if (!inputs.empty())
-                {
-                    const auto residual = assembly.assemble_force(gc, nodes, loads);
-                    const auto adjoint = StaticImplicitSolver{}.solve_adjoint(assembly, gc, p_seeds.front());
-                    const auto gradients = work_derivatives(residual, adjoint, inputs);
-                    if (nodes.requires_grad())
-                        result[2] = gradients.front();
-                    if (loads.requires_grad())
-                        result[3] = gradients.back();
-                }
-                return result;
+                const auto gc = p_ctx->get_saved_variables().front();
+                return {Tensor{}, Tensor{}, StaticImplicitSolver{}.solve_adjoint(assembly, gc, p_seeds.front())};
             }
         };
 
-        /// Attaches the native equilibrium adjoint to converged coordinates.
+        /// Binds the equilibrium to the differentiable objects of an assembly snapshot.
         ///
         /// @param[in] p_id Handle identifying a registered assembly snapshot.
         /// @param[in] p_gc Independent generalized coordinates.
-        /// @param[in] p_nodes Nodal coordinates in mesh order.
-        /// @param[in] p_loads Load parameters in native assembly order.
+        /// @param[in] p_nodes Optional undeformed nodes supplied by a tensor binding.
+        /// @param[in] p_loads Optional load parameters supplied by a tensor binding.
         /// @return Equilibrium coordinates carrying the native backward rule.
-        Tensor bind_equilibrium(int64_t p_id, const Tensor &p_gc, const Tensor &p_nodes,
-                                const Tensor &p_loads)
+        Tensor bind_equilibrium(int64_t p_id, const Tensor &p_gc, const std::optional<Tensor> &p_nodes,
+                                const std::optional<Tensor> &p_loads)
         {
             auto assembly = get_tensor_assembly(p_id);
-            check_assembly_inputs(*assembly, p_gc, p_nodes, p_loads);
-            return Equilibrium::apply(std::move(assembly), p_gc, p_nodes, p_loads);
+            check_generalized_coordinates(p_gc);
+            if (!at::GradMode::is_enabled())
+                return p_gc;
+            auto design = copy_assembly(*assembly, p_nodes, p_loads);
+            if (!assembly_requires_grad(design))
+                return p_gc;
+            design.initialize_placed_mesh(false);
+            const auto gc = p_gc.detach().set_requires_grad(true);
+            return Equilibrium::apply(std::move(assembly), p_gc, design.assemble_force(gc));
         }
 
         /// Computes the total objective derivative using the equilibrium adjoint.
@@ -117,20 +102,22 @@ namespace torchfea
         /// @param[in] p_gc Independent generalized coordinates.
         /// @param[in] p_design Tensor of design variables to differentiate.
         /// @param[in] p_objective Scalar objective on the caller's autograd graph.
-        /// @param[in] p_nodes Nodal coordinates in mesh order.
-        /// @param[in] p_loads Load parameters in native assembly order.
+        /// @param[in] p_nodes Optional undeformed nodes supplied by a tensor binding.
+        /// @param[in] p_loads Optional load parameters supplied by a tensor binding.
         /// @return Total objective derivative using the equilibrium adjoint.
         Tensor sensitivity(int64_t p_id, int64_t p_design_id, const Tensor &p_gc, const Tensor &p_design,
-                           const Tensor &p_objective, const Tensor &p_nodes, const Tensor &p_loads)
+                           const Tensor &p_objective, const std::optional<Tensor> &p_nodes,
+                           const std::optional<Tensor> &p_loads)
         {
-            const auto design_assembly = get_tensor_assembly(p_design_id);
-            check_assembly_inputs(*design_assembly, p_gc, p_nodes, p_loads);
+            check_generalized_coordinates(p_gc);
+            auto design_assembly = copy_assembly(*get_tensor_assembly(p_design_id), p_nodes, p_loads);
+            design_assembly.initialize_placed_mesh(false);
             TORCH_CHECK_VALUE(p_objective.numel() == 1 && p_objective.requires_grad(),
                               "Expected a scalar objective depending on GC");
             const auto partials = torch::autograd::grad({p_objective}, {p_gc, p_design}, {}, true, false, true);
             TORCH_CHECK_VALUE(partials[0].defined(),
                               "Objective function must depend on the equilibrium coordinates");
-            const auto residual = design_assembly->assemble_force(p_gc, p_nodes, p_loads);
+            const auto residual = design_assembly.assemble_force(p_gc);
             return StaticImplicitSolver{}.get_sensitivity(
                 *get_tensor_assembly(p_id), p_gc, partials[0], partials[1],
                 [&](const Tensor &p_adjoint) {
@@ -153,10 +140,13 @@ namespace torchfea
         ///
         /// @param[in] p_id Handle identifying a registered assembly snapshot.
         /// @param[in] p_gc Independent generalized coordinates.
+        /// @param[in] p_rgc Optional full state for the residual and tangent.
         /// @return Residual, sparse tangent indices and tangent entries.
-        std::tuple<Tensor, Tensor, Tensor> stiffness(int64_t p_id, const Tensor &p_gc)
+        std::tuple<Tensor, Tensor, Tensor> stiffness(int64_t p_id, const Tensor &p_gc,
+                                                     const std::optional<Tensor> &p_rgc)
         {
-            return StaticImplicitSolver{}.get_stiffness_matrix(*get_tensor_assembly(p_id), p_gc);
+            return StaticImplicitSolver{}.get_stiffness_matrix(*get_tensor_assembly(p_id), p_gc,
+                                                               p_rgc.value_or(Tensor{}));
         }
 
         /// Solves a tensor right-hand side with the active result's retained factorization.
@@ -265,11 +255,11 @@ namespace torchfea
 
         TORCH_LIBRARY_FRAGMENT(torchfea, m)
         {
-            m.def("equilibrium(int model, Tensor gc, Tensor nodes, Tensor loads) -> Tensor",
+            m.def("equilibrium(int model, Tensor gc, Tensor? nodes=None, Tensor? loads=None) -> Tensor",
                   torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(bind_equilibrium)));
             m.def("get_jacobian(int model, Tensor gc, int[] columns) -> Tensor",
                   torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(jacobian)));
-            m.def("get_stiffness_matrix(int model, Tensor gc) -> (Tensor,Tensor,Tensor)",
+            m.def("get_stiffness_matrix(int model, Tensor gc, Tensor? rgc=None) -> (Tensor,Tensor,Tensor)",
                   torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(stiffness)));
             m.def(
                 "get_jacobian.factorized(int model, Tensor gc, int[] columns) -> Tensor",
@@ -281,7 +271,7 @@ namespace torchfea
                 "get_jacobian_sensitivity_multistep(Tensor objective, Tensor design, int steps) -> Tensor",
                 torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(jacobian_sensitivity)));
             m.def("get_sensitivity(int model, int design_model, Tensor gc, Tensor design, Tensor objective, "
-                  "Tensor nodes, Tensor loads) -> Tensor",
+                  "Tensor? nodes=None, Tensor? loads=None) -> Tensor",
                   torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(sensitivity)));
         }
     } // namespace

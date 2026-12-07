@@ -49,12 +49,14 @@ namespace torchfea
     void FEAController::initialize()
     {
         assembly.initialize();
-        assembly.initialize_evaluation();
     }
     StaticResult FEAController::solve(std::optional<std::reference_wrapper<std::ostream>> p_log,
-                                      const Vector &p_initial)
+                                      const Vector &p_initial, bool if_initialize)
     {
-        initialize();
+        if (if_initialize)
+            initialize();
+        else
+            assembly.refresh_coordinates();
         return solver.solve(assembly, p_initial, p_log);
     }
 
@@ -122,8 +124,9 @@ namespace torchfea
         }
         for (const auto &reference : assembly.m_reference_points)
         {
-            output_stream << "rp " << reference.node[0] << ' ' << reference.node[1] << ' '
-                          << reference.node[2] << ' ' << std::quoted(reference.m_name) << '\n';
+            const auto *node = reference.node.const_data_ptr<double>();
+            output_stream << "rp " << node[0] << ' ' << node[1] << ' ' << node[2] << ' '
+                          << std::quoted(reference.m_name) << '\n';
         }
         for (const auto &couple : assembly.m_constraints)
         {
@@ -245,15 +248,15 @@ namespace torchfea
             }
             else if (key == "rp")
             {
-                ReferencePoint reference;
-                for (auto &coordinate : reference.node)
-                {
-                    input_stream >> coordinate;
-                }
+                Point node{};
+                for (auto &coordinate : node)
+                    if (!(input_stream >> coordinate))
+                        throw std::runtime_error("Invalid archived reference point");
+                std::string name;
                 std::string suffix;
                 std::getline(input_stream, suffix);
-                std::istringstream(suffix) >> std::quoted(reference.m_name);
-                controller.assembly.m_reference_points.push_back(reference);
+                std::istringstream(suffix) >> std::quoted(name);
+                controller.assembly.add_reference_point({node, std::move(name)});
             }
             else if (key == "couple")
             {

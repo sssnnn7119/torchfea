@@ -17,7 +17,7 @@ namespace torchfea
     void Boundary_Condition_RP::initialize(const Assembly &assembly)
     {
         BaseObj::initialize(assembly);
-        const auto reference_point = assembly.registry("rp")->get(rp_name);
+        const auto reference_point = assembly.get_reference_points()->get(rp_name);
         _constraint_index = reference_point->get_object_field(ObjectMembers::_RGC_index).value();
     }
 

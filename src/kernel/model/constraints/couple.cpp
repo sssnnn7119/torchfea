@@ -32,9 +32,9 @@ namespace torchfea
     void Couple::initialize(const Assembly &assembly)
     {
         BaseObj::initialize(assembly);
-        const auto instance = assembly.registry("instance")->get(instance_name);
-        const auto point = assembly.registry("rp")->get(rp_name);
-        const auto part = assembly.registry("part")->get(instance->get_field(&InstanceMembers::m_part_name).value());
+        const auto instance = assembly.get_instances()->get(instance_name);
+        const auto point = assembly.get_reference_points()->get(rp_name);
+        const auto part = assembly.get_parts()->get(instance->get_field(&InstanceMembers::m_part_name).value());
         _indexNodes = std::get<0>(part->index_set(&MeshSetsMembers::m_set_nodes, set_nodes_name).sort());
         _instance_RGC_index = instance->get_object_field(ObjectMembers::_RGC_index).value();
         _couple_index = _instance_RGC_index;

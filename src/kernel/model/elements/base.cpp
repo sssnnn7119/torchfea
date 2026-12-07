@@ -145,11 +145,11 @@ namespace torchfea
         /// @return Registered operations for the element type.
         template <class Element> ElementType element_type()
         {
-            return {Element::rule, [](const ElementBlock &p_block, const Tensor &p_reference,
+            return {Element::rule, [](const ElementBlock &p_block, const Tensor &p_nodes,
                                       const std::optional<MaterialRegion> &p_region, bool p_with_tangent)
                     {
                         auto element = std::make_unique<Element>();
-                        element->initialize(p_block, p_reference, p_region, p_with_tangent);
+                        element->initialize(p_block, p_nodes, p_region, p_with_tangent);
                         return element;
                     }};
         }
@@ -170,10 +170,10 @@ namespace torchfea
         }
     } // namespace
 
-    std::unique_ptr<BaseElement> make_element(const ElementBlock &p_block, const Tensor &p_reference,
+    std::unique_ptr<BaseElement> make_element(const ElementBlock &p_block, const Tensor &p_nodes,
                                               const std::optional<MaterialRegion> &p_region, bool p_with_tangent)
     {
-        return find_element_type(p_block.m_type).m_create(p_block, p_reference, p_region, p_with_tangent);
+        return find_element_type(p_block.m_type).m_create(p_block, p_nodes, p_region, p_with_tangent);
     }
 
     const ReferenceCell &solid_reference_cell(const std::string &p_name)

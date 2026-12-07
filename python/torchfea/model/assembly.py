@@ -15,7 +15,6 @@ from ..interfaces import Serializable
 from ._registry import Registry, registry_view
 from .boundarys import Boundary_Condition, Boundary_Condition_RP
 from .constraints import Couple
-from .fields import Field, evaluate_field
 from .loads import (
     BaseLoad,
     BodyForce,
@@ -424,13 +423,11 @@ class Assembly(BindingOwner):
         Returns:
             Reduced residual at the supplied redundant or generalized coordinates.
         """
-        if RGC is not None:
-            GC = RGC if isinstance(RGC, torch.Tensor) else self.get_GC(RGC)
-        if GC is None:
-            raise ValueError("Either RGC or GC must be provided.")
-        return evaluate_field(
-            Field.FORCE, self._snapshot(), GC, *self._kernel.variables()
-        )
+        GC, fields = self._evaluation_coordinates(RGC, GC)
+        with self._snapshot().tensor_assembly() as snapshot:
+            if fields is not None:
+                return _native.assembly_field(snapshot, True, GC, None, None, fields)
+            return _native.assembly_field(snapshot, True, GC)
 
     def get_potential_energy(
         self, RGC: list[torch.Tensor] | None = None, GC: torch.Tensor | None = None
@@ -445,12 +442,11 @@ class Assembly(BindingOwner):
         Returns:
             Differentiable assembled potential in reduced coordinates.
         """
-        if RGC is not None:
-            GC = self.get_GC(RGC)
-        if GC is None:
-            raise ValueError("Either RGC or GC must be provided.")
+        GC, fields = self._evaluation_coordinates(RGC, GC)
         with self._snapshot().tensor_assembly() as snapshot:
-            return _native.potential_energy(snapshot, GC, *self._kernel.variables())
+            if fields is not None:
+                return _native.potential_energy(snapshot, GC, None, None, fields)
+            return _native.potential_energy(snapshot, GC)
 
     def assemble_Stiffness_Matrix(
         self, RGC: list[torch.Tensor] | None = None, GC: torch.Tensor | None = None
@@ -465,12 +461,29 @@ class Assembly(BindingOwner):
         Returns:
             Reduced residual, sparse tangent indices and tangent values.
         """
+        GC, fields = self._evaluation_coordinates(RGC, GC)
+        with self._snapshot().tensor_assembly() as snapshot:
+            return _native.get_stiffness_matrix(snapshot, GC, fields)
+
+    def _evaluation_coordinates(
+        self, RGC: list[torch.Tensor] | torch.Tensor | None, GC: torch.Tensor | None
+    ) -> tuple[torch.Tensor, torch.Tensor | None]:
+        """Keep supplied RGC fields for evaluation and extract independent coordinates.
+
+        Args:
+            RGC: Per-object full coordinates or a reduced vector passed positionally.
+            GC: Independent generalized coordinates in assembly order.
+
+        Returns:
+            Independent coordinates and the flattened RGC when supplied.
+        """
+        if isinstance(RGC, torch.Tensor):
+            return RGC, None
         if RGC is not None:
-            GC = self.get_GC(RGC)
+            return self.get_GC(RGC), torch.cat([field.reshape(-1) for field in RGC])
         if GC is None:
             raise ValueError("Either RGC or GC must be provided.")
-        with self._snapshot().tensor_assembly() as snapshot:
-            return _native.get_stiffness_matrix(snapshot, GC)
+        return GC, None
 
     def displacement(self, GC: torch.Tensor) -> torch.Tensor:
         """
@@ -482,10 +495,8 @@ class Assembly(BindingOwner):
         Returns:
             Displacement.
         """
-        self._ensure_model()
-        return evaluate_field(
-            Field.DISPLACEMENT, self._model, GC, *self._kernel.variables()
-        )
+        with self._snapshot().tensor_assembly() as snapshot:
+            return _native.assembly_field(snapshot, False, GC)
 
     def get_part(self, name: str) -> Part:
         """

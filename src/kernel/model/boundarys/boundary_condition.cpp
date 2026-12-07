@@ -13,8 +13,8 @@ namespace torchfea
     void Boundary_Condition::initialize(const Assembly &assembly)
     {
         BaseObj::initialize(assembly);
-        const auto instance = assembly.registry("instance")->get(instance_name);
-        const auto part = assembly.registry("part")->get(instance->get_field(&InstanceMembers::m_part_name).value());
+        const auto instance = assembly.get_instances()->get(instance_name);
+        const auto part = assembly.get_parts()->get(instance->get_field(&InstanceMembers::m_part_name).value());
         index_nodes = part->index_set(&MeshSetsMembers::m_set_nodes, set_nodes_name);
         _constraint_index = instance->get_object_field(ObjectMembers::_RGC_index).value();
     }

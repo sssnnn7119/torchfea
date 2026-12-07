@@ -35,32 +35,33 @@ namespace
         initialize_linear_elastic(*material, 1000., 0.3);
         tetrahedron->get_field(&ElementMembers::m_materials).value()->add("elastic", "", material);
         part->get_field(&PartMembers::m_elems).value()->add("solid", "", tetrahedron);
-        assembly.registry("part")->add("tet", "", part);
+        assembly.get_parts()->add("tet", "", part);
 
         const auto instance = c10::make_intrusive<DefinitionFields>("Instance");
         initialize_base_members(*instance);
         initialize_instance(*instance, "tet", {}, {});
-        assembly.registry("instance")->add("tet", "", instance);
+        assembly.get_instances()->add("tet", "", instance);
         const auto boundary = c10::make_intrusive<DefinitionFields>("Boundary_Condition");
         initialize_base_members(*boundary);
         initialize_boundary_condition(*boundary, "tet", "base", {});
-        assembly.registry("boundary")->add("fixed", "", boundary);
+        assembly.get_boundaries()->add("fixed", "", boundary);
         const auto load = c10::make_intrusive<DefinitionFields>("BodyForce");
         initialize_base_members(*load);
         load->write(&BodyForceMembers::m_instance_name, "tet");
         load->write(&BodyForceMembers::m_element_name, "solid");
         load->set_load_parameters(at::tensor({0., 0., 1.}, at::kDouble));
-        assembly.registry("load")->add("body", "", load);
+        assembly.get_loads()->add("body", "", load);
 
-        const auto first = controller.solve();
+        assembly.initialize();
         const Vector zero = Vector::Zero(assembly.size());
         const auto full_residual = assembly.evaluate(zero, true).m_residual;
         assembly.set_load_factor(0.5);
         if (!assembly.evaluate(zero, true).m_residual.isApprox(0.5 * full_residual) ||
             assembly.load_parameters().back() != 1.)
             throw std::runtime_error("Load continuation changed the assembly's prescribed load");
+        const auto first = controller.solve();
         load->set_load_parameters(at::tensor({0., 0., 2.}, at::kDouble));
-        const auto second = controller.solve();
+        const auto second = controller.solve(std::nullopt, {}, false);
         if (!first.converged || !second.converged || assembly.offsets().back() != 12 ||
             first.GC.size() != 3 || second.GC.size() != 3 || first.GC[2] <= 0 || second.GC[2] <= first.GC[2])
             throw std::runtime_error("Controller solve did not initialize the editable assembly and current loads");

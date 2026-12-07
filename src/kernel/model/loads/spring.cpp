@@ -57,14 +57,14 @@ namespace torchfea
     {
         const auto &reference = assembly.reference_nodes();
         const auto points = assembly.reference_points();
-        const auto p1 = at::tensor(at::ArrayRef<double>(points[m_reference].node), at::kDouble).to(reference);
+        const auto p1 = points[m_reference].node.to(reference);
         _rp_index1 = assembly.reference_point_RGC_index(m_reference);
         _rp_index2 = assembly.reference_point_RGC_index(m_second_reference);
         const auto first = assembly.index_start(_rp_index1);
         const auto second = assembly.index_start(_rp_index2);
         _idx_tr1 = at::arange(first, first + 3, reference.options().dtype(at::kLong));
         _idx_tr2 = at::arange(second, second + 3, reference.options().dtype(at::kLong));
-        const auto p2 = at::tensor(at::ArrayRef<double>(points[m_second_reference].node), at::kDouble).to(reference);
+        const auto p2 = points[m_second_reference].node.to(reference);
         m_reference_segment = p2 - p1;
         m_nominal_length = m_reference_segment.norm();
     }
@@ -133,7 +133,7 @@ namespace torchfea
     {
         const auto &reference = assembly.reference_nodes();
         const auto points = assembly.reference_points();
-        const auto p1 = at::tensor(at::ArrayRef<double>(points[m_reference].node), at::kDouble).to(reference);
+        const auto p1 = points[m_reference].node.to(reference);
         _rp_index = assembly.reference_point_RGC_index(m_reference);
         const auto first = assembly.index_start(_rp_index);
         _idx_tr = at::arange(first, first + 3, reference.options().dtype(at::kLong));

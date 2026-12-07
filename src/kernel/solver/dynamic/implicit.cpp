@@ -215,7 +215,7 @@ namespace torchfea
         const auto started = SolverClock::now();
         TORCH_CHECK_VALUE(assembly.has_value(), "Initialize the solver before solving the model");
         auto potential = assembly->get().analysis_copy();
-        potential.initialize_evaluation();
+        potential.initialize_placed_mesh();
         TORCH_CHECK_VALUE(GC0.dim() == 1 && GC0.numel() == potential.size() &&
                               p_velocity.sizes() == GC0.sizes() && GC0.scalar_type() == at::kDouble &&
                               p_velocity.scalar_type() == at::kDouble && GC0.device().is_cpu() &&
