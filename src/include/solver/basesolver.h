@@ -1,19 +1,31 @@
 #pragma once
+#include "interfaces.h"
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
+#include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 
 namespace torchfea
 {
-    class AssemblySnapshot;
+    class Assembly;
 
     /// Shares coordinate setup, timing and progress formatting across solvers.
-    class BaseSolver
+    class BaseSolver : public Serializable
     {
+      public:
+        /// Binds the solver to the model it will use for subsequent solves.
+        /// @param[in] assembly Model kept alive by the analysis controller throughout the solve.
+        void initialize(const Assembly &assembly);
+        /// Collects persistent solver attributes before any derived settings are added.
+        /// @return Empty base fields.
+        std::map<std::string, c10::IValue> _serialize() const override;
+
       protected:
+        std::optional<std::reference_wrapper<const Assembly>> assembly; ///< Model bound for the solve.
         using SolverClock = std::chrono::steady_clock;
 
         struct IterationColumn
@@ -26,7 +38,7 @@ namespace torchfea
         /// Counts the independent generalized coordinates of a compiled assembly.
         /// @param[in] p_assembly Placed model with its active constraints.
         /// @return Number of active reduced degrees of freedom.
-        static int reduced_size(const AssemblySnapshot &p_assembly);
+        static int reduced_size(const Assembly &p_assembly);
         /// Returns the elapsed time in seconds between two solver events.
         /// @param[in] p_start Starting time point.
         /// @param[in] p_end Ending time point.

@@ -1,6 +1,7 @@
 #include <torchfea.h>
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 
 /// Creates two solid blocks sharing local names, solves one load case, and replays a native archive.
 ///
@@ -22,7 +23,7 @@ int main(int p_argc, char **p_argv)
     const double young = 1000., poisson = .3, density[] = {0, 0, 1};
     const torchfea_material_parameter parameters[] = {{{&young, 1}, 0, {0, 0}}, {{&poisson, 1}, 0, {0, 0}}};
     torchfea_model *model = NULL, *restored = NULL;
-    torchfea_result *solution = NULL;
+    torchfea_result *solution = NULL, *replayed = NULL;
     int status = 1;
     if (torchfea_assembly_create(instances, 2, tables, 4, &model))
         goto finish;
@@ -34,18 +35,37 @@ int main(int p_argc, char **p_argv)
             torchfea_assembly_fix_nodes(model, name, "base"))
             goto finish;
     }
-    if (torchfea_assembly_add_vector_load(model, 1, "right", "solid", -1, density, "body") ||
+    int32_t first_point, second_point;
+    if (torchfea_assembly_add_reference_point(model, 0., 0., 0., &first_point) ||
+        torchfea_assembly_add_reference_point(model, 1., 0., 0., &second_point) ||
+        second_point == first_point ||
+        torchfea_assembly_add_boundary_components(model, NULL, NULL, second_point, 32, "rotation") ||
+        torchfea_assembly_add_vector_load(model, 1, "right", "solid", -1, density, "body") ||
         torchfea_model_save_with_options(model, p_argv[1], false) || torchfea_model_load(p_argv[1], &restored) ||
         torchfea_static_solver_solve(restored, NULL, 0, 1e-12, NULL, &solution))
         goto finish;
+    torchfea_item_info boundary;
+    if (torchfea_assembly_get_item_info(restored, TORCHFEA_BOUNDARY, 2, &boundary) ||
+        boundary.reference != second_point || boundary.value != 32)
+        goto finish;
     double displacement[24];
     if (torchfea_result_displacement(solution, displacement, 24))
+        goto finish;
+    if (torchfea_result_save(solution, p_argv[1]) || torchfea_result_load(p_argv[1], &replayed))
+        goto finish;
+    size_t parameter_count;
+    double parameters_replayed[3];
+    const char *name;
+    if (torchfea_result_loads(replayed, parameters_replayed, 3, &parameter_count) || parameter_count != 3 ||
+        torchfea_result_load_name(replayed, 2, &name) || strcmp(name, "body") != 0 ||
+        memcmp(density, parameters_replayed, sizeof(density)) != 0)
         goto finish;
     if (fabs(displacement[11]) < 1e-13 && displacement[23] > 0)
         status = 0;
 finish:
     if (status)
         fprintf(stderr, "Placed assembly failed: %s\n", torchfea_library_error());
+    torchfea_result_free(replayed);
     torchfea_result_free(solution);
     torchfea_model_free(restored);
     torchfea_model_free(model);

@@ -3,47 +3,36 @@
 
 namespace torchfea
 {
-    /// Fixes selected Cartesian components of a named node set.
-    class BoundaryCondition final : public BaseBoundary
+    class Assembly;
+
+    /// Prescribes zero displacement components on a named instance node set.
+    class Boundary_Condition final : public BaseBoundary
     {
       public:
-        /// Adds the component mask to every node in the selected set.
-        /// @param[in] p_boundary Nodal boundary definition.
-        /// @param[in] p_instance Placed instance with named node sets.
-        /// @param[in,out] p_fixed Accumulated nodal and reference-point masks.
-        void apply(const BoundaryDefinition &p_boundary, const Instance &p_instance,
-                   FixedComponents &p_fixed) const override;
+        /// Creates a boundary on the named instance and local node set.
+        /// @param[in] instance_name Instance that owns the set.
+        /// @param[in] set_nodes_name Node set to constrain.
+        /// @param[in] indexDoF Cartesian components fixed on each node.
+        Boundary_Condition(std::string instance_name, std::string set_nodes_name,
+                           std::vector<int64_t> indexDoF = {0, 1, 2});
+
+        /// Resolves the local node rows and the target RGC block.
+        /// @param[in] assembly Assembly with initialized instance coordinate indices.
+        void initialize(const Assembly &assembly) override;
+
+        /// Contributes the selected components to the placed mesh reduction.
+        /// @param[in] assembly Assembly providing placed node sets.
+        /// @param[in,out] p_nodes Component masks in mesh order.
+        /// @param[in,out] p_reference_points Component masks in reference-point order.
+        void apply(const Assembly &assembly, std::vector<int> &p_nodes,
+                   std::vector<int> &p_reference_points) const override;
+
+        /// Saves the named instance and node set together with the component selection.
+        /// @return Persistent fields of the boundary.
+        std::map<std::string, c10::IValue> _serialize() const override;
 
       private:
-        /// Checks that the node set exists on the named instance.
-        /// @param[in] p_boundary Nodal boundary definition.
-        /// @param[in] p_instance Placed instance with named node sets.
-        /// @param[in] p_reference_count Number of registered reference points.
-        void validate_target(const BoundaryDefinition &p_boundary, const Instance &p_instance,
-                             size_t p_reference_count) const override;
-        /// Returns the mask for the three Cartesian node components.
-        int component_mask() const override;
-    };
-
-    /// Fixes selected translation or rotation components of a reference point.
-    class BoundaryConditionRp final : public BaseBoundary
-    {
-      public:
-        /// Adds the component mask to the selected reference point.
-        /// @param[in] p_boundary Reference-point boundary definition.
-        /// @param[in] p_instance Placed instance.
-        /// @param[in,out] p_fixed Accumulated nodal and reference-point masks.
-        void apply(const BoundaryDefinition &p_boundary, const Instance &p_instance,
-                   FixedComponents &p_fixed) const override;
-
-      private:
-        /// Checks that the reference point is registered.
-        /// @param[in] p_boundary Reference-point boundary definition.
-        /// @param[in] p_instance Placed instance.
-        /// @param[in] p_reference_count Number of registered reference points.
-        void validate_target(const BoundaryDefinition &p_boundary, const Instance &p_instance,
-                             size_t p_reference_count) const override;
-        /// Returns the mask for the six reference-point components.
-        int component_mask() const override;
+        std::string instance_name; ///< Instance that owns the constrained nodes.
+        std::string set_nodes_name; ///< Local node set to constrain.
     };
 } // namespace torchfea

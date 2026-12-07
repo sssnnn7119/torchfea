@@ -17,7 +17,7 @@ namespace torchfea
     };
 
     /// Evaluates constitutive laws at an element's quadrature points.
-    class BaseMaterial
+    class Materials_Base
     {
       public:
         /// Evaluates a batch from a block with the original parameter storage order.
@@ -30,13 +30,13 @@ namespace torchfea
         MaterialResponse evaluate(const Tensor &p_gradient, int64_t p_first_cell, int64_t p_total_cells,
                                   bool p_derivatives, bool p_tangent) const;
         /// Releases the material and any retained parameter tensors.
-        virtual ~BaseMaterial() = default;
+        virtual ~Materials_Base() = default;
 
       protected:
         /// Retains the constitutive parameters and their tensor graphs.
         /// @param[in] p_parameters Parameter tensors in constitutive argument order.
         /// @param[in] p_cell_parameters Indicates that each scalar field is indexed by cell.
-        explicit BaseMaterial(at::TensorList p_parameters, bool p_cell_parameters = false);
+        explicit Materials_Base(at::TensorList p_parameters, bool p_cell_parameters = false);
         /// Returns a field supplied at the evaluation boundary.
         /// @param[in] p_parameter Scalar, quadrature or cell parameter field.
         /// @param[in] p_gradient Deformation gradients in quadrature and cell order.
@@ -65,7 +65,7 @@ namespace torchfea
     /// @param[in] p_region Optional override for the material assigned to these cells.
     /// @param[in] p_device Device of the reference geometry.
     /// @return Material owned by the numerical element block.
-    std::unique_ptr<BaseMaterial> make_material(const ElementBlock &p_block,
+    std::unique_ptr<Materials_Base> make_material(const ElementBlock &p_block,
                                                 const std::optional<MaterialRegion> &p_region,
                                                 at::Device p_device);
 } // namespace torchfea

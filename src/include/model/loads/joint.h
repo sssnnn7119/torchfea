@@ -1,0 +1,132 @@
+#pragma once
+#include "model/loads/base.h"
+
+namespace torchfea
+{
+    /// Applies a penalty to relative translation and rotation between reference points.
+    class _PenaltyJoint : public BaseLoad
+    {
+      public:
+        /// Checks that the two reference points belong to the same assembly.
+        /// @param[in] p_part Placed mesh.
+        /// @param[in] p_reference_count Number of registered reference points.
+        void validate_target(const PlacedMesh &p_part, size_t p_reference_count) const override;
+        /// Marks the translational and rotational DOFs of both endpoints.
+        /// @param[in] p_part Placed mesh defining the nodal prefix of RGC.
+        /// @param[in,out] p_active Markers in full RGC order.
+        void mark_dofs(const PlacedMesh &p_part, std::vector<bool> &p_active) const override;
+        /// Captures the endpoint positions and redundant coordinate indices.
+        /// @param[in] assembly Analysis providing the reference points and the RGC layout.
+        void initialize(const AssemblyAnalysis &assembly) override;
+        /// Collects the persistent geometry and parameters of this joint.
+        /// @return Joint fields keyed by name.
+        std::map<std::string, c10::IValue> _serialize() const override;
+
+      protected:
+        /// Stores the reference points, initial anchor and penalty properties.
+        /// @param[in] reference_index First reference point in assembly order.
+        /// @param[in] second_reference_index Second reference point in assembly order.
+        /// @param[in] parameters Penalty stiffness and initial anchor, followed by any free direction.
+        _PenaltyJoint(int reference_index, int second_reference_index, Tensor parameters);
+        /// Returns the components of relative motion constrained by the joint.
+        /// @param[in] motion Relative translations and rotations in the first endpoint frame.
+        /// @return Penalized components.
+        virtual Tensor _constrained_motion(const Tensor &motion) const = 0;
+        /// Applies the joint projection to the motion and both of its derivatives.
+        /// @param[in] motion Relative translation and rotation.
+        /// @param[in] jacobian First derivative with respect to the endpoint coordinates.
+        /// @param[in] hessian Second derivative with respect to the endpoint coordinates.
+        /// @return Constrained components, Jacobian and Hessian.
+        virtual std::tuple<Tensor, Tensor, Tensor> _constrain_derivatives(
+            const Tensor &motion, const Tensor &jacobian, const Tensor &hessian) const = 0;
+
+      private:
+        /// Returns the relative motion in the first reference point's local frame.
+        /// @param[in] q1 The first point's translations and rotation vector.
+        /// @param[in] q2 The second point's translations and rotation vector.
+        /// @return Relative translation and principal rotation vector.
+        Tensor _relative_motion(const Tensor &q1, const Tensor &q2) const;
+        /// Computes the motion and its two derivatives analytically.
+        /// @param[in] coordinates Concatenated reference-point fields [q1, q2].
+        /// @return Motion, its six-by-twelve Jacobian and its Hessian.
+        std::tuple<Tensor, Tensor, Tensor> _motion_derivatives(const Tensor &coordinates) const;
+        /// Computes the stored penalty energy for the current configuration.
+        /// @param[in] coordinates Concatenated reference-point fields [q1, q2].
+        /// @return Scalar elastic energy.
+        Tensor _energy(const Tensor &coordinates) const;
+        /// Selects the two current reference-point fields from the full RGC list.
+        /// @param[in] RGC Redundant coordinate fields in assembly order.
+        /// @return Concatenated reference-point coordinates.
+        Tensor _coordinates(at::TensorList RGC) const;
+        /// Computes the force and tangent from the constrained motion derivatives.
+        /// @param[in] RGC Redundant coordinate fields in assembly order.
+        /// @param[in] if_onlyforce Omits the tangent when true.
+        /// @return Force indices and values, followed by optional COO tangent indices and values.
+        std::vector<Tensor> _get_stiffness(at::TensorList RGC, bool if_onlyforce) const override;
+        /// Returns the negative of the stored penalty energy for the current state.
+        /// @param[in] RGC Redundant coordinate fields in assembly order.
+        /// @return Scalar contribution as load work.
+        Tensor _get_potential_energy(at::TensorList RGC) const override;
+
+        int m_reference; ///< First reference point in assembly order.
+        int m_second_reference; ///< Second reference point in assembly order.
+        int64_t _rp_index1 = -1; ///< First endpoint's redundant coordinate block.
+        int64_t _rp_index2 = -1; ///< Second endpoint's redundant coordinate block.
+        Tensor _node1; ///< First endpoint's reference position.
+        Tensor _node2; ///< Second endpoint's reference position.
+    };
+
+    /// Allows relative motion along a single six-dimensional direction.
+    class SingleDoFJoint final : public _PenaltyJoint
+    {
+      public:
+        /// Stores the endpoints, anchor, penalty and nonzero free direction.
+        /// @param[in] reference_index First reference point in assembly order.
+        /// @param[in] second_reference_index Second reference point in assembly order.
+        /// @param[in] parameters Stiffness, initial anchor and six free-direction components.
+        SingleDoFJoint(int reference_index, int second_reference_index, Tensor parameters);
+        /// Identifies the load at the archive and C interfaces.
+        /// @return Load kind of the single-DOF joint.
+        LoadKind kind() const override { return LoadKind::single_dof_joint; }
+
+      private:
+        /// Projects motion onto the complement of the free direction.
+        /// @param[in] motion Relative translations and rotations.
+        /// @return Penalized motion.
+        Tensor _constrained_motion(const Tensor &motion) const override;
+        /// Projects motion and its coordinate derivatives onto the constrained space.
+        /// @param[in] motion Relative translations and rotations.
+        /// @param[in] jacobian First derivative of the motion.
+        /// @param[in] hessian Second derivative of the motion.
+        /// @return Penalized motion, Jacobian and Hessian.
+        std::tuple<Tensor, Tensor, Tensor> _constrain_derivatives(
+            const Tensor &motion, const Tensor &jacobian, const Tensor &hessian) const override;
+    };
+
+    /// Allows relative rotation and penalizes separation of the anchor points.
+    class SphericalJoint final : public _PenaltyJoint
+    {
+      public:
+        /// Stores the endpoints, anchor and penalty stiffness.
+        /// @param[in] reference_index First reference point in assembly order.
+        /// @param[in] second_reference_index Second reference point in assembly order.
+        /// @param[in] parameters Stiffness and initial anchor coordinates.
+        SphericalJoint(int reference_index, int second_reference_index, Tensor parameters);
+        /// Identifies the load at the archive and C interfaces.
+        /// @return Load kind of the spherical joint.
+        LoadKind kind() const override { return LoadKind::spherical_joint; }
+
+      private:
+        /// Selects the translational part of the motion.
+        /// @param[in] motion Relative translations and rotations.
+        /// @return Penalized translation.
+        Tensor _constrained_motion(const Tensor &motion) const override;
+        /// Selects the translational motion and both of its derivatives.
+        /// @param[in] motion Relative translations and rotations.
+        /// @param[in] jacobian First derivative of the motion.
+        /// @param[in] hessian Second derivative of the motion.
+        /// @return Penalized translation, Jacobian and Hessian.
+        std::tuple<Tensor, Tensor, Tensor> _constrain_derivatives(
+            const Tensor &motion, const Tensor &jacobian, const Tensor &hessian) const override;
+    };
+} // namespace torchfea

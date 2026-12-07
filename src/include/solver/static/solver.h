@@ -2,7 +2,7 @@
 #include "solver/basesolver.h"
 #include <optional>
 #include <functional>
-#include "model/assembly/snapshot.h"
+#include "model/assembly.h"
 #include "solver/static/result.h"
 #include "types/sparse.h"
 #include "utils/tensor.h"
@@ -32,9 +32,9 @@ namespace torchfea
     class StaticImplicitSolver : public BaseSolver
     {
       public:
-        double m_tolerance = 1e-5;
+        double tol_error = 1e-5;
         bool m_strict_tolerance = false;
-        int m_max_iterations = 10000;
+        int maximum_iteration = 10000;
         Continuation m_continuation;
         /// Computes the load columns of dGC/dp at equilibrium, in the caller's load order.
         ///
@@ -43,14 +43,14 @@ namespace torchfea
         /// @param[in] p_columns Column indices in the requested order.
         /// @param[in] p_solve Optional solve using the factorization retained by the result.
         /// @return Load columns of dGC/dp at equilibrium, in the caller's load order.
-        Tensor get_jacobian(const AssemblySnapshot &p_assembly, const Tensor &p_gc, at::IntArrayRef p_columns,
+        Tensor get_jacobian(const Assembly &p_assembly, const Tensor &p_gc, at::IntArrayRef p_columns,
                             const std::function<Tensor(const Tensor &)> &p_solve = {}) const;
         /// Returns the reduced residual and the COO indices and values of its analytic tangent.
         ///
         /// @param[in] p_assembly Geometry, constraints and loads of the analysis.
         /// @param[in] p_gc Independent generalized coordinates.
         /// @return Reduced residual and the COO indices and values of its analytic tangent.
-        std::tuple<Tensor, Tensor, Tensor> get_stiffness_matrix(const AssemblySnapshot &p_assembly,
+        std::tuple<Tensor, Tensor, Tensor> get_stiffness_matrix(const Assembly &p_assembly,
                                                                 const Tensor &p_gc) const;
 
         /// Differentiates a scalar objective of the equilibrium coordinates and load Jacobian.
@@ -109,31 +109,46 @@ namespace torchfea
         /// @param[in] p_gc Converged generalized coordinates.
         /// @param[in] p_objective_gc Objective gradient in reduced coordinates.
         /// @return Adjoint vector in the same coordinate order.
-        at::Tensor solve_adjoint(const AssemblySnapshot &p_assembly, const at::Tensor &p_gc,
+        at::Tensor solve_adjoint(const Assembly &p_assembly, const at::Tensor &p_gc,
                                  const at::Tensor &p_objective_gc) const;
         /// Combines the direct objective derivative with the equilibrium adjoint contribution.
         ///
-        /// @param[in] p_assembly AssemblySnapshot at the solved work conditions and design.
+        /// @param[in] p_assembly Assembly at the solved work conditions and design.
         /// @param[in] p_gc Converged independent coordinates.
         /// @param[in] p_objective_gc Partial derivative of the objective with respect to GC.
         /// @param[in] p_objective_design Direct design derivative at fixed GC, undefined if absent.
         /// @param[in] p_work_derivative Computes the design derivative of W.T R at fixed GC and W.
         /// @return Total derivative in the shape and dtype of the design gradient.
-        at::Tensor get_sensitivity(const AssemblySnapshot &p_assembly, const at::Tensor &p_gc,
+        at::Tensor get_sensitivity(const Assembly &p_assembly, const at::Tensor &p_gc,
                                    const at::Tensor &p_objective_gc, const at::Tensor &p_objective_design,
                                    const std::function<at::Tensor(const at::Tensor &)> &p_work_derivative) const;
         /// Solves reduced equilibrium by Newton iteration with an energy line search.
         ///
-        /// @param[in,out] p_potential Initialized assembly supplying the RGC map and element response.
-        /// @param[in] p_log Optional stream borrowed for the duration of the solve.
-        /// @param[in] p_initial Starting coordinates in reduced degree-of-freedom order.
+        /// @param[in] GC0 Starting coordinates in reduced degree-of-freedom order.
+        /// @param[in] log Optional stream borrowed for the duration of the solve.
         /// @return Nodal displacement, reduced coordinates and convergence statistics.
         /// @throws std::runtime_error If equilibrium or factorization fails.
-        StaticResult solve(AssemblyAnalysis &p_potential,
-                           std::optional<std::reference_wrapper<std::ostream>> p_log = std::nullopt,
-                           const Vector &p_initial = Vector{}) const;
+        StaticResult solve(const Vector &GC0 = Vector{},
+                           std::optional<std::reference_wrapper<std::ostream>> log = std::nullopt) const;
 
       private:
+        /// Searches for a step satisfying the decrease condition on the total potential.
+        /// @param[in,out] analysis Analysis for the current load increment.
+        /// @param[in] GC Current independent coordinates.
+        /// @param[in] direction Newton direction.
+        /// @param[in] initial_energy Total potential at GC.
+        /// @param[in] slope Directional derivative at GC.
+        /// @return Step scale, trial energy and trial coordinates.
+        std::tuple<double, double, Vector> _line_search(AssemblyAnalysis &analysis, const Vector &GC,
+                                                      const Vector &direction, double initial_energy, double slope) const;
+        /// Advances the load factor and cuts back unsuccessful increments.
+        /// @param[in,out] analysis Analysis supplying the current load factors and residuals.
+        /// @param[in,out] GC Last accepted generalized coordinates.
+        /// @param[in,out] result Iteration count and timings of the accepted state.
+        /// @param[in] log Optional stream for iteration diagnostics.
+        /// @return Last accepted continuation factor.
+        double _solve_with_cutback(AssemblyAnalysis &analysis, Vector &GC, StaticResult &result,
+                                   std::optional<std::reference_wrapper<std::ostream>> log) const;
         /// Prints the static iteration table and writes its DEBUG record.
         /// @param[in] p_iteration One-based nonlinear iteration number.
         /// @param[in] p_alpha Accepted line-search step size.
@@ -141,17 +156,17 @@ namespace torchfea
         /// @param[in] p_energy Energy at the accepted state.
         /// @param[in] p_delta_energy Energy change for the iteration.
         /// @param[in] p_error Residual infinity norm.
-        /// @param[in] p_times AssemblySnapshot, linear solve, line search and total step durations in seconds.
+        /// @param[in] p_times Assembly, linear solve, line search and total step durations in seconds.
         static void print_iteration(int64_t p_iteration, double p_alpha, double p_total, double p_energy,
                                     double p_delta_energy, double p_error, const std::array<double, 4> &p_times);
 
         /// Attempts a Newton solve at the current load factor.
-        /// @param[in,out] p_potential AssemblySnapshot supplying energy, residual and tangent.
+        /// @param[in,out] p_potential Assembly supplying energy, residual and tangent.
         /// @param[in,out] p_gc Independent generalized coordinates.
         /// @param[in,out] p_trial State and diagnostics for this trial increment.
         /// @param[in] p_log Optional stream for iteration diagnostics.
         /// @return Whether the increment converged.
-        bool solve_increment(AssemblyAnalysis &p_potential, Vector &p_gc, StaticResult &p_trial,
+        bool _solve_iteration(AssemblyAnalysis &p_potential, Vector &p_gc, StaticResult &p_trial,
                              std::optional<std::reference_wrapper<std::ostream>> p_log) const;
     };
 } // namespace torchfea

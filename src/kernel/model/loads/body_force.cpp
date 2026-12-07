@@ -1,39 +1,43 @@
 #include "model/loads/body_force.h"
-#include "model/assembly/analysis.h"
+#include "bindings/mesh_builder.h"
+#include "model/assembly.h"
 #include "model/elements/reference_cell.h"
 #include "model/part.h"
 #include <algorithm>
 
 namespace torchfea
 {
-    BodyForce::BodyForce(std::string p_instance, std::string p_element, Tensor p_density)
-        : ContinuousLoad(LoadKind::body_force, std::move(p_density)), m_instance(std::move(p_instance)), m_element(std::move(p_element))
+    BodyForce::BodyForce(std::string instance_name, std::string element_name, Tensor force_density)
+        : ContinuousLoad(std::move(force_density)), _instance_name(std::move(instance_name)),
+          _element_name(std::move(element_name))
     {
     }
 
-    void BodyForce::describe_target(Load &p_definition) const
+    std::map<std::string, c10::IValue> BodyForce::_serialize() const
     {
-        p_definition.m_instance = m_instance;
-        p_definition.m_set = m_element;
+        auto fields = BaseLoad::_serialize();
+        fields.emplace("_instance_name", _instance_name);
+        fields.emplace("_element_name", _element_name);
+        return fields;
     }
 
-    void BodyForce::validate_target(const Part &p_part, size_t) const
+    void BodyForce::validate_target(const PlacedMesh &p_part, size_t) const
     {
-        if (!p_part.m_cells.contains(p_part.table_name(m_instance, m_element)))
-            throw std::invalid_argument("Unknown load target " + m_element);
+        if (!p_part.m_cells.contains(p_part.table_name(_instance_name, _element_name)))
+            throw std::invalid_argument("Unknown load target " + _element_name);
     }
 
-    void BodyForce::mark_dofs(const Part &p_part, std::vector<bool> &p_active) const
+    void BodyForce::mark_dofs(const PlacedMesh &p_part, std::vector<bool> &p_active) const
     {
-        for (const int node : p_part.m_cells.at(p_part.table_name(m_instance, m_element)))
+        for (const int node : p_part.m_cells.at(p_part.table_name(_instance_name, _element_name)))
             std::fill_n(p_active.begin() + 3 * node, 3, true);
     }
 
     void BodyForce::initialize(const AssemblyAnalysis &p_assembly)
     {
-        const auto &part = p_assembly.part();
+        const auto &part = p_assembly.placed_mesh();
         const auto &reference = p_assembly.reference_nodes();
-        const auto block_key = part.table_name(m_instance, m_element);
+        const auto block_key = part.table_name(_instance_name, _element_name);
         const auto &cell = reference_cell(part.block_type(block_key));
         const auto [shape_values, shape_gradients] = cell.shape_functions();
         const auto connectivity = at::tensor(part.m_cells.at(block_key), at::kLong)
@@ -43,20 +47,26 @@ namespace torchfea
         const auto volume_weights =
             shape_gradients.to(reference.device()).unsqueeze(1).matmul(reference_positions).det() *
             at::tensor(cell.m_weights, at::kDouble).to(reference.device()).unsqueeze(1);
-        m_nodal_weights = -at::einsum("ga,ge->ea", {shape_values.to(reference.device()), volume_weights});
-        m_dof_indices = (3 * connectivity.unsqueeze(-1) + at::arange(3, connectivity.options())).flatten();
+        m_nodal_weights = at::einsum("ga,ge->ea", {shape_values.to(reference.device()), volume_weights});
+        _instance_RGC_index = p_assembly.instance_RGC_index(_instance_name);
+        const auto start = p_assembly.index_start(_instance_RGC_index);
+        _pdU_indices = (3 * connectivity.unsqueeze(-1) + at::arange(3, connectivity.options())).flatten();
+        m_local_dofs = _pdU_indices - start;
         m_reference_positions = reference_positions.flatten();
     }
 
-    EquilibriumContribution BodyForce::assemble_rgc(const Tensor &, bool) const
+    std::vector<Tensor> BodyForce::_get_stiffness(at::TensorList, bool if_onlyforce) const
     {
-        return {{m_dof_indices, (m_nodal_weights.unsqueeze(-1) * parameters()).flatten()}, {}};
+        const auto _pdU_values = (m_nodal_weights.unsqueeze(-1) * _parameters).flatten();
+        if (if_onlyforce)
+            return {_pdU_indices, _pdU_values};
+        return {_pdU_indices, _pdU_values, _indices_matrix, _pdU_values.new_empty({0})};
     }
 
-    Tensor BodyForce::potential_energy(const Tensor &p_rgc) const
+    Tensor BodyForce::_get_potential_energy(at::TensorList RGC) const
     {
-        const auto positions = m_reference_positions + p_rgc.index_select(0, m_dof_indices);
-        const auto nodal_force = (m_nodal_weights.unsqueeze(-1) * parameters()).flatten();
-        return nodal_force.dot(positions);
+        const auto U = m_reference_positions + RGC.at(_instance_RGC_index).flatten().index_select(0, m_local_dofs);
+        const auto _pdU_values = (m_nodal_weights.unsqueeze(-1) * _parameters).flatten();
+        return _pdU_values.dot(U);
     }
 } // namespace torchfea

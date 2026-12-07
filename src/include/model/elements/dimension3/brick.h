@@ -1,10 +1,10 @@
 #pragma once
-#include "model/elements/dimension3/base.h"
+#include "model/elements/dimension3/C3base.h"
 
 namespace torchfea
 {
     /// Supplies the reference interpolation and quadrature for the C3D8 solid.
-    class C3D8 final : public Element3D
+    class C3D8 final : public Element_3D
     {
       public:
         /// Selects the C3D8 reference rule.
@@ -15,7 +15,7 @@ namespace torchfea
     };
 
     /// Supplies the reference interpolation and quadrature for the C3D20 solid.
-    class C3D20 final : public Element3D
+    class C3D20 final : public Element_3D
     {
       public:
         /// Selects the C3D20 reference rule.

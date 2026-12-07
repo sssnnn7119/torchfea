@@ -160,12 +160,54 @@ namespace torchfea
         }
     } // namespace
 
-    Tensor rotation(const Tensor &p_rotation_vector)
+    Rotation::Rotation(const Tensor &quaternion) : _quaternion(normalized(quaternion)) {}
+
+    Rotation Rotation::from_quaternion(const Tensor &quaternion) { return Rotation(quaternion); }
+
+    Rotation Rotation::from_rotvec(const Tensor &rotation_vector)
     {
-        return as_matrix(normalized(from_rotvec(p_rotation_vector)));
+        return Rotation(torchfea::from_rotvec(rotation_vector));
     }
 
-    std::tuple<Tensor, Tensor, Tensor> rotation_derivatives(const Tensor &p_z)
+    Rotation Rotation::from_matrix(const Tensor &matrix)
+    {
+        return Rotation(torchfea::from_matrix(matrix));
+    }
+
+    Rotation Rotation::from_euler(const Tensor &angles, bool degrees)
+    {
+        return Rotation(torchfea::from_euler(angles, degrees));
+    }
+
+    Tensor Rotation::as_quaternion() const { return _quaternion.clone(); }
+
+    Tensor Rotation::as_matrix() const { return torchfea::as_matrix(_quaternion); }
+
+    Tensor Rotation::as_rotvec() const { return torchfea::as_rotvec(_quaternion); }
+
+    Tensor Rotation::as_euler(bool degrees) const { return torchfea::as_euler(_quaternion, degrees); }
+
+    Rotation Rotation::inverse() const
+    {
+        return Rotation(_quaternion * at::tensor({1., -1., -1., -1.}, _quaternion.options()));
+    }
+
+    Rotation Rotation::compose(const Rotation &other) const
+    {
+        return Rotation(product(_quaternion, other._quaternion));
+    }
+
+    Tensor Rotation::apply(const Tensor &vector) const
+    {
+        return vector.to(_quaternion).matmul(as_matrix().t());
+    }
+
+    Tensor rotation(const Tensor &p_rotation_vector)
+    {
+        return Rotation::from_rotvec(p_rotation_vector).as_matrix();
+    }
+
+    std::tuple<Tensor, Tensor, Tensor> Rotation::matrix_derivatives(const Tensor &p_z)
     {
         const auto t = p_z.dot(p_z);
         const auto [a, da, dda] = series(t, 1);
@@ -185,27 +227,9 @@ namespace torchfea
         return {eye + a * s + b * s2, first.permute({1, 2, 0}), second.permute({2, 3, 0, 1})};
     }
 
-    /// Contracts both analytic rotation derivatives against the slave nodes' reference offsets.
-    std::tuple<Tensor, Tensor> offset_derivatives(const Tensor &p_vector, const Tensor &p_offsets)
+    std::tuple<Tensor, Tensor, Tensor> rotation_derivatives(const Tensor &p_z)
     {
-        const auto [matrix, first, second] = rotation_derivatives(p_vector);
-        const auto offsets = p_offsets.to(p_vector);
-        return {at::einsum("abi,nb->nai", {first, offsets}).contiguous(),
-                at::einsum("abij,nb->naij", {second, offsets})};
-    }
-
-    /// Updates selected node displacements from a reference translation and rotation vector.
-    /// @param[in] p_nodes Current node displacements.
-    /// @param[in] p_indices Local rows constrained to the reference point.
-    /// @param[in] p_reference Reference point's six generalized coordinates.
-    /// @param[in] p_offsets Reference positions measured from the rotation center.
-    /// @return Updated nodal displacements, preserving the caller's storage.
-    Tensor rigid_displacement(const Tensor &p_nodes, const Tensor &p_indices,
-                                     const Tensor &p_reference, const Tensor &p_offsets)
-    {
-        const auto matrix = rotation(p_reference.slice(0, 3));
-        const auto values = p_reference.slice(0, 0, 3) + p_offsets.to(matrix).matmul(matrix.t()) - p_offsets;
-        return p_nodes.index_put({p_indices}, values);
+        return Rotation::matrix_derivatives(p_z);
     }
 
     /// Applies a scalar-first quaternion to Cartesian row vectors.

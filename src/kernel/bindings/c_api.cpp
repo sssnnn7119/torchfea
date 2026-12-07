@@ -1,9 +1,10 @@
 #include "bindings/c_api.h"
 #include "model/assembly.h"
-#include "model/definition_initialization.h"
-#include "model/constraints/coordinate_fields.h"
+#include "bindings/definition_initialization.h"
+#include "bindings/tensor_assembly.h"
+#include "bindings/coordinate_fields.h"
 #include "solver/definition_initialization.h"
-#include "model/elements/dimension3/base.h"
+#include "model/elements/dimension3/C3base.h"
 #include "model/elements/material_region.h"
 #include <ATen/DLConvertor.h>
 #include <ATen/core/dispatch/Dispatcher.h>
@@ -439,15 +440,17 @@ namespace
     }
 }
 
-#define TORCHFEA_MEMBER(cls, getter, setter, member)                                                         \
+#define TORCHFEA_MEMBER_SELECTOR(cls, getter, setter, member)                                                \
     torchfea_status torchfea_##getter(const torchfea_call *p_call, torchfea_value_result **p_out)            \
     {                                                                                                        \
-        return read_member<torchfea::DefinitionClass::cls, &torchfea::member>(p_call, p_out);                \
+        return read_member<torchfea::DefinitionClass::cls, member>(p_call, p_out);                            \
     }                                                                                                        \
     torchfea_status torchfea_##setter(const torchfea_call *p_call, torchfea_value_result **p_out)            \
     {                                                                                                        \
-        return write_member<torchfea::DefinitionClass::cls, &torchfea::member>(p_call, p_out);               \
+        return write_member<torchfea::DefinitionClass::cls, member>(p_call, p_out);                           \
     }
+#define TORCHFEA_MEMBER(cls, getter, setter, member) \
+    TORCHFEA_MEMBER_SELECTOR(cls, getter, setter, &torchfea::member)
 TORCHFEA_MEMBER(ArrudaBoyce, arruda_boyce_get_mu, arruda_boyce_set_mu, MaterialMembers::m_mu)
 TORCHFEA_MEMBER(ArrudaBoyce, arruda_boyce_get_n, arruda_boyce_set_n, MaterialMembers::m_n)
 TORCHFEA_MEMBER(ArrudaBoyce, arruda_boyce_get_kappa, arruda_boyce_set_kappa, MaterialMembers::m_kappa)
@@ -467,11 +470,12 @@ TORCHFEA_MEMBER(BaseElement, base_element_get_materials, base_element_set_materi
                 ElementMembers::m_materials)
 TORCHFEA_MEMBER(BaseLoad, base_load_get_parameter_storage, base_load_set_parameter_storage,
                 LoadMembers::m_parameter_storage)
-TORCHFEA_MEMBER(BaseObj, base_obj_get_enabled, base_obj_set_enabled, ObjectMembers::m_enabled)
-TORCHFEA_MEMBER(BaseObj, base_obj_get_index_start, base_obj_set_index_start, ObjectMembers::m_index_start)
-TORCHFEA_MEMBER(BaseObj, base_obj_get_rgc_requirements, base_obj_set_rgc_requirements,
-                ObjectMembers::m_rgc_requirements)
-TORCHFEA_MEMBER(BaseObj, base_obj_get_rgc_index, base_obj_set_rgc_index, ObjectMembers::m_rgc_index)
+TORCHFEA_MEMBER_SELECTOR(BaseObj, base_obj_get_enabled, base_obj_set_enabled, torchfea::ObjectMembers::enabled)
+TORCHFEA_MEMBER_SELECTOR(BaseObj, base_obj_get_index_start, base_obj_set_index_start,
+                         torchfea::ObjectMembers::_index_start)
+TORCHFEA_MEMBER_SELECTOR(BaseObj, base_obj_get_rgc_requirements, base_obj_set_rgc_requirements,
+                         torchfea::ObjectMembers::_RGC_requirements)
+TORCHFEA_MEMBER_SELECTOR(BaseObj, base_obj_get_rgc_index, base_obj_set_rgc_index, torchfea::ObjectMembers::_RGC_index)
 TORCHFEA_MEMBER(BodyForce, body_force_get_instance_name, body_force_set_instance_name,
                 BodyForceMembers::m_instance_name)
 TORCHFEA_MEMBER(BodyForce, body_force_get_element_name, body_force_set_element_name,
@@ -667,6 +671,7 @@ torchfea_status torchfea_reference_point_set_node(const torchfea_call *p_call, t
     });
 }
 #undef TORCHFEA_MEMBER
+#undef TORCHFEA_MEMBER_SELECTOR
 
 torchfea_status torchfea_part_get_node_set(const torchfea_call *p_call, torchfea_value_result **p_out)
 {
@@ -998,7 +1003,7 @@ torchfea_status torchfea_element_3_d_prepare(const torchfea_call *p_call, torchf
     return invoke(p_call, p_output, [](const torchfea_call &p_args) -> Value {
         const auto element = definition<torchfea::DefinitionClass::Element3D>(p_args, 2);
         const auto nodes = constructor_argument<at::Tensor>(p_args.arguments[1]);
-        torchfea::Element3D::prepare_definition(*element, nodes);
+        torchfea::Element_3D::prepare_definition(*element, nodes);
         return {};
     });
 }
@@ -1346,15 +1351,37 @@ namespace torchfea
             .def(torch::init<>())
             .def("registry", &Assembly::registry)
             .def("resolve", &Assembly::resolve)
-            .def("initialize", &Assembly::initialize)
-            .def("refresh_coordinates", &Assembly::refresh_coordinates)
+            .def("initialize", [](const c10::intrusive_ptr<Assembly> &p_assembly) {
+                p_assembly->initialize();
+                return share_tensor_assembly(p_assembly->analysis_copy());
+            })
+            .def("refresh_coordinates", [](const c10::intrusive_ptr<Assembly> &p_assembly) {
+                p_assembly->refresh_coordinates();
+                return share_tensor_assembly(p_assembly->analysis_copy());
+            })
             .def("link_instance_parts", &Assembly::link_instance_parts)
-            .def("snapshot", &Assembly::snapshot)
-            .def("expand", &Assembly::expand)
-            .def("reduce", &Assembly::reduce)
+            .def("snapshot", [](const c10::intrusive_ptr<Assembly> &p_assembly,
+                                const std::optional<Tensor> &p_load_parameters) {
+                return share_tensor_assembly(p_assembly->snapshot(p_load_parameters));
+            })
+            .def("expand", &Assembly::_GC2RGC)
+            .def("reduce", &Assembly::_RGC2GC)
             .def("retained_dofs", &Assembly::retained_dofs)
-            .def("work_conditions", &Assembly::work_conditions)
-            .def("set_work_conditions", &Assembly::set_work_conditions)
+            .def("work_conditions", [](const c10::intrusive_ptr<Assembly> &p_assembly) {
+                const auto conditions = p_assembly->get_work_conditions();
+                return std::make_tuple(conditions.ins_enabled, conditions.load_enabled,
+                                       conditions.constraint_enabled, conditions.boundary_enabled,
+                                       conditions.load_info);
+            })
+            .def("set_work_conditions",
+                 [](const c10::intrusive_ptr<Assembly> &p_assembly,
+                    const std::tuple<WorkCondition::Flags, WorkCondition::Flags, WorkCondition::Flags,
+                                     WorkCondition::Flags, WorkCondition::LoadInfo> &p_fields) {
+                     WorkCondition conditions;
+                     std::tie(conditions.ins_enabled, conditions.load_enabled, conditions.constraint_enabled,
+                              conditions.boundary_enabled, conditions.load_info) = p_fields;
+                     return p_assembly->set_work_conditions(conditions);
+                 })
             .def("offsets", &Assembly::offsets)
             .def("coordinates", &Assembly::coordinates)
             .def("generalized_coordinates", &Assembly::generalized_coordinates)

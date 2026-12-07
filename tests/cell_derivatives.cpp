@@ -1,9 +1,9 @@
 #include "model/elements/dimension3/tetrahedral.h"
 #include "model/elements/base.h"
 #include "model/elements/materials/hyperelastic.h"
-#include "model/elements/materials/isotropic.h"
 #include "model/loads/pressure.h"
 #include "solver/sparse_solver.h"
+#include "utils/rotation.h"
 #include <concepts>
 #include <functional>
 #include <iostream>
@@ -13,9 +13,9 @@ namespace
 {
     using namespace torchfea;
 
-    static_assert(std::derived_from<C3D4, Element3D> && std::derived_from<Element3D, BaseElement>);
+    static_assert(std::derived_from<C3D4, Element_3D> && std::derived_from<Element_3D, BaseElement>);
     static_assert(std::derived_from<NeoHookeanLnJ, NeoHookean>);
-    static_assert(std::derived_from<MooneyRivlin, InvariantHyperelastic>);
+    static_assert(std::derived_from<MooneyRivlin, _InvariantHyperelastic>);
 
     /// Checks that direct and adjoint solves retain both triangles of a general tangent.
     void check_nonsymmetric_tangent()
@@ -64,6 +64,32 @@ namespace
             throw std::runtime_error("Inconsistent batch or energy-only evaluation");
         }
     }
+
+    /// Checks the assembled response for shared nodes and a rotated displacement frame.
+    /// @param[in] p_element Initialized block with connected cells.
+    /// @param[in] p_RGC Nodal displacements in the rotated frame.
+    void check_assembled_derivatives(const BaseElement &p_element, const Tensor &p_RGC)
+    {
+        const auto axes = rotation(at::tensor({0.4, 0.2, -0.1}, p_RGC.options()));
+        const auto direction = at::sin(at::arange(p_RGC.numel(), p_RGC.options()));
+        const auto load = p_element.structural_Force(p_RGC, axes);
+        const auto R = p_RGC.new_zeros({p_RGC.numel()}).index_add(0, load[0], load[1]);
+        const auto K = p_RGC.new_zeros({p_RGC.numel(), p_RGC.numel()})
+                           .index_put_({load[2][0], load[2][1]}, load[3], true);
+        constexpr double step = 1e-6;
+        const auto positive = p_RGC + step * direction.view_as(p_RGC);
+        const auto negative = p_RGC - step * direction.view_as(p_RGC);
+        const auto plus = p_element.structural_Force(positive, axes, true);
+        const auto minus = p_element.structural_Force(negative, axes, true);
+        const auto gradient = (p_RGC.new_zeros({p_RGC.numel()})
+                                   .index_add(0, plus[0], plus[1])
+                                   .index_add(0, minus[0], -minus[1])) / (2 * step);
+        const auto energy_gradient = (p_element.potential_Energy(positive, axes) -
+                                      p_element.potential_Energy(negative, axes)) / (2 * step);
+        if (!at::allclose(R.dot(direction), energy_gradient, 1e-7, 1e-9) ||
+            !at::allclose(K.matmul(direction), gradient, 1e-7, 1e-9))
+            throw std::runtime_error("Assembled response in a rotated frame failed central differences");
+    }
 } // namespace
 
 /// Runs the native regression checks.
@@ -84,6 +110,7 @@ int main()
         const auto deformed = points(moved);
         check_derivatives(std::bind_front(&BaseElement::evaluate, std::cref(tetrahedra)),
                           deformed.index({tetrahedra.cells()}));
+        check_assembled_derivatives(tetrahedra, deformed - reference);
         ElementBlock linear = solids;
         linear.m_material = ElementBlock::Material::linear_elastic;
         C3D4 elastic;

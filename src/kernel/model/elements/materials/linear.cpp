@@ -4,7 +4,7 @@ namespace torchfea
 {
     LinearElastic::LinearElastic(const Tensor &p_first, const Tensor &p_second, Parameters p_parameters,
                                  bool p_cell_parameters)
-        : BaseMaterial({p_first, p_second}, p_cell_parameters), m_parameterization(p_parameters)
+        : Materials_Base({p_first, p_second}, p_cell_parameters), m_parameterization(p_parameters)
     {
     }
 
@@ -21,13 +21,13 @@ namespace torchfea
                                parameter_field(second, p_gradient).reshape({-1}), p_derivatives, p_tangent);
     }
 
-    Tensor LinearElastic::strain_energy_density(const Tensor &p_gradient) const
+    Tensor LinearElastic::strain_energy_density_C3(const Tensor &p_gradient) const
     {
         return evaluate_field(p_gradient, m_parameters, false, false)
             .m_energy_density.view({p_gradient.size(0), p_gradient.size(1)});
     }
 
-    std::tuple<Tensor, Tensor> LinearElastic::constitutive(const Tensor &p_gradient) const
+    std::tuple<Tensor, Tensor> LinearElastic::material_Constitutive_C3(const Tensor &p_gradient) const
     {
         const auto response = evaluate_field(p_gradient, m_parameters, true, true);
         return {response.m_stress.reshape_as(p_gradient),

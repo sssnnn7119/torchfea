@@ -1,8 +1,13 @@
 #include "controller.h"
-#include "model/assembly/mesh_builder.h"
-#include "model/assembly/analysis.h"
+#include "bindings/mesh_builder.h"
+#include "model/assembly.h"
+#include "model/boundarys/boundary_condition.h"
+#include "model/boundarys/boundary_condition_rp.h"
 #include "model/elements/reference_cell.h"
 #include "source.hpp"
+#include <nlohmann/json.hpp>
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <iomanip>
 #include <limits>
@@ -10,34 +15,65 @@
 #include <utility>
 namespace torchfea
 {
-    FEAController FEAController::from_inp(FeaInp p_input)
+    namespace
+    {
+        constexpr std::array<std::string_view, 11> load_classes{
+            "Pressure", "BodyForce", "Concentrate_Force", "Moment", "Penalty_DoF", "Spring_RP_RP", "Spring_RP_Point",
+            "SingleDoFJoint", "SphericalJoint", "Contact", "ContactSelf"
+        };
+
+        /// Converts a persistent object field to a value in the native model archive.
+        /// @param[in] field Scalar, shape vector or numeric tensor returned by the object.
+        /// @return JSON value encoded as part of the model fields.
+        nlohmann::json encode_field(const c10::IValue &field)
+        {
+            if (field.isNone())
+                return nullptr;
+            if (field.isBool())
+                return field.toBool();
+            if (field.isInt())
+                return field.toInt();
+            if (field.isDouble())
+                return field.toDouble();
+            if (field.isString())
+                return field.toStringRef();
+            if (field.isIntList())
+                return field.toIntVector();
+            const auto values = field.toTensor().cpu().contiguous();
+            const std::span scalars(values.const_data_ptr<double>(), values.numel());
+            return std::vector<double>(scalars.begin(), scalars.end());
+        }
+    } // namespace
+
+    FEAController FEAController::from_inp(FEA_INP p_input)
     {
         return std::move(p_input).to_controller();
     }
     AssemblyAnalysis FEAController::initialize() const
     {
-        return m_assembly.initialize();
+        return assembly.initialize_analysis();
     }
     StaticResult FEAController::solve(std::optional<std::reference_wrapper<std::ostream>> p_log,
                                       const Vector &p_initial) const
     {
-        auto potential = initialize();
-        return m_solver.solve(potential, p_log, p_initial);
+        auto initialized_solver = solver;
+        initialized_solver.initialize(assembly);
+        return initialized_solver.solve(p_initial, p_log);
     }
 
     void FEAController::save_model(const std::filesystem::path &p_path, bool p_include_source,
                                    const std::optional<ArchiveRecordInput> &p_record) const
     {
         std::ostringstream output_stream;
-        output_stream << std::setprecision(17) << "solver " << m_solver.m_tolerance << ' '
-                      << m_solver.m_max_iterations << '\n';
-        const auto &controls = m_solver.m_continuation;
+        output_stream << std::setprecision(17) << "solver " << solver.tol_error << ' '
+                      << solver.maximum_iteration << '\n';
+        const auto &controls = solver.m_continuation;
         output_stream << "continuation " << controls.m_initial << ' ' << controls.m_maximum << ' '
                       << controls.m_minimum << ' ' << controls.m_cutback << ' ' << controls.m_growth << ' '
                       << controls.m_max_cutbacks << '\n';
-        for (const auto &name : m_assembly.m_disabled_instances)
+        for (const auto &name : assembly.m_disabled_instances)
             output_stream << "disabled_instance " << std::quoted(name) << '\n';
-        for (const auto &[name, nodes] : m_assembly.m_instance.m_node_set_changes)
+        for (const auto &[name, nodes] : assembly.m_node_set_changes)
         {
             output_stream << "node_set " << std::quoted(name) << ' '
                           << (nodes ? static_cast<int64_t>(nodes->size()) : -1);
@@ -46,7 +82,7 @@ namespace torchfea
                     output_stream << ' ' << row;
             output_stream << '\n';
         }
-        for (const auto &[type, regions] : m_assembly.m_material_overrides)
+        for (const auto &[type, regions] : assembly.m_material_overrides)
         {
             output_stream << "material_block " << std::quoted(type) << '\n';
             for (const auto &region : regions)
@@ -69,43 +105,41 @@ namespace torchfea
                 output_stream << '\n';
             }
         }
-        for (const auto &entry : m_assembly.m_loads)
+        auto loads = nlohmann::json::array();
+        for (const auto &entry : assembly.m_loads)
         {
             const auto &load = entry.object();
-            const auto definition = load.definition();
-            output_stream << "load " << static_cast<int>(definition.m_kind) << ' ' << std::quoted(definition.m_instance)
-                          << ' ' << std::quoted(definition.m_set) << ' ' << definition.m_reference << ' '
-                          << std::quoted(entry.m_name);
-            if (definition.m_kind == LoadKind::penalty_dof)
-                output_stream << ' ' << definition.m_local_dof;
-            if (definition.m_kind == LoadKind::spring_rp_rp)
-                output_stream << ' ' << definition.m_second_reference;
-            for (double value : load.values())
-                output_stream << ' ' << value;
-            output_stream << '\n';
+            auto attributes = nlohmann::json::object();
+            for (const auto &[name, value] : load._serialize())
+                attributes[name] = encode_field(value);
+            loads.push_back({entry.m_name, load_classes.at(static_cast<size_t>(load.kind())), std::move(attributes)});
         }
-        for (const auto &boundary : m_assembly.m_boundaries)
+        auto boundarys = nlohmann::json::array();
+        for (const auto &[name, boundary] : assembly.m_boundaries)
         {
-            output_stream << "boundary " << std::quoted(boundary.m_instance) << ' '
-                          << std::quoted(boundary.m_node_set) << ' ' << std::quoted(boundary.m_name) << ' '
-                          << boundary.m_axes << ' ' << boundary.m_reference << '\n';
+            auto attributes = nlohmann::json::object();
+            for (const auto &[field, value] : boundary->_serialize())
+                attributes[field] = encode_field(value);
+            boundarys.push_back({name, std::move(attributes)});
         }
-        for (const auto &reference : m_assembly.m_reference_points)
+        for (const auto &reference : assembly.m_reference_points)
         {
-            output_stream << "rp " << reference.m_location[0] << ' ' << reference.m_location[1] << ' '
-                          << reference.m_location[2] << ' ' << std::quoted(reference.m_name) << '\n';
+            output_stream << "rp " << reference.node[0] << ' ' << reference.node[1] << ' '
+                          << reference.node[2] << ' ' << std::quoted(reference.m_name) << '\n';
         }
-        for (const auto &couple : m_assembly.m_constraints)
+        for (const auto &couple : assembly.m_constraints)
         {
-            output_stream << "couple " << std::quoted(couple.m_instance) << ' '
-                          << std::quoted(couple.m_node_set) << ' ' << couple.m_reference_point << ' '
+            output_stream << "couple " << std::quoted(couple.instance_name) << ' '
+                          << std::quoted(couple.set_nodes_name) << ' ' << couple.m_reference_point << ' '
                           << std::quoted(couple.m_name) << '\n';
         }
         Archive::Fields fields{{"input", Archive::encode_bytes(m_input.m_text)},
-                               {"setup", Archive::encode_bytes(output_stream.str())}};
+                               {"setup", Archive::encode_bytes(output_stream.str())},
+                               {"_loads", Archive::encode_bytes(loads.dump())},
+                               {"_boundarys", Archive::encode_bytes(boundarys.dump())}};
         if (m_input.m_text.empty())
-            fields["mesh_layout"] = Archive::encode_bytes(MeshBuilder::encode_layout(*m_assembly.m_instance.m_part));
-        const auto &nodes = m_assembly.m_instance.m_part->m_nodes;
+            fields["mesh_layout"] = Archive::encode_bytes(MeshBuilder::encode_layout(*assembly.m_placed_mesh));
+        const auto &nodes = assembly.m_placed_mesh->m_nodes;
         fields["nodes"] = Archive::encode_array(std::span(nodes));
         if (p_include_source)
         {
@@ -120,31 +154,30 @@ namespace torchfea
         FEAController controller;
         const bool placed = archive.contains("mesh_layout");
         if (placed)
-            controller.m_assembly.m_instance.m_part = std::make_shared<Part>(
+            controller.assembly.m_placed_mesh = std::make_shared<PlacedMesh>(
                 MeshBuilder::decode_layout(archive.read_bytes("mesh_layout"), archive.read_array<Point>("nodes")));
         else
             controller = FEAController::from_inp({archive.read_bytes("input")});
         if (!placed && archive.contains("nodes"))
         {
             auto nodes = archive.read_array<Point>("nodes");
-            auto &instance = controller.m_assembly.m_instance;
-            if (nodes.size() != instance.m_part->m_nodes.size())
+            auto &assembly = controller.assembly;
+            if (nodes.size() != assembly.m_placed_mesh->m_nodes.size())
                 throw std::runtime_error("Archived reference nodes do not match the mesh");
-            auto part = std::make_shared<Part>(*instance.m_part);
+            auto part = std::make_shared<PlacedMesh>(*assembly.m_placed_mesh);
             part->m_nodes = std::move(nodes);
-            instance.m_part = std::move(part);
+            assembly.m_placed_mesh = std::move(part);
         }
-        std::vector<Load> load_records;
         std::istringstream input_stream(archive.read_bytes("setup"));
         for (std::string key; input_stream >> key;)
         {
             if (key == "solver")
             {
-                input_stream >> controller.m_solver.m_tolerance >> controller.m_solver.m_max_iterations;
+                input_stream >> controller.solver.tol_error >> controller.solver.maximum_iteration;
             }
             else if (key == "continuation")
             {
-                auto &c = controller.m_solver.m_continuation;
+                auto &c = controller.solver.m_continuation;
                 input_stream >> c.m_initial >> c.m_maximum >> c.m_minimum >> c.m_cutback >> c.m_growth >>
                     c.m_max_cutbacks;
                 c.validate();
@@ -154,7 +187,7 @@ namespace torchfea
                 std::string name;
                 if (!(input_stream >> std::quoted(name)))
                     throw std::invalid_argument("Invalid archived instance");
-                controller.m_assembly.m_disabled_instances.emplace(std::move(name));
+                controller.assembly.m_disabled_instances.emplace(std::move(name));
             }
             else if (key == "node_set")
             {
@@ -162,7 +195,7 @@ namespace torchfea
                 int64_t count;
                 if (!(input_stream >> std::quoted(name) >> count) || count < -1)
                     throw std::runtime_error("Invalid archived node set");
-                auto &instance = controller.m_assembly.m_instance;
+                auto &assembly = controller.assembly;
                 std::optional<std::vector<int>> rows;
                 if (count >= 0)
                     rows.emplace();
@@ -170,19 +203,19 @@ namespace torchfea
                 {
                     int row;
                     if (!(input_stream >> row) || row < 0 ||
-                        static_cast<size_t>(row) >= instance.m_part->m_nodes.size())
+                        static_cast<size_t>(row) >= assembly.m_placed_mesh->m_nodes.size())
                         throw std::runtime_error("Invalid archived node row");
                     rows->push_back(row);
                 }
-                instance.m_node_set_changes[name] = std::move(rows);
+                assembly.m_node_set_changes[name] = std::move(rows);
             }
             else if (key == "material_block" || key == "material_region")
             {
                 std::string type;
                 input_stream >> std::quoted(type);
-                const auto &part = *controller.m_assembly.m_instance.m_part;
+                const auto &part = *controller.assembly.m_placed_mesh;
                 const auto cell_count = part.m_cells.at(type).size() / reference_cell(part.block_type(type)).m_coefficients.size();
-                auto &regions = controller.m_assembly.m_material_overrides[type];
+                auto &regions = controller.assembly.m_material_overrides[type];
                 if (key == "material_region")
                 {
                     MaterialRegion region;
@@ -228,71 +261,27 @@ namespace torchfea
                     regions.push_back(std::move(region));
                 }
             }
-            else if (key == "load")
-            {
-                int kind;
-                Load load;
-                if (!(input_stream >> kind >> std::quoted(load.m_instance) >> std::quoted(load.m_set) >>
-                      load.m_reference >> std::quoted(load.m_name)) ||
-                    kind < 0 || kind > static_cast<int>(LoadKind::spring_rp_point))
-                    throw std::runtime_error("Invalid archived load kind");
-                load.m_kind = static_cast<LoadKind>(kind);
-                if (load.m_kind == LoadKind::penalty_dof)
-                    input_stream >> load.m_local_dof;
-                if (load.m_kind == LoadKind::spring_rp_rp)
-                    input_stream >> load.m_second_reference;
-                std::vector<double> values(load.parameter_count());
-                for (auto &value : values)
-                    input_stream >> value;
-                load.m_parameters = at::tensor(values, at::kDouble);
-                load_records.push_back(std::move(load));
-            }
-            else if (key == "pressure")
-            {
-                Load load{.m_kind = LoadKind::pressure};
-                double value = 0.0;
-                input_stream >> std::quoted(load.m_instance) >> std::quoted(load.m_set) >>
-                    value >> std::quoted(load.m_name);
-                load.m_parameters = at::tensor({value}, at::kDouble);
-                load_records.push_back(std::move(load));
-            }
-            else if (key == "boundary")
-            {
-                BoundaryDefinition boundary;
-                input_stream >> std::quoted(boundary.m_instance) >> std::quoted(boundary.m_node_set);
-                std::string suffix;
-                std::getline(input_stream, suffix);
-                std::istringstream extra(suffix);
-                extra >> std::quoted(boundary.m_name);
-                int axes, reference;
-                if (extra >> axes >> reference)
-                {
-                    boundary.m_axes = axes;
-                    boundary.m_reference = reference;
-                }
-                controller.m_assembly.m_boundaries.push_back(boundary);
-            }
             else if (key == "rp")
             {
                 ReferencePoint reference;
-                for (auto &coordinate : reference.m_location)
+                for (auto &coordinate : reference.node)
                 {
                     input_stream >> coordinate;
                 }
                 std::string suffix;
                 std::getline(input_stream, suffix);
                 std::istringstream(suffix) >> std::quoted(reference.m_name);
-                controller.m_assembly.m_reference_points.push_back(reference);
+                controller.assembly.m_reference_points.push_back(reference);
             }
             else if (key == "couple")
             {
                 Couple couple;
-                input_stream >> std::quoted(couple.m_instance) >> std::quoted(couple.m_node_set) >>
+                input_stream >> std::quoted(couple.instance_name) >> std::quoted(couple.set_nodes_name) >>
                     couple.m_reference_point;
                 std::string suffix;
                 std::getline(input_stream, suffix);
                 std::istringstream(suffix) >> std::quoted(couple.m_name);
-                controller.m_assembly.m_constraints.push_back(couple);
+                controller.assembly.m_constraints.push_back(couple);
             }
             else
             {
@@ -303,39 +292,105 @@ namespace torchfea
                 throw std::runtime_error("Invalid archived " + key);
             }
         }
-        auto &assembly = controller.m_assembly;
-        for (auto &record : load_records)
+        auto &assembly = controller.assembly;
+        const auto boundarys = nlohmann::json::parse(archive.read_bytes("_boundarys"));
+        for (const auto &record : boundarys)
         {
-            switch (record.m_kind)
+            const auto name = record.at(0).get<std::string>();
+            const auto &attributes = record.at(1);
+            auto indexDoF = attributes.at("indexDoF").get<std::vector<int64_t>>();
+            if (attributes.contains("reference_index"))
+                assembly.m_boundaries.emplace_back(
+                    name,
+                    std::make_shared<Boundary_Condition_RP>(attributes.at("reference_index").get<int64_t>(),
+                                                            std::move(indexDoF)));
+            else if (attributes.contains("rp_name"))
+                assembly.m_boundaries.emplace_back(
+                    name,
+                    std::make_shared<Boundary_Condition_RP>(attributes.at("rp_name").get<std::string>(),
+                                                            std::move(indexDoF)));
+            else
+                assembly.m_boundaries.emplace_back(
+                    name,
+                    std::make_shared<Boundary_Condition>(attributes.at("instance_name").get<std::string>(),
+                                                         attributes.at("set_nodes_name").get<std::string>(),
+                                                         std::move(indexDoF)));
+        }
+        if (!archive.contains("_loads"))
+            return controller;
+
+        const auto loads = nlohmann::json::parse(archive.read_bytes("_loads"));
+        for (const auto &record : loads)
+        {
+            const auto name = record.at(0).get<std::string>();
+            const auto type = record.at(1).get<std::string>();
+            const auto &attributes = record.at(2);
+            const auto position = std::ranges::find(load_classes, type);
+            if (position == load_classes.end())
+                throw std::invalid_argument("Unknown archived load " + type);
+            const auto kind = static_cast<LoadKind>(position - load_classes.begin());
+            const auto values = attributes.at("_parameters").get<std::vector<double>>();
+            auto parameters = at::tensor(values, at::kDouble);
+            const int reference = attributes.value("reference_index", -1);
+            switch (kind)
             {
             case LoadKind::pressure:
-                assembly.add_load(std::move(record.m_name), Pressure(std::move(record.m_instance),
-                                  std::move(record.m_set), std::move(record.m_parameters)));
+                assembly.add_load(name, Pressure(attributes.at("instance_name").get<std::string>(),
+                                                 attributes.at("surface_set").get<std::string>(),
+                                                 std::move(parameters)));
                 break;
             case LoadKind::body_force:
-                assembly.add_load(std::move(record.m_name), BodyForce(std::move(record.m_instance),
-                                  std::move(record.m_set), std::move(record.m_parameters)));
+                assembly.add_load(name, BodyForce(attributes.at("_instance_name").get<std::string>(),
+                                                 attributes.at("_element_name").get<std::string>(),
+                                                 std::move(parameters)));
                 break;
             case LoadKind::concentrated_force:
-                assembly.add_load(std::move(record.m_name), ConcentrateForce(record.m_reference, std::move(record.m_parameters)));
+                assembly.add_load(name, Concentrate_Force(reference, std::move(parameters)));
                 break;
             case LoadKind::moment:
-                assembly.add_load(std::move(record.m_name), Moment(record.m_reference, std::move(record.m_parameters)));
+                assembly.add_load(name, Moment(reference, std::move(parameters)));
                 break;
             case LoadKind::penalty_dof:
-                if (record.m_reference >= 0)
-                    assembly.add_load(std::move(record.m_name), PenaltyDoF(record.m_reference, record.m_local_dof,
-                                      std::move(record.m_parameters)));
+            {
+                const auto s = attributes.at("s").get<int64_t>();
+                if (reference >= 0)
+                    assembly.add_load(name, Penalty_DoF(reference, s, std::move(parameters)));
                 else
-                    assembly.add_load(std::move(record.m_name), PenaltyDoF(std::move(record.m_instance), record.m_local_dof,
-                                      std::move(record.m_parameters)));
+                    assembly.add_load(name, Penalty_DoF(attributes.at("obj_name").get<std::string>(), s,
+                                                       std::move(parameters)));
                 break;
+            }
             case LoadKind::spring_rp_rp:
-                assembly.add_load(std::move(record.m_name), Spring(record.m_reference, record.m_second_reference,
-                                  std::move(record.m_parameters)));
+                assembly.add_load(name, Spring_RP_RP(reference, attributes.at("second_reference_index").get<int>(),
+                                                     std::move(parameters)));
                 break;
             case LoadKind::spring_rp_point:
-                assembly.add_load(std::move(record.m_name), Spring(record.m_reference, std::move(record.m_parameters)));
+                assembly.add_load(name, Spring_RP_Point(reference, std::move(parameters)));
+                break;
+            case LoadKind::single_dof_joint:
+                assembly.add_load(name, SingleDoFJoint(reference, attributes.at("second_reference_index").get<int>(),
+                                                       std::move(parameters)));
+                break;
+            case LoadKind::spherical_joint:
+                assembly.add_load(name, SphericalJoint(reference, attributes.at("second_reference_index").get<int>(),
+                                                       std::move(parameters)));
+                break;
+            case LoadKind::contact:
+                assembly.add_load(name, Contact(attributes.at("instance_name1").get<std::string>(),
+                                                attributes.at("instance_name2").get<std::string>(),
+                                                attributes.at("surface_name1").get<std::string>(),
+                                                attributes.at("surface_name2").get<std::string>(),
+                                                std::move(parameters), attributes.at("mesh_size").get<double>(),
+                                                attributes.at("pair_batch_size").get<int64_t>()));
+                break;
+            case LoadKind::contact_self:
+                assembly.add_load(name, ContactSelf(attributes.at("instance_name1").get<std::string>(),
+                                                    attributes.at("surface_name1").get<std::string>(),
+                                                    attributes.at("_ignore_min_normal").get<double>(),
+                                                    attributes.at("_ignore_max_normal").get<double>(),
+                                                    attributes.at("_initial_detact_ratio").get<double>(),
+                                                    std::move(parameters), attributes.at("mesh_size").get<double>(),
+                                                    attributes.at("pair_batch_size").get<int64_t>()));
                 break;
             }
         }

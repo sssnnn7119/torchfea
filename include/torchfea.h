@@ -657,7 +657,7 @@ extern "C"
     /// @return TORCHFEA_OK on success, otherwise consult torchfea_library_error().
     TORCHFEA_API torchfea_status torchfea_result_loads(const torchfea_result *p_result, double *p_out,
                                                        size_t p_count, size_t *p_size);
-    /// Borrows the saved load name until result destruction; older archives return NULL.
+    /// Borrows the saved name of a load component until result destruction.
     ///
     /// @param[in] p_result Saved equilibrium fields and diagnostics.
     /// @param[in] p_index Zero-based entry within the selected collection.

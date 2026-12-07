@@ -2,20 +2,20 @@
 #include <optional>
 #include <functional>
 #include "io/archive.h"
-#include "io/inp.h"
+#include "inp.h"
 #include "solver/static/solver.h"
 namespace torchfea
 {
     class FEAController
     {
       public:
-        FeaInp m_input;
-        AssemblySnapshot m_assembly;
-        StaticImplicitSolver m_solver;
+        FEA_INP m_input;
+        Assembly assembly;
+        StaticImplicitSolver solver;
         /// Creates a controller from the solid parts in an input deck.
         /// @param[in] p_input Owned INP definition moved into the controller.
         /// @return Controller owning the model definition.
-        static FEAController from_inp(FeaInp p_input);
+        static FEAController from_inp(FEA_INP p_input);
         /// Initializes the assembly's numerical objects and independent coordinate layout.
         /// @return Prepared assembly for the solver.
         AssemblyAnalysis initialize() const;

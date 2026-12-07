@@ -1,7 +1,7 @@
 #include "model/elements/material_region.h"
 #include "model/elements/materials/linear.h"
-#include "model/definition_initialization.h"
-#include "model/definition_fields.h"
+#include "bindings/definition_initialization.h"
+#include "bindings/definition_fields.h"
 #include <map>
 
 namespace torchfea

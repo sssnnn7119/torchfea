@@ -1,22 +1,21 @@
 #include "model/elements/materials/base.h"
 #include "model/elements/materials/hyperelastic.h"
-#include "model/elements/materials/isotropic.h"
 #include "model/elements/materials/linear.h"
 #include <map>
 
 namespace torchfea
 {
-    BaseMaterial::BaseMaterial(at::TensorList p_parameters, bool p_cell_parameters)
+    Materials_Base::Materials_Base(at::TensorList p_parameters, bool p_cell_parameters)
         : m_parameters(p_parameters.vec()), m_cell_parameters(p_cell_parameters)
     {
     }
 
-    bool BaseMaterial::coefficient_list(size_t) const
+    bool Materials_Base::coefficient_list(size_t) const
     {
         return false;
     }
 
-    Tensor BaseMaterial::parameter_field(const Tensor &p_parameter, const Tensor &p_gradient)
+    Tensor Materials_Base::parameter_field(const Tensor &p_parameter, const Tensor &p_gradient)
     {
         const auto field = p_parameter.to(p_gradient.options());
         const auto points = p_gradient.size(0), cells = p_gradient.size(1);
@@ -31,7 +30,7 @@ namespace torchfea
         return field;
     }
 
-    MaterialResponse BaseMaterial::evaluate(const Tensor &p_gradient, int64_t p_first_cell,
+    MaterialResponse Materials_Base::evaluate(const Tensor &p_gradient, int64_t p_first_cell,
                                             int64_t p_total_cells, bool p_derivatives, bool p_tangent) const
     {
         const auto points = p_gradient.size(0), count = p_gradient.size(1);
@@ -61,7 +60,7 @@ namespace torchfea
         return evaluate_field(p_gradient, parameters, p_derivatives, p_tangent);
     }
 
-    std::unique_ptr<BaseMaterial> make_material(const ElementBlock &p_block,
+    std::unique_ptr<Materials_Base> make_material(const ElementBlock &p_block,
                                                 const std::optional<MaterialRegion> &p_region,
                                                 at::Device p_device)
     {

@@ -1,5 +1,5 @@
 #include "solver/basesolver.h"
-#include "model/assembly/reduced_coordinates.h"
+#include "model/assembly.h"
 #include <algorithm>
 #include <cmath>
 #include <iomanip>
@@ -9,7 +9,17 @@
 
 namespace torchfea
 {
-    int BaseSolver::reduced_size(const AssemblySnapshot &p_assembly)
+    void BaseSolver::initialize(const Assembly &assembly)
+    {
+        this->assembly = std::cref(assembly);
+    }
+
+    std::map<std::string, c10::IValue> BaseSolver::_serialize() const
+    {
+        return {};
+    }
+
+    int BaseSolver::reduced_size(const Assembly &p_assembly)
     {
         return ReducedCoordinates(p_assembly).size();
     }

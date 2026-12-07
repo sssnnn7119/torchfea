@@ -1,7 +1,7 @@
 #include "model/mesh_operations.h"
 #include "bindings/c_api.h"
 #include "model/loads/pressure.h"
-#include "model/elements/dimension3/surfaces/base_surface.h"
+#include "model/elements/dimension3/surfaces/basesurface.h"
 #include "model/elements/reference_cell.h"
 #include <torch/library.h>
 #include <algorithm>

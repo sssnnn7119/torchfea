@@ -4,7 +4,7 @@
 namespace torchfea
 {
     /// Computes the finite-strain Saint Venant–Kirchhoff response.
-    class LinearElastic final : public BaseMaterial
+    class LinearElastic final : public Materials_Base
     {
       public:
         enum class Parameters
@@ -22,11 +22,11 @@ namespace torchfea
         /// Computes the strain energy density at each quadrature point.
         /// @param[in] p_gradient Deformation gradients [quadrature, cell, spatial, reference].
         /// @return Energy density at each quadrature point and cell.
-        Tensor strain_energy_density(const Tensor &p_gradient) const;
+        Tensor strain_energy_density_C3(const Tensor &p_gradient) const;
         /// Computes the transposed first Piola stress and its consistent tangent.
         /// @param[in] p_gradient Deformation gradients [quadrature, cell, spatial, reference].
         /// @return Stress and tangent in the editable element convention.
-        std::tuple<Tensor, Tensor> constitutive(const Tensor &p_gradient) const;
+        std::tuple<Tensor, Tensor> material_Constitutive_C3(const Tensor &p_gradient) const;
 
         /// Converts isotropic elastic constants to the Lamé parameters.
         /// @param[in] p_young Young's modulus at each material point.

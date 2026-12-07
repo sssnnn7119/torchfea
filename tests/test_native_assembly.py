@@ -194,6 +194,47 @@ def test_instance_work_conditions_preserve_coordinate_segments() -> None:
     assert assembly.get_instance("extra").enabled
 
 
+@pytest.mark.parametrize("first_enabled", [False, True])
+def test_rotated_instance_response_uses_its_rgc_segment(first_enabled: bool) -> None:
+    """Checks the local solid response when two differently placed instances share a part."""
+    source = Path(__file__).with_name("pressure_tetra.inp").read_text()
+    assembly = fe.from_inp(fe.FEA_INP.from_text(source), create_instance=False).assembly
+    first = fe.Instance("Tet", translation=[2.0, 0.0, 0.0])
+    first.enabled = first_enabled
+    assembly.add_instance(first, "A")
+    placed = fe.Instance(
+        "Tet", translation=[3.0, 1.0, 0.4], rotation=[0.1, -0.2, 0.3]
+    )
+    assembly.add_instance(placed, "second placement")
+    pressure = fe.loads.Pressure("A", "Loaded", 0.02)
+    assembly.add_load(pressure, "pressure")
+    assembly.initialize()
+
+    state = (0.008 * torch.sin(torch.arange(assembly.get_GC().numel()) * 1.2)).requires_grad_()
+    direction = torch.linspace(-0.4, 0.5, state.numel())
+    energy = assembly.get_potential_energy(GC=state)
+    residual, indices, values = assembly.assemble_Stiffness_Matrix(GC=state)
+    tangent = torch.sparse_coo_tensor(
+        indices, values, (state.numel(), state.numel()), check_invariants=True
+    ).to_dense()
+    (gradient,) = torch.autograd.grad(energy, state, create_graph=True)
+    (tangent_action,) = torch.autograd.grad(gradient @ direction, state)
+    torch.testing.assert_close(assembly.assemble_force(GC=state), gradient)
+    torch.testing.assert_close(residual, gradient)
+    torch.testing.assert_close(tangent @ direction, tangent_action)
+
+    pressure.parameters = 0.0
+    strain_energy = assembly.get_potential_energy(GC=state)
+    rgc = assembly.get_RGC(state)
+    element_energy = placed.potential_energy(rgc)
+    if first_enabled:
+        element_energy = element_energy + first.potential_energy(rgc)
+    torch.testing.assert_close(strain_energy, element_energy)
+    pressure_dofs = assembly.get_retained_dofs()[0].count_nonzero().item()
+    assert pressure_dofs > 0 and residual[:pressure_dofs].count_nonzero() > 0
+    assert tangent[:pressure_dofs, pressure_dofs:].count_nonzero() == 0
+
+
 def test_live_native_fields_and_independent_solver_snapshot() -> None:
     """Check that both bindings edit the same definition and numerical snapshots retain solved values."""
     model: FEAController = fe.FEAController.from_inp(

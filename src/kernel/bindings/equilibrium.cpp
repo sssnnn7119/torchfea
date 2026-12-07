@@ -37,9 +37,9 @@ namespace torchfea
             /// Retains an immutable assembly for the autograd context.
             ///
             /// @param[in] p_assembly Geometry, constraints and loads of the analysis.
-            explicit SavedAssembly(std::shared_ptr<const AssemblySnapshot> p_assembly)
+            explicit SavedAssembly(std::shared_ptr<const Assembly> p_assembly)
                 : m_assembly(std::move(p_assembly)) {}
-            std::shared_ptr<const AssemblySnapshot> m_assembly;
+            std::shared_ptr<const Assembly> m_assembly;
         };
 
         class Equilibrium : public torch::autograd::Function<Equilibrium>
@@ -53,7 +53,7 @@ namespace torchfea
             /// @param[in] p_nodes Nodal coordinates in mesh order.
             /// @param[in] p_loads Load parameters in native assembly order.
             /// @return Equilibrium coordinates attached to the autograd graph.
-            static Tensor forward(AutogradContext *p_ctx, std::shared_ptr<const AssemblySnapshot> p_assembly,
+            static Tensor forward(AutogradContext *p_ctx, std::shared_ptr<const Assembly> p_assembly,
                                   const Tensor &p_gc, const Tensor &p_nodes, const Tensor &p_loads)
             {
                 p_ctx->saved_data["assembly"] = at::IValue::make_capsule(

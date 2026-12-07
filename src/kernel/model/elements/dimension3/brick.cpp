@@ -2,7 +2,7 @@
 
 namespace torchfea
 {
-    C3D8::C3D8() : Element3D(rule())
+    C3D8::C3D8() : Element_3D(rule())
     {
     }
 
@@ -32,7 +32,7 @@ namespace torchfea
         return cell;
     }
 
-    C3D20::C3D20() : Element3D(rule())
+    C3D20::C3D20() : Element_3D(rule())
     {
     }
 

@@ -5,19 +5,17 @@
 #include "model/obj_base.h"
 namespace torchfea
 {
-    struct ReferencePoint : BaseObject
+    struct ReferencePoint : BaseObj
     {
         /// Creates a reference point for archive reconstruction.
-        ReferencePoint() = default;
+        ReferencePoint() { _RGC_requirements.set(6); }
         /// Stores a named reference point in the undeformed configuration.
-        /// @param[in] p_location Cartesian coordinates in model units.
+        /// @param[in] node Cartesian coordinates in model units.
         /// @param[in] p_name Reference-point name.
-        ReferencePoint(Point p_location, std::string p_name)
-            : m_location(p_location), m_name(std::move(p_name)) {}
-        /// Returns the translation and rotation component count.
-        size_t redundant_dof_count() const override { return 6; }
+        ReferencePoint(Point node, std::string p_name)
+            : node(node), m_name(std::move(p_name)) { _RGC_requirements.set(6); }
 
-        Point m_location{};
+        Point node{};
         std::string m_name;
     };
 } // namespace torchfea

@@ -1,64 +1,54 @@
 #pragma once
 #include "model/obj_base.h"
-#include <string>
-#include <vector>
+#include "utils/tensor.h"
 
 namespace torchfea
 {
-    struct Instance;
+    class Assembly;
 
-    /// Stores the target and component mask exchanged by the C ABI and model archive.
-    struct BoundaryDefinition
+    /// Removes prescribed components from the independent coordinate layout.
+    class BaseBoundary : public BaseObj
     {
-        std::string m_instance, m_node_set, m_name;
-        int m_axes = 7;
-        int m_reference = -1;
-    };
+        friend class DefinitionFields;
 
-    /// Masks Cartesian node components and reference-point components independently.
-    struct FixedComponents
-    {
-        std::vector<int> m_nodes, m_reference_points;
-    };
-
-    /// Removes selected coordinates from the independent assembly layout.
-    class BaseBoundary : public BaseObject
-    {
       public:
-        /// Checks the target and component mask of a boundary definition.
-        /// @param[in] p_boundary Boundary exchanged by the caller or archive.
-        /// @param[in] p_instance Placed instance with named node sets.
-        /// @param[in] p_reference_count Number of registered reference points.
-        void validate(const BoundaryDefinition &p_boundary, const Instance &p_instance,
-                      size_t p_reference_count) const;
-        /// Applies the constraint mask to the selected coordinates.
-        /// @param[in] p_boundary Boundary exchanged by the caller or archive.
-        /// @param[in] p_instance Placed instance with named node sets.
-        /// @param[in,out] p_fixed Accumulated masks for all active boundary conditions.
-        virtual void apply(const BoundaryDefinition &p_boundary, const Instance &p_instance,
-                           FixedComponents &p_fixed) const = 0;
+        /// Clears the constrained coordinates in a copy of their RGC block.
+        /// @param[in] RGC Redundant displacement blocks in assembly order.
+        /// @return Coordinates with the prescribed components set to zero.
+        std::vector<Tensor> modify_RGC(std::vector<Tensor> RGC) const override;
 
-      private:
-        /// Checks that the target exists in the numerical model.
-        /// @param[in] p_boundary Boundary exchanged by the caller or archive.
-        /// @param[in] p_instance Placed instance with named node sets.
-        /// @param[in] p_reference_count Number of registered reference points.
-        virtual void validate_target(const BoundaryDefinition &p_boundary, const Instance &p_instance,
-                                     size_t p_reference_count) const = 0;
-        /// Returns the bit mask of all supported components of the boundary target.
-        virtual int component_mask() const = 0;
+        /// Marks the constrained components as dependent.
+        /// @param[in] RGC_remain_index Retained-coordinate masks in assembly order.
+        /// @return Updated masks.
+        std::vector<Tensor> set_required_DoFs(std::vector<Tensor> RGC_remain_index) const override;
+
+        /// Contributes the prescribed components to the placed assembly reduction.
+        /// @param[in] assembly Assembly providing the target's placed indices.
+        /// @param[in,out] p_nodes Component masks in mesh order.
+        /// @param[in,out] p_reference_points Component masks in reference-point order.
+        virtual void apply(const Assembly &assembly, std::vector<int> &p_nodes,
+                           std::vector<int> &p_reference_points) const = 0;
+
+        /// Saves the component selection together with the common object fields.
+        /// @return Persistent fields of the boundary.
+        std::map<std::string, c10::IValue> _serialize() const override;
+
+      protected:
+        /// Stores and validates the constrained component indices.
+        /// @param[in] indexDoF Selected Cartesian or reference-point components.
+        /// @param[in] p_component_count Number of components on the target.
+        BaseBoundary(std::vector<int64_t> indexDoF, int64_t p_component_count);
+
+        /// Returns the component selection as a mask for native assembly reduction.
+        /// @return Bitmask in component order.
+        int component_mask() const;
+
+        /// Clears the same component selection in a displacement or retained-DOF block.
+        /// @param[in,out] p_block Coordinates or boolean mask of the boundary target.
+        void clear_components(Tensor p_block) const;
+
+        std::vector<int64_t> indexDoF; ///< Selected components on each target.
+        int64_t _constraint_index = -1; ///< Index of the target in the assembly's RGC list.
+        std::optional<Tensor> index_nodes; ///< Local node rows for an instance boundary.
     };
-
-    /// Selects the boundary type corresponding to a stored target.
-    /// @param[in] p_boundary Boundary exchanged by the caller or archive.
-    /// @return Program-lifetime boundary implementation.
-    const BaseBoundary &boundary_model(const BoundaryDefinition &p_boundary);
-    /// Combines the masks contributed by the registered boundary conditions.
-    /// @param[in] p_instance Placed nodes and named sets.
-    /// @param[in] p_boundaries Boundaries active in the numerical model.
-    /// @param[in] p_reference_count Number of registered reference points.
-    /// @return Fixed component masks in mesh and reference-point order.
-    FixedComponents fixed_components(const Instance &p_instance,
-                                     const std::vector<BoundaryDefinition> &p_boundaries,
-                                     size_t p_reference_count);
 } // namespace torchfea

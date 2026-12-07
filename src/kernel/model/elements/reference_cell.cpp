@@ -1,6 +1,6 @@
 #include "model/elements/reference_cell.h"
 #include "model/elements/base.h"
-#include "model/elements/dimension3/surfaces/base_surface.h"
+#include "model/elements/dimension3/surfaces/basesurface.h"
 #include <algorithm>
 #include <cmath>
 #include <map>

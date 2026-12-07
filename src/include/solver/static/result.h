@@ -2,7 +2,7 @@
 #include "io/archive.h"
 #include "solver/baseresult.h"
 #include "types/coordinates.h"
-#include "model/work_condition.h"
+#include "model/assembly.h"
 #include <filesystem>
 #include <vector>
 namespace torchfea
@@ -10,14 +10,14 @@ namespace torchfea
     class StaticResult : public BaseResult
     {
       public:
-        std::vector<double> m_generalized_coordinates;
+        std::vector<double> GC;
         std::vector<Point> m_displacement;
         double m_energy, m_residual;
-        WorkCondition m_work_conditions;
+        WorkCondition work_conditions;
         int m_iterations = 0;
-        bool m_converged = true;
+        bool converged = true;
         double m_load_factor = 1;
-        std::array<std::vector<double>, 4> m_time_items; // assemble, linear, line_search, step
+        std::array<std::vector<double>, 4> time_items; // assemble, linear, line_search, step
 
         /// Writes equilibrium fields and diagnostics as NumPy arrays.
         /// @param[in] p_path Filesystem path to the native input or archive.

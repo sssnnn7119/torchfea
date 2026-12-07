@@ -1,7 +1,6 @@
 #include "model/elements/materials/linear.h"
 #include <torch/library.h>
 #include "model/elements/materials/hyperelastic.h"
-#include "model/elements/materials/isotropic.h"
 
 namespace torchfea
 {
@@ -15,7 +14,7 @@ namespace torchfea
         /// @return Linear-elastic energy density.
         Tensor linear_energy(const Tensor &p_f, const Tensor &p_lambda, const Tensor &p_mu)
         {
-            return LinearElastic(p_lambda, p_mu, LinearElastic::Parameters::lame).strain_energy_density(p_f);
+            return LinearElastic(p_lambda, p_mu, LinearElastic::Parameters::lame).strain_energy_density_C3(p_f);
         }
 
         /// Computes the linear-elastic stress and material tangent.
@@ -27,7 +26,7 @@ namespace torchfea
         std::tuple<Tensor, Tensor> linear_constitutive(const Tensor &p_f, const Tensor &p_lambda,
                                                        const Tensor &p_mu)
         {
-            return LinearElastic(p_lambda, p_mu, LinearElastic::Parameters::lame).constitutive(p_f);
+            return LinearElastic(p_lambda, p_mu, LinearElastic::Parameters::lame).material_Constitutive_C3(p_f);
         }
         TORCH_LIBRARY_FRAGMENT(torchfea, m)
         {
@@ -63,7 +62,7 @@ namespace torchfea
         /// @return Strain or potential energy for the supplied state.
         Tensor energy(const Tensor &F, at::TensorList parameters, int64_t law, const OptionalTensor &J)
         {
-            return make_isotropic_material(material_law(law), parameters)->strain_energy_density(F, J);
+            return make_isotropic_material(material_law(law), parameters)->strain_energy_density_C3(F, J);
         }
 
         /// Computes the stress and constitutive tangent.
@@ -77,7 +76,7 @@ namespace torchfea
         std::tuple<Tensor, Tensor> constitutive(const Tensor &F, at::TensorList parameters, int64_t law,
                                                 const OptionalTensor &J, const OptionalTensor &invF)
         {
-            return make_isotropic_material(material_law(law), parameters)->constitutive(F, J, invF);
+            return make_isotropic_material(material_law(law), parameters)->material_Constitutive_C3(F, J, invF);
         }
 
         /// Evaluates the energy density of either Neo-Hookean model.
@@ -90,8 +89,8 @@ namespace torchfea
                                   bool p_logarithmic)
         {
             if (p_logarithmic)
-                return NeoHookeanLnJ(p_mu, p_kappa).strain_energy_density(p_gradient);
-            return NeoHookean(p_mu, p_kappa).strain_energy_density(p_gradient);
+                return NeoHookeanLnJ(p_mu, p_kappa).strain_energy_density_C3(p_gradient);
+            return NeoHookean(p_mu, p_kappa).strain_energy_density_C3(p_gradient);
         }
 
         /// Evaluates the constitutive fields of either Neo-Hookean model.
@@ -112,9 +111,9 @@ namespace torchfea
                                                             const OptionalTensor &p_first_invariant)
         {
             if (p_logarithmic)
-                return NeoHookeanLnJ(p_mu, p_kappa).constitutive(p_gradient, p_determinant, p_isochoric_scale,
+                return NeoHookeanLnJ(p_mu, p_kappa).material_Constitutive_C3(p_gradient, p_determinant, p_isochoric_scale,
                                                                p_inverse, p_first_invariant);
-            return NeoHookean(p_mu, p_kappa).constitutive(p_gradient, p_determinant, p_isochoric_scale,
+            return NeoHookean(p_mu, p_kappa).material_Constitutive_C3(p_gradient, p_determinant, p_isochoric_scale,
                                                         p_inverse, p_first_invariant);
         }
 

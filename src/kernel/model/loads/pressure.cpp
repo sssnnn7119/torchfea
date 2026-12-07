@@ -1,32 +1,35 @@
 #include "model/loads/pressure.h"
-#include "model/assembly/analysis.h"
-#include "model/elements/dimension3/surfaces/base_surface.h"
+#include "bindings/mesh_builder.h"
+#include "model/assembly.h"
+#include "model/elements/dimension3/surfaces/basesurface.h"
 #include "model/part.h"
 #include <algorithm>
 #include <stdexcept>
 
 namespace torchfea
 {
-    Pressure::Pressure(std::string p_instance, std::string p_surface, Tensor p_magnitude)
-        : ContinuousLoad(LoadKind::pressure, std::move(p_magnitude)), m_instance(std::move(p_instance)), m_surface(std::move(p_surface))
+    Pressure::Pressure(std::string instance_name, std::string surface_set, Tensor pressure)
+        : ContinuousLoad(std::move(pressure)), instance_name(std::move(instance_name)), surface_set(std::move(surface_set))
     {
     }
 
-    void Pressure::describe_target(Load &p_definition) const
+    std::map<std::string, c10::IValue> Pressure::_serialize() const
     {
-        p_definition.m_instance = m_instance;
-        p_definition.m_set = m_surface;
+        auto fields = BaseLoad::_serialize();
+        fields.emplace("instance_name", instance_name);
+        fields.emplace("surface_set", surface_set);
+        return fields;
     }
 
-    void Pressure::validate_target(const Part &p_part, size_t) const
+    void Pressure::validate_target(const PlacedMesh &p_part, size_t) const
     {
-        if (!p_part.m_surfaces.contains(p_part.table_name(m_instance, m_surface)))
-            throw std::invalid_argument("Unknown load target " + m_surface);
+        if (!p_part.m_surfaces.contains(p_part.table_name(instance_name, surface_set)))
+            throw std::invalid_argument("Unknown load target " + surface_set);
     }
 
-    void Pressure::mark_dofs(const Part &p_part, std::vector<bool> &p_active) const
+    void Pressure::mark_dofs(const PlacedMesh &p_part, std::vector<bool> &p_active) const
     {
-        const auto &faces = p_part.m_surface_cells.at(p_part.table_name(m_instance, m_surface));
+        const auto &faces = p_part.m_surface_cells.at(p_part.table_name(instance_name, surface_set));
         for (const auto &[width, indices] : faces)
             for (const int node : indices)
                 std::fill_n(p_active.begin() + 3 * node, 3, true);
@@ -34,25 +37,33 @@ namespace torchfea
 
     void Pressure::initialize(const AssemblyAnalysis &p_assembly)
     {
-        const auto &part = p_assembly.part();
+        const auto &part = p_assembly.placed_mesh();
         const auto &reference = p_assembly.reference_nodes();
-        const auto &faces = part.m_surface_cells.at(part.table_name(m_instance, m_surface));
+        const auto &faces = part.m_surface_cells.at(part.table_name(instance_name, surface_set));
         const auto axes = at::arange(3, reference.options().dtype(at::kLong));
-        m_face_groups.clear();
-        m_face_groups.reserve(faces.size());
+        _load_index = p_assembly.instance_RGC_index(instance_name);
+        m_instance_start = p_assembly.index_start(_load_index);
+        std::vector<Tensor> indices_force;
+        surface_element.clear();
+        surface_element.reserve(faces.size());
         for (const auto &[face_width, indices] : faces)
         {
             const auto nodes = at::tensor(indices, at::kLong).view({-1, face_width}).to(reference.device());
-            m_face_groups.push_back({3 * nodes.unsqueeze(-1) + axes, reference.index({nodes}),
-                                     prepare_quadrature(face_width, reference.device())});
+            const auto dofs = 3 * nodes.unsqueeze(-1) + axes;
+            indices_force.push_back(dofs.flatten());
+            surface_element.push_back({dofs - m_instance_start, reference.index({nodes}),
+                                       prepare_quadrature(face_width, reference.device())});
         }
+        _Vdot_indices = indices_force.empty() ? at::empty({0}, axes.options()) : at::cat(indices_force);
     }
 
-    EquilibriumContribution Pressure::assemble_rgc(const Tensor &p_rgc, bool p_tangent) const
+    std::vector<Tensor> Pressure::_get_stiffness(at::TensorList RGC, bool if_onlyforce) const
     {
-        std::vector<Tensor> residual_indices, residual_values;
+        const bool p_tangent = !if_onlyforce;
+        const auto displacement = RGC.at(_load_index).flatten();
+        std::vector<Tensor> residual_values;
         std::vector<Tensor> tangent_rows, tangent_columns, tangent_values;
-        for (const auto &group : m_face_groups)
+        for (const auto &group : surface_element)
         {
             // Limit the dense quadrature intermediates for surface tangents.
             constexpr int64_t tangent_batch_size = 4096;
@@ -62,13 +73,12 @@ namespace torchfea
             {
                 const auto count = std::min(batch_size, face_count - first_face);
                 const auto dofs = group.m_dofs.narrow(0, first_face, count);
-                const auto positions = group.m_reference_positions.narrow(0, first_face, count) + p_rgc.index({dofs});
+                const auto positions = group.m_reference_positions.narrow(0, first_face, count) + displacement.index({dofs});
                 const auto response = evaluate_faces(positions, group.m_quadrature, true, p_tangent);
-                residual_indices.push_back(dofs.flatten());
                 residual_values.push_back(response.m_residual.flatten());
                 if (!p_tangent)
                     continue;
-                const auto face_dofs = dofs.flatten(1);
+                const auto face_dofs = dofs.flatten(1) + m_instance_start;
                 const auto width = face_dofs.size(1);
                 const auto rows = face_dofs.unsqueeze(2).expand({-1, -1, width});
                 tangent_rows.push_back(rows.flatten());
@@ -79,33 +89,34 @@ namespace torchfea
         if (residual_values.empty())
             return {};
 
-        const auto pressure = parameters()[0];
-        EquilibriumContribution response;
-        response.m_residual = {at::cat(residual_indices), pressure * at::cat(residual_values)};
-        if (p_tangent)
-            response.m_tangent = {at::cat(tangent_rows), at::cat(tangent_columns), pressure * at::cat(tangent_values)};
-        return response;
+        const auto pressure = _parameters[0];
+        const auto Vdot_values = -pressure * at::cat(residual_values);
+        if (if_onlyforce)
+            return {_Vdot_indices, Vdot_values};
+        return {_Vdot_indices, Vdot_values, at::stack({at::cat(tangent_rows), at::cat(tangent_columns)}),
+                -pressure * at::cat(tangent_values)};
     }
 
-    Tensor Pressure::potential_energy(const Tensor &p_rgc) const
+    Tensor Pressure::_get_potential_energy(at::TensorList RGC) const
     {
-        auto energy = p_rgc.narrow(0, 0, 0).sum();
-        for (const auto &group : m_face_groups)
+        const auto displacement = RGC.at(_load_index).flatten();
+        auto V = displacement.narrow(0, 0, 0).sum();
+        for (const auto &group : surface_element)
         {
-            const auto positions = group.m_reference_positions + p_rgc.index({group.m_dofs});
-            energy = energy + evaluate_faces(positions, group.m_quadrature, false, false).m_energy.sum();
+            const auto positions = group.m_reference_positions + displacement.index({group.m_dofs});
+            V = V + evaluate_faces(positions, group.m_quadrature, false, false).m_energy.sum();
         }
-        return parameters()[0] * energy;
+        return -_parameters[0] * V;
     }
 
-    NodalEvaluation Pressure::evaluate_triangles(const Tensor &p_positions, bool p_derivatives,
-                                                   bool p_tangent)
+    Pressure::FaceEvaluation Pressure::evaluate_triangles(const Tensor &p_positions, bool p_derivatives,
+                                                          bool p_tangent)
     {
         const auto first = p_positions.select(1, 0);
         const auto second = p_positions.select(1, 1);
         const auto third = p_positions.select(1, 2);
         const auto normal = at::cross(second, third, 1);
-        NodalEvaluation response;
+        FaceEvaluation response;
         response.m_energy = (first * normal).sum(1) / 6;
         if (p_derivatives)
         {
@@ -142,14 +153,14 @@ namespace torchfea
                 at::tensor(surface.reference().m_weights, at::kDouble).to(p_device) / 3};
     }
 
-    NodalEvaluation Pressure::evaluate_faces(const Tensor &p_positions, bool p_derivatives, bool p_tangent)
+    Pressure::FaceEvaluation Pressure::evaluate_faces(const Tensor &p_positions, bool p_derivatives, bool p_tangent)
     {
         const auto quadrature = prepare_quadrature(p_positions.size(1), p_positions.device());
         return evaluate_faces(p_positions, quadrature, p_derivatives, p_tangent);
     }
 
-    NodalEvaluation Pressure::evaluate_faces(const Tensor &p_positions, const FaceQuadrature &p_quadrature,
-                                              bool p_derivatives, bool p_tangent)
+    Pressure::FaceEvaluation Pressure::evaluate_faces(const Tensor &p_positions, const FaceQuadrature &p_quadrature,
+                                                      bool p_derivatives, bool p_tangent)
     {
         if (!p_quadrature.m_mapping.defined())
             return evaluate_triangles(p_positions, p_derivatives, p_tangent);
@@ -159,7 +170,7 @@ namespace torchfea
         const auto mapped = mapping.unsqueeze(1).matmul(p_positions);
         const auto a = mapped.select(2, 0), b = mapped.select(2, 1), c = mapped.select(2, 2);
         const auto bc = at::cross(b, c, -1);
-        NodalEvaluation result;
+        FaceEvaluation result;
         result.m_energy = at::einsum("gei,gei,g->e", {a, bc, weights});
         if (!p_derivatives)
             return result;

@@ -7,8 +7,8 @@ namespace torchfea
     /// Holds the sampled time histories of the independent generalized coordinates.
     struct DynamicResult : BaseResult
     {
-        std::vector<Tensor> m_coordinates, m_velocities, m_accelerations;
-        std::vector<double> m_times;
+        std::vector<Tensor> GC_list, GV_list, GA_list;
+        std::vector<double> time_list;
     };
 
     /// Returns the dynamic states and the time at which sampling resumes.

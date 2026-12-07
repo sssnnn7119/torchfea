@@ -3,62 +3,110 @@
 
 namespace torchfea
 {
-    /// Connects a reference point to another reference point or a fixed spatial anchor.
-    class Spring final : public BaseLoad
+
+    /// Stores a spring between two reference points.
+    class Spring_RP_RP final : public BaseLoad
     {
       public:
-        /// Stores a spring between two reference points.
-        /// @param[in] p_first First reference-point index.
-        /// @param[in] p_second Second reference-point index.
-        /// @param[in] p_parameters Prescribed axial stiffness and rest length.
-        Spring(int p_first, int p_second, Tensor p_parameters);
-        /// Stores a spring to a fixed Cartesian anchor.
-        /// @param[in] p_first Reference-point index of the movable endpoint.
-        /// @param[in] p_parameters Axial properties followed by the fixed anchor coordinates.
-        Spring(int p_first, Tensor p_parameters);
-        /// Validates the reference points and spring properties.
-        /// @param[in] p_part Placed mesh hosting the spring.
-        /// @param[in] p_reference_count Number of reference points.
-        void validate_target(const Part &p_part, size_t p_reference_count) const override;
-        /// Marks the translational components of the spring's movable endpoints.
-        /// @param[in] p_part Placed mesh defining the nodal prefix of the RGC layout.
+        /// Stores the spring endpoints and prescribed properties.
+        /// @param[in] reference Index of the first reference point.
+        /// @param[in] second_reference Index of the second reference point.
+        /// @param[in] parameters Stiffness and rest length.
+        Spring_RP_RP(int reference, int second_reference, Tensor parameters);
+        /// Identifies this spring for the assembly and its archive.
+        /// @return Load kind of the spring.
+        LoadKind kind() const override { return LoadKind::spring_rp_rp; }
+        /// Checks that the movable endpoints belong to the assembly.
+        /// @param[in] p_part Placed mesh containing the point layout.
+        /// @param[in] p_reference_count Number of registered reference points.
+        void validate_target(const PlacedMesh &p_part, size_t p_reference_count) const override;
+        /// Marks the translational components of the movable endpoints.
+        /// @param[in] p_part Placed mesh defining the nodal prefix of RGC.
         /// @param[in,out] p_active Markers in full RGC order.
-        void mark_dofs(const Part &p_part, std::vector<bool> &p_active) const override;
-        /// Initializes this load using the placed assembly.
-        /// @param[in] p_assembly Analysis supplying the mesh and reference coordinates.
-        void initialize(const AssemblyAnalysis &p_assembly) override;
-        /// Assembles the axial residual and consistent tangent between the movable endpoints.
-        /// @param[in] p_rgc Current displacements and rotations in full RGC order.
-        /// @param[in] p_tangent Requests the consistent derivative in COO format.
-        /// @return Signed residuals and optional tangent of the movable endpoints.
-        EquilibriumContribution assemble_rgc(const Tensor &p_rgc, bool p_tangent = true) const override;
-        /// Computes stored energy from the current axial extension.
-        /// @param[in] p_rgc Current displacements and rotations in full RGC order.
-        /// @return Scalar elastic energy of the spring.
-        Tensor potential_energy(const Tensor &p_rgc) const override;
+        void mark_dofs(const PlacedMesh &p_part, std::vector<bool> &p_active) const override;
+        /// Resolves the redundant indices and undeformed length.
+        /// @param[in] assembly Analysis supplying reference-point geometry and coordinates.
+        void initialize(const AssemblyAnalysis &assembly) override;
 
       private:
-        /// Records the selected target for export.
-        /// @param[in,out] p_definition Numerical record receiving the target.
-        void describe_target(Load &p_definition) const override;
-
-        /// Finds the translation triplet of the selected reference point.
-        /// @param[in] p_part Placed mesh defining the nodal prefix of the RGC layout.
-        /// @param[in] p_reference Index of the reference point in assembly order.
-        /// @return First index of the triplet in full RGC order.
-        static int64_t first_dof(const Part &p_part, int p_reference);
-        /// Forms the current vector from the first to the second endpoint.
-        /// @param[in] p_rgc Current displacements and rotations in full RGC order.
-        /// @return Three Cartesian components of the current segment.
-        Tensor segment(const Tensor &p_rgc) const;
-        /// Resolves the prescribed or undeformed rest length.
-        /// @return Scalar rest length of the spring.
+        /// Collects the persistent fields of this load.
+        /// @return Prescribed parameters and target fields keyed by name.
+        std::map<std::string, c10::IValue> _serialize() const override;
+        /// Forms the current vector from the first endpoint to the second.
+        /// @param[in] RGC Redundant coordinate fields in assembly order.
+        /// @return Cartesian segment between the endpoints.
+        Tensor _segment(at::TensorList RGC) const;
+        /// Resolves the current rest length.
+        /// @return Prescribed length or the length of the undeformed segment.
         Tensor rest_length() const;
+        /// Computes the applied force and optional tangent.
+        /// @param[in] RGC Redundant coordinate fields in assembly order.
+        /// @param[in] if_onlyforce Omits the tangent when true.
+        /// @return Indexed forces followed by optional COO tangent indices and values.
+        std::vector<Tensor> _get_stiffness(at::TensorList RGC, bool if_onlyforce) const override;
+        /// Computes the negative of the spring's stored energy.
+        /// @param[in] RGC Redundant coordinate fields in assembly order.
+        /// @return Scalar load potential.
+        Tensor _get_potential_energy(at::TensorList RGC) const override;
 
-        int m_first_reference; ///< First movable endpoint in reference-point order.
-        int m_second_reference = -1; ///< Second movable endpoint, or -1 for a fixed anchor.
-        Tensor m_indices; ///< Full RGC indices of the movable endpoint translations.
-        Tensor m_reference_segment; ///< Initial segment for two points, or negative origin for a fixed anchor.
-        Tensor m_nominal_length; ///< Undeformed length used when the model omits a rest length.
+        int m_reference; ///< Reference-point index of the first endpoint.
+        int m_second_reference; ///< Reference-point index of the movable second endpoint.
+        int64_t _rp_index1 = -1; ///< Redundant coordinate block of the first reference point.
+        int64_t _rp_index2 = -1; ///< Redundant coordinate block of the second reference point.
+        Tensor _idx_tr1; ///< Assembly indices of the first endpoint translations.
+        Tensor _idx_tr2; ///< Assembly indices of the second endpoint translations.
+        Tensor m_reference_segment; ///< Undeformed segment or negative origin of the anchored spring.
+        Tensor m_nominal_length; ///< Rest length when no value is prescribed.
+    };
+
+    /// Stores a spring between a reference point and a fixed anchor.
+    class Spring_RP_Point final : public BaseLoad
+    {
+      public:
+        /// Stores the spring endpoints and prescribed properties.
+        /// @param[in] reference Index of the first reference point.
+        /// @param[in] parameters Stiffness and rest length followed by the anchor coordinates.
+        Spring_RP_Point(int reference, Tensor parameters);
+        /// Identifies this spring for the assembly and its archive.
+        /// @return Load kind of the spring.
+        LoadKind kind() const override { return LoadKind::spring_rp_point; }
+        /// Checks that the movable endpoints belong to the assembly.
+        /// @param[in] p_part Placed mesh containing the point layout.
+        /// @param[in] p_reference_count Number of registered reference points.
+        void validate_target(const PlacedMesh &p_part, size_t p_reference_count) const override;
+        /// Marks the translational components of the movable endpoints.
+        /// @param[in] p_part Placed mesh defining the nodal prefix of RGC.
+        /// @param[in,out] p_active Markers in full RGC order.
+        void mark_dofs(const PlacedMesh &p_part, std::vector<bool> &p_active) const override;
+        /// Resolves the redundant indices and undeformed length.
+        /// @param[in] assembly Analysis supplying reference-point geometry and coordinates.
+        void initialize(const AssemblyAnalysis &assembly) override;
+
+      private:
+        /// Collects the persistent fields of this load.
+        /// @return Prescribed parameters and target fields keyed by name.
+        std::map<std::string, c10::IValue> _serialize() const override;
+        /// Forms the current vector from the first endpoint to the second.
+        /// @param[in] RGC Redundant coordinate fields in assembly order.
+        /// @return Cartesian segment between the endpoints.
+        Tensor _segment(at::TensorList RGC) const;
+        /// Resolves the current rest length.
+        /// @return Prescribed length or the length of the undeformed segment.
+        Tensor rest_length() const;
+        /// Computes the applied force and optional tangent.
+        /// @param[in] RGC Redundant coordinate fields in assembly order.
+        /// @param[in] if_onlyforce Omits the tangent when true.
+        /// @return Indexed forces followed by optional COO tangent indices and values.
+        std::vector<Tensor> _get_stiffness(at::TensorList RGC, bool if_onlyforce) const override;
+        /// Computes the negative of the spring's stored energy.
+        /// @param[in] RGC Redundant coordinate fields in assembly order.
+        /// @return Scalar load potential.
+        Tensor _get_potential_energy(at::TensorList RGC) const override;
+
+        int m_reference; ///< Reference-point index of the first endpoint.
+        int64_t _rp_index = -1; ///< Redundant coordinate block of the reference point.
+        Tensor _idx_tr; ///< Assembly indices of the movable endpoint translations.
+        Tensor m_reference_segment; ///< Undeformed segment or negative origin of the anchored spring.
+        Tensor m_nominal_length; ///< Rest length when no value is prescribed.
     };
 } // namespace torchfea

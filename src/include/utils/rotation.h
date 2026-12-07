@@ -3,6 +3,63 @@
 
 namespace torchfea
 {
+    /// Represents a rotation with a normalized scalar-first quaternion.
+    class Rotation
+    {
+      public:
+        /// Normalizes the supplied quaternion and selects its principal representative.
+        /// @param[in] quaternion Four scalar-first quaternion components.
+        explicit Rotation(const Tensor &quaternion);
+        /// Builds a rotation from scalar-first quaternion components.
+        /// @param[in] quaternion Four quaternion components.
+        /// @return Normalized rotation.
+        static Rotation from_quaternion(const Tensor &quaternion);
+        /// Builds a rotation from exponential-map coordinates.
+        /// @param[in] rotation_vector Three rotation components in radians.
+        /// @return Rotation represented by the supplied vector.
+        static Rotation from_rotvec(const Tensor &rotation_vector);
+        /// Builds a rotation from a Cartesian rotation matrix.
+        /// @param[in] matrix Three-by-three rotation matrix.
+        /// @return Rotation represented by the supplied matrix.
+        static Rotation from_matrix(const Tensor &matrix);
+        /// Builds a rotation from roll, pitch and yaw.
+        /// @param[in] angles Three Euler angles.
+        /// @param[in] degrees Whether the angles are in degrees.
+        /// @return Rotation represented by the supplied angles.
+        static Rotation from_euler(const Tensor &angles, bool degrees = false);
+        /// Returns the scalar-first quaternion.
+        /// @return Copy of the normalized quaternion.
+        Tensor as_quaternion() const;
+        /// Returns the corresponding Cartesian rotation matrix.
+        /// @return Three-by-three rotation matrix.
+        Tensor as_matrix() const;
+        /// Returns the principal exponential-map coordinates.
+        /// @return Three rotation components in radians.
+        Tensor as_rotvec() const;
+        /// Returns the equivalent roll, pitch and yaw.
+        /// @param[in] degrees Whether to report angles in degrees.
+        /// @return Three Euler angles.
+        Tensor as_euler(bool degrees = false) const;
+        /// Evaluates a rotation matrix and its analytic rotation-vector derivatives.
+        /// @param[in] z Exponential-map rotation coordinates.
+        /// @return Matrix, Jacobian and Hessian with derivative axes last.
+        static std::tuple<Tensor, Tensor, Tensor> matrix_derivatives(const Tensor &z);
+        /// Reverses this rotation.
+        /// @return Inverse rotation.
+        Rotation inverse() const;
+        /// Applies another rotation before this rotation.
+        /// @param[in] other First rotation in the composition.
+        /// @return Composed rotation.
+        Rotation compose(const Rotation &other) const;
+        /// Rotates row vectors in Cartesian coordinates.
+        /// @param[in] vector Tensor whose final axis contains the vector components.
+        /// @return Rotated vectors with the same shape.
+        Tensor apply(const Tensor &vector) const;
+
+      private:
+        Tensor _quaternion; ///< Scalar-first normalized quaternion.
+    };
+
     /// Evaluates Rodrigues rotation with a smooth limit at zero angle.
     /// @param[in] p_rotation_vector Three exponential-map rotation coordinates.
     /// @return Rotation matrix.

@@ -1,5 +1,6 @@
 #include "bindings/tensor_assembly.h"
-#include "model/assembly/reduced_coordinates.h"
+#include "bindings/mesh_builder.h"
+#include "model/assembly.h"
 #include "model/elements/reference_cell.h"
 #include "solver/dynamic/explicit.h"
 #include "solver/dynamic/implicit.h"
@@ -13,7 +14,7 @@ namespace torchfea
     {
         std::mutex snapshot_mutex;
         int64_t next_id = 0;
-        std::unordered_map<int64_t, std::shared_ptr<const AssemblySnapshot>> snapshots;
+        std::unordered_map<int64_t, std::shared_ptr<const Assembly>> snapshots;
 
         /// Evaluates the requested field on the assembly snapshot.
         ///
@@ -80,7 +81,7 @@ namespace torchfea
         /// Returns owned reference coordinates for binding an archived solid mesh.
         Tensor archived_nodes(int64_t p_id)
         {
-            return points(get_tensor_assembly(p_id)->m_instance.m_part->m_nodes);
+            return points(get_tensor_assembly(p_id)->m_placed_mesh->m_nodes);
         }
 
         /// Enumerates named node sets and their mesh indices.
@@ -90,20 +91,19 @@ namespace torchfea
         std::tuple<std::vector<std::string>, std::vector<Tensor>> node_sets(int64_t p_id)
         {
             auto assembly = get_tensor_assembly(p_id);
-            const auto &instance = assembly->m_instance;
             std::vector<std::string> names;
             std::vector<Tensor> rows;
             auto collect = [&](const std::string &name) {
-                if (auto nodes = instance.node_set(name))
+                if (auto nodes = assembly->node_set(name))
                 {
                     names.push_back(name);
                     rows.push_back(at::tensor(nodes->get(), at::kLong));
                 }
             };
-            for (const auto &[name, _] : instance.m_part->m_node_sets)
+            for (const auto &[name, _] : assembly->m_placed_mesh->m_node_sets)
                 collect(name);
-            for (const auto &[name, _] : instance.m_node_set_changes)
-                if (!instance.m_part->m_node_sets.contains(name))
+            for (const auto &[name, _] : assembly->m_node_set_changes)
+                if (!assembly->m_placed_mesh->m_node_sets.contains(name))
                     collect(name);
             return {names, rows};
         }
@@ -127,7 +127,7 @@ namespace torchfea
         PlacedTables placed_tables(int64_t p_id)
         {
             const auto assembly = get_tensor_assembly(p_id);
-            const auto &part = *assembly->m_instance.m_part;
+            const auto &part = *assembly->m_placed_mesh;
             PlacedTables result;
             auto &[instances, sizes, owners, names, types, tables] = result;
             size_t offset = 0;
@@ -168,7 +168,7 @@ namespace torchfea
         RegionData element_data(int64_t p_id, const std::string &p_type)
         {
             const auto assembly = get_tensor_assembly(p_id);
-            const auto &part = *assembly->m_instance.m_part;
+            const auto &part = *assembly->m_placed_mesh;
             const auto width =
                 static_cast<int64_t>(reference_cell(part.block_type(p_type)).m_coefficients.size());
             RegionData result;
@@ -218,14 +218,14 @@ namespace torchfea
                                std::vector<std::string> p_laws, at::TensorList p_rows,
                                at::IntArrayRef p_counts, at::TensorList p_parameters)
         {
-            AssemblySnapshot assembly = *get_tensor_assembly(p_id);
+            auto assembly = get_tensor_assembly(p_id)->analysis_copy();
             auto &regions = assembly.m_material_overrides[p_type];
             regions.clear();
             TORCH_CHECK(p_names.size() == p_laws.size() && p_rows.size() == p_names.size() &&
                             p_counts.size() == p_names.size(),
                         "Invalid material regions");
             size_t offset = 0;
-            const auto &part = *assembly.m_instance.m_part;
+            const auto &part = *assembly.m_placed_mesh;
             const auto n = part.m_cells.at(p_type).size() /
                            reference_cell(part.block_type(p_type)).m_coefficients.size();
             for (size_t i = 0; i < p_names.size(); ++i)
@@ -253,7 +253,8 @@ namespace torchfea
                 regions.push_back(std::move(region));
             }
             TORCH_CHECK(offset == p_parameters.size(), "Unexpected material parameters");
-            return share_tensor_assembly(assembly);
+            assembly.invalidate_part_material(p_type);
+            return share_tensor_assembly(std::move(assembly));
         }
 
         /// Advances the assembly using explicit time integration.
@@ -272,10 +273,12 @@ namespace torchfea
                                           const Tensor &p_inverse, double p_step, double p_end,
                                           double p_storage, double p_next)
         {
-            const DynamicExplicitSolver solver(p_step, p_end, p_storage);
-            auto [history, next_storage] = solver.solve(*get_tensor_assembly(p_id), p_gc, p_velocity, p_inverse, p_next);
-            return {std::move(history.m_coordinates), std::move(history.m_velocities),
-                    std::move(history.m_accelerations), std::move(history.m_times), next_storage};
+            DynamicExplicitSolver solver(p_step, p_end, p_storage);
+            const auto assembly = get_tensor_assembly(p_id);
+            solver.initialize(*assembly);
+            auto [history, next_storage] = solver.solve(p_gc, p_velocity, p_inverse, p_next);
+            return {std::move(history.GC_list), std::move(history.GV_list),
+                    std::move(history.GA_list), std::move(history.time_list), next_storage};
         }
 
         /// Advances the assembly using implicit time integration.
@@ -298,10 +301,12 @@ namespace torchfea
                                           const Tensor &m, double dt, double end, double beta, double gamma,
                                           int64_t iterations, double tol, const std::optional<Tensor> &p_assembly_gc)
         {
-            const DynamicImplicitSolver solver(dt, end, beta, gamma, iterations, tol);
-            auto history = solver.solve(*get_tensor_assembly(p_id), gc, v, i, m, p_assembly_gc);
-            return {std::move(history.m_coordinates), std::move(history.m_velocities),
-                    std::move(history.m_accelerations), std::move(history.m_times)};
+            DynamicImplicitSolver solver(dt, end, beta, gamma, iterations, tol);
+            const auto assembly = get_tensor_assembly(p_id);
+            solver.initialize(*assembly);
+            auto history = solver.solve(gc, v, i, m, p_assembly_gc);
+            return {std::move(history.GC_list), std::move(history.GV_list),
+                    std::move(history.GA_list), std::move(history.time_list)};
         }
 
         /// Maps coordinates between full and reduced representations.
@@ -337,11 +342,11 @@ namespace torchfea
                   "float _6, float _7, float _8, int _9, float _10, Tensor? assembly_gc=None) "
                   "-> (Tensor[], Tensor[], Tensor[], float[])",
                   torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(integrate_implicit)));
-            m.def("critical_timestep", TORCH_FN(DynamicExplicitSolver::critical_timestep));
+            m.def("critical_timestep", TORCH_FN(DynamicExplicitSolver::estimate_critical_timestep));
             m.def("explicit_dynamics",
                   torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(integrate_explicit)));
             m.def("inverse_lumped_mass", torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd,
-                                                         TORCH_FN(DynamicExplicitSolver::inverse_lumped_mass)));
+                                                         TORCH_FN(DynamicExplicitSolver::get_lumped_mass_inv)));
             m.def("node_sets",
                   torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(node_sets)));
             m.def("disabled_instances", torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(disabled_instances)));
@@ -364,7 +369,7 @@ namespace torchfea
         }
     } // namespace
 
-    std::shared_ptr<const AssemblySnapshot> get_tensor_assembly(int64_t p_id)
+    std::shared_ptr<const Assembly> get_tensor_assembly(int64_t p_id)
     {
         std::lock_guard lock(snapshot_mutex);
         const auto found = snapshots.find(p_id);
@@ -372,7 +377,7 @@ namespace torchfea
         return found->second;
     }
 
-    void check_assembly_inputs(const AssemblySnapshot &p_assembly, const Tensor &p_gc, const Tensor &p_nodes,
+    void check_assembly_inputs(const Assembly &p_assembly, const Tensor &p_gc, const Tensor &p_nodes,
                                const Tensor &p_loads)
     {
         for (const auto &input : {p_gc, p_nodes, p_loads})
@@ -380,16 +385,15 @@ namespace torchfea
                         "Expected CPU float64 model tensors");
         TORCH_CHECK(p_gc.dim() == 1 && p_nodes.dim() == 2 && p_nodes.size(1) == 3 &&
                         p_nodes.size(0) ==
-                            static_cast<int64_t>(p_assembly.m_instance.m_part->m_nodes.size()) &&
+                            static_cast<int64_t>(p_assembly.m_placed_mesh->m_nodes.size()) &&
                         p_loads.dim() == 1 &&
                         p_loads.numel() == static_cast<int64_t>(p_assembly.load_parameter_count()),
                     "Invalid TorchFEA model tensor dimensions");
     }
 
-    int64_t share_tensor_assembly(const AssemblySnapshot &p_assembly)
+    int64_t share_tensor_assembly(Assembly p_assembly)
     {
-        auto assembly = std::make_shared<AssemblySnapshot>(p_assembly);
-        assembly->freeze_load_parameters();
+        auto assembly = std::make_shared<const Assembly>(std::move(p_assembly));
         std::lock_guard lock(snapshot_mutex);
         TORCH_CHECK(next_id < INT64_MAX, "TorchFEA assembly snapshot IDs exhausted");
         snapshots.emplace(++next_id, std::move(assembly));

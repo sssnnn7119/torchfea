@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes as ct
+import json
 from typing import TYPE_CHECKING, Any, ClassVar, Self
 
 import torch
@@ -19,9 +20,13 @@ from .loads import (
     BaseLoad,
     BodyForce,
     Concentrate_Force,
+    Contact,
+    ContactSelf,
     Moment,
     Penalty_DoF,
     Pressure,
+    SingleDoFJoint,
+    SphericalJoint,
     Spring_RP_Point,
     Spring_RP_RP,
 )
@@ -55,7 +60,6 @@ class WorkCondition(Serializable):
         constraint_enabled: Active state of each named constraint.
         boundary_enabled: Active state of each named boundary.
         load_info: Load parameter tensors keyed by registered load names.
-        _unnamed_values: Load values in insertion order, used when reading older result archives.
     """
 
     ins_enabled: dict[str, bool]
@@ -63,7 +67,6 @@ class WorkCondition(Serializable):
     constraint_enabled: dict[str, bool]
     boundary_enabled: dict[str, bool]
     load_info: dict[str, torch.Tensor]
-    _unnamed_values: torch.Tensor | None
 
     def __init__(self) -> None:
         """Stores the named load state of a static equilibrium."""
@@ -72,7 +75,6 @@ class WorkCondition(Serializable):
         self.constraint_enabled = {}
         self.boundary_enabled = {}
         self.load_info = {}
-        self._unnamed_values = None  # Earlier NPZ files used insertion order.
 
 
 class Assembly(BindingOwner):
@@ -354,23 +356,13 @@ class Assembly(BindingOwner):
         Args:
             conditions: Active objects and load values for this solve.
         """
-        if getattr(conditions, "_unnamed_values", None) is not None:
-            self._ensure_model()
-            names: list[str] = [
-                self._name(_LOAD, index) for index in range(self._count(_LOAD))
-            ]
-            if len(names) != len(conditions._unnamed_values):
-                raise ValueError("Archived loads do not match the model")
-            values = dict(zip(names, conditions._unnamed_values))
-        else:
-            values = conditions.load_info
         changed: bool = self._kernel.set_work_conditions(
             (
                 conditions.ins_enabled,
                 conditions.load_enabled,
                 conditions.constraint_enabled,
                 conditions.boundary_enabled,
-                values,
+                conditions.load_info,
             )
         )
         if changed:
@@ -679,6 +671,25 @@ class Assembly(BindingOwner):
             return Spring_RP_Point(
                 self._name(_REFERENCE, info.reference), value[2:], value[0], value[1]
             )
+        if load_type in (7, 8):
+            first = self._name(_REFERENCE, info.reference)
+            second = self._name(_REFERENCE, int(info.value))
+            if load_type == 7:
+                return SingleDoFJoint(first, second, value[1:4], value[4:10], value[0])
+            return SphericalJoint(first, second, value[1:4], value[0])
+        if load_type in (9, 10):
+            target = json.loads(info.set_name.decode())
+            first = info.instance.decode()
+            if load_type == 9:
+                load = Contact(first, target["instance_name2"], target["surface_name1"],
+                               target["surface_name2"], mesh_size=target["mesh_size"],
+                               pair_batch_size=target["pair_batch_size"])
+            else:
+                load = ContactSelf(first, target["surface_name1"], target["ignore_min_normal"],
+                                   target["ignore_max_normal"], target["initial_detact_ratio"],
+                                   mesh_size=target["mesh_size"], pair_batch_size=target["pair_batch_size"])
+            load.parameters = value
+            return load
         cls: type[Concentrate_Force | Moment] = (
             Concentrate_Force if load_type == 2 else Moment
         )

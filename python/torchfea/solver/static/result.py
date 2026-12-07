@@ -186,8 +186,7 @@ class StaticResult(BaseResult):
                 _native.lib.torchfea_result_load_name(handle.ptr, index, ct.byref(name))
             )
             if name.value is None:
-                self.work_conditions._unnamed_values = values
-                break
+                raise ValueError("A load in the result has no registered name")
             self.work_conditions.load_info.setdefault(name.value.decode(), []).append(
                 value
             )
