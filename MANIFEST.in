@@ -1,5 +1,5 @@
 include CMakeLists.txt
-recursive-include cmake *.in
+recursive-include cmake *.in *.cmake *.py
 recursive-include include *.h *.hpp
 recursive-include src *.h *.cpp *.inc
 graft thirdparty/eigen

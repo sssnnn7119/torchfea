@@ -1,17 +1,14 @@
 {
     "cmake.buildDirectory": "${workspaceFolder}/build",
-    "cmake.configureSettings": {
-        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
-    },
-    "C_Cpp.default.compileCommands": [
-        "${workspaceFolder}/build/vscode/compile_commands.json"
+    "cmake.configureOnOpen": true,
+    "cmake.preConfigureTask": "TorchFEA: Select Python for CMake",
+    "cmake.configureArgs": [
+        "-C",
+        "${workspaceFolder}/build/vscode-python.cmake"
     ],
-    "C_Cpp.default.includePath": [
-        "${workspaceFolder}/include",
-        "${workspaceFolder}/src/include",
-        "${workspaceFolder}/thirdparty/eigen",
-        "${workspaceFolder}/thirdparty/json",
-        "${workspaceFolder}/build/vscode"
+    "C_Cpp.default.configurationProvider": "ms-vscode.cmake-tools",
+    "C_Cpp.default.compileCommands": [
+        "${workspaceFolder}/build/compile_commands.json"
     ],
     "C_Cpp.default.cppStandard": "c++20",
     "C_Cpp.default.cStandard": "c99",
@@ -30,5 +27,7 @@
         "tests"
     ],
     "python.testing.unittestEnabled": false,
-    "python.testing.pytestEnabled": true
+    "python.testing.pytestEnabled": true,
+    "python-envs.defaultEnvManager": "ms-python.python:conda",
+    "python-envs.defaultPackageManager": "ms-python.python:conda"
 }

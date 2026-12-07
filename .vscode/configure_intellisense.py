@@ -1,35 +1,38 @@
-"""Generate the C++ compilation database using the selected Python environment."""
+"""Share the selected Python with CMake and configure the common build directory."""
 
+import argparse
 import subprocess
 import sys
-from importlib.util import find_spec
 from pathlib import Path
 
 
 def main() -> int:
-    """Configure the IntelliSense build with the active interpreter's PyTorch."""
-    torch_spec = find_spec("torch")
-    if torch_spec is None or torch_spec.origin is None:
-        sys.exit(
-            f"PyTorch is not installed in the selected Python environment ({sys.executable})."
-        )
-
+    """Write a Python selection cache, optionally running CMake afterwards."""
     root = Path(__file__).resolve().parents[1]
-    torch_root = Path(torch_spec.origin).resolve().parent
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--select-python", action="store_true")
+    parser.add_argument("--build-directory", type=Path, default=root / "build")
+    arguments = parser.parse_args()
+    build = arguments.build_directory.resolve()
+    build.mkdir(parents=True, exist_ok=True)
+    selection = build / "vscode-python.cmake"
+    selection.write_text(
+        "# Generated from VS Code's selected Python.\n"
+        f"set(Python3_EXECUTABLE [==[{Path(sys.executable).as_posix()}]==] "
+        'CACHE FILEPATH "Python selected in VS Code" FORCE)\n',
+        encoding="utf-8",
+    )
+    if arguments.select_python:
+        return 0
     return subprocess.run(
         [
             "cmake",
             "-S",
             str(root),
             "-B",
-            str(root / "build" / "vscode"),
-            # Resolve the libraries again if the VS Code interpreter changed.
-            "-Utorch_cpu",
-            "-Uc10",
-            f"-DTORCHFEA_TORCH_ROOT={torch_root}",
-            f"-DCMAKE_PREFIX_PATH={sys.prefix}",
-            "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
-            "-DTORCHFEA_VIEWER=OFF",
+            str(build),
+            "-C",
+            str(selection),
         ],
         check=False,
     ).returncode

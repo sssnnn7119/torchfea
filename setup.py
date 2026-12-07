@@ -50,11 +50,10 @@ class NativeBuild(build_ext):
         build: Path = Path(self.build_temp).resolve() / "native"
         stage: Path = build / "stage"
         arguments: list[str] = [
-            "-Utorch_cpu",
-            "-Uc10",
             "-DTORCHFEA_EXAMPLES=OFF",
             "-DBUILD_TESTING=OFF",
             "-DCMAKE_BUILD_TYPE=Release",
+            f"-DPython3_EXECUTABLE={sys.executable}",
             f"-DEIGEN_INCLUDE_DIR={root / 'thirdparty' / 'eigen'}",
             f"-DTORCHFEA_TORCH_ROOT={Path(torch.__file__).resolve().parent}",
         ]

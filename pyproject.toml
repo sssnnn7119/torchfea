@@ -27,7 +27,7 @@ include = ["torchfea*"]
 [tool.uv]
 cache-keys = [
     { file = "pyproject.toml" }, { file = "setup.py" }, { file = "CMakeLists.txt" },
-    { file = "cmake/*.in" }, { file = "include/*.h" }, { file = "src/**/*.h" },
+    { file = "cmake/*" }, { file = "include/*.h" }, { file = "src/**/*.h" },
     { file = "src/**/*.cpp" }, { file = "python/**/*.py" }, { file = "python/**/*.pyi" }, { file = "src/**/*.inc" }, { file = "thirdparty/eigen/README.torchfea.md" },
     { file = "thirdparty/json/nlohmann/**/*.hpp" }, { file = "thirdparty/libzip/**/*" },
 ]
