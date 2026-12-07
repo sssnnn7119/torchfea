@@ -40,10 +40,6 @@ namespace torchfea
         Tensor _get_potential_energy(at::TensorList RGC) const override;
 
       private:
-        /// Collects the persistent fields of this load.
-        /// @return Prescribed parameters and target fields keyed by name.
-        Fields _serialize() const override;
-
         std::string _instance_name; ///< Registered instance name.
         std::string _element_name; ///< Loaded element block name.
         /// Stores signed volume integrals of the shape functions in cell and local node order.
@@ -52,5 +48,9 @@ namespace torchfea
         Tensor _pdU_indices; ///< Assembly indices of the integrated force components.
         Tensor m_local_dofs; ///< Local indices in the loaded instance's coordinate field.
         Tensor m_reference_positions; ///< Loaded reference coordinates in the same flat order.
+
+        /// Collects the persistent fields of this load.
+        /// @return Prescribed parameters and target fields keyed by name.
+        Fields _serialize() const override;
     };
 } // namespace torchfea

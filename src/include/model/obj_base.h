@@ -15,6 +15,8 @@ namespace torchfea
         friend struct ObjectMembers;
 
       public:
+        std::optional<bool> enabled = true; ///< Whether the object participates in analysis.
+
         /// Creates an enabled model object with an empty redundant coordinate field.
         BaseObj() = default;
         /// Copies the model object's coordinate and activation state.
@@ -49,8 +51,6 @@ namespace torchfea
         Fields _serialize() const override;
         /// Releases an owned model object.
         virtual ~BaseObj() = default;
-
-        std::optional<bool> enabled = true; ///< Whether the object participates in analysis.
 
       protected:
         std::optional<std::vector<int64_t>> _RGC_requirements = std::vector<int64_t>{0}; ///< Shape of the RGC field.

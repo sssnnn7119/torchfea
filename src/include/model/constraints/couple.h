@@ -7,6 +7,11 @@ namespace torchfea
     {
         friend class DefinitionFields;
 
+        std::string instance_name; ///< Instance owning the coupled nodes.
+        std::string set_nodes_name; ///< Local node set controlled by the reference point.
+        int m_reference_point = -1; ///< Placed reference-point index for the C API.
+        std::string m_name; ///< Registered name when stored in the placed mesh.
+
         /// Creates a coupling for archive reconstruction.
         Couple() = default;
         /// Couples a named node set to a named reference point.
@@ -56,17 +61,7 @@ namespace torchfea
         void assign_owners(const Assembly &p_assembly, size_t p_reference_count,
                            std::span<int> p_owners) const override;
 
-        std::string instance_name; ///< Instance owning the coupled nodes.
-        std::string set_nodes_name; ///< Local node set controlled by the reference point.
-        int m_reference_point = -1; ///< Placed reference-point index for the C API.
-        std::string m_name; ///< Registered name when stored in the placed mesh.
-
       private:
-        /// Contracts the rotation derivatives with the reference offsets of the coupled nodes.
-        /// @param[in] RGC Redundant coordinate blocks in assembly order.
-        /// @return First and second derivatives of the nodal displacements.
-        std::tuple<Tensor, Tensor> _calculate_Ydotz(at::TensorList RGC) const;
-
         std::string rp_name; ///< Reference point controlling the coupled nodes.
         Tensor _indexNodes; ///< Sorted local nodes of the coupled set.
         Tensor _ref_location; ///< Local positions relative to the rotation center.
@@ -76,5 +71,10 @@ namespace torchfea
         int64_t m_node_start = 0; ///< Flattened starting offset of the output block.
         int64_t m_rp_start = 0; ///< Flattened starting offset of the reference-point block.
         int64_t m_node_count = 0; ///< Number of nodes in the target instance.
+
+        /// Contracts the rotation derivatives with the reference offsets of the coupled nodes.
+        /// @param[in] RGC Redundant coordinate blocks in assembly order.
+        /// @return First and second derivatives of the nodal displacements.
+        std::tuple<Tensor, Tensor> _calculate_Ydotz(at::TensorList RGC) const;
     };
 } // namespace torchfea

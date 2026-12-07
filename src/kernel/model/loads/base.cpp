@@ -41,18 +41,18 @@ namespace torchfea
         return {_parameters.const_data_ptr<double>(), static_cast<size_t>(_parameters.numel())};
     }
 
-    Serializable::Fields BaseLoad::_serialize() const
-    {
-        auto fields = BaseObj::_serialize();
-        fields.emplace("_parameters", _parameters);
-        return fields;
-    }
-
     void BaseLoad::set_parameters(Tensor p_parameters)
     {
         TORCH_CHECK_VALUE(p_parameters.dim() == 1 && p_parameters.numel() == _parameters.numel(),
                           "Invalid working load parameters");
         _parameters = std::move(p_parameters);
+    }
+
+    Serializable::Fields BaseLoad::_serialize() const
+    {
+        auto fields = BaseObj::_serialize();
+        fields.emplace("_parameters", _parameters);
+        return fields;
     }
 
     std::vector<Tensor> BaseLoad::get_stiffness(at::TensorList RGC, bool if_onlyforce) const

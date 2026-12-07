@@ -35,12 +35,14 @@ namespace torchfea
         /// Borrows the contiguous CPU parameters of a registered load.
         /// @return Prescribed values in load parameter order.
         std::span<const double> values() const;
-        /// Collects the persistent object attributes and prescribed load parameters.
-        /// @return Base load fields keyed by name.
-        Fields _serialize() const override;
         /// Replaces the working parameters while retaining their autograd history.
         /// @param[in] p_parameters Flat tensor on the execution device in this load's parameter order.
         void set_parameters(Tensor p_parameters);
+
+        /// Collects the persistent object attributes and prescribed load parameters.
+        /// @return Base load fields keyed by name.
+        Fields _serialize() const override;
+
         /// Validates the selected mesh region or reference points.
         /// @param[in] p_part Placed mesh with named node and cell tables.
         /// @param[in] p_reference_count Number of reference points.
@@ -52,6 +54,7 @@ namespace torchfea
         /// Prepares the load's indices and integration data.
         /// @param[in] p_assembly Assembly supplying the placed mesh and reference coordinates.
         void initialize(const Assembly &p_assembly) override = 0;
+
         /// Returns the applied force and its derivative in the full RGC layout.
         /// @param[in] RGC Redundant coordinate fields in assembly order.
         /// @param[in] if_onlyforce Omits the tangent when true.
@@ -68,6 +71,11 @@ namespace torchfea
         ~BaseLoad() override = default;
 
       protected:
+        Tensor _indices_matrix; ///< COO tangent coordinates declared by the load.
+        Tensor _indices_force; ///< RGC indices of the load's applied force.
+        Tensor _index_matrix_coalesce; ///< Mapping from local tangent entries to sparse slots.
+        Tensor _parameters; ///< Prescribed parameters retained by the load.
+
         /// Stores the concrete load's prescribed parameters.
         /// @param[in] p_parameters Parameter tensor retained by the load.
         explicit BaseLoad(Tensor p_parameters);
@@ -81,11 +89,6 @@ namespace torchfea
         /// @param[in] RGC Redundant coordinate fields in assembly order.
         /// @return Scalar load work.
         virtual Tensor _get_potential_energy(at::TensorList RGC) const = 0;
-
-        Tensor _indices_matrix; ///< COO tangent coordinates declared by the load.
-        Tensor _indices_force; ///< RGC indices of the load's applied force.
-        Tensor _index_matrix_coalesce; ///< Mapping from local tangent entries to sparse slots.
-        Tensor _parameters; ///< Prescribed parameters retained by the load.
 
     };
 
@@ -113,12 +116,12 @@ namespace torchfea
         using BaseLoad::BaseLoad;
 
       private:
+        std::variant<double, Tensor> _continuation_factor = 1.0; ///< Current fraction of the prescribed load.
+
         /// Converts the continuation factor to the device and precision of the response.
         /// @param[in] reference Force, tangent or energy tensor.
         /// @return Scalar factor on the reference device and dtype.
         Tensor _factor_like(const Tensor &reference) const;
-
-        std::variant<double, Tensor> _continuation_factor = 1.0; ///< Current fraction of the prescribed load.
     };
 
 } // namespace torchfea

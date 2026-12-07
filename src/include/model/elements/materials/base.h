@@ -33,6 +33,8 @@ namespace torchfea
         virtual ~Materials_Base() = default;
 
       protected:
+        std::vector<Tensor> m_parameters;
+
         /// Retains the constitutive parameters and their tensor graphs.
         /// @param[in] p_parameters Parameter tensors in constitutive argument order.
         /// @param[in] p_cell_parameters Indicates that each scalar field is indexed by cell.
@@ -42,9 +44,10 @@ namespace torchfea
         /// @param[in] p_gradient Deformation gradients in quadrature and cell order.
         /// @return Field broadcast over the quadrature and cell dimensions.
         static Tensor parameter_field(const Tensor &p_parameter, const Tensor &p_gradient);
-        std::vector<Tensor> m_parameters;
 
       private:
+        bool m_cell_parameters;
+
         /// Evaluates the model with the selected parameter values for the current batch.
         /// @param[in] p_gradient Deformation gradients [quadrature, cell, spatial, reference].
         /// @param[in] p_parameters Parameter tensors already selected for this batch.
@@ -57,7 +60,6 @@ namespace torchfea
         /// @param[in] p_index Parameter index in constitutive argument order.
         /// @return Whether the parameter is a vector of model coefficients.
         virtual bool coefficient_list(size_t p_index) const;
-        bool m_cell_parameters;
     };
 
     /// Builds the constitutive object from an imported block or a named material region.

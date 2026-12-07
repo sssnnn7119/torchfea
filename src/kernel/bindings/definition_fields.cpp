@@ -8,24 +8,6 @@
 
 namespace torchfea
 {
-    void DefinitionFields::reset_base_obj()
-    {
-        std::lock_guard lock(m_mutex);
-        m_members.reset_base_obj();
-    }
-
-    void DefinitionFields::set_RGC_index(int64_t index)
-    {
-        std::lock_guard lock(m_mutex);
-        m_members.base_obj().set_RGC_index(index);
-    }
-
-    void DefinitionFields::initialize_object(const Assembly &assembly)
-    {
-        std::lock_guard lock(m_mutex);
-        m_members.base_obj().initialize(assembly);
-    }
-
     namespace
     {
         /// Reflects a declared member for archive traversal and the user-defined field API.
@@ -207,6 +189,86 @@ namespace torchfea
         }
     }
 
+    c10::intrusive_ptr<DefinitionFields> DefinitionFields::copy() const
+    {
+        std::lock_guard lock(m_mutex);
+        auto result = c10::make_intrusive<DefinitionFields>(m_type);
+        for (const auto &[name, value] : m_fields)
+            result->m_fields.emplace(name, value.isGenericDict() ? c10::IValue(value.toGenericDict().copy())
+                                                                 : value);
+        result->m_classes = m_classes;
+        result->m_members = m_members;
+        result->m_members.detach_table(&MeshSetsMembers::m_set_nodes);
+        result->m_members.detach_table(&MeshSetsMembers::m_set_elements);
+        result->m_members.detach_table(&MeshSetsMembers::m_material_element_indices);
+        result->m_members.detach_table(&SurfaceMembers::m_surface_dict);
+        result->m_members.detach_table(&SurfaceMembers::m_connectivity);
+
+        result->m_midpoints_initialized = m_midpoints_initialized;
+        result->m_midpoints = m_midpoints;
+        return result;
+    }
+
+    int64_t DefinitionFields::identity() const
+    {
+        return reinterpret_cast<intptr_t>(this);
+    }
+
+    std::vector<std::string> DefinitionFields::names() const
+    {
+        std::lock_guard lock(m_mutex);
+        std::vector<std::string> names;
+        for (const auto &[name, value] : m_fields)
+            names.push_back(name);
+        for (const auto &[name, member] : declared_members)
+            if (member.m_is_initialized(m_members))
+                names.push_back(name);
+        if (m_midpoints_initialized && !m_fields.contains("mid_pt_idxmap"))
+            names.emplace_back("mid_pt_idxmap");
+        std::sort(names.begin(), names.end());
+        return names;
+    }
+
+    c10::IValue DefinitionFields::get(const std::string &p_name) const
+    {
+        std::lock_guard lock(m_mutex);
+        const auto member = declared_members.find(p_name);
+        if (p_name == "mid_pt_idxmap" && m_midpoints_initialized && !m_fields.contains(p_name))
+            return {};
+        return member == declared_members.end() ? m_fields.at(p_name) : member->second.m_read(m_members);
+    }
+
+    void DefinitionFields::set(const std::string &p_name, c10::IValue p_value)
+    {
+        std::lock_guard lock(m_mutex);
+        if (const auto member = declared_members.find(p_name); member != declared_members.end())
+        {
+            member->second.m_write(m_members, std::move(p_value));
+            return;
+        }
+        if (p_value.isTensor() && !p_value.toTensor().device().is_cpu())
+            p_value = p_value.toTensor().cpu();
+        m_fields.insert_or_assign(p_name, std::move(p_value));
+    }
+
+    void DefinitionFields::reset_base_obj()
+    {
+        std::lock_guard lock(m_mutex);
+        m_members.reset_base_obj();
+    }
+
+    void DefinitionFields::set_RGC_index(int64_t index)
+    {
+        std::lock_guard lock(m_mutex);
+        m_members.base_obj().set_RGC_index(index);
+    }
+
+    void DefinitionFields::initialize_object(const Assembly &assembly)
+    {
+        std::lock_guard lock(m_mutex);
+        m_members.base_obj().initialize(assembly);
+    }
+
     std::optional<LoadKind> DefinitionFields::load_kind() const
     {
         using Class = DefinitionClass;
@@ -246,18 +308,133 @@ namespace torchfea
         write(&LoadMembers::m_parameter_storage, std::move(values));
     }
 
+    c10::intrusive_ptr<DefinitionRegistry> DefinitionFields::children(const std::string &p_name) const
+    {
+        std::lock_guard lock(m_mutex);
+        return declared_members.at(p_name).m_read(m_members).toCustomClass<DefinitionRegistry>();
+    }
+
+    void DefinitionFields::set_children(const std::string &p_name,
+                                        c10::intrusive_ptr<DefinitionRegistry> p_children)
+    {
+        std::lock_guard lock(m_mutex);
+        declared_members.at(p_name).m_write(m_members, std::move(p_children));
+    }
+
+    std::tuple<std::vector<std::string>, std::vector<std::optional<Tensor>>> DefinitionFields::
+        material_contributions() const
+    {
+        std::vector<std::string> names;
+        std::vector<std::optional<Tensor>> rows;
+        const bool whole = index_names(&MeshSetsMembers::m_material_element_indices).empty();
+        for (const auto &name :
+             read(&ElementMembers::m_materials).toCustomClass<DefinitionRegistry>()->names())
+        {
+            std::optional<Tensor> indices;
+            if (!whole)
+            {
+                indices =
+                    index_set(&MeshSetsMembers::m_material_element_indices, name).to(at::kLong).reshape({-1});
+                if (!indices->numel())
+                    continue;
+            }
+            names.push_back(name);
+            rows.push_back(std::move(indices));
+        }
+        return {names, rows};
+    }
+
     void DefinitionFields::set_indices(const std::string &p_name, std::vector<int64_t> p_values)
     {
         set(p_name, std::move(p_values));
     }
+
     void DefinitionFields::set_tables(const std::string &p_name, c10::Dict<std::string, at::Tensor> p_tables)
     {
         set(p_name, std::move(p_tables));
     }
-    void DefinitionFields::set_faces(c10::Dict<std::string, FaceSelection> p_faces)
+
+    std::vector<std::string> DefinitionFields::table_names(const std::string &p_name) const
     {
-        write(&SurfaceMembers::m_surface_dict, std::move(p_faces));
+        std::lock_guard lock(m_mutex);
+        const auto slot = declared_members.find(p_name);
+        const auto tables =
+            slot == declared_members.end() ? m_fields.at(p_name) : slot->second.m_read(m_members);
+        std::vector<std::string> names;
+        for (const auto &entry : tables.toGenericDict())
+            names.push_back(entry.key().toStringRef());
+        return names;
     }
+
+    at::Tensor DefinitionFields::table(const std::string &p_name, const std::string &p_key) const
+    {
+        std::lock_guard lock(m_mutex);
+        const auto slot = declared_members.find(p_name);
+        return (slot == declared_members.end() ? m_fields.at(p_name) : slot->second.m_read(m_members))
+            .toGenericDict()
+            .at(p_key)
+            .toTensor();
+    }
+
+    void DefinitionFields::set_table(const std::string &p_name, const std::string &p_key, at::Tensor p_rows)
+    {
+        std::lock_guard lock(m_mutex);
+        const auto slot = declared_members.find(p_name);
+        (slot == declared_members.end() ? m_fields.at(p_name) : slot->second.m_read(m_members))
+            .toGenericDict()
+            .insert_or_assign(p_key, std::move(p_rows));
+    }
+
+    void DefinitionFields::erase_table(const std::string &p_name, const std::string &p_key)
+    {
+        std::lock_guard lock(m_mutex);
+        const auto slot = declared_members.find(p_name);
+        TORCH_CHECK_INDEX(
+            (slot == declared_members.end() ? m_fields.at(p_name) : slot->second.m_read(m_members))
+                    .toGenericDict()
+                    .erase(p_key) != 0,
+            "Unknown index set: ", p_key);
+        if (p_name == "_surface_dict" && m_members.field(&SurfaceMembers::m_connectivity).m_value.has_value())
+            (void)m_members.field(&SurfaceMembers::m_connectivity).m_value->erase(p_key);
+    }
+
+    std::vector<std::string> DefinitionFields::index_names(IndexMember p_member) const
+    {
+        std::lock_guard lock(m_mutex);
+        std::vector<std::string> names;
+        for (const auto &entry : m_members.field(p_member).m_value.value())
+            names.push_back(entry.key());
+        return names;
+    }
+
+    at::Tensor DefinitionFields::index_set(IndexMember p_member, const std::string &p_key) const
+    {
+        std::lock_guard lock(m_mutex);
+        return m_members.field(p_member).m_value.value().at(p_key);
+    }
+
+    void DefinitionFields::set_index_set(IndexMember p_member, const std::string &p_key, at::Tensor p_rows)
+    {
+        std::lock_guard lock(m_mutex);
+        m_members.field(p_member).m_value.value().insert_or_assign(p_key, p_rows.cpu());
+    }
+
+    void DefinitionFields::erase_index_set(IndexMember p_member, const std::string &p_key)
+    {
+        std::lock_guard lock(m_mutex);
+        TORCH_CHECK_INDEX(m_members.field(p_member).m_value.value().erase(p_key),
+                          "Unknown index set: ", p_key);
+    }
+
+    std::vector<std::string> DefinitionFields::face_names() const
+    {
+        std::lock_guard lock(m_mutex);
+        std::vector<std::string> names;
+        for (const auto &entry : m_members.field(&SurfaceMembers::m_surface_dict).m_value.value())
+            names.push_back(entry.key());
+        return names;
+    }
+
     DefinitionFields::FaceSelection DefinitionFields::faces(const std::string &p_key) const
     {
         std::lock_guard lock(m_mutex);
@@ -267,6 +444,12 @@ namespace torchfea
             .at(p_key)
             .to<FaceSelection>();
     }
+
+    void DefinitionFields::set_faces(c10::Dict<std::string, FaceSelection> p_faces)
+    {
+        write(&SurfaceMembers::m_surface_dict, std::move(p_faces));
+    }
+
     void DefinitionFields::set_face(const std::string &p_key, FaceSelection p_faces)
     {
         std::lock_guard lock(m_mutex);
@@ -277,10 +460,21 @@ namespace torchfea
         if (m_members.field(&SurfaceMembers::m_connectivity).m_value.has_value())
             (void)m_members.field(&SurfaceMembers::m_connectivity).m_value->erase(p_key);
     }
+
+    void DefinitionFields::erase_face(const std::string &p_key)
+    {
+        std::lock_guard lock(m_mutex);
+        TORCH_CHECK_INDEX(m_members.field(&SurfaceMembers::m_surface_dict).m_value.value().erase(p_key),
+                          "Unknown surface: ", p_key);
+        if (m_members.field(&SurfaceMembers::m_connectivity).m_value)
+            (void)m_members.field(&SurfaceMembers::m_connectivity).m_value->erase(p_key);
+    }
+
     void DefinitionFields::set_connectivity(Connectivity p_cells)
     {
         write(&SurfaceMembers::m_connectivity, std::move(p_cells));
     }
+
     void DefinitionFields::append_connectivity(const std::string &p_key, const Tensor &p_cells)
     {
         std::lock_guard lock(m_mutex);
@@ -291,6 +485,7 @@ namespace torchfea
             cells.insert(p_key, c10::List<Tensor>{});
         cells.at(p_key).push_back(p_cells);
     }
+
     std::vector<Tensor> DefinitionFields::named_surface(const std::string &p_key) const
     {
         const auto surfaces = read(&PartMembers::m_surfaces).toCustomClass<DefinitionFields>();
@@ -313,6 +508,44 @@ namespace torchfea
         }
         return surface_cells(labels, sides);
     }
+
+    std::vector<Tensor> DefinitionFields::surface_cells(const std::vector<Tensor> &p_labels,
+                                                        const std::vector<int64_t> &p_sides) const
+    {
+        TORCH_CHECK_VALUE(p_labels.size() == p_sides.size(), "Expected one side for each element selection");
+        const auto blocks = read(&PartMembers::m_elems).toCustomClass<DefinitionRegistry>();
+        const auto names = blocks->names();
+        std::vector<Tensor> faces;
+        for (size_t i = 0; i < p_sides.size(); ++i)
+            for (const auto &name : names)
+            {
+                const auto block = blocks->get(name);
+                const auto rows = select_faces(block->read(&ElementMembers::m_connectivity).toTensor(),
+                                               block->read(&ElementMembers::m_elems_index).toTensor(),
+                                               p_labels[i], block->m_type, p_sides[i]);
+                if (rows.size(0))
+                    faces.push_back(rows);
+            }
+        TORCH_CHECK_VALUE(!faces.empty(), "Surface not found in the model.");
+        return faces.size() == 1 ? faces : merge_surface_cells(faces);
+    }
+
+    std::vector<DefinitionFields::Edge> DefinitionFields::midpoint_keys() const
+    {
+        std::lock_guard lock(m_mutex);
+        std::vector<Edge> result;
+        for (const auto &[edge, midpoint] : m_midpoints)
+            result.push_back(edge);
+        return result;
+    }
+
+    std::optional<int64_t> DefinitionFields::midpoint(Edge p_edge) const
+    {
+        std::lock_guard lock(m_mutex);
+        const auto found = m_midpoints.find(p_edge);
+        return found == m_midpoints.end() ? std::nullopt : std::optional<int64_t>(found->second);
+    }
+
     void DefinitionFields::set_midpoints(const at::Tensor &p_rows)
     {
         const auto rows = p_rows.to(at::kCPU, at::kLong).contiguous();
@@ -326,20 +559,7 @@ namespace torchfea
         m_midpoints = std::move(edges);
         m_midpoints_initialized = true;
     }
-    std::vector<DefinitionFields::Edge> DefinitionFields::midpoint_keys() const
-    {
-        std::lock_guard lock(m_mutex);
-        std::vector<Edge> result;
-        for (const auto &[edge, midpoint] : m_midpoints)
-            result.push_back(edge);
-        return result;
-    }
-    std::optional<int64_t> DefinitionFields::midpoint(Edge p_edge) const
-    {
-        std::lock_guard lock(m_mutex);
-        const auto found = m_midpoints.find(p_edge);
-        return found == m_midpoints.end() ? std::nullopt : std::optional<int64_t>(found->second);
-    }
+
     void DefinitionFields::set_midpoint(Edge p_edge, const std::optional<int64_t> &p_node)
     {
         std::lock_guard lock(m_mutex);
@@ -347,119 +567,6 @@ namespace torchfea
             m_midpoints.insert_or_assign(p_edge, *p_node);
         else
             TORCH_CHECK_INDEX(m_midpoints.erase(p_edge), "Unknown midpoint edge");
-    }
-    std::vector<std::string> DefinitionFields::index_names(IndexMember p_member) const
-    {
-        std::lock_guard lock(m_mutex);
-        std::vector<std::string> names;
-        for (const auto &entry : m_members.field(p_member).m_value.value())
-            names.push_back(entry.key());
-        return names;
-    }
-    at::Tensor DefinitionFields::index_set(IndexMember p_member, const std::string &p_key) const
-    {
-        std::lock_guard lock(m_mutex);
-        return m_members.field(p_member).m_value.value().at(p_key);
-    }
-    void DefinitionFields::set_index_set(IndexMember p_member, const std::string &p_key, at::Tensor p_rows)
-    {
-        std::lock_guard lock(m_mutex);
-        m_members.field(p_member).m_value.value().insert_or_assign(p_key, p_rows.cpu());
-    }
-    void DefinitionFields::erase_index_set(IndexMember p_member, const std::string &p_key)
-    {
-        std::lock_guard lock(m_mutex);
-        TORCH_CHECK_INDEX(m_members.field(p_member).m_value.value().erase(p_key),
-                          "Unknown index set: ", p_key);
-    }
-    std::vector<std::string> DefinitionFields::face_names() const
-    {
-        std::lock_guard lock(m_mutex);
-        std::vector<std::string> names;
-        for (const auto &entry : m_members.field(&SurfaceMembers::m_surface_dict).m_value.value())
-            names.push_back(entry.key());
-        return names;
-    }
-    void DefinitionFields::erase_face(const std::string &p_key)
-    {
-        std::lock_guard lock(m_mutex);
-        TORCH_CHECK_INDEX(m_members.field(&SurfaceMembers::m_surface_dict).m_value.value().erase(p_key),
-                          "Unknown surface: ", p_key);
-        if (m_members.field(&SurfaceMembers::m_connectivity).m_value)
-            (void)m_members.field(&SurfaceMembers::m_connectivity).m_value->erase(p_key);
-    }
-    std::vector<std::string> DefinitionFields::table_names(const std::string &p_name) const
-    {
-        std::lock_guard lock(m_mutex);
-        const auto slot = declared_members.find(p_name);
-        const auto tables =
-            slot == declared_members.end() ? m_fields.at(p_name) : slot->second.m_read(m_members);
-        std::vector<std::string> names;
-        for (const auto &entry : tables.toGenericDict())
-            names.push_back(entry.key().toStringRef());
-        return names;
-    }
-    at::Tensor DefinitionFields::table(const std::string &p_name, const std::string &p_key) const
-    {
-        std::lock_guard lock(m_mutex);
-        const auto slot = declared_members.find(p_name);
-        return (slot == declared_members.end() ? m_fields.at(p_name) : slot->second.m_read(m_members))
-            .toGenericDict()
-            .at(p_key)
-            .toTensor();
-    }
-    void DefinitionFields::set_table(const std::string &p_name, const std::string &p_key, at::Tensor p_rows)
-    {
-        std::lock_guard lock(m_mutex);
-        const auto slot = declared_members.find(p_name);
-        (slot == declared_members.end() ? m_fields.at(p_name) : slot->second.m_read(m_members))
-            .toGenericDict()
-            .insert_or_assign(p_key, std::move(p_rows));
-    }
-    void DefinitionFields::erase_table(const std::string &p_name, const std::string &p_key)
-    {
-        std::lock_guard lock(m_mutex);
-        const auto slot = declared_members.find(p_name);
-        TORCH_CHECK_INDEX(
-            (slot == declared_members.end() ? m_fields.at(p_name) : slot->second.m_read(m_members))
-                    .toGenericDict()
-                    .erase(p_key) != 0,
-            "Unknown index set: ", p_key);
-        if (p_name == "_surface_dict" && m_members.field(&SurfaceMembers::m_connectivity).m_value.has_value())
-            (void)m_members.field(&SurfaceMembers::m_connectivity).m_value->erase(p_key);
-    }
-    c10::intrusive_ptr<DefinitionRegistry> DefinitionFields::children(const std::string &p_name) const
-    {
-        std::lock_guard lock(m_mutex);
-        return declared_members.at(p_name).m_read(m_members).toCustomClass<DefinitionRegistry>();
-    }
-    void DefinitionFields::set_children(const std::string &p_name,
-                                        c10::intrusive_ptr<DefinitionRegistry> p_children)
-    {
-        std::lock_guard lock(m_mutex);
-        declared_members.at(p_name).m_write(m_members, std::move(p_children));
-    }
-    std::tuple<std::vector<std::string>, std::vector<std::optional<Tensor>>> DefinitionFields::
-        material_contributions() const
-    {
-        std::vector<std::string> names;
-        std::vector<std::optional<Tensor>> rows;
-        const bool whole = index_names(&MeshSetsMembers::m_material_element_indices).empty();
-        for (const auto &name :
-             read(&ElementMembers::m_materials).toCustomClass<DefinitionRegistry>()->names())
-        {
-            std::optional<Tensor> indices;
-            if (!whole)
-            {
-                indices =
-                    index_set(&MeshSetsMembers::m_material_element_indices, name).to(at::kLong).reshape({-1});
-                if (!indices->numel())
-                    continue;
-            }
-            names.push_back(name);
-            rows.push_back(std::move(indices));
-        }
-        return {names, rows};
     }
 
     std::tuple<std::string, Tensor, Tensor> DefinitionFields::merge_blocks(
@@ -512,83 +619,34 @@ namespace torchfea
         return quadratic_mesh(read(&PartMembers::m_nodes).toTensor(), types, cells, sets);
     }
 
-    std::vector<Tensor> DefinitionFields::surface_cells(const std::vector<Tensor> &p_labels,
-                                                        const std::vector<int64_t> &p_sides) const
+    std::vector<std::string> DefinitionRegistry::names() const
     {
-        TORCH_CHECK_VALUE(p_labels.size() == p_sides.size(), "Expected one side for each element selection");
-        const auto blocks = read(&PartMembers::m_elems).toCustomClass<DefinitionRegistry>();
-        const auto names = blocks->names();
-        std::vector<Tensor> faces;
-        for (size_t i = 0; i < p_sides.size(); ++i)
-            for (const auto &name : names)
-            {
-                const auto block = blocks->get(name);
-                const auto rows = select_faces(block->read(&ElementMembers::m_connectivity).toTensor(),
-                                               block->read(&ElementMembers::m_elems_index).toTensor(),
-                                               p_labels[i], block->m_type, p_sides[i]);
-                if (rows.size(0))
-                    faces.push_back(rows);
-            }
-        TORCH_CHECK_VALUE(!faces.empty(), "Surface not found in the model.");
-        return faces.size() == 1 ? faces : merge_surface_cells(faces);
+        std::lock_guard lock(m_mutex);
+        return m_order;
     }
 
-    std::vector<std::string> DefinitionFields::names() const
+    int64_t DefinitionRegistry::size() const
     {
         std::lock_guard lock(m_mutex);
-        std::vector<std::string> names;
-        for (const auto &[name, value] : m_fields)
-            names.push_back(name);
-        for (const auto &[name, member] : declared_members)
-            if (member.m_is_initialized(m_members))
-                names.push_back(name);
-        if (m_midpoints_initialized && !m_fields.contains("mid_pt_idxmap"))
-            names.emplace_back("mid_pt_idxmap");
-        std::sort(names.begin(), names.end());
-        return names;
+        return static_cast<int64_t>(m_order.size());
     }
-    c10::IValue DefinitionFields::get(const std::string &p_name) const
-    {
-        std::lock_guard lock(m_mutex);
-        const auto member = declared_members.find(p_name);
-        if (p_name == "mid_pt_idxmap" && m_midpoints_initialized && !m_fields.contains(p_name))
-            return {};
-        return member == declared_members.end() ? m_fields.at(p_name) : member->second.m_read(m_members);
-    }
-    void DefinitionFields::set(const std::string &p_name, c10::IValue p_value)
-    {
-        std::lock_guard lock(m_mutex);
-        if (const auto member = declared_members.find(p_name); member != declared_members.end())
-        {
-            member->second.m_write(m_members, std::move(p_value));
-            return;
-        }
-        if (p_value.isTensor() && !p_value.toTensor().device().is_cpu())
-            p_value = p_value.toTensor().cpu();
-        m_fields.insert_or_assign(p_name, std::move(p_value));
-    }
-    c10::intrusive_ptr<DefinitionFields> DefinitionFields::copy() const
-    {
-        std::lock_guard lock(m_mutex);
-        auto result = c10::make_intrusive<DefinitionFields>(m_type);
-        for (const auto &[name, value] : m_fields)
-            result->m_fields.emplace(name, value.isGenericDict() ? c10::IValue(value.toGenericDict().copy())
-                                                                 : value);
-        result->m_classes = m_classes;
-        result->m_members = m_members;
-        result->m_members.detach_table(&MeshSetsMembers::m_set_nodes);
-        result->m_members.detach_table(&MeshSetsMembers::m_set_elements);
-        result->m_members.detach_table(&MeshSetsMembers::m_material_element_indices);
-        result->m_members.detach_table(&SurfaceMembers::m_surface_dict);
-        result->m_members.detach_table(&SurfaceMembers::m_connectivity);
 
-        result->m_midpoints_initialized = m_midpoints_initialized;
-        result->m_midpoints = m_midpoints;
-        return result;
-    }
-    int64_t DefinitionFields::identity() const
+    bool DefinitionRegistry::contains(const std::string &p_name) const
     {
-        return reinterpret_cast<intptr_t>(this);
+        std::lock_guard lock(m_mutex);
+        return m_objects.contains(p_name);
+    }
+
+    c10::intrusive_ptr<DefinitionFields> DefinitionRegistry::get(const std::string &p_name) const
+    {
+        std::lock_guard lock(m_mutex);
+        return m_objects.at(p_name);
+    }
+
+    std::map<std::string, c10::intrusive_ptr<DefinitionFields>> DefinitionRegistry::entries() const
+    {
+        std::lock_guard lock(m_mutex);
+        return m_objects;
     }
 
     void DefinitionRegistry::sort()
@@ -597,31 +655,6 @@ namespace torchfea
         std::sort(m_order.begin(), m_order.end());
     }
 
-    std::vector<std::string> DefinitionRegistry::names() const
-    {
-        std::lock_guard lock(m_mutex);
-        return m_order;
-    }
-    int64_t DefinitionRegistry::size() const
-    {
-        std::lock_guard lock(m_mutex);
-        return static_cast<int64_t>(m_order.size());
-    }
-    std::map<std::string, c10::intrusive_ptr<DefinitionFields>> DefinitionRegistry::entries() const
-    {
-        std::lock_guard lock(m_mutex);
-        return m_objects;
-    }
-    bool DefinitionRegistry::contains(const std::string &p_name) const
-    {
-        std::lock_guard lock(m_mutex);
-        return m_objects.contains(p_name);
-    }
-    c10::intrusive_ptr<DefinitionFields> DefinitionRegistry::get(const std::string &p_name) const
-    {
-        std::lock_guard lock(m_mutex);
-        return m_objects.at(p_name);
-    }
     std::string DefinitionRegistry::add(const std::optional<std::string> &p_name, const std::string &p_prefix,
                                         c10::intrusive_ptr<DefinitionFields> p_fields)
     {
@@ -638,6 +671,7 @@ namespace torchfea
         m_objects.emplace(name, std::move(p_fields));
         return name;
     }
+
     void DefinitionRegistry::replace(std::vector<std::string> p_names,
                                      const std::vector<c10::intrusive_ptr<DefinitionFields>> &p_fields)
     {

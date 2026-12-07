@@ -27,6 +27,7 @@ namespace torchfea
         /// @param[in] degrees Whether the angles are in degrees.
         /// @return Rotation represented by the supplied angles.
         static Rotation from_euler(const Tensor &angles, bool degrees = false);
+
         /// Returns the scalar-first quaternion.
         /// @return Copy of the normalized quaternion.
         Tensor as_quaternion() const;
@@ -40,10 +41,7 @@ namespace torchfea
         /// @param[in] degrees Whether to report angles in degrees.
         /// @return Three Euler angles.
         Tensor as_euler(bool degrees = false) const;
-        /// Evaluates a rotation matrix and its analytic rotation-vector derivatives.
-        /// @param[in] z Exponential-map rotation coordinates.
-        /// @return Matrix, Jacobian and Hessian with derivative axes last.
-        static std::tuple<Tensor, Tensor, Tensor> matrix_derivatives(const Tensor &z);
+
         /// Reverses this rotation.
         /// @return Inverse rotation.
         Rotation inverse() const;
@@ -55,6 +53,11 @@ namespace torchfea
         /// @param[in] vector Tensor whose final axis contains the vector components.
         /// @return Rotated vectors with the same shape.
         Tensor apply(const Tensor &vector) const;
+
+        /// Evaluates a rotation matrix and its analytic rotation-vector derivatives.
+        /// @param[in] z Exponential-map rotation coordinates.
+        /// @return Matrix, Jacobian and Hessian with derivative axes last.
+        static std::tuple<Tensor, Tensor, Tensor> matrix_derivatives(const Tensor &z);
 
       private:
         Tensor _quaternion; ///< Scalar-first normalized quaternion.

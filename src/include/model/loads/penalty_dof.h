@@ -44,6 +44,11 @@ namespace torchfea
         Tensor _get_potential_energy(at::TensorList RGC) const override;
 
       private:
+        std::string m_instance_name; ///< Selected instance name for a nodal penalty.
+        int m_reference = -1; ///< Selected reference point, or -1 for a nodal penalty.
+        int64_t m_local_dof; ///< Coordinate within the selected object.
+        int64_t _rgc_list_index = -1; ///< Redundant coordinate block of the selected target.
+
         /// Collects the persistent fields of this load.
         /// @return Prescribed parameters and target fields keyed by name.
         Fields _serialize() const override;
@@ -52,11 +57,6 @@ namespace torchfea
         /// @param[in] p_part Placed mesh containing the instance ranges.
         /// @return Index into the full RGC vector.
         int64_t target_dof(const PlacedMesh &p_part) const;
-
-        std::string m_instance_name; ///< Selected instance name for a nodal penalty.
-        int m_reference = -1; ///< Selected reference point, or -1 for a nodal penalty.
-        int64_t m_local_dof; ///< Coordinate within the selected object.
-        int64_t _rgc_list_index = -1; ///< Redundant coordinate block of the selected target.
         /// Reads the selected scalar from the object's redundant coordinate field.
         /// @param[in] RGC Redundant coordinates in assembly order.
         /// @return The selected coordinate as a one-entry tensor.

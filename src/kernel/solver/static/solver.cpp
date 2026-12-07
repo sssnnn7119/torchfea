@@ -66,6 +66,41 @@ namespace torchfea
         }
     } // namespace
 
+    StaticResult StaticImplicitSolver::solve(Assembly &analysis, const Vector &GC0,
+                                             std::optional<std::reference_wrapper<std::ostream>> log) const
+    {
+        auto &logger = Logger::instance();
+        logger.write(TORCHFEA_LOG_INFO, log_name, "------------------------ FEA Start ------------------------");
+        m_continuation.validate();
+        if (!std::isfinite(tol_error) || tol_error <= 0 || maximum_iteration < 1)
+            throw std::invalid_argument("Invalid static solve configuration");
+        const auto started = SolverClock::now();
+        const int count = analysis.size();
+        if (count == 0 || (GC0.size() && GC0.size() != count))
+            throw std::invalid_argument("Invalid initial equilibrium coordinate count");
+        Vector accepted = GC0.size() ? GC0 : Vector::Zero(count);
+        StaticResult result{};
+        const double factor = _solve_with_cutback(analysis, accepted, result, log);
+        analysis.set_load_factor(factor);
+        logger.write(TORCHFEA_LOG_INFO, log_name, "total_iter:", result.m_iterations,
+                     ", total_time:", fixed_decimal(elapsed(started, SolverClock::now())));
+        auto state = analysis.evaluate(accepted, true);
+        result.m_energy = state.m_energy;
+        result.m_residual = state.m_residual.lpNorm<Eigen::Infinity>();
+        result.GC.assign(accepted.begin(), accepted.end());
+        const auto displacement = analysis.displacement(accepted).contiguous();
+        result.m_displacement.resize(displacement.size(0));
+        std::memcpy(result.m_displacement.data(), displacement.const_data_ptr<double>(),
+                    displacement.nbytes());
+        result.work_conditions = analysis.work_conditions();
+        result.total_time = elapsed(started, SolverClock::now());
+        result.converged = factor >= 1 - 1e-14;
+        result.m_load_factor = factor;
+        logger.write(TORCHFEA_LOG_INFO, log_name, "max_error:", scientific_decimal(result.m_residual));
+        logger.write(TORCHFEA_LOG_INFO, log_name, "------------------------ FEA Finished ------------------------");
+        return result;
+    }
+
     std::tuple<Tensor, Tensor, Tensor> StaticImplicitSolver::get_stiffness_matrix(const Assembly &p_assembly,
                                                                                   const Tensor &p_gc,
                                                                                   const Tensor &RGC) const
@@ -140,6 +175,63 @@ namespace torchfea
         return result;
     }
 
+    Tensor StaticImplicitSolver::solve_adjoint(const Assembly &p_assembly, const Tensor &p_gc,
+                                               const Tensor &p_objective_gc) const
+    {
+        if (p_objective_gc.numel() != p_gc.numel())
+            throw std::invalid_argument("Invalid objective coordinate gradient");
+        const auto seed = p_objective_gc.contiguous();
+        SparseSolver factor;
+        factor.factorize(evaluate_tangent(p_assembly, p_gc).m_tangent);
+        const Eigen::Map<const Vector> objective_gc(seed.const_data_ptr<double>(), seed.numel());
+        const Vector adjoint = factor.solve_transposed(-objective_gc);
+        return at::tensor(at::ArrayRef<double>(adjoint.data(), adjoint.size()), at::kDouble);
+    }
+
+    Tensor StaticImplicitSolver::get_sensitivity(
+        const Assembly &p_assembly, const Tensor &p_gc, const Tensor &p_objective_gc,
+        const Tensor &p_objective_design,
+        const std::function<Tensor(const Tensor &)> &p_work_derivative) const
+    {
+        const auto adjoint = solve_adjoint(p_assembly, p_gc, p_objective_gc);
+        const auto work_design = p_work_derivative(adjoint);
+        if (!p_objective_design.defined())
+            return work_design;
+        if (work_design.sizes() != p_objective_design.sizes())
+            throw std::invalid_argument("Inconsistent design gradient dimensions");
+        return work_design + p_objective_design;
+    }
+
+    Tensor StaticImplicitSolver::get_jacobian_sensitivity(
+        const Tensor &p_objective, const Tensor &p_design, const JacobianSensitivityStep &p_step,
+        const std::function<Tensor(const Tensor &)> &p_solve) const
+    {
+        return get_jacobian_sensitivity_multistep(
+            p_objective, p_design, 1, [&p_step] { return p_step; }, p_solve);
+    }
+
+    Tensor StaticImplicitSolver::get_jacobian_sensitivity_multistep(
+        const Tensor &p_objective, const Tensor &p_design, int64_t p_steps,
+        const std::function<JacobianSensitivityStep()> &p_next,
+        const std::function<Tensor(const Tensor &)> &p_solve) const
+    {
+        at::AutoGradMode grad(true);
+        auto work = p_objective;
+        for (int64_t index = 0; index < p_steps; ++index)
+        {
+            const auto step = p_next();
+            const auto [dx, dy] = objective_partials(p_objective, step.m_gc, step.m_columns);
+            const auto w0 = -p_solve(dx);
+            const auto jacobian = step.m_columns.empty() ? dy : at::cat(step.m_columns, 1).detach();
+            const auto w1 = p_solve(dy);
+            const auto [load_work, rhs] =
+                jacobian_work(step.m_residual, step.m_gc, step.m_loads, jacobian, w1);
+            const auto correction = rhs.any().item<bool>() ? p_solve(rhs) : rhs;
+            work = work + load_work + at::dot(w0 + correction, step.m_equilibrium_residual);
+        }
+        return design_derivative(work, p_design);
+    }
+
     std::tuple<Tensor, Tensor> StaticImplicitSolver::objective_partials(const Tensor &p_objective,
                                                                         const Tensor &p_gc,
                                                                         at::TensorList p_jacobians)
@@ -190,80 +282,52 @@ namespace torchfea
         return gradient.defined() ? gradient : at::zeros_like(p_design);
     }
 
-    Tensor StaticImplicitSolver::get_jacobian_sensitivity(
-        const Tensor &p_objective, const Tensor &p_design, const JacobianSensitivityStep &p_step,
-        const std::function<Tensor(const Tensor &)> &p_solve) const
+    double StaticImplicitSolver::_solve_with_cutback(
+        Assembly &analysis, Vector &GC, StaticResult &result,
+        std::optional<std::reference_wrapper<std::ostream>> log) const
     {
-        return get_jacobian_sensitivity_multistep(
-            p_objective, p_design, 1, [&p_step] { return p_step; }, p_solve);
-    }
-
-    Tensor StaticImplicitSolver::get_jacobian_sensitivity_multistep(
-        const Tensor &p_objective, const Tensor &p_design, int64_t p_steps,
-        const std::function<JacobianSensitivityStep()> &p_next,
-        const std::function<Tensor(const Tensor &)> &p_solve) const
-    {
-        at::AutoGradMode grad(true);
-        auto work = p_objective;
-        for (int64_t index = 0; index < p_steps; ++index)
+        auto &logger = Logger::instance();
+        double factor = 0, increment = std::min(m_continuation.m_initial, m_continuation.m_maximum);
+        int cutbacks = 0;
+        analysis.set_load_factor(factor);
+        // Scale continuous loads on each attempt; keep the last GC coordinates and timings.
+        while (factor < 1 - 1e-14)
         {
-            const auto step = p_next();
-            const auto [dx, dy] = objective_partials(p_objective, step.m_gc, step.m_columns);
-            const auto w0 = -p_solve(dx);
-            const auto jacobian = step.m_columns.empty() ? dy : at::cat(step.m_columns, 1).detach();
-            const auto w1 = p_solve(dy);
-            const auto [load_work, rhs] =
-                jacobian_work(step.m_residual, step.m_gc, step.m_loads, jacobian, w1);
-            const auto correction = rhs.any().item<bool>() ? p_solve(rhs) : rhs;
-            work = work + load_work + at::dot(w0 + correction, step.m_equilibrium_residual);
+            const double trial_increment = std::min(increment, 1 - factor);
+            const double target = factor + trial_increment;
+            analysis.set_load_factor(target);
+            Vector trial = GC;
+            StaticResult step{};
+            bool success = false;
+            try
+            {
+                success = _solve_iteration(analysis, trial, step, log);
+            }
+            catch (const std::runtime_error &error)
+            {
+                logger.write(TORCHFEA_LOG_WARNING, log_name, "load increment ", std::setprecision(6), target,
+                             " failed with RuntimeError: ", error.what());
+            }
+            result.m_iterations = step.m_iterations;
+            if (success)
+            {
+                GC = std::move(trial);
+                factor = target;
+                result.time_items = std::move(step.time_items);
+                increment = std::min(m_continuation.m_maximum, trial_increment * m_continuation.m_growth);
+                continue;
+            }
+            analysis.set_load_factor(factor);
+            if (++cutbacks >= m_continuation.m_max_cutbacks ||
+                trial_increment <= m_continuation.m_minimum * (1 + 1e-12))
+            {
+                logger.write(TORCHFEA_LOG_WARNING, log_name, "static solve stopped at load factor ",
+                             std::setprecision(6), factor, " after ", cutbacks, " cutbacks");
+                break;
+            }
+            increment = std::max(m_continuation.m_minimum, trial_increment * m_continuation.m_cutback);
         }
-        return design_derivative(work, p_design);
-    }
-
-    Tensor StaticImplicitSolver::solve_adjoint(const Assembly &p_assembly, const Tensor &p_gc,
-                                               const Tensor &p_objective_gc) const
-    {
-        if (p_objective_gc.numel() != p_gc.numel())
-            throw std::invalid_argument("Invalid objective coordinate gradient");
-        const auto seed = p_objective_gc.contiguous();
-        SparseSolver factor;
-        factor.factorize(evaluate_tangent(p_assembly, p_gc).m_tangent);
-        const Eigen::Map<const Vector> objective_gc(seed.const_data_ptr<double>(), seed.numel());
-        const Vector adjoint = factor.solve_transposed(-objective_gc);
-        return at::tensor(at::ArrayRef<double>(adjoint.data(), adjoint.size()), at::kDouble);
-    }
-
-    Tensor StaticImplicitSolver::get_sensitivity(
-        const Assembly &p_assembly, const Tensor &p_gc, const Tensor &p_objective_gc,
-        const Tensor &p_objective_design,
-        const std::function<Tensor(const Tensor &)> &p_work_derivative) const
-    {
-        const auto adjoint = solve_adjoint(p_assembly, p_gc, p_objective_gc);
-        const auto work_design = p_work_derivative(adjoint);
-        if (!p_objective_design.defined())
-            return work_design;
-        if (work_design.sizes() != p_objective_design.sizes())
-            throw std::invalid_argument("Inconsistent design gradient dimensions");
-        return work_design + p_objective_design;
-    }
-
-    void StaticImplicitSolver::print_iteration(int64_t p_iteration, double p_alpha, double p_total, double p_energy,
-                                               double p_delta_energy, double p_error,
-                                               const std::array<double, 4> &p_times)
-    {
-        const auto alpha = fixed_decimal(p_alpha), total = fixed_decimal(p_total);
-        const auto energy = scientific_decimal(p_energy), delta = scientific_decimal(p_delta_energy);
-        const auto error = scientific_decimal(p_error);
-        const auto assemble = fixed_decimal(p_times[0]), linear = fixed_decimal(p_times[1]);
-        const auto search = fixed_decimal(p_times[2]), step = fixed_decimal(p_times[3]);
-        print_iteration_row(p_iteration, {
-            {"iter", std::to_string(p_iteration), 8}, {"alpha", alpha, 8}, {"total", total, 8},
-            {"energy", energy, 15}, {"delta_energy", delta, 15}, {"error", error, 15},
-            {"Ktime", assemble, 10}, {"linear", linear, 10}, {"search", search, 10}, {"step", step, 10}});
-        Logger::instance().write(
-            TORCHFEA_LOG_DEBUG, log_name, "iter:", p_iteration, ", alpha:", alpha,
-            ", total_time:", total, ", energy:", energy, ", delta_energy:", delta, ", error:", error,
-            ", Ktime:", assemble, ", linear:", linear, ", search:", search, ", step:", step);
+        return factor;
     }
 
     bool StaticImplicitSolver::_solve_iteration(Assembly &p_potential, Vector &p_gc, StaticResult &p_trial,
@@ -345,86 +409,22 @@ namespace torchfea
         return {alpha, energy, std::move(trial)};
     }
 
-    double StaticImplicitSolver::_solve_with_cutback(
-        Assembly &analysis, Vector &GC, StaticResult &result,
-        std::optional<std::reference_wrapper<std::ostream>> log) const
+    void StaticImplicitSolver::print_iteration(int64_t p_iteration, double p_alpha, double p_total, double p_energy,
+                                               double p_delta_energy, double p_error,
+                                               const std::array<double, 4> &p_times)
     {
-        auto &logger = Logger::instance();
-        double factor = 0, increment = std::min(m_continuation.m_initial, m_continuation.m_maximum);
-        int cutbacks = 0;
-        analysis.set_load_factor(factor);
-        // Scale continuous loads on each attempt; keep the last GC coordinates and timings.
-        while (factor < 1 - 1e-14)
-        {
-            const double trial_increment = std::min(increment, 1 - factor);
-            const double target = factor + trial_increment;
-            analysis.set_load_factor(target);
-            Vector trial = GC;
-            StaticResult step{};
-            bool success = false;
-            try
-            {
-                success = _solve_iteration(analysis, trial, step, log);
-            }
-            catch (const std::runtime_error &error)
-            {
-                logger.write(TORCHFEA_LOG_WARNING, log_name, "load increment ", std::setprecision(6), target,
-                             " failed with RuntimeError: ", error.what());
-            }
-            result.m_iterations = step.m_iterations;
-            if (success)
-            {
-                GC = std::move(trial);
-                factor = target;
-                result.time_items = std::move(step.time_items);
-                increment = std::min(m_continuation.m_maximum, trial_increment * m_continuation.m_growth);
-                continue;
-            }
-            analysis.set_load_factor(factor);
-            if (++cutbacks >= m_continuation.m_max_cutbacks ||
-                trial_increment <= m_continuation.m_minimum * (1 + 1e-12))
-            {
-                logger.write(TORCHFEA_LOG_WARNING, log_name, "static solve stopped at load factor ",
-                             std::setprecision(6), factor, " after ", cutbacks, " cutbacks");
-                break;
-            }
-            increment = std::max(m_continuation.m_minimum, trial_increment * m_continuation.m_cutback);
-        }
-        return factor;
-    }
-
-    StaticResult StaticImplicitSolver::solve(Assembly &analysis, const Vector &GC0,
-                                             std::optional<std::reference_wrapper<std::ostream>> log) const
-    {
-        auto &logger = Logger::instance();
-        logger.write(TORCHFEA_LOG_INFO, log_name, "------------------------ FEA Start ------------------------");
-        m_continuation.validate();
-        if (!std::isfinite(tol_error) || tol_error <= 0 || maximum_iteration < 1)
-            throw std::invalid_argument("Invalid static solve configuration");
-        const auto started = SolverClock::now();
-        const int count = analysis.size();
-        if (count == 0 || (GC0.size() && GC0.size() != count))
-            throw std::invalid_argument("Invalid initial equilibrium coordinate count");
-        Vector accepted = GC0.size() ? GC0 : Vector::Zero(count);
-        StaticResult result{};
-        const double factor = _solve_with_cutback(analysis, accepted, result, log);
-        analysis.set_load_factor(factor);
-        logger.write(TORCHFEA_LOG_INFO, log_name, "total_iter:", result.m_iterations,
-                     ", total_time:", fixed_decimal(elapsed(started, SolverClock::now())));
-        auto state = analysis.evaluate(accepted, true);
-        result.m_energy = state.m_energy;
-        result.m_residual = state.m_residual.lpNorm<Eigen::Infinity>();
-        result.GC.assign(accepted.begin(), accepted.end());
-        const auto displacement = analysis.displacement(accepted).contiguous();
-        result.m_displacement.resize(displacement.size(0));
-        std::memcpy(result.m_displacement.data(), displacement.const_data_ptr<double>(),
-                    displacement.nbytes());
-        result.work_conditions = analysis.work_conditions();
-        result.total_time = elapsed(started, SolverClock::now());
-        result.converged = factor >= 1 - 1e-14;
-        result.m_load_factor = factor;
-        logger.write(TORCHFEA_LOG_INFO, log_name, "max_error:", scientific_decimal(result.m_residual));
-        logger.write(TORCHFEA_LOG_INFO, log_name, "------------------------ FEA Finished ------------------------");
-        return result;
+        const auto alpha = fixed_decimal(p_alpha), total = fixed_decimal(p_total);
+        const auto energy = scientific_decimal(p_energy), delta = scientific_decimal(p_delta_energy);
+        const auto error = scientific_decimal(p_error);
+        const auto assemble = fixed_decimal(p_times[0]), linear = fixed_decimal(p_times[1]);
+        const auto search = fixed_decimal(p_times[2]), step = fixed_decimal(p_times[3]);
+        print_iteration_row(p_iteration, {
+            {"iter", std::to_string(p_iteration), 8}, {"alpha", alpha, 8}, {"total", total, 8},
+            {"energy", energy, 15}, {"delta_energy", delta, 15}, {"error", error, 15},
+            {"Ktime", assemble, 10}, {"linear", linear, 10}, {"search", search, 10}, {"step", step, 10}});
+        Logger::instance().write(
+            TORCHFEA_LOG_DEBUG, log_name, "iter:", p_iteration, ", alpha:", alpha,
+            ", total_time:", total, ", energy:", energy, ", delta_energy:", delta, ", error:", error,
+            ", Ktime:", assemble, ", linear:", linear, ", search:", search, ", step:", step);
     }
 } // namespace torchfea

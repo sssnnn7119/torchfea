@@ -34,12 +34,13 @@ namespace torchfea
 
         struct SavedAssembly : torch::CustomClassHolder
         {
+            std::shared_ptr<const Assembly> m_assembly;
+
             /// Retains an immutable assembly for the autograd context.
             ///
             /// @param[in] p_assembly Geometry, constraints and loads of the analysis.
             explicit SavedAssembly(std::shared_ptr<const Assembly> p_assembly)
                 : m_assembly(std::move(p_assembly)) {}
-            std::shared_ptr<const Assembly> m_assembly;
         };
 
         class Equilibrium : public torch::autograd::Function<Equilibrium>

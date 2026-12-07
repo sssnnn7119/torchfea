@@ -41,6 +41,10 @@ namespace torchfea
                                                 const std::optional<Tensor> &rotation_matrix = {}) const;
 
       private:
+        Tensor nodes; ///< Reference coordinates in local node order.
+        std::vector<std::pair<ElementBlock, std::optional<MaterialRegion>>> m_element_blocks;
+        std::vector<std::shared_ptr<const BaseElement>> elems; ///< Initialized element blocks with their materials.
+
         /// Integrates the local internal forces and the requested tangent.
         /// @param[in] RGC Cartesian displacements in this part's node order.
         /// @param[in] rotation_matrix Rotation from part coordinates into the instance's frame.
@@ -48,10 +52,6 @@ namespace torchfea
         /// @return Local force indices and values followed by the optional COO tangent.
         std::vector<Tensor> structural_stiffness(const Tensor &RGC, const std::optional<Tensor> &rotation_matrix,
                                                 bool if_onlyforce) const;
-
-        Tensor nodes; ///< Reference coordinates in local node order.
-        std::vector<std::pair<ElementBlock, std::optional<MaterialRegion>>> m_element_blocks;
-        std::vector<std::shared_ptr<const BaseElement>> elems; ///< Initialized element blocks with their materials.
     };
 
     /// Places a part's contributions in the assembly's redundant coordinates.
@@ -76,6 +76,12 @@ namespace torchfea
         std::vector<Tensor> structural_stiffness(at::TensorList RGC, bool if_onlyforce = false) const;
 
       private:
+        std::string part_name; ///< Name of the source part in the assembly.
+        std::optional<Tensor> _translation; ///< Cartesian translation from the part origin.
+        std::optional<Tensor> _rotation; ///< Exponential-map rotation of the part axes.
+        std::optional<Tensor> rotation_matrix; ///< Rotation from part axes into the placed frame.
+        std::shared_ptr<const Part> part; ///< Initialized local part shared by instances.
+
         /// Places the part's reference nodes in the assembly coordinate frame.
         /// @param[in] p_nodes Local reference nodes of the source part.
         /// @return Placed reference nodes, retaining placement and geometry derivatives.
@@ -86,11 +92,5 @@ namespace torchfea
         /// @param[in] RGC_index Index of this instance's coordinate block.
         /// @param[in] p_first_node Offset of the first node in the placed mesh.
         void initialize(std::shared_ptr<const Part> p_part, int64_t RGC_index, int64_t p_first_node);
-
-        std::string part_name; ///< Name of the source part in the assembly.
-        std::optional<Tensor> _translation; ///< Cartesian translation from the part origin.
-        std::optional<Tensor> _rotation; ///< Exponential-map rotation of the part axes.
-        std::optional<Tensor> rotation_matrix; ///< Rotation from part axes into the placed frame.
-        std::shared_ptr<const Part> part; ///< Initialized local part shared by instances.
     };
 } // namespace torchfea

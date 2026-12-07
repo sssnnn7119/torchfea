@@ -36,6 +36,25 @@ namespace torchfea
         bool m_strict_tolerance = false;
         int maximum_iteration = 10000;
         Continuation m_continuation;
+
+        /// Solves reduced equilibrium by Newton iteration with an energy line search.
+        ///
+        /// @param[in,out] analysis Initialized assembly with per-solve load factors.
+        /// @param[in] GC0 Starting coordinates in reduced degree-of-freedom order.
+        /// @param[in] log Optional stream borrowed for the duration of the solve.
+        /// @return Nodal displacement, reduced coordinates and convergence statistics.
+        /// @throws std::runtime_error If equilibrium or factorization fails.
+        StaticResult solve(Assembly &analysis, const Vector &GC0 = Vector{},
+                           std::optional<std::reference_wrapper<std::ostream>> log = std::nullopt) const;
+
+        /// Returns the reduced residual and the COO indices and values of its analytic tangent.
+        ///
+        /// @param[in] p_assembly Geometry, constraints and loads of the analysis.
+        /// @param[in] p_gc Independent generalized coordinates.
+        /// @param[in] RGC Optional full state at which to assemble forces and tangent.
+        /// @return Reduced residual and the COO indices and values of its analytic tangent.
+        std::tuple<Tensor, Tensor, Tensor> get_stiffness_matrix(const Assembly &p_assembly,
+                                                                const Tensor &p_gc, const Tensor &RGC = {}) const;
         /// Computes the load columns of dGC/dp at equilibrium, in the caller's load order.
         ///
         /// @param[in] p_assembly Geometry, constraints and loads of the analysis.
@@ -45,15 +64,25 @@ namespace torchfea
         /// @return Load columns of dGC/dp at equilibrium, in the caller's load order.
         Tensor get_jacobian(const Assembly &p_assembly, const Tensor &p_gc, at::IntArrayRef p_columns,
                             const std::function<Tensor(const Tensor &)> &p_solve = {}) const;
-        /// Returns the reduced residual and the COO indices and values of its analytic tangent.
-        ///
-        /// @param[in] p_assembly Geometry, constraints and loads of the analysis.
-        /// @param[in] p_gc Independent generalized coordinates.
-        /// @param[in] RGC Optional full state at which to assemble forces and tangent.
-        /// @return Reduced residual and the COO indices and values of its analytic tangent.
-        std::tuple<Tensor, Tensor, Tensor> get_stiffness_matrix(const Assembly &p_assembly,
-                                                                const Tensor &p_gc, const Tensor &RGC = {}) const;
 
+        /// Solves K^T W = -dJ/dGC using the analytic tangent at the converged state.
+        /// @param[in] p_assembly Model at the solved work conditions.
+        /// @param[in] p_gc Converged generalized coordinates.
+        /// @param[in] p_objective_gc Objective gradient in reduced coordinates.
+        /// @return Adjoint vector in the same coordinate order.
+        at::Tensor solve_adjoint(const Assembly &p_assembly, const at::Tensor &p_gc,
+                                 const at::Tensor &p_objective_gc) const;
+        /// Combines the direct objective derivative with the equilibrium adjoint contribution.
+        ///
+        /// @param[in] p_assembly Assembly at the solved work conditions and design.
+        /// @param[in] p_gc Converged independent coordinates.
+        /// @param[in] p_objective_gc Partial derivative of the objective with respect to GC.
+        /// @param[in] p_objective_design Direct design derivative at fixed GC, undefined if absent.
+        /// @param[in] p_work_derivative Computes the design derivative of W.T R at fixed GC and W.
+        /// @return Total derivative in the shape and dtype of the design gradient.
+        at::Tensor get_sensitivity(const Assembly &p_assembly, const at::Tensor &p_gc,
+                                   const at::Tensor &p_objective_gc, const at::Tensor &p_objective_design,
+                                   const std::function<at::Tensor(const at::Tensor &)> &p_work_derivative) const;
         /// Differentiates a scalar objective of the equilibrium coordinates and load Jacobian.
         /// @param[in] p_objective Objective on the retained autograd graph.
         /// @param[in] p_design Independent tensor of design variables.
@@ -105,35 +134,23 @@ namespace torchfea
         /// @return Work contraction with respect to the design tensor.
         static Tensor design_derivative(const Tensor &p_work, const Tensor &p_design);
 
-        /// Solves K^T W = -dJ/dGC using the analytic tangent at the converged state.
-        /// @param[in] p_assembly Model at the solved work conditions.
-        /// @param[in] p_gc Converged generalized coordinates.
-        /// @param[in] p_objective_gc Objective gradient in reduced coordinates.
-        /// @return Adjoint vector in the same coordinate order.
-        at::Tensor solve_adjoint(const Assembly &p_assembly, const at::Tensor &p_gc,
-                                 const at::Tensor &p_objective_gc) const;
-        /// Combines the direct objective derivative with the equilibrium adjoint contribution.
-        ///
-        /// @param[in] p_assembly Assembly at the solved work conditions and design.
-        /// @param[in] p_gc Converged independent coordinates.
-        /// @param[in] p_objective_gc Partial derivative of the objective with respect to GC.
-        /// @param[in] p_objective_design Direct design derivative at fixed GC, undefined if absent.
-        /// @param[in] p_work_derivative Computes the design derivative of W.T R at fixed GC and W.
-        /// @return Total derivative in the shape and dtype of the design gradient.
-        at::Tensor get_sensitivity(const Assembly &p_assembly, const at::Tensor &p_gc,
-                                   const at::Tensor &p_objective_gc, const at::Tensor &p_objective_design,
-                                   const std::function<at::Tensor(const at::Tensor &)> &p_work_derivative) const;
-        /// Solves reduced equilibrium by Newton iteration with an energy line search.
-        ///
-        /// @param[in,out] analysis Initialized assembly with per-solve load factors.
-        /// @param[in] GC0 Starting coordinates in reduced degree-of-freedom order.
-        /// @param[in] log Optional stream borrowed for the duration of the solve.
-        /// @return Nodal displacement, reduced coordinates and convergence statistics.
-        /// @throws std::runtime_error If equilibrium or factorization fails.
-        StaticResult solve(Assembly &analysis, const Vector &GC0 = Vector{},
-                           std::optional<std::reference_wrapper<std::ostream>> log = std::nullopt) const;
-
       private:
+        /// Advances the load factor and cuts back unsuccessful increments.
+        /// @param[in,out] analysis Analysis supplying the current load factors and residuals.
+        /// @param[in,out] GC Last accepted generalized coordinates.
+        /// @param[in,out] result Iteration count and timings of the accepted state.
+        /// @param[in] log Optional stream for iteration diagnostics.
+        /// @return Last accepted continuation factor.
+        double _solve_with_cutback(Assembly &analysis, Vector &GC, StaticResult &result,
+                                   std::optional<std::reference_wrapper<std::ostream>> log) const;
+        /// Attempts a Newton solve at the current load factor.
+        /// @param[in,out] p_potential Assembly supplying energy, residual and tangent.
+        /// @param[in,out] p_gc Independent generalized coordinates.
+        /// @param[in,out] p_trial State and diagnostics for this trial increment.
+        /// @param[in] p_log Optional stream for iteration diagnostics.
+        /// @return Whether the increment converged.
+        bool _solve_iteration(Assembly &p_potential, Vector &p_gc, StaticResult &p_trial,
+                             std::optional<std::reference_wrapper<std::ostream>> p_log) const;
         /// Searches for a step satisfying the decrease condition on the total potential.
         /// @param[in,out] analysis Analysis for the current load increment.
         /// @param[in] GC Current independent coordinates.
@@ -143,14 +160,7 @@ namespace torchfea
         /// @return Step scale, trial energy and trial coordinates.
         std::tuple<double, double, Vector> _line_search(Assembly &analysis, const Vector &GC,
                                                       const Vector &direction, double initial_energy, double slope) const;
-        /// Advances the load factor and cuts back unsuccessful increments.
-        /// @param[in,out] analysis Analysis supplying the current load factors and residuals.
-        /// @param[in,out] GC Last accepted generalized coordinates.
-        /// @param[in,out] result Iteration count and timings of the accepted state.
-        /// @param[in] log Optional stream for iteration diagnostics.
-        /// @return Last accepted continuation factor.
-        double _solve_with_cutback(Assembly &analysis, Vector &GC, StaticResult &result,
-                                   std::optional<std::reference_wrapper<std::ostream>> log) const;
+
         /// Prints the static iteration table and writes its DEBUG record.
         /// @param[in] p_iteration One-based nonlinear iteration number.
         /// @param[in] p_alpha Accepted line-search step size.
@@ -161,14 +171,5 @@ namespace torchfea
         /// @param[in] p_times Assembly, linear solve, line search and total step durations in seconds.
         static void print_iteration(int64_t p_iteration, double p_alpha, double p_total, double p_energy,
                                     double p_delta_energy, double p_error, const std::array<double, 4> &p_times);
-
-        /// Attempts a Newton solve at the current load factor.
-        /// @param[in,out] p_potential Assembly supplying energy, residual and tangent.
-        /// @param[in,out] p_gc Independent generalized coordinates.
-        /// @param[in,out] p_trial State and diagnostics for this trial increment.
-        /// @param[in] p_log Optional stream for iteration diagnostics.
-        /// @return Whether the increment converged.
-        bool _solve_iteration(Assembly &p_potential, Vector &p_gc, StaticResult &p_trial,
-                             std::optional<std::reference_wrapper<std::ostream>> p_log) const;
     };
 } // namespace torchfea

@@ -46,6 +46,13 @@ namespace torchfea
         }
 
       private:
+        std::mutex m_mutex;
+        std::atomic<int> m_minimum{INT32_MAX};
+        bool m_enabled = false;
+        int m_console_level = TORCHFEA_LOG_INFO, m_file_level = TORCHFEA_LOG_INFO;
+        std::filesystem::path m_file_path;
+        std::ofstream m_file;
+
         /// Initializes the native logger.
         Logger() = default;
         /// Writes a message to the enabled logging destinations.
@@ -54,11 +61,5 @@ namespace torchfea
         /// @param[in] p_name Registered name used for lookup.
         /// @param[in] p_message Text of the log record.
         void emit(int p_level, std::string_view p_name, std::string_view p_message);
-        std::mutex m_mutex;
-        std::atomic<int> m_minimum{INT32_MAX};
-        bool m_enabled = false;
-        int m_console_level = TORCHFEA_LOG_INFO, m_file_level = TORCHFEA_LOG_INFO;
-        std::filesystem::path m_file_path;
-        std::ofstream m_file;
     };
 } // namespace torchfea

@@ -13,14 +13,6 @@ namespace torchfea
     {
     }
 
-    Serializable::Fields Pressure::_serialize() const
-    {
-        auto fields = BaseLoad::_serialize();
-        fields.emplace("instance_name", instance_name);
-        fields.emplace("surface_set", surface_set);
-        return fields;
-    }
-
     void Pressure::validate_target(const PlacedMesh &p_part, size_t) const
     {
         if (!p_part.m_surfaces.contains(p_part.table_name(instance_name, surface_set)))
@@ -109,50 +101,6 @@ namespace torchfea
         return -_parameters[0] * V;
     }
 
-    Pressure::FaceEvaluation Pressure::evaluate_triangles(const Tensor &p_positions, bool p_derivatives,
-                                                          bool p_tangent)
-    {
-        const auto first = p_positions.select(1, 0);
-        const auto second = p_positions.select(1, 1);
-        const auto third = p_positions.select(1, 2);
-        const auto normal = at::cross(second, third, 1);
-        FaceEvaluation response;
-        response.m_energy = (first * normal).sum(1) / 6;
-        if (p_derivatives)
-        {
-            // Differentiate the oriented triple product. This also works for a face through the origin.
-            response.m_residual =
-                at::cat({normal, at::cross(third, first, 1), at::cross(first, second, 1)}, 1) / 6;
-            if (!p_tangent)
-            {
-                return response;
-            }
-            const auto cross_matrix = [](const Tensor &p_vector) {
-                const auto x = p_vector.select(1, 0), y = p_vector.select(1, 1), z = p_vector.select(1, 2);
-                const auto zero = at::zeros_like(x);
-                return at::stack({zero, -z, y, z, zero, -x, -y, x, zero}, 1).view({-1, 3, 3});
-            };
-            const auto skew_first = cross_matrix(first), skew_second = cross_matrix(second),
-                       skew_third = cross_matrix(third), zero = at::zeros_like(skew_first);
-            response.m_tangent = at::cat({at::cat({zero, -skew_third, skew_second}, 2),
-                                          at::cat({skew_third, zero, -skew_first}, 2),
-                                          at::cat({-skew_second, skew_first, zero}, 2)},
-                                         1) /
-                                 6;
-        }
-        return response;
-    }
-
-    Pressure::FaceQuadrature Pressure::prepare_quadrature(int64_t p_face_width, at::Device p_device)
-    {
-        if (p_face_width == 3)
-            return {};
-        const auto &surface = reference_surface(surface_name(p_face_width));
-        const auto [shape_values, shape_gradients] = surface.shape_functions();
-        return {at::cat({shape_values.unsqueeze(1), shape_gradients}, 1).to(p_device),
-                at::tensor(surface.reference().m_weights, at::kDouble).to(p_device) / 3};
-    }
-
     Pressure::FaceEvaluation Pressure::evaluate_faces(const Tensor &p_positions, bool p_derivatives, bool p_tangent)
     {
         const auto quadrature = prepare_quadrature(p_positions.size(1), p_positions.device());
@@ -232,5 +180,57 @@ namespace torchfea
             result.push_back(at::cat(values));
         }
         return result;
+    }
+
+    Serializable::Fields Pressure::_serialize() const
+    {
+        auto fields = BaseLoad::_serialize();
+        fields.emplace("instance_name", instance_name);
+        fields.emplace("surface_set", surface_set);
+        return fields;
+    }
+
+    Pressure::FaceQuadrature Pressure::prepare_quadrature(int64_t p_face_width, at::Device p_device)
+    {
+        if (p_face_width == 3)
+            return {};
+        const auto &surface = reference_surface(surface_name(p_face_width));
+        const auto [shape_values, shape_gradients] = surface.shape_functions();
+        return {at::cat({shape_values.unsqueeze(1), shape_gradients}, 1).to(p_device),
+                at::tensor(surface.reference().m_weights, at::kDouble).to(p_device) / 3};
+    }
+
+    Pressure::FaceEvaluation Pressure::evaluate_triangles(const Tensor &p_positions, bool p_derivatives,
+                                                          bool p_tangent)
+    {
+        const auto first = p_positions.select(1, 0);
+        const auto second = p_positions.select(1, 1);
+        const auto third = p_positions.select(1, 2);
+        const auto normal = at::cross(second, third, 1);
+        FaceEvaluation response;
+        response.m_energy = (first * normal).sum(1) / 6;
+        if (p_derivatives)
+        {
+            // Differentiate the oriented triple product. This also works for a face through the origin.
+            response.m_residual =
+                at::cat({normal, at::cross(third, first, 1), at::cross(first, second, 1)}, 1) / 6;
+            if (!p_tangent)
+            {
+                return response;
+            }
+            const auto cross_matrix = [](const Tensor &p_vector) {
+                const auto x = p_vector.select(1, 0), y = p_vector.select(1, 1), z = p_vector.select(1, 2);
+                const auto zero = at::zeros_like(x);
+                return at::stack({zero, -z, y, z, zero, -x, -y, x, zero}, 1).view({-1, 3, 3});
+            };
+            const auto skew_first = cross_matrix(first), skew_second = cross_matrix(second),
+                       skew_third = cross_matrix(third), zero = at::zeros_like(skew_first);
+            response.m_tangent = at::cat({at::cat({zero, -skew_third, skew_second}, 2),
+                                          at::cat({skew_third, zero, -skew_first}, 2),
+                                          at::cat({-skew_second, skew_first, zero}, 2)},
+                                         1) /
+                                 6;
+        }
+        return response;
     }
 } // namespace torchfea

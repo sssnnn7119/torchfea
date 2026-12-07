@@ -94,6 +94,18 @@ namespace torchfea
         friend class BaseObj;
 
       public:
+        // Execution device for element integration and nodal assembly. ABI arrays remain host-owned.
+        at::Device m_device{at::kCPU};
+        std::shared_ptr<const PlacedMesh> m_placed_mesh; ///< Placed mesh and global table indices shared by the analysis.
+        std::map<std::string, std::optional<std::vector<int>>> m_node_set_changes; ///< Replaced or deleted sets.
+        std::set<std::string> m_disabled_instances; ///< Placements whose solid elements are inactive.
+        std::map<std::string, std::vector<MaterialRegion>> m_material_overrides;
+        std::vector<RegisteredLoad> m_loads;
+        std::vector<std::pair<std::string, std::shared_ptr<const BaseBoundary>>> m_boundaries;
+        std::vector<ReferencePoint> m_reference_points;
+        std::vector<Couple> m_constraints;
+        WorkCondition m_work_conditions; ///< Named state of authored objects, including inactive entries.
+
         /// Creates an empty assembly with independent registries for its model objects.
         Assembly() = default;
 
@@ -119,17 +131,15 @@ namespace torchfea
 
         /// Initializes the registered model objects, coordinates and integration data.
         void initialize();
-
-        /// Prepares the coordinates and integration data of a mesh supplied without editable definitions.
-        /// @param[in] p_with_tangent Whether to cache element tangent indices.
-        void initialize_placed_mesh(bool p_with_tangent = true);
-
         /// Reinitializes the active conditions and their integration data while preserving RGC.
         void refresh_coordinates();
 
         /// Links each registered instance to its part after the model objects are restored.
         /// @throws std::out_of_range If an instance names an unregistered part.
         void link_instance_parts();
+        /// Prepares the coordinates and integration data of a mesh supplied without editable definitions.
+        /// @param[in] p_with_tangent Whether to cache element tangent indices.
+        void initialize_placed_mesh(bool p_with_tangent = true);
 
         /// Copies the initialized assembly with the current design values for an independent solve.
         /// @param[in] p_load_parameters Optional contiguous CPU float64 load values in solver order.
@@ -141,6 +151,9 @@ namespace torchfea
         /// Copies initialized model data for read-only use by a solver or binding.
         /// @return Assembly sharing immutable geometry and independent registered load tensors.
         Assembly analysis_copy() const;
+        /// Collects the differentiable inputs consumed by the solver's tensor operators.
+        /// @return Placed reference nodes of shape [node_count, 3] and a flat active load tensor.
+        std::tuple<at::Tensor, at::Tensor> variables() const;
 
         /// Returns the prefix sums of redundant coordinate counts.
         /// @return Block offsets in assembly order, including the final total.
@@ -155,7 +168,15 @@ namespace torchfea
         {
             return _RGC;
         }
+        /// Returns the independent coordinates of the current state.
+        /// @return Reduced coordinates, or an initial zero vector if only the mesh was compiled.
+        /// @throws c10::ValueError If the coordinate reduction has not been initialized.
+        at::Tensor generalized_coordinates() const;
 
+        /// Records a solved state in the assembly's redundant coordinate blocks.
+        /// @param[in] p_generalized_coordinates Independent coordinates in solver order.
+        /// @throws c10::ValueError If the coordinate reduction has not been initialized.
+        void set_generalized_coordinates(const at::Tensor &p_generalized_coordinates);
         /// Expands a reduced state into the coordinate blocks of the editable model objects.
         /// @param[in] GC Independent coordinates in solver order.
         /// @return Redundant blocks in layout order, including empty non-geometric blocks.
@@ -167,74 +188,13 @@ namespace torchfea
         /// @return Independent generalized coordinates in solver order.
         /// @throws c10::ValueError If the coordinate reduction has not been initialized.
         at::Tensor _RGC2GC(const std::vector<at::Tensor> &RGC) const;
-
-        /// Returns the independent coordinates of the current state.
-        /// @return Reduced coordinates, or an initial zero vector if only the mesh was compiled.
-        /// @throws c10::ValueError If the coordinate reduction has not been initialized.
-        at::Tensor generalized_coordinates() const;
-
-        /// Records a solved state in the assembly's redundant coordinate blocks.
-        /// @param[in] p_generalized_coordinates Independent coordinates in solver order.
-        /// @throws c10::ValueError If the coordinate reduction has not been initialized.
-        void set_generalized_coordinates(const at::Tensor &p_generalized_coordinates);
-
         /// Returns the retained-coordinate mask for each placed object.
         /// @return Boolean masks with the shapes and order of the redundant coordinate blocks.
         /// @throws c10::ValueError If the active reduction and redundant layout differ.
         std::vector<at::Tensor> retained_dofs() const;
-
-        /// Collects the differentiable inputs consumed by the solver's tensor operators.
-        /// @return Placed reference nodes of shape [node_count, 3] and a flat active load tensor.
-        std::tuple<at::Tensor, at::Tensor> variables() const;
-
-        /// Captures current work conditions for solver output or replay.
-        /// @return Activation flags and independent copies of the registered load values.
-        WorkCondition get_work_conditions() const;
-
-        /// Restores activation flags and load values by registration name.
-        /// @param[in] p_conditions Saved flags and load values to restore.
-        /// @return Whether any activation flags changed and the reduction must be rebuilt.
-        bool set_work_conditions(const WorkCondition &p_conditions);
-
-        // Execution device for element integration and nodal assembly. ABI arrays remain host-owned.
-        at::Device m_device{at::kCPU};
-        std::shared_ptr<const PlacedMesh> m_placed_mesh; ///< Placed mesh and global table indices shared by the analysis.
-        std::map<std::string, std::optional<std::vector<int>>> m_node_set_changes; ///< Replaced or deleted sets.
-        std::set<std::string> m_disabled_instances; ///< Placements whose solid elements are inactive.
-        /// Queries whether the solid block contributes internal energy and activates nodal DOFs.
-        ///
-        /// @param[in] p_block Placed element-block name.
-        /// @return Whether the block belongs to an enabled instance.
-        bool block_enabled(const std::string &p_block) const;
-        std::map<std::string, std::vector<MaterialRegion>> m_material_overrides;
-        std::vector<RegisteredLoad> m_loads;
-        std::vector<std::pair<std::string, std::shared_ptr<const BaseBoundary>>> m_boundaries;
-        std::vector<ReferencePoint> m_reference_points;
-        std::vector<Couple> m_constraints;
-        WorkCondition m_work_conditions; ///< Named state of authored objects, including inactive entries.
-
-        /// Looks up a named node set after applying assembly edits.
-        /// @param[in] p_key Qualified node-set key in the placed mesh.
-        /// @return Borrowed node indices in assembly order, if the set exists.
-        std::optional<std::reference_wrapper<const std::vector<int>>> node_set(const std::string &p_key) const;
-        /// Resolves a node set used by a boundary or coupling.
-        /// @param[in] p_instance Registered name of the placed instance.
-        /// @param[in] p_node_set Local node-set name.
-        /// @return Borrowed global node indices of the selected set.
-        /// @throws std::invalid_argument If the instance or set does not exist.
-        const std::vector<int> &require_node_set(const std::string &p_instance, const std::string &p_node_set) const;
-
-        /// Returns the placed mesh used to initialize this analysis.
-        /// @return Borrowed placed mesh in assembly node order.
-        const PlacedMesh &placed_mesh() const { return *m_placed_mesh; }
-        /// @return Undeformed placed nodes, including their geometry graph when available.
-        Tensor placed_nodes() const;
-        /// Replaces the coordinates of a numerical mesh whose nodes are supplied independently.
-        /// @param[in] p_nodes Undeformed CPU coordinates in mesh order.
-        void set_placed_nodes(Tensor p_nodes);
-        /// Returns the current reference coordinates on the execution device.
-        /// @return Borrowed reference mesh retaining geometry derivatives.
-        const Tensor &reference_nodes() const { return m_device_reference; }
+        /// Counts coordinates in the reduced potential.
+        /// @return Reduced dimension.
+        int size() const;
         /// Returns the redundant coordinate block of a placed instance.
         /// @param[in] instance_name Registered instance name.
         /// @return Zero-based block index.
@@ -247,45 +207,69 @@ namespace torchfea
         /// @param[in] RGC_index Index of the block in assembly order.
         /// @return Offset in the full redundant layout.
         int64_t index_start(int64_t RGC_index) const { return _RGC_list_indexStart.at(RGC_index); }
+
+        /// Returns the placed mesh used to initialize this analysis.
+        /// @return Borrowed placed mesh in assembly node order.
+        const PlacedMesh &placed_mesh() const { return *m_placed_mesh; }
+        /// @return Undeformed placed nodes, including their geometry graph when available.
+        Tensor placed_nodes() const;
+        /// Replaces the coordinates of a numerical mesh whose nodes are supplied independently.
+        /// @param[in] p_nodes Undeformed CPU coordinates in mesh order.
+        void set_placed_nodes(Tensor p_nodes);
+        /// Returns the current reference coordinates on the execution device.
+        /// @return Borrowed reference mesh retaining geometry derivatives.
+        const Tensor &reference_nodes() const { return m_device_reference; }
         /// Returns the reference points in RGC order.
         /// @return Borrowed reference-point definitions.
         std::span<const ReferencePoint> reference_points() const { return m_reference_points; }
-        /// Counts coordinates in the reduced potential.
-        /// @return Reduced dimension.
-        int size() const;
+        /// Looks up a named node set after applying assembly edits.
+        /// @param[in] p_key Qualified node-set key in the placed mesh.
+        /// @return Borrowed node indices in assembly order, if the set exists.
+        std::optional<std::reference_wrapper<const std::vector<int>>> node_set(const std::string &p_key) const;
+        /// Resolves a node set used by a boundary or coupling.
+        /// @param[in] p_instance Registered name of the placed instance.
+        /// @param[in] p_node_set Local node-set name.
+        /// @return Borrowed global node indices of the selected set.
+        /// @throws std::invalid_argument If the instance or set does not exist.
+        const std::vector<int> &require_node_set(const std::string &p_instance, const std::string &p_node_set) const;
+        /// Queries whether the solid block contributes internal energy and activates nodal DOFs.
+        ///
+        /// @param[in] p_block Placed element-block name.
+        /// @return Whether the block belongs to an enabled instance.
+        bool block_enabled(const std::string &p_block) const;
+        /// Invalidates source-part sharing after changing a placed element block's material.
+        /// @param[in] p_block Qualified element block name.
+        void invalidate_part_material(const std::string &p_block);
+        /// Invalidates source-part sharing when the caller replaces independent placed nodes.
+        void invalidate_part_geometry();
+
+        /// Adds a reference point in the undeformed configuration.
+        /// @param[in] p_reference Reference point in model coordinates.
+        /// @return Zero-based reference point index.
+        int add_reference_point(ReferencePoint p_reference);
+        /// Couples a node set to an existing reference point.
+        /// @param[in] p_constraint Instance, node set and reference point index.
+        void add_constraint(Couple p_constraint);
+        /// Registers a load in assembly order.
+        ///
+        /// @param[in] p_name Registered name of the load.
+        /// @param[in] p_load Concrete load moved into the assembly.
+        void add_load(std::string p_name, RegisteredLoad::Model p_load);
+
+        /// Captures current work conditions for solver output or replay.
+        /// @return Activation flags and independent copies of the registered load values.
+        WorkCondition get_work_conditions() const;
+
+        /// Restores activation flags and load values by registration name.
+        /// @param[in] p_conditions Saved flags and load values to restore.
+        /// @return Whether any activation flags changed and the reduction must be rebuilt.
+        bool set_work_conditions(const WorkCondition &p_conditions);
         /// Returns the load values captured at initialization.
         const WorkCondition &work_conditions() const { return m_work_conditions; }
         /// Scales the applied loads for a continuation increment.
         ///
         /// @param[in] factor Fraction of the prescribed load reached by the solve.
         void set_load_factor(double factor);
-
-        /// Assembles the total potential and requested derivatives.
-        /// @param[in] p_generalized_coordinates Reduced translations and reference-point rotations.
-        /// @param[in] p_derivatives Requests the tangent and kinematic derivatives.
-        /// @param[in] RGC Optional full state at which to evaluate the contributions.
-        /// @return Energy and requested reduced equilibrium operators.
-        Evaluation evaluate(const Vector &p_generalized_coordinates, bool p_derivatives, const Tensor &RGC = {});
-        /// Assembles differentiable reduced forces using the initialized cell and coordinate data.
-        /// @param[in] GC Independent generalized coordinates on the autograd graph.
-        /// @param[in] RGC Optional full state at which to evaluate the forces.
-        /// @return Reduced residual retaining derivatives through the kinematic map.
-        Tensor assemble_force(const Tensor &GC, const Tensor &RGC = {}) const;
-        /// Expands generalized coordinates to the nodal displacement field.
-        /// @param[in] p_generalized_coordinates Reduced translations and reference-point rotations.
-        /// @return Cartesian displacements in node order.
-        Tensor displacement(const Vector &p_generalized_coordinates) const;
-
-        /// Assembles the differentiable total potential of the elements and loads.
-        /// @param[in] GC Independent generalized coordinates.
-        /// @param[in] RGC Optional full state at which to evaluate the potential.
-        /// @return Scalar total potential energy.
-        Tensor potential_energy(const Tensor &GC, const Tensor &RGC = {}) const;
-        /// Registers a load in assembly order.
-        ///
-        /// @param[in] p_name Registered name of the load.
-        /// @param[in] p_load Concrete load moved into the assembly.
-        void add_load(std::string p_name, RegisteredLoad::Model p_load);
         /// Counts the scalar parameters across registered loads.
         ///
         /// @return Number of scalar load parameters.
@@ -297,121 +281,29 @@ namespace torchfea
         /// Assigns parameter views to the registered numerical loads in assembly order.
         /// @param[in] p_parameters Flat CPU load tensor, including its design graph when available.
         void set_load_parameters(const Tensor &p_parameters);
-        /// Adds a reference point in the undeformed configuration.
-        /// @param[in] p_reference Reference point in model coordinates.
-        /// @return Zero-based reference point index.
-        int add_reference_point(ReferencePoint p_reference);
-        /// Couples a node set to an existing reference point.
-        /// @param[in] p_constraint Instance, node set and reference point index.
-        void add_constraint(Couple p_constraint);
-        /// Invalidates source-part sharing after changing a placed element block's material.
-        /// @param[in] p_block Qualified element block name.
-        void invalidate_part_material(const std::string &p_block);
-        /// Invalidates source-part sharing when the caller replaces independent placed nodes.
-        void invalidate_part_geometry();
+
+        /// Assembles the differentiable total potential of the elements and loads.
+        /// @param[in] GC Independent generalized coordinates.
+        /// @param[in] RGC Optional full state at which to evaluate the potential.
+        /// @return Scalar total potential energy.
+        Tensor potential_energy(const Tensor &GC, const Tensor &RGC = {}) const;
+        /// Assembles differentiable reduced forces using the initialized cell and coordinate data.
+        /// @param[in] GC Independent generalized coordinates on the autograd graph.
+        /// @param[in] RGC Optional full state at which to evaluate the forces.
+        /// @return Reduced residual retaining derivatives through the kinematic map.
+        Tensor assemble_force(const Tensor &GC, const Tensor &RGC = {}) const;
+        /// Assembles the total potential and requested derivatives.
+        /// @param[in] p_generalized_coordinates Reduced translations and reference-point rotations.
+        /// @param[in] p_derivatives Requests the tangent and kinematic derivatives.
+        /// @param[in] RGC Optional full state at which to evaluate the contributions.
+        /// @return Energy and requested reduced equilibrium operators.
+        Evaluation evaluate(const Vector &p_generalized_coordinates, bool p_derivatives, const Tensor &RGC = {});
+        /// Expands generalized coordinates to the nodal displacement field.
+        /// @param[in] p_generalized_coordinates Reduced translations and reference-point rotations.
+        /// @return Cartesian displacements in node order.
+        Tensor displacement(const Vector &p_generalized_coordinates) const;
 
       private:
-        /// Initializes enabled boundaries and orders constraints by their RGC dependencies.
-        void _initialize_enabled_objects();
-
-        /// Orders the active constraints by their redundant-coordinate dependencies.
-        /// @param[in] p_constraint_names Registered constraint names in caller order.
-        /// @param[in] p_read_indices Per-constraint tensors of zero-based input DOF indices.
-        /// @param[in] p_write_indices Per-constraint tensors of zero-based output DOF indices.
-        /// @return Constraint names in coordinate-reconstruction order.
-        /// @throws c10::ValueError If the lists differ in length, writers overlap or a cycle exists.
-        static std::vector<std::string> _build_constraint_execution_plan(
-            const std::vector<std::string> &p_constraint_names, at::TensorList p_read_indices,
-            at::TensorList p_write_indices);
-
-        /// Views a flat redundant state as one field per placed object.
-        /// @param[in] RGC_flat Flat redundant displacements and rotations.
-        /// @return Shared views in assembly order.
-        std::vector<Tensor> _RGC_fields(const Tensor &RGC_flat) const;
-        /// Sums the structural and load contributions to the total potential.
-        /// @param[in] RGC Redundant coordinates in assembly order.
-        /// @return Internal strain energy minus the work of the loads.
-        Tensor _total_Potential_Energy(at::TensorList RGC) const;
-
-        /// Appends COO tangent entries in the full RGC layout.
-        /// @param[in] K_indices Index pairs of shape [2, nonzeros].
-        /// @param[in] K_values Tangent values in matching order.
-        /// @param[in] p_weight Weight of this contribution to the total potential.
-        /// @param[in,out] p_entries Triplets accumulated for all contributions.
-        void append_tangent(const Tensor &K_indices, const Tensor &K_values, double p_weight,
-                            std::vector<Triplet> &p_entries) const;
-
-        /// Places the authored parts and initializes the assembly's active coordinate layout.
-        void _initialize_placed_model();
-        /// Prepares the enabled instances and loads after the mesh is placed.
-        /// @param[in] p_with_tangent Whether to cache element tangent indices.
-        void _initialize_evaluation(bool p_with_tangent);
-        /// Resolves the numerical index of a reference point after the RGC layout has been assigned.
-        /// @param[in] p_name Registered name of the reference point.
-        /// @return Zero-based index in the ordered reference-point registry.
-        int reference_index(const std::string &p_name) const;
-        /// Resolves a registered load's targets in the placed assembly.
-        /// @param[in,out] p_snapshot Numerical assembly receiving the concrete load.
-        /// @param[in] p_name Registered load name.
-        /// @param[in] p_definition Editable load with its prescribed parameters.
-        void place_load(Assembly &p_snapshot, const std::string &p_name,
-                        const DefinitionFields &p_definition) const;
-
-        /// Collects placed reference nodes while retaining geometry and placement gradients.
-        /// @return Tensor of shape [node_count, 3] in solver mesh order.
-        at::Tensor nodes() const;
-
-        /// Collects active load values while retaining parameter gradients.
-        /// @return Flat tensor in numerical assembly order.
-        at::Tensor parameters() const;
-
-        /// Copies the current constitutive parameters into a numerical snapshot.
-        /// @param[in,out] p_snapshot Snapshot whose material regions are refreshed.
-        void apply_materials(Assembly &p_snapshot) const;
-
-        /// Copies local part coordinates and rigid placements from their registered definitions.
-        /// @param[in,out] p_assembly Initialized assembly receiving the shared part geometry.
-        void _copy_part_placements(Assembly &p_assembly) const;
-
-        /// Initializes a part from the local connectivity and material assignments of a placement.
-        /// @param[in] p_instance_name Instance supplying the placed element tables.
-        /// @param[in] p_first_node First node of the placement in the global layout.
-        /// @param[in] p_nodes Reference nodes in the chosen part coordinate frame.
-        /// @param[in] p_with_tangent Whether to prepare element tangent indices.
-        /// @return Initialized local part, independent of the placed layout.
-        std::shared_ptr<const Part> _initialize_part(const std::string &p_instance_name, int64_t p_first_node,
-                                                    Tensor p_nodes, bool p_with_tangent) const;
-
-        /// Copies one placed element block's material regions with their design gradient edges.
-        /// @param[in,out] p_snapshot Snapshot that owns the copied material regions.
-        /// @param[in] p_block_key Element block key in the placed mesh.
-        /// @param[in] p_element_block Editable block owning its material assignments.
-        static void apply_block_materials(Assembly &p_snapshot, const std::string &p_block_key,
-                                          const DefinitionFields &p_element_block);
-
-        /// Computes an instance's current reference node positions.
-        /// @param[in] p_instance Editable instance supplying rotation and translation.
-        /// @param[in] p_part Editable part supplying positions in its local coordinate system.
-        /// @return Tensor of shape [node_count, 3] in assembly coordinates with its autograd edges.
-        static at::Tensor instance_coordinates(const DefinitionFields &p_instance,
-                                              const DefinitionFields &p_part);
-
-        /// Adds validated local indices to the mesh builder for one placed instance.
-        /// @param[in,out] p_mesh_builder Builder receiving the local index table.
-        /// @param[in] p_instance_index Zero-based instance index in mesh order.
-        /// @param[in] p_table_name Local name of the registered table.
-        /// @param[in] p_cell_type Element or face type, empty for a node set.
-        /// @param[in] p_node_indices Zero-based local node indices, with one row per cell for connectivity.
-        /// @throws c10::ValueError If indices are outside the native range or connectivity has the wrong width.
-        static void add_mesh_table(MeshBuilder &p_mesh_builder, size_t p_instance_index,
-                                   const std::string &p_table_name, const std::string &p_cell_type,
-                                   const at::Tensor &p_node_indices);
-
-        /// Checks an object's activation flag.
-        /// @param[in] p_object Editable definition with an optional activation flag.
-        /// @return Whether the object participates in the current analysis.
-        static bool is_enabled(const DefinitionFields &p_object);
-
         c10::intrusive_ptr<DefinitionRegistry> _parts = c10::make_intrusive<DefinitionRegistry>();
         c10::intrusive_ptr<DefinitionRegistry> _instances = c10::make_intrusive<DefinitionRegistry>();
         c10::intrusive_ptr<DefinitionRegistry> _loads = c10::make_intrusive<DefinitionRegistry>();
@@ -434,6 +326,101 @@ namespace torchfea
         Tensor m_device_reference; ///< Reference nodes on the integration device.
         std::vector<Instance> _instances_enabled; ///< Enabled placements with initialized part data.
         std::vector<RegisteredLoad> _loads_enabled; ///< Initialized loads with per-solve working parameters.
+
+        /// Initializes enabled boundaries and orders constraints by their RGC dependencies.
+        void _initialize_enabled_objects();
+        /// Checks an object's activation flag.
+        /// @param[in] p_object Editable definition with an optional activation flag.
+        /// @return Whether the object participates in the current analysis.
+        static bool is_enabled(const DefinitionFields &p_object);
+        /// Orders the active constraints by their redundant-coordinate dependencies.
+        /// @param[in] p_constraint_names Registered constraint names in caller order.
+        /// @param[in] p_read_indices Per-constraint tensors of zero-based input DOF indices.
+        /// @param[in] p_write_indices Per-constraint tensors of zero-based output DOF indices.
+        /// @return Constraint names in coordinate-reconstruction order.
+        /// @throws c10::ValueError If the lists differ in length, writers overlap or a cycle exists.
+        static std::vector<std::string> _build_constraint_execution_plan(
+            const std::vector<std::string> &p_constraint_names, at::TensorList p_read_indices,
+            at::TensorList p_write_indices);
+
+        /// Places the authored parts and initializes the assembly's active coordinate layout.
+        void _initialize_placed_model();
+        /// Computes an instance's current reference node positions.
+        /// @param[in] p_instance Editable instance supplying rotation and translation.
+        /// @param[in] p_part Editable part supplying positions in its local coordinate system.
+        /// @return Tensor of shape [node_count, 3] in assembly coordinates with its autograd edges.
+        static at::Tensor instance_coordinates(const DefinitionFields &p_instance,
+                                              const DefinitionFields &p_part);
+
+        /// Adds validated local indices to the mesh builder for one placed instance.
+        /// @param[in,out] p_mesh_builder Builder receiving the local index table.
+        /// @param[in] p_instance_index Zero-based instance index in mesh order.
+        /// @param[in] p_table_name Local name of the registered table.
+        /// @param[in] p_cell_type Element or face type, empty for a node set.
+        /// @param[in] p_node_indices Zero-based local node indices, with one row per cell for connectivity.
+        /// @throws c10::ValueError If indices are outside the native range or connectivity has the wrong width.
+        static void add_mesh_table(MeshBuilder &p_mesh_builder, size_t p_instance_index,
+                                   const std::string &p_table_name, const std::string &p_cell_type,
+                                   const at::Tensor &p_node_indices);
+        /// Copies local part coordinates and rigid placements from their registered definitions.
+        /// @param[in,out] p_assembly Initialized assembly receiving the shared part geometry.
+        void _copy_part_placements(Assembly &p_assembly) const;
+        /// Copies the current constitutive parameters into a numerical snapshot.
+        /// @param[in,out] p_snapshot Snapshot whose material regions are refreshed.
+        void apply_materials(Assembly &p_snapshot) const;
+        /// Copies one placed element block's material regions with their design gradient edges.
+        /// @param[in,out] p_snapshot Snapshot that owns the copied material regions.
+        /// @param[in] p_block_key Element block key in the placed mesh.
+        /// @param[in] p_element_block Editable block owning its material assignments.
+        static void apply_block_materials(Assembly &p_snapshot, const std::string &p_block_key,
+                                          const DefinitionFields &p_element_block);
+        /// Resolves the numerical index of a reference point after the RGC layout has been assigned.
+        /// @param[in] p_name Registered name of the reference point.
+        /// @return Zero-based index in the ordered reference-point registry.
+        int reference_index(const std::string &p_name) const;
+        /// Resolves a registered load's targets in the placed assembly.
+        /// @param[in,out] p_snapshot Numerical assembly receiving the concrete load.
+        /// @param[in] p_name Registered load name.
+        /// @param[in] p_definition Editable load with its prescribed parameters.
+        void place_load(Assembly &p_snapshot, const std::string &p_name,
+                        const DefinitionFields &p_definition) const;
+
+        /// Prepares the enabled instances and loads after the mesh is placed.
+        /// @param[in] p_with_tangent Whether to cache element tangent indices.
+        void _initialize_evaluation(bool p_with_tangent);
+        /// Initializes a part from the local connectivity and material assignments of a placement.
+        /// @param[in] p_instance_name Instance supplying the placed element tables.
+        /// @param[in] p_first_node First node of the placement in the global layout.
+        /// @param[in] p_nodes Reference nodes in the chosen part coordinate frame.
+        /// @param[in] p_with_tangent Whether to prepare element tangent indices.
+        /// @return Initialized local part, independent of the placed layout.
+        std::shared_ptr<const Part> _initialize_part(const std::string &p_instance_name, int64_t p_first_node,
+                                                    Tensor p_nodes, bool p_with_tangent) const;
+
+        /// Collects placed reference nodes while retaining geometry and placement gradients.
+        /// @return Tensor of shape [node_count, 3] in solver mesh order.
+        at::Tensor nodes() const;
+
+        /// Collects active load values while retaining parameter gradients.
+        /// @return Flat tensor in numerical assembly order.
+        at::Tensor parameters() const;
+
+        /// Views a flat redundant state as one field per placed object.
+        /// @param[in] RGC_flat Flat redundant displacements and rotations.
+        /// @return Shared views in assembly order.
+        std::vector<Tensor> _RGC_fields(const Tensor &RGC_flat) const;
+        /// Sums the structural and load contributions to the total potential.
+        /// @param[in] RGC Redundant coordinates in assembly order.
+        /// @return Internal strain energy minus the work of the loads.
+        Tensor _total_Potential_Energy(at::TensorList RGC) const;
+
+        /// Appends COO tangent entries in the full RGC layout.
+        /// @param[in] K_indices Index pairs of shape [2, nonzeros].
+        /// @param[in] K_values Tangent values in matching order.
+        /// @param[in] p_weight Weight of this contribution to the total potential.
+        /// @param[in,out] p_entries Triplets accumulated for all contributions.
+        void append_tangent(const Tensor &K_indices, const Tensor &K_values, double p_weight,
+                            std::vector<Triplet> &p_entries) const;
     };
 } // namespace torchfea
 
@@ -470,9 +457,16 @@ namespace torchfea
         Tensor expanded(const Tensor &p_gc) const;
 
       public:
+        /// Indexes free nodes and coupled nodes in the assembly.
+        /// @param[in] p_model Assembly from which the coordinate layout is built.
+        explicit ReducedCoordinates(const Assembly &p_model);
+
         /// Counts the independent generalized coordinates.
         /// @return Number of free degrees of freedom.
         int size() const;
+        /// Counts the redundant DOFs, including constrained and inactive coordinates.
+        /// @return Full RGC vector length.
+        size_t redundant_size() const { return m_dof.size(); }
         /// Builds the index map from full to independent coordinates.
         ///
         /// @return Index map from full to independent coordinates.
@@ -480,12 +474,7 @@ namespace torchfea
         {
             return at::tensor(m_dof, at::kLong);
         }
-        /// Counts the redundant DOFs, including constrained and inactive coordinates.
-        /// @return Full RGC vector length.
-        size_t redundant_size() const { return m_dof.size(); }
-        /// Indexes free nodes and coupled nodes in the assembly.
-        /// @param[in] p_model Assembly from which the coordinate layout is built.
-        explicit ReducedCoordinates(const Assembly &p_model);
+
         /// Maps the reduced state to nodal positions.
         /// @param[in] p_generalized_coordinates Reduced translations and reference-point rotations.
         /// @param[in] p_derivatives Requests the tangent and kinematic derivatives.
@@ -497,11 +486,6 @@ namespace torchfea
         /// @param[in] RGC Optional full state supplying constrained entries for the coordinate map.
         /// @return Flat redundant displacements and rotations after applying constraints.
         Tensor redundant_vector(const Tensor &p_gc, const Tensor &RGC = {}) const;
-        /// Expands generalized coordinates using tensor operations that retain shape and state derivatives.
-        ///
-        /// @param[in] p_gc Independent generalized coordinates.
-        /// @return Cartesian nodal displacement in mesh order.
-        Tensor displacement(const Tensor &p_gc) const;
         /// Reconstructs the individual redundant coordinate fields.
         ///
         /// @param[in] p_gc Independent generalized coordinates.
@@ -512,6 +496,12 @@ namespace torchfea
         /// @param[in] p_fields Fields.
         /// @return Independent components of the redundant fields.
         Tensor reduced(at::TensorList p_fields) const;
+        /// Expands generalized coordinates using tensor operations that retain shape and state derivatives.
+        ///
+        /// @param[in] p_gc Independent generalized coordinates.
+        /// @return Cartesian nodal displacement in mesh order.
+        Tensor displacement(const Tensor &p_gc) const;
+
         /// Contracts nodal forces with the second derivative of the rigid motion.
         /// @param[in] p_kinematics Current coordinate map and its rotational curvature.
         /// @param[in] p_force Residual in full RGC order.

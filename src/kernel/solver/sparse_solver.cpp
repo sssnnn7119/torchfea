@@ -116,6 +116,34 @@ namespace torchfea
         if (m_lu.info() != Eigen::Success)
             throw std::runtime_error("Failed to factorize the stiffness matrix");
     }
+
+    Vector SparseSolver::solve(const Vector &p_rhs) const
+    {
+        return solve_system(p_rhs, false);
+    }
+
+    Vector SparseSolver::solve_transposed(const Vector &p_rhs) const
+    {
+        return solve_system(p_rhs, true);
+    }
+
+    Vector SparseSolver::solve_system(const Vector &p_rhs, bool p_transpose) const
+    {
+        const std::lock_guard lock(m_solve_mutex);
+        Vector solution;
+        if (!m_use_lu)
+            solution = m_factor.solve(p_rhs);
+        else if (p_transpose)
+            solution = m_lu.transpose().solve(p_rhs);
+        else
+            solution = m_lu.solve(p_rhs);
+        if ((m_use_lu ? m_lu.info() : m_factor.info()) != Eigen::Success || !solution.allFinite())
+        {
+            throw std::runtime_error("Failed to solve the reduced linear system");
+        }
+        return solution;
+    }
+
     // The reference solver selects CG or direct factorization after symmetric diagonal scaling.
     Vector SparseSolver::newton_step(Sparse &p_matrix, const Vector &p_residual, c10::Device p_device,
                                      double p_previous_alpha)
@@ -169,32 +197,5 @@ namespace torchfea
                 throw std::runtime_error("dGC has nan or inf");
         }
         return m_previous_direction;
-    }
-
-    Vector SparseSolver::solve(const Vector &p_rhs) const
-    {
-        return solve_system(p_rhs, false);
-    }
-
-    Vector SparseSolver::solve_transposed(const Vector &p_rhs) const
-    {
-        return solve_system(p_rhs, true);
-    }
-
-    Vector SparseSolver::solve_system(const Vector &p_rhs, bool p_transpose) const
-    {
-        const std::lock_guard lock(m_solve_mutex);
-        Vector solution;
-        if (!m_use_lu)
-            solution = m_factor.solve(p_rhs);
-        else if (p_transpose)
-            solution = m_lu.transpose().solve(p_rhs);
-        else
-            solution = m_lu.solve(p_rhs);
-        if ((m_use_lu ? m_lu.info() : m_factor.info()) != Eigen::Success || !solution.allFinite())
-        {
-            throw std::runtime_error("Failed to solve the reduced linear system");
-        }
-        return solution;
     }
 } // namespace torchfea

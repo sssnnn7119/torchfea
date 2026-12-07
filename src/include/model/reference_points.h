@@ -7,6 +7,9 @@ namespace torchfea
 {
     struct ReferencePoint : BaseObj
     {
+        Tensor node; ///< Undeformed reference-point coordinates.
+        std::string m_name;
+
         /// Creates a reference point from Cartesian values supplied by an array interface.
         /// @param[in] p_node Cartesian coordinates in model units.
         /// @param[in] p_name Reference-point name.
@@ -21,8 +24,5 @@ namespace torchfea
         {
             _RGC_requirements = std::vector<int64_t>{6};
         }
-
-        Tensor node; ///< Undeformed reference-point coordinates.
-        std::string m_name;
     };
 } // namespace torchfea

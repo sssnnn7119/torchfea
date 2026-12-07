@@ -38,6 +38,8 @@ namespace torchfea
         NeoHookean(const Tensor &p_mu, const Tensor &p_kappa, bool p_cell_parameters, bool p_logarithmic);
 
       private:
+        bool m_logarithmic;
+
         /// Evaluates energy and the requested derivatives for a batch of elements.
         /// @param[in] p_gradient Deformation gradients in quadrature and cell order.
         /// @param[in] p_parameters Selected shear and bulk modulus fields.
@@ -84,7 +86,6 @@ namespace torchfea
                             const std::optional<Tensor> &p_isochoric_scale = {},
                             const std::optional<Tensor> &p_inverse = {},
                             const std::optional<Tensor> &p_first_invariant = {});
-        bool m_logarithmic;
     };
 
     /// Uses logarithmic volumetric energy with the Neo-Hookean isochoric response.

@@ -30,14 +30,6 @@ namespace torchfea
         TORCH_CHECK_INDEX(second_reference >= 0, "Missing second spring reference point");
     }
 
-    Serializable::Fields Spring_RP_RP::_serialize() const
-    {
-        auto fields = BaseLoad::_serialize();
-        fields.emplace("reference_index", m_reference);
-        fields.emplace("second_reference_index", m_second_reference);
-        return fields;
-    }
-
     void Spring_RP_RP::validate_target(const PlacedMesh &, size_t p_reference_count) const
     {
         TORCH_CHECK_INDEX(m_reference >= 0 && static_cast<size_t>(m_reference) < p_reference_count,
@@ -67,6 +59,14 @@ namespace torchfea
         const auto p2 = points[m_second_reference].node.to(reference);
         m_reference_segment = p2 - p1;
         m_nominal_length = m_reference_segment.norm();
+    }
+
+    Serializable::Fields Spring_RP_RP::_serialize() const
+    {
+        auto fields = BaseLoad::_serialize();
+        fields.emplace("reference_index", m_reference);
+        fields.emplace("second_reference_index", m_second_reference);
+        return fields;
     }
 
     Tensor Spring_RP_RP::_segment(at::TensorList RGC) const
@@ -110,13 +110,6 @@ namespace torchfea
     {
     }
 
-    Serializable::Fields Spring_RP_Point::_serialize() const
-    {
-        auto fields = BaseLoad::_serialize();
-        fields.emplace("reference_index", m_reference);
-        return fields;
-    }
-
     void Spring_RP_Point::validate_target(const PlacedMesh &, size_t p_reference_count) const
     {
         TORCH_CHECK_INDEX(m_reference >= 0 && static_cast<size_t>(m_reference) < p_reference_count,
@@ -139,6 +132,13 @@ namespace torchfea
         _idx_tr = at::arange(first, first + 3, reference.options().dtype(at::kLong));
         m_reference_segment = -p1;
         m_nominal_length = (_parameters.narrow(0, 2, 3).to(p1) - p1).norm();
+    }
+
+    Serializable::Fields Spring_RP_Point::_serialize() const
+    {
+        auto fields = BaseLoad::_serialize();
+        fields.emplace("reference_index", m_reference);
+        return fields;
     }
 
     Tensor Spring_RP_Point::_segment(at::TensorList RGC) const

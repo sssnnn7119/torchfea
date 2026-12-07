@@ -8,19 +8,6 @@ namespace torchfea
     {
     }
 
-    MaterialResponse LinearElastic::evaluate_field(const Tensor &p_gradient, at::TensorList p_parameters,
-                                                   bool p_derivatives, bool p_tangent) const
-    {
-        TORCH_CHECK_VALUE(p_gradient.dim() == 4 && p_gradient.size(2) == 3 && p_gradient.size(3) == 3,
-                          "Expected deformation gradients [gauss, element, 3, 3]");
-        const auto [first, second] = m_parameterization == Parameters::lame
-                                         ? std::tuple{p_parameters[0], p_parameters[1]}
-                                         : lame_parameters(p_parameters[0], p_parameters[1]);
-        return response_kernel(p_gradient.transpose(-1, -2).reshape({-1, 3, 3}),
-                               parameter_field(first, p_gradient).reshape({-1}),
-                               parameter_field(second, p_gradient).reshape({-1}), p_derivatives, p_tangent);
-    }
-
     Tensor LinearElastic::strain_energy_density_C3(const Tensor &p_gradient) const
     {
         return evaluate_field(p_gradient, m_parameters, false, false)
@@ -40,6 +27,19 @@ namespace torchfea
     {
         return {p_young * p_poisson / ((1 + p_poisson) * (1 - 2 * p_poisson)),
                 p_young / (2 * (1 + p_poisson))};
+    }
+
+    MaterialResponse LinearElastic::evaluate_field(const Tensor &p_gradient, at::TensorList p_parameters,
+                                                   bool p_derivatives, bool p_tangent) const
+    {
+        TORCH_CHECK_VALUE(p_gradient.dim() == 4 && p_gradient.size(2) == 3 && p_gradient.size(3) == 3,
+                          "Expected deformation gradients [gauss, element, 3, 3]");
+        const auto [first, second] = m_parameterization == Parameters::lame
+                                         ? std::tuple{p_parameters[0], p_parameters[1]}
+                                         : lame_parameters(p_parameters[0], p_parameters[1]);
+        return response_kernel(p_gradient.transpose(-1, -2).reshape({-1, 3, 3}),
+                               parameter_field(first, p_gradient).reshape({-1}),
+                               parameter_field(second, p_gradient).reshape({-1}), p_derivatives, p_tangent);
     }
 
     MaterialResponse LinearElastic::response_kernel(const Tensor &p_gradient, const Tensor &p_lambda,

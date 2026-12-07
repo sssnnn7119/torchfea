@@ -67,10 +67,6 @@ namespace torchfea
                                                    const Tensor &p_pressure, int64_t p_offset, int64_t p_order);
 
       private:
-        /// Collects the persistent fields of this load.
-        /// @return Prescribed parameters and target fields keyed by name.
-        Fields _serialize() const override;
-
         struct FaceQuadrature
         {
             Tensor m_mapping; ///< Shape values and surface derivatives at each quadrature point.
@@ -91,6 +87,9 @@ namespace torchfea
         int64_t _load_index = -1; ///< Coordinate block for the loaded instance.
         int64_t m_instance_start = -1; ///< First flattened RGC coordinate of the loaded instance.
 
+        /// Collects the persistent fields of this load.
+        /// @return Prescribed parameters and target fields keyed by name.
+        Fields _serialize() const override;
         /// Prepares the shape mapping and integration weights for one face type.
         /// @param[in] p_face_width Number of nodes on each face.
         /// @param[in] p_device Device of the current Cartesian coordinates.

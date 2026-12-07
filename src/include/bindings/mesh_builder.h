@@ -13,6 +13,17 @@ namespace torchfea
         std::map<std::string, size_t> m_instance_sizes;
         std::vector<std::string> m_instance_order;
         std::map<std::string, std::string> m_block_types, m_block_instances;
+        std::vector<Point> m_nodes;
+        std::map<std::string, std::vector<int32_t>> m_cells; // Mesh views in element order per type.
+        std::map<std::string, std::vector<int32_t>> m_labels;
+        std::map<std::string, std::vector<double>> m_densities;
+        std::map<std::string, std::vector<MaterialRegion>> m_regions;
+        std::vector<ElementBlock> m_element_blocks;
+        std::map<std::string, std::vector<int>> m_node_sets;
+        std::map<std::string, std::vector<Face>> m_surfaces; // Triangles for mesh display.
+        std::map<std::string, std::map<int, std::vector<int32_t>>>
+            m_surface_cells; // Original integration faces.
+
         /// Resolves a local collection name to the placed mesh table.
         ///
         /// @param[in] p_instance Instance.
@@ -36,16 +47,6 @@ namespace torchfea
                 return p_name;
             return m_block_types.at(p_name);
         }
-        std::vector<Point> m_nodes;
-        std::map<std::string, std::vector<int32_t>> m_cells; // Mesh views in element order per type.
-        std::map<std::string, std::vector<int32_t>> m_labels;
-        std::map<std::string, std::vector<double>> m_densities;
-        std::map<std::string, std::vector<MaterialRegion>> m_regions;
-        std::vector<ElementBlock> m_element_blocks;
-        std::map<std::string, std::vector<int>> m_node_sets;
-        std::map<std::string, std::vector<Face>> m_surfaces; // Triangles for mesh display.
-        std::map<std::string, std::map<int, std::vector<int32_t>>>
-            m_surface_cells; // Original integration faces.
     };
 
     /// Builds a contiguous mesh while retaining instance-local collections.

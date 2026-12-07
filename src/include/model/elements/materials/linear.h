@@ -35,6 +35,8 @@ namespace torchfea
         static std::tuple<Tensor, Tensor> lame_parameters(const Tensor &p_young, const Tensor &p_poisson);
 
       private:
+        Parameters m_parameterization;
+
         /// Selects the supplied parameters and evaluates the requested material fields.
         /// @param[in] p_gradient Deformation gradients in quadrature and cell order.
         /// @param[in] p_parameters Pair of parameter fields for this batch.
@@ -54,6 +56,5 @@ namespace torchfea
         /// @return Saint Venant--Kirchhoff law with the same finite-strain kinematics as LinearElastic.
         static MaterialResponse response_kernel(const Tensor &p_gradient, const Tensor &p_lambda,
                                                 const Tensor &p_mu, bool p_derivatives, bool p_tangent);
-        Parameters m_parameterization;
     };
 } // namespace torchfea

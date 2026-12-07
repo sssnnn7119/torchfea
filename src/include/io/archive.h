@@ -28,6 +28,7 @@ namespace torchfea
         /// Opens a single readable snapshot of an existing NPZ file.
         /// @param[in] p_path Path to the NPZ file.
         explicit Archive(const std::filesystem::path &p_path);
+
         /// Tests whether the archive contains a named entry.
         /// @param[in] p_name Entry name without the .npy extension.
         /// @return Whether the entry exists.
@@ -44,6 +45,13 @@ namespace torchfea
         /// @param[in] p_name Entry name without the .npy extension.
         /// @return Decoded scalar.
         template <class Value> Value read_scalar(const std::string &p_name) const;
+        /// Reads the structured record and its buffers.
+        /// @return Descriptor followed by raw arrays. Empty when the record is absent.
+        std::vector<std::string> read_record() const;
+        /// Reads the source snapshot embedded in a model archive.
+        /// @return Native source snapshot bytes when present.
+        std::optional<std::string> read_source() const;
+
         /// Encodes a byte string as a NumPy uint8 array.
         /// @param[in] p_bytes Raw payload.
         /// @return Encoded NumPy entry.
@@ -62,13 +70,9 @@ namespace torchfea
         /// @param[in] p_record Optional versioned descriptor and borrowed buffers.
         static void write(const std::filesystem::path &p_path, Fields p_fields,
                           const std::optional<ArchiveRecordInput> &p_record = std::nullopt);
-        /// Reads the structured record and its buffers.
-        /// @return Descriptor followed by raw arrays. Empty when the record is absent.
-        std::vector<std::string> read_record() const;
-        /// Reads the source snapshot embedded in a model archive.
-        /// @return Native source snapshot bytes when present.
-        std::optional<std::string> read_source() const;
       private:
+        std::unique_ptr<zip, void (*)(zip *)> m_archive;
+
         struct Entry
         {
             std::string m_header;
@@ -84,7 +88,5 @@ namespace torchfea
         /// @param[in] p_scalar Whether to require a scalar shape.
         /// @return Decoded numeric values.
         template <class Value> std::vector<Value> read_values(const std::string &p_name, bool p_scalar) const;
-
-        std::unique_ptr<zip, void (*)(zip *)> m_archive;
     };
 } // namespace torchfea

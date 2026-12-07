@@ -34,6 +34,10 @@ namespace torchfea
         Fields _serialize() const override;
 
       protected:
+        std::vector<int64_t> indexDoF; ///< Selected components on each target.
+        int64_t _constraint_index = -1; ///< Index of the target in the assembly's RGC list.
+        std::optional<Tensor> index_nodes; ///< Local node rows for an instance boundary.
+
         /// Stores and validates the constrained component indices.
         /// @param[in] indexDoF Selected Cartesian or reference-point components.
         /// @param[in] p_component_count Number of components on the target.
@@ -46,9 +50,5 @@ namespace torchfea
         /// Clears the same component selection in a displacement or retained-DOF block.
         /// @param[in,out] p_block Coordinates or boolean mask of the boundary target.
         void clear_components(Tensor p_block) const;
-
-        std::vector<int64_t> indexDoF; ///< Selected components on each target.
-        int64_t _constraint_index = -1; ///< Index of the target in the assembly's RGC list.
-        std::optional<Tensor> index_nodes; ///< Local node rows for an instance boundary.
     };
 } // namespace torchfea

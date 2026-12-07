@@ -27,6 +27,9 @@ namespace torchfea
         void initialize(const Assembly &assembly) override;
 
       private:
+        int m_reference; ///< Reference-point index in the assembly.
+        int64_t rp_index = -1; ///< Index of the point's redundant coordinate field.
+
         /// Collects the persistent fields of this load.
         /// @return Prescribed parameters and target fields keyed by name.
         Fields _serialize() const override;
@@ -39,8 +42,5 @@ namespace torchfea
         /// @param[in] RGC Redundant coordinate fields in assembly order.
         /// @return Scalar work of the load.
         Tensor _get_potential_energy(at::TensorList RGC) const override;
-
-        int m_reference; ///< Reference-point index in the assembly.
-        int64_t rp_index = -1; ///< Index of the point's redundant coordinate field.
     };
 } // namespace torchfea

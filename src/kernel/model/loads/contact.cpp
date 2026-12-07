@@ -18,11 +18,11 @@ namespace torchfea
         /// Owns the integration callable after the contact analysis has been released.
         struct SavedBatch : torch::CustomClassHolder
         {
+            BatchFunction evaluate;
+
             /// Keeps the deterministic batch computation for recomputation.
             /// @param[in] p_evaluate Integration callable with no references to the analysis.
             explicit SavedBatch(BatchFunction p_evaluate) : evaluate(std::move(p_evaluate)) {}
-
-            BatchFunction evaluate;
         };
 
         /// Stores contact batch inputs and recomputes the pair intermediates for differentiation.
@@ -141,28 +141,6 @@ namespace torchfea
         TORCH_CHECK_VALUE(pair_batch_size > 0, "pair_batch_size must be a positive integer");
     }
 
-    Contact::Contact(std::string instance_name1, std::string instance_name2, std::string surface_name1,
-                     std::string surface_name2, Tensor parameters, double mesh_size, int64_t pair_batch_size)
-        : ContactBase(std::move(parameters), mesh_size, pair_batch_size)
-    {
-        this->instance_name1 = std::move(instance_name1);
-        this->instance_name2 = std::move(instance_name2);
-        this->surface_name1 = std::move(surface_name1);
-        this->surface_name2 = std::move(surface_name2);
-        is_self_contact = false;
-    }
-
-    ContactSelf::ContactSelf(std::string instance_name, std::string surface_name, double ignore_min_normal,
-                             double ignore_max_normal, double initial_detact_ratio, Tensor parameters,
-                             double mesh_size, int64_t pair_batch_size)
-        : ContactBase(std::move(parameters), mesh_size, pair_batch_size), _ignore_min_normal(ignore_min_normal),
-          _ignore_max_normal(ignore_max_normal), _initial_detact_ratio(initial_detact_ratio)
-    {
-        instance_name1 = instance_name2 = std::move(instance_name);
-        surface_name1 = surface_name2 = std::move(surface_name);
-        is_self_contact = true;
-    }
-
     void ContactBase::validate_target(const PlacedMesh &p_part, size_t) const
     {
         const auto first = p_part.table_name(instance_name1, surface_name1);
@@ -216,27 +194,6 @@ namespace torchfea
         fields.emplace("mesh_size", mesh_size);
         fields.emplace("pair_batch_size", pair_batch_size);
         return fields;
-    }
-
-    Serializable::Fields ContactSelf::_serialize() const
-    {
-        auto fields = ContactBase::_serialize();
-        fields.emplace("_ignore_min_normal", _ignore_min_normal);
-        fields.emplace("_ignore_max_normal", _ignore_max_normal);
-        fields.emplace("_initial_detact_ratio", _initial_detact_ratio);
-        return fields;
-    }
-
-    int64_t ContactBase::_batch_size() const
-    {
-        const auto gauss_pairs = surface_element1->gaussian_weight.numel() * surface_element2->gaussian_weight.numel();
-        return std::min(pair_batch_size, std::max<int64_t>(1, 4096 / gauss_pairs));
-    }
-
-    int64_t ContactBase::_value_batch_size() const
-    {
-        const auto gauss_pairs = surface_element1->gaussian_weight.numel() * surface_element2->gaussian_weight.numel();
-        return std::min<int64_t>(65536, std::max<int64_t>(1, 262144 / gauss_pairs));
     }
 
     Tensor ContactBase::_filter_point_pairs(const Tensor &y1, const Tensor &y2, double max_search_length_ratio) const
@@ -295,26 +252,22 @@ namespace torchfea
         return at::stack({at::tensor(rows, at::kLong), at::tensor(columns, at::kLong)}).to(y1.device());
     }
 
-    Tensor ContactSelf::_filter_point_pairs(const Tensor &y1, const Tensor &, double) const
+    int64_t ContactBase::_value_batch_size() const
     {
-        const at::NoGradGuard no_grad;
-        const auto pairs = ContactBase::_filter_point_pairs(y1, y1, _initial_detact_ratio);
-        const auto position = surface_element1->gaussian_points_position(m_initial1);
-        const auto normal_weighted = surface_element1->get_gaussian_normal(m_initial1);
-        const auto normal = normal_weighted / normal_weighted.norm(2, -1, true);
-        std::vector<Tensor> kept;
-        for (const auto &batch : pairs.split(_value_batch_size(), 1))
-        {
-            const auto delta = position.index({Slice(), batch[0]}).unsqueeze(1) -
-                               position.index({Slice(), batch[1]}).unsqueeze(0);
-            const auto dm = normal.index({Slice(), batch[0]}).unsqueeze(1) -
-                            normal.index({Slice(), batch[1]}).unsqueeze(0);
-            const auto direction = delta / delta.norm(2, -1, true);
-            const auto t = (-(dm * direction).sum(-1) - _ignore_min_normal) /
-                           (_ignore_max_normal - _ignore_min_normal);
-            kept.push_back(batch.index({Slice(), _smooth_step(t.clamp(0, 1)).sum({0, 1}).gt(0)}));
-        }
-        return kept.empty() ? pairs : at::cat(kept, 1);
+        const auto gauss_pairs = surface_element1->gaussian_weight.numel() * surface_element2->gaussian_weight.numel();
+        return std::min<int64_t>(65536, std::max<int64_t>(1, 262144 / gauss_pairs));
+    }
+
+    std::array<Tensor, 2> ContactBase::_reference_weights() const
+    {
+        return {surface_element1->det_Jacobian * surface_element1->gaussian_weight.unsqueeze(1),
+                surface_element2->det_Jacobian * surface_element2->gaussian_weight.unsqueeze(1)};
+    }
+
+    int64_t ContactBase::_batch_size() const
+    {
+        const auto gauss_pairs = surface_element1->gaussian_weight.numel() * surface_element2->gaussian_weight.numel();
+        return std::min(pair_batch_size, std::max<int64_t>(1, 4096 / gauss_pairs));
     }
 
     std::tuple<Tensor, Tensor, Tensor> ContactBase::_configuration(at::TensorList RGC) const
@@ -322,43 +275,6 @@ namespace torchfea
         const auto y1 = m_initial1 + RGC.at(m_RGC_index1);
         const auto y2 = is_self_contact ? y1 : m_initial2 + RGC.at(m_RGC_index2);
         return {y1, y2, _filter_point_pairs(y1, y2)};
-    }
-
-    ContactBase::_SurfaceValues ContactBase::_surface_values(const BaseSurface &surface, const Tensor &nodes,
-                                                              const Tensor &elements)
-    {
-        const auto connectivity = elements.defined() ? surface._elems.index_select(0, elements) : surface._elems;
-        const auto element_nodes = nodes.index({connectivity});
-        const auto &[shape, derivative] = surface.shape_function_gaussian;
-        const auto position = at::einsum("ga,eai->gei", {shape, element_nodes});
-        const auto tangent = at::einsum("gma,eai->gemi", {derivative, element_nodes});
-        const auto normal = at::cross(tangent.select(2, 0), tangent.select(2, 1), -1);
-        return {position, normal / normal.norm(2, -1, true)};
-    }
-
-    ContactBase::_PairValues ContactBase::_pair_values(const _SurfaceValues &first, const _SurfaceValues &second,
-                                                       const Tensor &pairs, const Tensor &parameters,
-                                                       const std::array<Tensor, 2> &weights, const Tensor &value_pairs)
-    {
-        const auto &selection = value_pairs.defined() ? value_pairs : pairs;
-        const auto delta = first.position.index_select(1, selection[0]).unsqueeze(1) -
-                           second.position.index_select(1, selection[1]).unsqueeze(0);
-        const auto n1 = first.normal.index_select(1, selection[0]).unsqueeze(1);
-        const auto n2 = second.normal.index_select(1, selection[1]).unsqueeze(0);
-        const auto distance = delta.norm(2, -1);
-        const auto angle_step = ((parameters[2] - (n1 * n2).sum(-1)) / (parameters[2] - parameters[3])).clamp(0, 1);
-        const auto distance_step = ((parameters[4] - distance) / (parameters[5] * parameters[4])).clamp(0, 1);
-        const auto g = at::exp(((n1 - n2) * delta).sum(-1) * parameters[1] / 2) * parameters[0];
-        const auto weight1 = weights[0].index_select(1, pairs[0]);
-        const auto weight2 = weights[1].index_select(1, pairs[1]);
-        return {delta, n1, n2, distance, angle_step, distance_step, _smooth_step(angle_step), g,
-                _smooth_step(distance_step), weight1.unsqueeze(1) * weight2.unsqueeze(0)};
-    }
-
-    std::array<Tensor, 2> ContactBase::_reference_weights() const
-    {
-        return {surface_element1->det_Jacobian * surface_element1->gaussian_weight.unsqueeze(1),
-                surface_element2->det_Jacobian * surface_element2->gaussian_weight.unsqueeze(1)};
     }
 
     Tensor ContactBase::_active_pairs(const Tensor &y1, const Tensor &y2, const Tensor &pairs,
@@ -376,6 +292,18 @@ namespace torchfea
             active.push_back(batch.index({Slice(), penalty.gt(threshold)}));
         }
         return active.empty() ? pairs : at::cat(active, 1);
+    }
+
+    ContactBase::_SurfaceValues ContactBase::_surface_values(const BaseSurface &surface, const Tensor &nodes,
+                                                              const Tensor &elements)
+    {
+        const auto connectivity = elements.defined() ? surface._elems.index_select(0, elements) : surface._elems;
+        const auto element_nodes = nodes.index({connectivity});
+        const auto &[shape, derivative] = surface.shape_function_gaussian;
+        const auto position = at::einsum("ga,eai->gei", {shape, element_nodes});
+        const auto tangent = at::einsum("gma,eai->gemi", {derivative, element_nodes});
+        const auto normal = at::cross(tangent.select(2, 0), tangent.select(2, 1), -1);
+        return {position, normal / normal.norm(2, -1, true)};
     }
 
     std::pair<Tensor, Tensor> ContactBase::_surface_derivatives(const BaseSurface &surface, const Tensor &nodes,
@@ -411,6 +339,25 @@ namespace torchfea
         const auto normal_h = at::einsum("geijk,geja,gekb->geiab", {normalize_h, cross_j, cross_j}) +
                               at::einsum("geij,gjab->geiab", {normalize_j, cross_h});
         return {J, normal_h};
+    }
+
+    ContactBase::_PairValues ContactBase::_pair_values(const _SurfaceValues &first, const _SurfaceValues &second,
+                                                       const Tensor &pairs, const Tensor &parameters,
+                                                       const std::array<Tensor, 2> &weights, const Tensor &value_pairs)
+    {
+        const auto &selection = value_pairs.defined() ? value_pairs : pairs;
+        const auto delta = first.position.index_select(1, selection[0]).unsqueeze(1) -
+                           second.position.index_select(1, selection[1]).unsqueeze(0);
+        const auto n1 = first.normal.index_select(1, selection[0]).unsqueeze(1);
+        const auto n2 = second.normal.index_select(1, selection[1]).unsqueeze(0);
+        const auto distance = delta.norm(2, -1);
+        const auto angle_step = ((parameters[2] - (n1 * n2).sum(-1)) / (parameters[2] - parameters[3])).clamp(0, 1);
+        const auto distance_step = ((parameters[4] - distance) / (parameters[5] * parameters[4])).clamp(0, 1);
+        const auto g = at::exp(((n1 - n2) * delta).sum(-1) * parameters[1] / 2) * parameters[0];
+        const auto weight1 = weights[0].index_select(1, pairs[0]);
+        const auto weight2 = weights[1].index_select(1, pairs[1]);
+        return {delta, n1, n2, distance, angle_step, distance_step, _smooth_step(angle_step), g,
+                _smooth_step(distance_step), weight1.unsqueeze(1) * weight2.unsqueeze(0)};
     }
 
     std::pair<Tensor, Tensor> ContactBase::_pair_derivatives(const _PairValues &value, const Tensor &parameters,
@@ -563,5 +510,58 @@ namespace torchfea
         if (if_onlyforce)
             return {at::cat(force_indices), at::cat(force_values)};
         return {at::cat(force_indices), at::cat(force_values), at::cat(tangent_indices, 1), at::cat(tangent_values)};
+    }
+
+    Contact::Contact(std::string instance_name1, std::string instance_name2, std::string surface_name1,
+                     std::string surface_name2, Tensor parameters, double mesh_size, int64_t pair_batch_size)
+        : ContactBase(std::move(parameters), mesh_size, pair_batch_size)
+    {
+        this->instance_name1 = std::move(instance_name1);
+        this->instance_name2 = std::move(instance_name2);
+        this->surface_name1 = std::move(surface_name1);
+        this->surface_name2 = std::move(surface_name2);
+        is_self_contact = false;
+    }
+
+    ContactSelf::ContactSelf(std::string instance_name, std::string surface_name, double ignore_min_normal,
+                             double ignore_max_normal, double initial_detact_ratio, Tensor parameters,
+                             double mesh_size, int64_t pair_batch_size)
+        : ContactBase(std::move(parameters), mesh_size, pair_batch_size), _ignore_min_normal(ignore_min_normal),
+          _ignore_max_normal(ignore_max_normal), _initial_detact_ratio(initial_detact_ratio)
+    {
+        instance_name1 = instance_name2 = std::move(instance_name);
+        surface_name1 = surface_name2 = std::move(surface_name);
+        is_self_contact = true;
+    }
+
+    Serializable::Fields ContactSelf::_serialize() const
+    {
+        auto fields = ContactBase::_serialize();
+        fields.emplace("_ignore_min_normal", _ignore_min_normal);
+        fields.emplace("_ignore_max_normal", _ignore_max_normal);
+        fields.emplace("_initial_detact_ratio", _initial_detact_ratio);
+        return fields;
+    }
+
+    Tensor ContactSelf::_filter_point_pairs(const Tensor &y1, const Tensor &, double) const
+    {
+        const at::NoGradGuard no_grad;
+        const auto pairs = ContactBase::_filter_point_pairs(y1, y1, _initial_detact_ratio);
+        const auto position = surface_element1->gaussian_points_position(m_initial1);
+        const auto normal_weighted = surface_element1->get_gaussian_normal(m_initial1);
+        const auto normal = normal_weighted / normal_weighted.norm(2, -1, true);
+        std::vector<Tensor> kept;
+        for (const auto &batch : pairs.split(_value_batch_size(), 1))
+        {
+            const auto delta = position.index({Slice(), batch[0]}).unsqueeze(1) -
+                               position.index({Slice(), batch[1]}).unsqueeze(0);
+            const auto dm = normal.index({Slice(), batch[0]}).unsqueeze(1) -
+                            normal.index({Slice(), batch[1]}).unsqueeze(0);
+            const auto direction = delta / delta.norm(2, -1, true);
+            const auto t = (-(dm * direction).sum(-1) - _ignore_min_normal) /
+                           (_ignore_max_normal - _ignore_min_normal);
+            kept.push_back(batch.index({Slice(), _smooth_step(t.clamp(0, 1)).sum({0, 1}).gt(0)}));
+        }
+        return kept.empty() ? pairs : at::cat(kept, 1);
     }
 } // namespace torchfea

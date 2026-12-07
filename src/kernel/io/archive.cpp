@@ -101,6 +101,89 @@ namespace torchfea
         return read_entry(p_name).m_bytes;
     }
 
+    template <class Value> std::vector<Value> Archive::read_array(const std::string &p_name) const
+    {
+        return read_values<Value>(p_name, false);
+    }
+
+    template <class Value> Value Archive::read_scalar(const std::string &p_name) const
+    {
+        return read_values<Value>(p_name, true).front();
+    }
+
+    std::vector<std::string> Archive::read_record() const
+    {
+        if (!contains("torchfea/record"))
+            return {};
+        const auto manifest = nlohmann::json::parse(read_bytes("torchfea/record"));
+        if (manifest.at("version") != 1)
+            throw std::invalid_argument("Unsupported TorchFEA archive record version");
+        const auto count = manifest.at("buffer_count").get<size_t>();
+        if (count >= static_cast<size_t>(zip_get_num_entries(m_archive.get(), 0)))
+            throw std::invalid_argument("Incomplete TorchFEA archive record");
+        std::vector<std::string> fields{manifest.at("root").dump()};
+        fields.reserve(count + 1);
+        for (size_t i = 0; i < count; ++i)
+            fields.push_back(read_bytes("torchfea/buffer_" + std::to_string(i)));
+        return fields;
+    }
+
+    std::optional<std::string> Archive::read_source() const
+    {
+        if (!contains("source_code"))
+            return {};
+        auto [header, bytes] = read_entry("source_code");
+        if (header.find("'descr': '|u1'") == std::string::npos)
+            return {};
+        return bytes;
+    }
+
+    std::string Archive::encode_bytes(std::string_view p_bytes)
+    {
+        return npy("|u1", std::to_string(p_bytes.size()) + ",", p_bytes);
+    }
+
+    template <class Value> std::string Archive::encode_array(std::span<const Value> p_values)
+    {
+        return encode_numeric(p_values, numeric_shape<Value>(p_values.size()));
+    }
+
+    template <class Value> std::string Archive::encode_scalar(Value p_value)
+    {
+        if constexpr (std::is_same_v<Value, bool>)
+            return npy("|b1", "", std::string(1, p_value));
+        else
+            return encode_numeric(std::span<const Value>(&p_value, 1), "");
+    }
+
+    void Archive::write(const std::filesystem::path &p_path, Fields p_fields,
+                        const std::optional<ArchiveRecordInput> &p_record)
+    {
+        if (p_record)
+            add_record(p_fields, *p_record);
+        std::unique_ptr<zip_t, decltype(&zip_discard)> archive(
+            zip_open(p_path.string().c_str(), ZIP_CREATE | ZIP_TRUNCATE, nullptr), zip_discard);
+        if (!archive)
+        {
+            throw std::runtime_error("Cannot create " + p_path.string());
+        }
+        for (const auto &[name, bytes] : p_fields)
+        {
+            std::unique_ptr<zip_source_t, decltype(&zip_source_free)> source(
+                zip_source_buffer(archive.get(), bytes.data(), bytes.size(), 0), zip_source_free);
+            if (!source || zip_file_add(archive.get(), (name + ".npy").c_str(), source.get(), 0) < 0)
+            {
+                throw std::runtime_error(zip_strerror(archive.get()));
+            }
+            source.release(); // libzip owns the successfully appended entry.
+        }
+        if (zip_close(archive.get()) < 0)
+        {
+            throw std::runtime_error(zip_strerror(archive.get()));
+        }
+        archive.release(); // zip_close released the archive.
+    }
+
     Archive::Entry Archive::read_entry(const std::string &p_name) const
     {
         const auto filename = p_name + ".npy";
@@ -168,33 +251,6 @@ namespace torchfea
         return values;
     }
 
-    template <class Value> std::vector<Value> Archive::read_array(const std::string &p_name) const
-    {
-        return read_values<Value>(p_name, false);
-    }
-
-    template <class Value> Value Archive::read_scalar(const std::string &p_name) const
-    {
-        return read_values<Value>(p_name, true).front();
-    }
-
-    std::string Archive::encode_bytes(std::string_view p_bytes)
-    {
-        return npy("|u1", std::to_string(p_bytes.size()) + ",", p_bytes);
-    }
-
-    template <class Value> std::string Archive::encode_array(std::span<const Value> p_values)
-    {
-        return encode_numeric(p_values, numeric_shape<Value>(p_values.size()));
-    }
-
-    template <class Value> std::string Archive::encode_scalar(Value p_value)
-    {
-        if constexpr (std::is_same_v<Value, bool>)
-            return npy("|b1", "", std::string(1, p_value));
-        else
-            return encode_numeric(std::span<const Value>(&p_value, 1), "");
-    }
 
     template std::vector<double> Archive::read_array<double>(const std::string &) const;
     template std::vector<Point> Archive::read_array<Point>(const std::string &) const;
@@ -205,59 +261,4 @@ namespace torchfea
     template std::string Archive::encode_scalar<double>(double);
     template std::string Archive::encode_scalar<int32_t>(int32_t);
     template std::string Archive::encode_scalar<bool>(bool);
-
-    void Archive::write(const std::filesystem::path &p_path, Fields p_fields,
-                        const std::optional<ArchiveRecordInput> &p_record)
-    {
-        if (p_record)
-            add_record(p_fields, *p_record);
-        std::unique_ptr<zip_t, decltype(&zip_discard)> archive(
-            zip_open(p_path.string().c_str(), ZIP_CREATE | ZIP_TRUNCATE, nullptr), zip_discard);
-        if (!archive)
-        {
-            throw std::runtime_error("Cannot create " + p_path.string());
-        }
-        for (const auto &[name, bytes] : p_fields)
-        {
-            std::unique_ptr<zip_source_t, decltype(&zip_source_free)> source(
-                zip_source_buffer(archive.get(), bytes.data(), bytes.size(), 0), zip_source_free);
-            if (!source || zip_file_add(archive.get(), (name + ".npy").c_str(), source.get(), 0) < 0)
-            {
-                throw std::runtime_error(zip_strerror(archive.get()));
-            }
-            source.release(); // libzip owns the successfully appended entry.
-        }
-        if (zip_close(archive.get()) < 0)
-        {
-            throw std::runtime_error(zip_strerror(archive.get()));
-        }
-        archive.release(); // zip_close released the archive.
-    }
-
-    std::vector<std::string> Archive::read_record() const
-    {
-        if (!contains("torchfea/record"))
-            return {};
-        const auto manifest = nlohmann::json::parse(read_bytes("torchfea/record"));
-        if (manifest.at("version") != 1)
-            throw std::invalid_argument("Unsupported TorchFEA archive record version");
-        const auto count = manifest.at("buffer_count").get<size_t>();
-        if (count >= static_cast<size_t>(zip_get_num_entries(m_archive.get(), 0)))
-            throw std::invalid_argument("Incomplete TorchFEA archive record");
-        std::vector<std::string> fields{manifest.at("root").dump()};
-        fields.reserve(count + 1);
-        for (size_t i = 0; i < count; ++i)
-            fields.push_back(read_bytes("torchfea/buffer_" + std::to_string(i)));
-        return fields;
-    }
-
-    std::optional<std::string> Archive::read_source() const
-    {
-        if (!contains("source_code"))
-            return {};
-        auto [header, bytes] = read_entry("source_code");
-        if (header.find("'descr': '|u1'") == std::string::npos)
-            return {};
-        return bytes;
-    }
 } // namespace torchfea

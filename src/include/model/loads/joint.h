@@ -41,6 +41,17 @@ namespace torchfea
             const Tensor &motion, const Tensor &jacobian, const Tensor &hessian) const = 0;
 
       private:
+        int m_reference; ///< First reference point in assembly order.
+        int m_second_reference; ///< Second reference point in assembly order.
+        int64_t _rp_index1 = -1; ///< First endpoint's redundant coordinate block.
+        int64_t _rp_index2 = -1; ///< Second endpoint's redundant coordinate block.
+        Tensor _node1; ///< First endpoint's reference position.
+        Tensor _node2; ///< Second endpoint's reference position.
+
+        /// Selects the two current reference-point fields from the full RGC list.
+        /// @param[in] RGC Redundant coordinate fields in assembly order.
+        /// @return Concatenated reference-point coordinates.
+        Tensor _coordinates(at::TensorList RGC) const;
         /// Returns the relative motion in the first reference point's local frame.
         /// @param[in] q1 The first point's translations and rotation vector.
         /// @param[in] q2 The second point's translations and rotation vector.
@@ -54,10 +65,7 @@ namespace torchfea
         /// @param[in] coordinates Concatenated reference-point fields [q1, q2].
         /// @return Scalar elastic energy.
         Tensor _energy(const Tensor &coordinates) const;
-        /// Selects the two current reference-point fields from the full RGC list.
-        /// @param[in] RGC Redundant coordinate fields in assembly order.
-        /// @return Concatenated reference-point coordinates.
-        Tensor _coordinates(at::TensorList RGC) const;
+
         /// Computes the force and tangent from the constrained motion derivatives.
         /// @param[in] RGC Redundant coordinate fields in assembly order.
         /// @param[in] if_onlyforce Omits the tangent when true.
@@ -67,13 +75,6 @@ namespace torchfea
         /// @param[in] RGC Redundant coordinate fields in assembly order.
         /// @return Scalar contribution as load work.
         Tensor _get_potential_energy(at::TensorList RGC) const override;
-
-        int m_reference; ///< First reference point in assembly order.
-        int m_second_reference; ///< Second reference point in assembly order.
-        int64_t _rp_index1 = -1; ///< First endpoint's redundant coordinate block.
-        int64_t _rp_index2 = -1; ///< Second endpoint's redundant coordinate block.
-        Tensor _node1; ///< First endpoint's reference position.
-        Tensor _node2; ///< Second endpoint's reference position.
     };
 
     /// Allows relative motion along a single six-dimensional direction.

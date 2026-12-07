@@ -40,6 +40,15 @@ namespace torchfea
         /// Computes a sparse factorization for subsequent right-hand sides.
         /// @param[in] p_tangent Reduced equilibrium tangent.
         void factorize(const Sparse &p_tangent);
+        /// Solves with the current factors, including concurrent adjoints on one result.
+        /// @param[in] p_rhs Right-hand side in reduced coordinates.
+        /// @return Solution in reduced coordinates.
+        Vector solve(const Vector &p_rhs) const;
+        /// Solves the transposed system with the current factors.
+        /// @param[in] p_rhs Right-hand side in reduced coordinates.
+        /// @return Solution in reduced coordinates.
+        Vector solve_transposed(const Vector &p_rhs) const;
+
         /// Solves the diagonally scaled Newton system, retaining the last direction for CUDA CG.
         ///
         /// @param[in,out] p_matrix Reduced tangent, scaled in place.
@@ -49,13 +58,5 @@ namespace torchfea
         /// @return Diagonally scaled Newton system, retaining the last direction for CUDA CG.
         Vector newton_step(Sparse &p_matrix, const Vector &p_residual, c10::Device p_device = c10::kCPU,
                            double p_previous_alpha = 1);
-        /// Solves with the current factors, including concurrent adjoints on one result.
-        /// @param[in] p_rhs Right-hand side in reduced coordinates.
-        /// @return Solution in reduced coordinates.
-        Vector solve(const Vector &p_rhs) const;
-        /// Solves the transposed system with the current factors.
-        /// @param[in] p_rhs Right-hand side in reduced coordinates.
-        /// @return Solution in reduced coordinates.
-        Vector solve_transposed(const Vector &p_rhs) const;
     };
 } // namespace torchfea

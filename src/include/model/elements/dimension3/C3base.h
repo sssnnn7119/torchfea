@@ -36,6 +36,20 @@ namespace torchfea
         explicit Element_3D(const ReferenceCell &p_cell);
 
       private:
+        struct DefinitionIndices
+        {
+            Tensor m_force_indices;
+            Tensor m_matrix_indices;
+            Tensor m_coalesce_indices;
+        };
+        struct ReferenceGeometry
+        {
+            Tensor m_nodes, m_inverse, m_shape_gradient, m_volume;
+        };
+
+        const ReferenceCell &m_cell;
+        ReferenceGeometry m_reference;
+
         /// Evaluates the constant-gradient path for a linear tetrahedron.
         /// @param[in] p_positions Current Cartesian coordinates [cell, node, axis].
         /// @param[in] p_first_cell First cell of this batch in the block.
@@ -44,25 +58,9 @@ namespace torchfea
         /// @return Per-cell energy, residual and tangent in node-major order.
         CellEvaluation evaluate_constant_gradient(const Tensor &p_positions, int64_t p_first_cell,
                                                   bool p_derivatives, bool p_tangent) const;
-
-        struct DefinitionIndices
-        {
-            Tensor m_force_indices;
-            Tensor m_matrix_indices;
-            Tensor m_coalesce_indices;
-        };
-
         /// Builds sparse indices in component-major order for the editable block's response.
         /// @param[in] p_cells Zero-based local connectivity of shape [cell_count, nodes_per_cell].
         /// @return Flattened force rows, unique COO matrix coordinates and the coalescing map.
         static DefinitionIndices definition_indices(const Tensor &p_cells);
-
-        struct ReferenceGeometry
-        {
-            Tensor m_nodes, m_inverse, m_shape_gradient, m_volume;
-        };
-
-        const ReferenceCell &m_cell;
-        ReferenceGeometry m_reference;
     };
 } // namespace torchfea

@@ -32,6 +32,10 @@ namespace torchfea
                             const std::optional<Tensor> &p_assembly_gc) const;
 
       private:
+        double _deltaT, _time_end, _beta, _gamma;
+        int64_t maximum_iteration;
+        double tol_error;
+
         /// Solves one implicit displacement increment.
         /// @param[in,out] p_potential Assembly potential supplying energy, residual and tangent.
         /// @param[in] p_previous State at the preceding step.
@@ -52,9 +56,5 @@ namespace torchfea
         /// @param[in] p_times Assembly, linear solve, line search and total step durations in seconds.
         static void print_iteration(int64_t p_iteration, double p_alpha, double p_total, double p_energy,
                                     double p_error, const std::array<double, 4> &p_times);
-
-        double _deltaT, _time_end, _beta, _gamma;
-        int64_t maximum_iteration;
-        double tol_error;
     };
 } // namespace torchfea

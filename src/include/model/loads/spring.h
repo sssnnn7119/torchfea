@@ -29,6 +29,15 @@ namespace torchfea
         void initialize(const Assembly &assembly) override;
 
       private:
+        int m_reference; ///< Reference-point index of the first endpoint.
+        int m_second_reference; ///< Reference-point index of the movable second endpoint.
+        int64_t _rp_index1 = -1; ///< Redundant coordinate block of the first reference point.
+        int64_t _rp_index2 = -1; ///< Redundant coordinate block of the second reference point.
+        Tensor _idx_tr1; ///< Assembly indices of the first endpoint translations.
+        Tensor _idx_tr2; ///< Assembly indices of the second endpoint translations.
+        Tensor m_reference_segment; ///< Undeformed segment or negative origin of the anchored spring.
+        Tensor m_nominal_length; ///< Rest length when no value is prescribed.
+
         /// Collects the persistent fields of this load.
         /// @return Prescribed parameters and target fields keyed by name.
         Fields _serialize() const override;
@@ -48,15 +57,6 @@ namespace torchfea
         /// @param[in] RGC Redundant coordinate fields in assembly order.
         /// @return Scalar load potential.
         Tensor _get_potential_energy(at::TensorList RGC) const override;
-
-        int m_reference; ///< Reference-point index of the first endpoint.
-        int m_second_reference; ///< Reference-point index of the movable second endpoint.
-        int64_t _rp_index1 = -1; ///< Redundant coordinate block of the first reference point.
-        int64_t _rp_index2 = -1; ///< Redundant coordinate block of the second reference point.
-        Tensor _idx_tr1; ///< Assembly indices of the first endpoint translations.
-        Tensor _idx_tr2; ///< Assembly indices of the second endpoint translations.
-        Tensor m_reference_segment; ///< Undeformed segment or negative origin of the anchored spring.
-        Tensor m_nominal_length; ///< Rest length when no value is prescribed.
     };
 
     /// Stores a spring between a reference point and a fixed anchor.
@@ -83,6 +83,12 @@ namespace torchfea
         void initialize(const Assembly &assembly) override;
 
       private:
+        int m_reference; ///< Reference-point index of the first endpoint.
+        int64_t _rp_index = -1; ///< Redundant coordinate block of the reference point.
+        Tensor _idx_tr; ///< Assembly indices of the movable endpoint translations.
+        Tensor m_reference_segment; ///< Undeformed segment or negative origin of the anchored spring.
+        Tensor m_nominal_length; ///< Rest length when no value is prescribed.
+
         /// Collects the persistent fields of this load.
         /// @return Prescribed parameters and target fields keyed by name.
         Fields _serialize() const override;
@@ -102,11 +108,5 @@ namespace torchfea
         /// @param[in] RGC Redundant coordinate fields in assembly order.
         /// @return Scalar load potential.
         Tensor _get_potential_energy(at::TensorList RGC) const override;
-
-        int m_reference; ///< Reference-point index of the first endpoint.
-        int64_t _rp_index = -1; ///< Redundant coordinate block of the reference point.
-        Tensor _idx_tr; ///< Assembly indices of the movable endpoint translations.
-        Tensor m_reference_segment; ///< Undeformed segment or negative origin of the anchored spring.
-        Tensor m_nominal_length; ///< Rest length when no value is prescribed.
     };
 } // namespace torchfea

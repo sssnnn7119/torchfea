@@ -59,6 +59,8 @@ namespace torchfea
                                           bool p_derivatives, bool p_tangent = true) const = 0;
 
       protected:
+        std::unique_ptr<Materials_Base> m_material;
+
         /// Binds the initialized connectivity and constitutive model.
         /// @param[in] p_block Connectivity and imported material parameters.
         /// @param[in] p_nodes Undeformed coordinates in mesh order.
@@ -67,9 +69,15 @@ namespace torchfea
         /// @param[in] p_with_tangent Whether to prepare the tangent indices.
         void initialize_block(const ElementBlock &p_block, const Tensor &p_nodes, Tensor p_cells,
                               const std::optional<MaterialRegion> &p_region, bool p_with_tangent);
-        std::unique_ptr<Materials_Base> m_material;
 
       private:
+        static constexpr int64_t m_integration_batch_size = 4096; ///< Maximum cells integrated in one batch.
+        Tensor nodes; ///< Reference coordinates in part node order.
+        Tensor _elems; ///< Zero-based connectivity in the block's cell order.
+        Tensor _indices_force; ///< Local force indices in cell and component order.
+        Tensor _indices_matrix; ///< Unique local COO tangent indices.
+        Tensor _index_matrix_coalesce; ///< First tangent slot for each node pair of each cell.
+
         /// Prepares the local COO indices and maps each cell Hessian to them.
         void prepare_stiffness();
 
@@ -78,13 +86,6 @@ namespace torchfea
         /// @param[in] p_tangent Batched Hessians in cell, row, column order.
         /// @param[in,out] p_values Packed COO tangent values.
         void add_cell_tangent(const Tensor &p_offsets, const Tensor &p_tangent, Tensor &p_values) const;
-
-        static constexpr int64_t m_integration_batch_size = 4096; ///< Maximum cells integrated in one batch.
-        Tensor nodes; ///< Reference coordinates in part node order.
-        Tensor _elems; ///< Zero-based connectivity in the block's cell order.
-        Tensor _indices_force; ///< Local force indices in cell and component order.
-        Tensor _indices_matrix; ///< Unique local COO tangent indices.
-        Tensor _index_matrix_coalesce; ///< First tangent slot for each node pair of each cell.
     };
 
     /// Constructs the concrete solid element registered for a block.

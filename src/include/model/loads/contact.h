@@ -24,6 +24,12 @@ namespace torchfea
         Fields _serialize() const override;
 
       protected:
+        std::string surface_name1, surface_name2; ///< Named contact regions.
+        std::string instance_name1, instance_name2; ///< Placements owning the contact regions.
+        bool is_self_contact = false; ///< Whether to search pairs within one surface.
+        std::optional<BaseSurface> surface_element1, surface_element2; ///< Initialized surface integration data.
+        Tensor m_initial1, m_initial2; ///< Reference coordinates of the parent meshes.
+
         /// Stores the penalty coefficients and the contact search and integration limits.
         /// @param[in] parameters Six penalty coefficients in their prescribed order.
         /// @param[in] mesh_size Extra margin in the midpoint search radius.
@@ -40,13 +46,12 @@ namespace torchfea
         /// @return Maximum pair count per value batch.
         int64_t _value_batch_size() const;
 
-        std::string surface_name1, surface_name2; ///< Named contact regions.
-        std::string instance_name1, instance_name2; ///< Placements owning the contact regions.
-        bool is_self_contact = false; ///< Whether to search pairs within one surface.
-        std::optional<BaseSurface> surface_element1, surface_element2; ///< Initialized surface integration data.
-        Tensor m_initial1, m_initial2; ///< Reference coordinates of the parent meshes.
-
       private:
+        double mesh_size; ///< Margin added to the midpoint search radius.
+        int64_t pair_batch_size; ///< Configured maximum pairs per differentiation batch.
+        int64_t m_RGC_index1 = -1, m_RGC_index2 = -1; ///< Redundant blocks of the parent meshes.
+        int64_t m_start1 = 0, m_start2 = 0; ///< Flattened RGC offsets of the parent meshes.
+
         struct _SurfaceValues
         {
             Tensor position; ///< Cartesian positions in quadrature and element order.
@@ -59,6 +64,25 @@ namespace torchfea
             Tensor distance, angle_step, distance_step;
             Tensor f, g, h, weight;
         };
+
+        /// Returns the undeformed area weights at the surface quadrature points.
+        /// @return First and second surface weights in quadrature and element order.
+        std::array<Tensor, 2> _reference_weights() const;
+        /// Computes the bounded number of element pairs for differentiation.
+        /// @return Maximum pair count per derivative batch.
+        int64_t _batch_size() const;
+        /// Selects the deformed parent geometries and candidate element pairs.
+        /// @param[in] RGC Redundant coordinate fields in assembly order.
+        /// @return Deformed first and second geometries and candidate pairs.
+        std::tuple<Tensor, Tensor, Tensor> _configuration(at::TensorList RGC) const;
+        /// Keeps the element pairs whose integrated penalty exceeds the activation cutoff.
+        /// @param[in] y1 Deformed first parent coordinates.
+        /// @param[in] y2 Deformed second parent coordinates.
+        /// @param[in] pairs Candidate element pairs.
+        /// @param[in] weights Reference quadrature weights of both surfaces.
+        /// @return Active pairs in the same element index order.
+        Tensor _active_pairs(const Tensor &y1, const Tensor &y2, const Tensor &pairs,
+                             const std::array<Tensor, 2> &weights) const;
 
         /// Evaluates positions and unit normals at the requested quadrature points.
         /// @param[in] surface Surface integration data.
@@ -93,24 +117,7 @@ namespace torchfea
         /// @return Penalty gradient and optional Hessian with respect to the pair geometry.
         static std::pair<Tensor, Tensor> _pair_derivatives(const _PairValues &value, const Tensor &parameters,
                                                            bool second);
-        /// Returns the undeformed area weights at the surface quadrature points.
-        /// @return First and second surface weights in quadrature and element order.
-        std::array<Tensor, 2> _reference_weights() const;
-        /// Computes the bounded number of element pairs for differentiation.
-        /// @return Maximum pair count per derivative batch.
-        int64_t _batch_size() const;
-        /// Selects the deformed parent geometries and candidate element pairs.
-        /// @param[in] RGC Redundant coordinate fields in assembly order.
-        /// @return Deformed first and second geometries and candidate pairs.
-        std::tuple<Tensor, Tensor, Tensor> _configuration(at::TensorList RGC) const;
-        /// Keeps the element pairs whose integrated penalty exceeds the activation cutoff.
-        /// @param[in] y1 Deformed first parent coordinates.
-        /// @param[in] y2 Deformed second parent coordinates.
-        /// @param[in] pairs Candidate element pairs.
-        /// @param[in] weights Reference quadrature weights of both surfaces.
-        /// @return Active pairs in the same element index order.
-        Tensor _active_pairs(const Tensor &y1, const Tensor &y2, const Tensor &pairs,
-                             const std::array<Tensor, 2> &weights) const;
+
         /// Computes nodal forces and tangent blocks for one batch of active element pairs.
         /// @param[in] surfaces Contact surface connectivity and interpolation.
         /// @param[in] y1 Deformed first parent coordinates.
@@ -134,6 +141,7 @@ namespace torchfea
         static Tensor _energy_values(const _SurfaceValues &first, const _SurfaceValues &second,
                                      const Tensor &pairs, const Tensor &parameters,
                                      const std::array<Tensor, 2> &weights);
+
         /// Computes the work of all candidate contact pairs.
         /// @param[in] RGC Redundant coordinate fields in assembly order.
         /// @return Negative integrated penalty energy.
@@ -143,11 +151,6 @@ namespace torchfea
         /// @param[in] if_onlyforce Omits the tangent when true.
         /// @return Force indices and values followed by optional tangent indices and values.
         std::vector<Tensor> _get_stiffness(at::TensorList RGC, bool if_onlyforce) const override;
-
-        double mesh_size; ///< Margin added to the midpoint search radius.
-        int64_t pair_batch_size; ///< Configured maximum pairs per differentiation batch.
-        int64_t m_RGC_index1 = -1, m_RGC_index2 = -1; ///< Redundant blocks of the parent meshes.
-        int64_t m_start1 = 0, m_start2 = 0; ///< Flattened RGC offsets of the parent meshes.
     };
 
     /// Applies contact between two named surfaces.
@@ -193,6 +196,9 @@ namespace torchfea
         Fields _serialize() const override;
 
       private:
+        double _ignore_min_normal, _ignore_max_normal; ///< Initial normal exclusion thresholds.
+        double _initial_detact_ratio; ///< Distance cutoff scale for the self-contact search.
+
         /// Filters candidate pairs whose normals point apart in the initial configuration.
         /// @param[in] y1 Current coordinates of the parent mesh.
         /// @param[in] y2 Second mesh coordinates, which are unused for self-contact.
@@ -200,8 +206,5 @@ namespace torchfea
         /// @return Candidate pairs passing the initial normal exclusion rule.
         Tensor _filter_point_pairs(const Tensor &y1, const Tensor &y2,
                                    double max_search_length_ratio) const override;
-
-        double _ignore_min_normal, _ignore_max_normal; ///< Initial normal exclusion thresholds.
-        double _initial_detact_ratio; ///< Distance cutoff scale for the self-contact search.
     };
 } // namespace torchfea
