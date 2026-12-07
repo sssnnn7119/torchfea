@@ -1,60 +1,28 @@
 #include "model/loads/base.h"
-#include "model/loads/body_force.h"
-#include "model/loads/reference_point_load.h"
-#include "model/loads/pressure.h"
-#include <stdexcept>
 
 namespace torchfea
 {
-    void BaseLoad::mark_nodes(const Load &, const Part &, std::vector<bool> &) const {}
-
-    std::optional<int> BaseLoad::reference_component() const
+    std::span<const double> BaseLoad::values() const
     {
-        return std::nullopt;
+        TORCH_CHECK(m_parameters.device().is_cpu() && m_parameters.is_contiguous(),
+                    "Numerical load parameters must be contiguous CPU tensors");
+        return {m_parameters.const_data_ptr<double>(), static_cast<size_t>(m_parameters.numel())};
     }
 
-    void BaseLoad::initialize(const Load &, const Part &, const Tensor &) {}
-
-    EnergyEvaluation BaseLoad::evaluate(const Tensor &, size_t, int64_t, const Tensor &, bool, bool) const
+    Load BaseLoad::definition() const
     {
-        throw std::logic_error("This load has no nodal potential");
+        Load definition{.m_kind = m_kind, .m_parameters = m_parameters};
+        describe_target(definition);
+        return definition;
     }
 
-    std::unique_ptr<BaseLoad> make_load(LoadKind p_kind)
+    void BaseLoad::set_parameters(Tensor p_parameters)
     {
-        switch (p_kind)
-        {
-        case LoadKind::pressure:
-            return std::make_unique<Pressure>();
-        case LoadKind::body_force:
-            return std::make_unique<BodyForce>();
-        case LoadKind::concentrated_force:
-            return std::make_unique<ConcentrateForce>();
-        case LoadKind::moment:
-            return std::make_unique<Moment>();
-        }
-        throw std::invalid_argument("Unknown load kind");
+        TORCH_CHECK_VALUE(p_parameters.dim() == 1 && p_parameters.numel() == m_parameters.numel(),
+                          "Invalid working load parameters");
+        m_parameters = std::move(p_parameters);
     }
 
-    ReferencePointLoad::ReferencePointLoad(int p_component) : m_component(p_component) {}
+    double BaseLoad::response_weight(double) const { return 1.; }
 
-    size_t ReferencePointLoad::parameter_count() const
-    {
-        return 3;
-    }
-
-    void ReferencePointLoad::validate_target(const Load &p_load, const Part &, size_t p_reference_count) const
-    {
-        if (p_load.m_reference < 0 || static_cast<size_t>(p_load.m_reference) >= p_reference_count)
-            throw std::invalid_argument("Unknown load reference point");
-    }
-
-    std::optional<int> ReferencePointLoad::reference_component() const
-    {
-        return m_component;
-    }
-
-    ConcentrateForce::ConcentrateForce() : ReferencePointLoad(0) {}
-
-    Moment::Moment() : ReferencePointLoad(3) {}
 } // namespace torchfea

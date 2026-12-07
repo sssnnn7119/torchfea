@@ -1,6 +1,6 @@
 #include "solver/static/solver.h"
 
-#include "model/assembly/potential.h"
+#include "model/assembly/analysis.h"
 #include "solver/sparse_solver.h"
 #include "utils/logger.h"
 #include <torch/csrc/autograd/autograd.h>
@@ -29,7 +29,7 @@ namespace torchfea
         ///
         /// @param[in] p_assembly Geometry, constraints and loads of the analysis.
         /// @param[in] p_gc Independent generalized coordinates.
-        /// @return Potential energy and the requested derivative fields.
+        /// @return AssemblyAnalysis energy and the requested derivative fields.
         Evaluation evaluate_tangent(const AssemblySnapshot &p_assembly, const Tensor &p_gc)
         {
             auto potential = p_assembly.initialize();
@@ -101,8 +101,11 @@ namespace torchfea
         // BodyForce integrates its nodal values during initialize(). The reference JVP
         // replaces the live load parameters after initialization, leaving that integral fixed.
         std::vector<uint8_t> cached;
-        for (const auto &load : p_assembly.m_loads)
-            cached.insert(cached.end(), load.values().size(), load.m_kind == LoadKind::body_force);
+        for (const auto &entry : p_assembly.m_loads)
+        {
+            const auto &load = entry.object();
+            cached.insert(cached.end(), load.values().size(), load.kind() == LoadKind::body_force);
+        }
         const auto effective = at::where(at::tensor(cached, at::kByte).to(at::kBool), loads.detach(), loads);
         const auto residual =
             p_assembly.assemble_force(gc, points(p_assembly.m_instance.m_part->m_nodes), effective);
@@ -164,8 +167,12 @@ namespace torchfea
             const auto total =
                 directional_derivative(p_residual, {p_gc, p_loads}, {p_jacobian.select(1, i), unit});
             work = work - (adjoint * total).sum();
-            // For fixed J_i and W_i, D_u(D_p R) W_i equals (D_p K) W_i.
-            rhs = rhs + directional_derivative(total, {p_gc}, {adjoint}).detach();
+            if (total.requires_grad())
+            {
+                const auto derivative = torch::autograd::grad({total}, {p_gc}, {adjoint}, true, false, true).front();
+                if (derivative.defined())
+                    rhs = rhs + derivative.detach();
+            }
         }
         return {work, rhs};
     }
@@ -217,7 +224,7 @@ namespace torchfea
         SparseSolver factor;
         factor.factorize(evaluate_tangent(p_assembly, p_gc).m_tangent);
         const Eigen::Map<const Vector> objective_gc(seed.const_data_ptr<double>(), seed.numel());
-        const Vector adjoint = factor.solve(-objective_gc);
+        const Vector adjoint = factor.solve_transposed(-objective_gc);
         return at::tensor(at::ArrayRef<double>(adjoint.data(), adjoint.size()), at::kDouble);
     }
 
@@ -254,7 +261,7 @@ namespace torchfea
             ", Ktime:", assemble, ", linear:", linear, ", search:", search, ", step:", step);
     }
 
-    bool StaticImplicitSolver::solve_increment(Potential &p_potential, Vector &p_gc, StaticResult &p_trial,
+    bool StaticImplicitSolver::solve_increment(AssemblyAnalysis &p_potential, Vector &p_gc, StaticResult &p_trial,
                                                     std::optional<std::reference_wrapper<std::ostream>> p_log) const
     {
         auto &logger = Logger::instance();
@@ -326,7 +333,7 @@ namespace torchfea
         return false;
     }
 
-    StaticResult StaticImplicitSolver::solve(Potential &p_potential,
+    StaticResult StaticImplicitSolver::solve(AssemblyAnalysis &p_potential,
                                              std::optional<std::reference_wrapper<std::ostream>> p_log,
                                              const Vector &p_initial) const
     {

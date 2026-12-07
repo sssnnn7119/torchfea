@@ -34,8 +34,11 @@ namespace torchfea
         NeoHookean,
         Ogden,
         Part,
+        PenaltyDoF,
         Pressure,
         ReferencePoint,
+        SpringRpRp,
+        SpringRpPoint,
         StaticImplicitSolver,
         Yeoh,
         Surfaces,
@@ -177,9 +180,7 @@ namespace torchfea
     {
         DefinitionMember<at::Tensor> m_parameter_storage;
         DefinitionMember<c10::IValue> m_continuation_factor;
-        DefinitionMember<int64_t> m_load_index;
         DefinitionMember<std::string> m_surface_set;
-        DefinitionMember<int64_t> m_rp_index;
     };
 
     /// Editable body force properties.
@@ -187,9 +188,14 @@ namespace torchfea
     {
         DefinitionMember<std::string> m_instance_name;
         DefinitionMember<std::string> m_element_name;
-        DefinitionMember<at::Tensor> m_pd_u_indices;
-        DefinitionMember<at::Tensor> m_pd_u_values;
-        DefinitionMember<c10::intrusive_ptr<DefinitionFields>> m_element;
+    };
+
+    /// Stores the editable target of a scalar coordinate penalty.
+    struct PenaltyDoFMembers
+    {
+        DefinitionMember<std::string> m_object_name;
+        DefinitionMember<std::string> m_object_type;
+        DefinitionMember<int64_t> m_local_dof;
     };
 
     /// Editable selection properties.
@@ -199,6 +205,7 @@ namespace torchfea
         DefinitionMember<int64_t> m_instance_rgc_index;
         DefinitionMember<std::string> m_set_nodes_name;
         DefinitionMember<std::string> m_rp_name;
+        DefinitionMember<std::string> m_second_rp_name;
     };
 
     /// Editable boundary properties.
@@ -273,6 +280,7 @@ namespace torchfea
                               private MemberGroup<MaterialMembers>,
                               private MemberGroup<LoadMembers>,
                               private MemberGroup<BodyForceMembers>,
+                              private MemberGroup<PenaltyDoFMembers>,
                               private MemberGroup<SelectionMembers>,
                               private MemberGroup<BoundaryMembers>,
                               private MemberGroup<CoupleMembers>,

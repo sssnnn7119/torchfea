@@ -1,6 +1,6 @@
 #include "model/assembly/snapshot.h"
 #include "model/assembly/reduced_coordinates.h"
-#include "model/assembly/potential.h"
+#include "model/assembly/analysis.h"
 #include "model/elements/base.h"
 #include "model/elements/reference_cell.h"
 #include "model/loads/base.h"
@@ -11,19 +11,14 @@
 
 namespace torchfea
 {
-    Potential AssemblySnapshot::initialize() const
+    AssemblyAnalysis AssemblySnapshot::initialize() const
     {
-        return initialize_analysis({}, true);
+        return AssemblyAnalysis(*this, {}, {}, true);
     }
 
-    Potential AssemblySnapshot::initialize_force() const
+    AssemblyAnalysis AssemblySnapshot::initialize_force() const
     {
-        return initialize_analysis({}, false);
-    }
-
-    Potential AssemblySnapshot::initialize_analysis(const Tensor &p_reference, bool p_with_tangent) const
-    {
-        return Potential(*this, p_reference, p_with_tangent);
+        return AssemblyAnalysis(*this, {}, {}, false);
     }
 
     std::vector<std::unique_ptr<BaseElement>> AssemblySnapshot::initialize_elements(const Tensor &p_reference) const
@@ -70,13 +65,13 @@ namespace torchfea
     Tensor AssemblySnapshot::assemble_force(const Tensor &p_gc, const Tensor &p_reference,
                                     const Tensor &p_loads) const
     {
-        return initialize_analysis(p_reference, false).assemble_force(p_gc, p_loads);
+        return AssemblyAnalysis(*this, p_reference, p_loads, false).assemble_force(p_gc);
     }
 
     Tensor AssemblySnapshot::potential_energy(const Tensor &p_gc, const Tensor &p_reference,
                                               const Tensor &p_loads) const
     {
-        return initialize_analysis(p_reference, false).potential_energy(p_gc, p_loads);
+        return AssemblyAnalysis(*this, p_reference, p_loads, false).potential_energy(p_gc);
     }
 
     void AssemblySnapshot::require_node_set(const std::string &p_instance, const std::string &p_node_set) const
@@ -88,36 +83,44 @@ namespace torchfea
     }
     void AssemblySnapshot::freeze_load_parameters()
     {
-        for (auto &load : m_loads)
-            load.m_parameters = load.m_parameters.clone();
+        for (auto &entry : m_loads)
+        {
+            auto &load = entry.object();
+            load.set_parameters(load.parameters().clone());
+        }
     }
     size_t AssemblySnapshot::load_parameter_count() const
     {
         size_t count = 0;
         for (const auto &load : m_loads)
-            count += load.values().size();
+            count += load.object().values().size();
         return count;
     }
     std::vector<double> AssemblySnapshot::load_parameters() const
     {
         std::vector<double> values;
         for (const auto &load : m_loads)
-            values.insert(values.end(), load.values().begin(), load.values().end());
+        {
+            const auto prescribed = load.object().values();
+            values.insert(values.end(), prescribed.begin(), prescribed.end());
+        }
         return values;
     }
-    void AssemblySnapshot::add_load(Load p_load)
+    void AssemblySnapshot::add_load(std::string p_name, RegisteredLoad::Model p_load)
     {
-        const auto model = make_load(p_load.m_kind);
-        if (!m_instance.m_part || p_load.values().size() != model->parameter_count() ||
-            !std::all_of(p_load.values().begin(), p_load.values().end(),
+        RegisteredLoad entry{std::move(p_name), std::move(p_load)};
+        const auto &load = entry.object();
+        const auto values = load.values();
+        if (!m_instance.m_part || values.size() != Load{.m_kind = load.kind()}.parameter_count() ||
+            !std::all_of(values.begin(), values.end(),
                          [](double p_value) { return std::isfinite(p_value); }))
             throw std::invalid_argument("Invalid load parameters");
-        model->validate_target(p_load, *m_instance.m_part, m_reference_points.size());
-        if (p_load.m_name.empty() || std::any_of(m_loads.begin(), m_loads.end(), [&](const Load &other) {
-                return other.m_name == p_load.m_name;
+        load.validate_target(*m_instance.m_part, m_reference_points.size());
+        if (entry.m_name.empty() || std::any_of(m_loads.begin(), m_loads.end(), [&](const RegisteredLoad &p_other) {
+                return p_other.m_name == entry.m_name;
             }))
             throw std::invalid_argument("Empty or duplicate load name");
-        m_loads.push_back(std::move(p_load));
+        m_loads.push_back(std::move(entry));
     }
     void AssemblySnapshot::add_boundary(BoundaryDefinition p_boundary)
     {

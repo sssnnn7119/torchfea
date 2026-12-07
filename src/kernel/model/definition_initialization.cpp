@@ -40,11 +40,7 @@ namespace torchfea
             p_fields.write(&ObjectMembers::m_rgc_requirements, std::vector<int64_t>{0});
         }
         if (p_fields.supports(DefinitionClass::BaseLoad))
-        {
-            p_fields.write(&AssemblyIndicesMembers::m_indices_matrix, at::zeros({2, 0}, at::kInt));
-            p_fields.write(&AssemblyIndicesMembers::m_index_matrix_coalesce, at::zeros({0}, at::kInt));
             p_fields.write(&LoadMembers::m_parameter_storage, at::empty({0}, at::kDouble));
-        }
         if (p_fields.supports(DefinitionClass::ContinuousLoad))
             p_fields.write(&LoadMembers::m_continuation_factor, 1.);
     }

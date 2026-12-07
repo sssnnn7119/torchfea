@@ -777,7 +777,7 @@ extern "C"
     } torchfea_call;
     enum { TORCHFEA_SOLVE_TANGENT = 0, TORCHFEA_NEXT_JACOBIAN_STEP = 1, TORCHFEA_EVALUATE_MATERIAL = 2, TORCHFEA_EVALUATE_SOLID = 3,
            TORCHFEA_RECORD_DESCRIBE = 4, TORCHFEA_RECORD_FIELDS = 5, TORCHFEA_RECORD_BUILD = 6,
-           TORCHFEA_RECORD_SOURCE = 7, TORCHFEA_RECORD_VALUE = 8 };
+           TORCHFEA_RECORD_SOURCE = 7, TORCHFEA_RECORD_VALUE = 8, TORCHFEA_SOLVE_TRANSPOSED_TANGENT = 9 };
     /* Archive traversal uses caller-owned integer slots. Slot zero is the root.
        DESCRIBE(slot, root) returns (tag, payload, child_slots). For model objects the payload
        is (available_names, application_selection, application_exclusions). For Tensor it is a
@@ -890,8 +890,6 @@ extern "C"
     TORCHFEA_API torchfea_status torchfea_material_linear_elastic_constitutive(const torchfea_call *p_call, torchfea_value_result **p_output);
     /// linear_elastic_energy(Tensor F, Tensor lame_lambda, Tensor mu) -> Tensor
     TORCHFEA_API torchfea_status torchfea_material_linear_elastic_energy(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// load_definition_response(DefinitionFields self, Assembly assembly, Tensor[] fields, int order) -> Tensor[]
-    TORCHFEA_API torchfea_status torchfea_load_response(const torchfea_call *p_call, torchfea_value_result **p_output);
     /// local_displacement(Tensor displacement, Tensor? rotation) -> Tensor
     TORCHFEA_API torchfea_status torchfea_element_local_displacement(const torchfea_call *p_call, torchfea_value_result **p_output);
     /// mark_components(Tensor(a!) mask, Tensor? rows, int[]? axes, bool enabled) -> ()
@@ -956,8 +954,6 @@ extern "C"
     TORCHFEA_API torchfea_status torchfea_rotation_rotate_vectors(const torchfea_call *p_call, torchfea_value_result **p_output);
     /// rotation_derivatives(Tensor z) -> (Tensor, Tensor, Tensor)
     TORCHFEA_API torchfea_status torchfea_rotation_rotation_derivatives(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// scale_load(Tensor[] fields, DefinitionFields load) -> Tensor[]
-    TORCHFEA_API torchfea_status torchfea_load_scale(const torchfea_call *p_call, torchfea_value_result **p_output);
     /// select_faces(Tensor cells, Tensor labels, Tensor selection, str type, int side) -> Tensor
     TORCHFEA_API torchfea_status torchfea_element_select_faces(const torchfea_call *p_call, torchfea_value_result **p_output);
     /// skew_symmetric(Tensor vector) -> Tensor
@@ -1114,36 +1110,6 @@ extern "C"
     /// @param[out] p_output Owned result, released with torchfea_value_free().
     /// @return TORCHFEA_OK on success.
     TORCHFEA_API torchfea_status torchfea_base_load_set_parameter_storage(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Returns BaseLoad._indices_force.
-    /// @param[in] p_call Call containing owning DefinitionFields.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_base_load_get_indices_force(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Replaces BaseLoad._indices_force.
-    /// @param[in] p_call Call containing owning DefinitionFields, then the replacement value.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_base_load_set_indices_force(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Returns BaseLoad._indices_matrix.
-    /// @param[in] p_call Call containing owning DefinitionFields.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_base_load_get_indices_matrix(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Replaces BaseLoad._indices_matrix.
-    /// @param[in] p_call Call containing owning DefinitionFields, then the replacement value.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_base_load_set_indices_matrix(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Returns BaseLoad._index_matrix_coalesce.
-    /// @param[in] p_call Call containing owning DefinitionFields.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_base_load_get_index_matrix_coalesce(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Replaces BaseLoad._index_matrix_coalesce.
-    /// @param[in] p_call Call containing owning DefinitionFields, then the replacement value.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_base_load_set_index_matrix_coalesce(const torchfea_call *p_call, torchfea_value_result **p_output);
     /// Returns BaseObj.enabled.
     /// @param[in] p_call Call containing owning DefinitionFields.
     /// @param[out] p_output Owned result, released with torchfea_value_free().
@@ -1204,46 +1170,6 @@ extern "C"
     /// @param[out] p_output Owned result, released with torchfea_value_free().
     /// @return TORCHFEA_OK on success.
     TORCHFEA_API torchfea_status torchfea_body_force_set_element_name(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Returns BodyForce._pdU_indices.
-    /// @param[in] p_call Call containing owning DefinitionFields.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_body_force_get_pd_u_indices(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Replaces BodyForce._pdU_indices.
-    /// @param[in] p_call Call containing owning DefinitionFields, then the replacement value.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_body_force_set_pd_u_indices(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Returns BodyForce._pdU_values.
-    /// @param[in] p_call Call containing owning DefinitionFields.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_body_force_get_pd_u_values(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Replaces BodyForce._pdU_values.
-    /// @param[in] p_call Call containing owning DefinitionFields, then the replacement value.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_body_force_set_pd_u_values(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Returns BodyForce._instance_RGC_index.
-    /// @param[in] p_call Call containing owning DefinitionFields.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_body_force_get_instance_rgc_index(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Replaces BodyForce._instance_RGC_index.
-    /// @param[in] p_call Call containing owning DefinitionFields, then the replacement value.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_body_force_set_instance_rgc_index(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Returns BodyForce._element.
-    /// @param[in] p_call Call containing owning DefinitionFields.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_body_force_get_element(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Replaces BodyForce._element.
-    /// @param[in] p_call Call containing owning DefinitionFields, then the replacement value.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_body_force_set_element(const torchfea_call *p_call, torchfea_value_result **p_output);
     /// Returns Boundary_Condition.instance_name.
     /// @param[in] p_call Call containing owning DefinitionFields.
     /// @param[out] p_output Owned result, released with torchfea_value_free().
@@ -1334,16 +1260,6 @@ extern "C"
     /// @param[out] p_output Owned result, released with torchfea_value_free().
     /// @return TORCHFEA_OK on success.
     TORCHFEA_API torchfea_status torchfea_concentrate_force_set_rp_name(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Returns Concentrate_Force.rp_index.
-    /// @param[in] p_call Call containing owning DefinitionFields.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_concentrate_force_get_rp_index(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Replaces Concentrate_Force.rp_index.
-    /// @param[in] p_call Call containing owning DefinitionFields, then the replacement value.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_concentrate_force_set_rp_index(const torchfea_call *p_call, torchfea_value_result **p_output);
     /// Returns ContinuousLoad._continuation_factor.
     /// @param[in] p_call Call containing owning DefinitionFields.
     /// @param[out] p_output Owned result, released with torchfea_value_free().
@@ -1744,16 +1660,6 @@ extern "C"
     /// @param[out] p_output Owned result, released with torchfea_value_free().
     /// @return TORCHFEA_OK on success.
     TORCHFEA_API torchfea_status torchfea_moment_set_rp_name(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Returns Moment.rp_index.
-    /// @param[in] p_call Call containing owning DefinitionFields.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_moment_get_rp_index(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Replaces Moment.rp_index.
-    /// @param[in] p_call Call containing owning DefinitionFields, then the replacement value.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_moment_set_rp_index(const torchfea_call *p_call, torchfea_value_result **p_output);
     /// Returns MooneyRivlin.c10.
     /// @param[in] p_call Call containing owning DefinitionFields.
     /// @param[out] p_output Owned result, released with torchfea_value_free().
@@ -1924,16 +1830,6 @@ extern "C"
     /// @param[out] p_output Owned result, released with torchfea_value_free().
     /// @return TORCHFEA_OK on success.
     TORCHFEA_API torchfea_status torchfea_pressure_set_surface_set(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Returns Pressure._load_index.
-    /// @param[in] p_call Call containing owning DefinitionFields.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_pressure_get_load_index(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Replaces Pressure._load_index.
-    /// @param[in] p_call Call containing owning DefinitionFields, then the replacement value.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_pressure_set_load_index(const torchfea_call *p_call, torchfea_value_result **p_output);
     /// Returns StaticImplicitSolver.maximum_iteration.
     /// @param[in] p_call Call containing owning DefinitionFields.
     /// @param[out] p_output Owned result, released with torchfea_value_free().
@@ -2254,6 +2150,24 @@ extern "C"
     /// @param[out] p_output Owned None result, released with torchfea_value_free().
     /// @return TORCHFEA_OK on success.
     TORCHFEA_API torchfea_status torchfea_moment_init(const torchfea_call *p_call, torchfea_value_result **p_output);
+    /// Initializes a penalty on one coordinate of an instance or reference point.
+    /// @param[in] p_call Definition handle, object name, local DOF, target, stiffness and object type.
+    /// @param[out] p_output Owned None result, released with torchfea_value_free().
+    /// @return TORCHFEA_OK on success.
+    TORCHFEA_API torchfea_status torchfea_penalty_dof_init(const torchfea_call *p_call,
+                                                          torchfea_value_result **p_output);
+    /// Initializes an axial spring between two reference points.
+    /// @param[in] p_call Definition handle, first and second reference-point names, stiffness and optional rest length.
+    /// @param[out] p_output Owned None result, released with torchfea_value_free().
+    /// @return TORCHFEA_OK on success.
+    TORCHFEA_API torchfea_status torchfea_spring_rp_rp_init(const torchfea_call *p_call,
+                                                           torchfea_value_result **p_output);
+    /// Initializes an axial spring between a reference point and a fixed Cartesian point.
+    /// @param[in] p_call Definition handle, reference-point name, anchor, stiffness and optional rest length.
+    /// @param[out] p_output Owned None result, released with torchfea_value_free().
+    /// @return TORCHFEA_OK on success.
+    TORCHFEA_API torchfea_status torchfea_spring_rp_point_init(const torchfea_call *p_call,
+                                                              torchfea_value_result **p_output);
     /// Initializes Boundary_Condition and its inherited model fields.
     /// @param[in] p_call Definition handle, instance_name, set_nodes_name, indexDoF.
     /// @param[out] p_output Owned None result, released with torchfea_value_free().

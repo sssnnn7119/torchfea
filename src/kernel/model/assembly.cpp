@@ -5,7 +5,7 @@
 #include "model/constraints/coordinate_fields.h"
 #include "model/definition_initialization.h"
 #include "model/elements/reference_cell.h"
-#include "model/loads/definition_response.h"
+#include "model/loads/load.h"
 #include "utils/rotation.h"
 #include <ATen/core/grad_mode.h>
 #include <algorithm>
@@ -100,6 +100,65 @@ namespace torchfea
         return matching_namespace;
     }
 
+    int Assembly::reference_index(const std::string &p_name) const
+    {
+        const auto point = m_reference_points->get(p_name);
+        const auto rgc_index = point->read(&ObjectMembers::m_rgc_index).toInt();
+        return static_cast<int>(rgc_index - m_instances->size());
+    }
+
+    void Assembly::place_load(AssemblySnapshot &p_snapshot, const std::string &p_name,
+                              const DefinitionFields &p_definition) const
+    {
+        const auto kind = p_definition.load_kind();
+        TORCH_CHECK_VALUE(kind, "Unsupported native load ", p_definition.m_type);
+        const auto parameters = p_definition.load_parameters().reshape({-1}).contiguous();
+        switch (*kind)
+        {
+        case LoadKind::pressure:
+            p_snapshot.add_load(p_name,
+                                Pressure(p_definition.read(&SelectionMembers::m_instance_name).toStringRef(),
+                                         p_definition.read(&LoadMembers::m_surface_set).toStringRef(), parameters));
+            break;
+        case LoadKind::body_force:
+            p_snapshot.add_load(p_name,
+                                BodyForce(p_definition.read(&BodyForceMembers::m_instance_name).toStringRef(),
+                                          p_definition.read(&BodyForceMembers::m_element_name).toStringRef(), parameters));
+            break;
+        case LoadKind::penalty_dof:
+        {
+            const auto name = p_definition.read(&PenaltyDoFMembers::m_object_name).toStringRef();
+            const auto target = resolve(p_definition.read(&PenaltyDoFMembers::m_object_type).toStringRef(), name);
+            TORCH_CHECK_VALUE(target == "instance" || target == "rp", "Penalty target has no coordinate block");
+            const auto local_dof = p_definition.read(&PenaltyDoFMembers::m_local_dof).toInt();
+            if (target == "rp")
+                p_snapshot.add_load(p_name, PenaltyDoF(reference_index(name), local_dof, parameters));
+            else
+                p_snapshot.add_load(p_name, PenaltyDoF(name, local_dof, parameters));
+            break;
+        }
+        case LoadKind::concentrated_force:
+        case LoadKind::moment:
+        case LoadKind::spring_rp_rp:
+        case LoadKind::spring_rp_point:
+        {
+            const auto reference = reference_index(p_definition.read(&SelectionMembers::m_rp_name).toStringRef());
+            if (*kind == LoadKind::concentrated_force)
+                p_snapshot.add_load(p_name, ConcentrateForce(reference, parameters));
+            else if (*kind == LoadKind::moment)
+                p_snapshot.add_load(p_name, Moment(reference, parameters));
+            else if (*kind == LoadKind::spring_rp_rp)
+            {
+                const auto second = reference_index(p_definition.read(&SelectionMembers::m_second_rp_name).toStringRef());
+                p_snapshot.add_load(p_name, Spring(reference, second, parameters));
+            }
+            else
+                p_snapshot.add_load(p_name, Spring(reference, parameters));
+            break;
+        }
+        }
+    }
+
     bool Assembly::is_enabled(const DefinitionFields &p_object)
     {
         const auto flag = p_object.read(&ObjectMembers::m_enabled);
@@ -176,10 +235,6 @@ namespace torchfea
 
     void Assembly::initialize_active_objects() const
     {
-        for (const auto &[load_name, load] : m_loads->entries())
-            if (is_enabled(*load))
-                initialize_load(load, *this);
-
         std::vector<std::string> constraint_names;
         std::vector<Tensor> read_indices;
         std::vector<Tensor> write_indices;
@@ -344,32 +399,8 @@ namespace torchfea
                      reference_indices.at(reference_name), name});
             }
         for (const auto &[name, definition] : m_loads->entries())
-        {
-            if (!is_enabled(*definition))
-                continue;
-            const auto parameter_storage = definition->read(&LoadMembers::m_parameter_storage).toTensor();
-            Load load{.m_name = name, .m_parameters = parameter_storage.reshape({-1}).contiguous()};
-            if (definition->m_type == "Pressure" || definition->m_type == "BodyForce")
-            {
-                const bool is_pressure = definition->m_type == "Pressure";
-                load.m_kind = is_pressure ? LoadKind::pressure : LoadKind::body_force;
-                load.m_instance = (is_pressure ? definition->read(&SelectionMembers::m_instance_name)
-                                            : definition->read(&BodyForceMembers::m_instance_name))
-                                      .toStringRef();
-                load.m_set = (is_pressure ? definition->read(&LoadMembers::m_surface_set)
-                                       : definition->read(&BodyForceMembers::m_element_name))
-                                 .toStringRef();
-            }
-            else
-            {
-                TORCH_CHECK_VALUE(definition->m_type == "Concentrate_Force" || definition->m_type == "Moment",
-                                  "Unsupported native load ", definition->m_type);
-                load.m_kind = definition->m_type == "Moment" ? LoadKind::moment : LoadKind::concentrated_force;
-                const auto reference_name = definition->read(&SelectionMembers::m_rp_name).toStringRef();
-                load.m_reference = reference_indices.at(reference_name);
-            }
-            compiled_assembly.add_load(std::move(load));
-        }
+            if (is_enabled(*definition))
+                place_load(compiled_assembly, name, *definition);
         auto reduction = std::make_shared<const ReducedCoordinates>(compiled_assembly);
         const auto snapshot_id = share_tensor_assembly(compiled_assembly);
         m_snapshot = get_tensor_assembly(snapshot_id);
@@ -397,10 +428,11 @@ namespace torchfea
                               at::isfinite(load_values).all().item<bool>(),
                           "Invalid assembly load parameters");
         int64_t parameter_offset = 0;
-        for (auto &load : snapshot.m_loads)
+        for (auto &entry : snapshot.m_loads)
         {
-            const auto parameter_count = load.m_parameters.numel();
-            load.m_parameters = load_values.narrow(0, parameter_offset, parameter_count);
+            auto &load = entry.object();
+            const auto parameter_count = load.parameters().numel();
+            load.set_parameters(load_values.narrow(0, parameter_offset, parameter_count));
             parameter_offset += parameter_count;
         }
         apply_materials(snapshot);

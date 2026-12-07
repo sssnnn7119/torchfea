@@ -15,7 +15,16 @@ from ._registry import Registry, registry_view
 from .boundarys import Boundary_Condition, Boundary_Condition_RP
 from .constraints import Couple
 from .fields import Field, evaluate_field
-from .loads import BaseLoad, BodyForce, Concentrate_Force, Moment, Pressure
+from .loads import (
+    BaseLoad,
+    BodyForce,
+    Concentrate_Force,
+    Moment,
+    Penalty_DoF,
+    Pressure,
+    Spring_RP_Point,
+    Spring_RP_RP,
+)
 from .obj_base import _CoordinateObject
 from .part import Instance, Part
 from .reference_points import ReferencePoint
@@ -650,6 +659,26 @@ class Assembly(BindingOwner):
             return Pressure(info.instance.decode(), info.set_name.decode(), value)
         if load_type == 1:
             return BodyForce(info.instance.decode(), info.set_name.decode(), value)
+        if load_type == 4:
+            target_is_reference = info.reference >= 0
+            target = (
+                self._name(_REFERENCE, info.reference)
+                if target_is_reference
+                else info.instance.decode()
+            )
+            namespace = "rp" if target_is_reference else "instance"
+            return Penalty_DoF(target, int(info.value), value[1], value[0], namespace)
+        if load_type == 5:
+            return Spring_RP_RP(
+                self._name(_REFERENCE, info.reference),
+                self._name(_REFERENCE, int(info.value)),
+                value[0],
+                value[1],
+            )
+        if load_type == 6:
+            return Spring_RP_Point(
+                self._name(_REFERENCE, info.reference), value[2:], value[0], value[1]
+            )
         cls: type[Concentrate_Force | Moment] = (
             Concentrate_Force if load_type == 2 else Moment
         )

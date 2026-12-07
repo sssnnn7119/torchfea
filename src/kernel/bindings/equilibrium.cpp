@@ -167,6 +167,14 @@ namespace torchfea
             return host_callback(TORCHFEA_SOLVE_TANGENT, p_rhs).toTensor();
         }
 
+        /// Solves the transposed equilibrium system with the active result's retained factors.
+        /// @param[in] p_rhs Vector or column block in reduced coordinates.
+        /// @return Solution of the transposed linear system.
+        Tensor solve_result_transposed_tangent(const Tensor &p_rhs)
+        {
+            return host_callback(TORCHFEA_SOLVE_TRANSPOSED_TANGENT, p_rhs).toTensor();
+        }
+
         /// Evaluates load Jacobian columns using the caller's saved factors.
         /// @param[in] p_id Handle for the equilibrium assembly.
         /// @param[in] p_gc Solved independent coordinates.
@@ -189,7 +197,7 @@ namespace torchfea
             for (const auto &load : assembly->m_loads)
             {
                 auto name = load.m_name.empty() ? "Pressure-" + std::to_string(ordered.size()) : load.m_name;
-                const auto count = load.m_parameters.numel();
+                const auto count = load.object().parameters().numel();
                 ordered.push_back(name);
                 ranges.emplace(std::move(name), std::pair{offset, count});
                 offset += count;
@@ -250,9 +258,9 @@ namespace torchfea
             const StaticImplicitSolver solver;
             if (p_steps == 1)
                 return solver.get_jacobian_sensitivity(p_objective, p_design, next_jacobian_step(),
-                                                       solve_result_tangent);
+                                                       solve_result_transposed_tangent);
             return solver.get_jacobian_sensitivity_multistep(p_objective, p_design, p_steps,
-                                                             next_jacobian_step, solve_result_tangent);
+                                                             next_jacobian_step, solve_result_transposed_tangent);
         }
 
         TORCH_LIBRARY_FRAGMENT(torchfea, m)

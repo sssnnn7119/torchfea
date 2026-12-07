@@ -1,77 +1,62 @@
 #include "model/loads/body_force.h"
+#include "model/assembly/analysis.h"
 #include "model/elements/reference_cell.h"
 #include "model/part.h"
+#include <algorithm>
 
 namespace torchfea
 {
-    size_t BodyForce::parameter_count() const
+    BodyForce::BodyForce(std::string p_instance, std::string p_element, Tensor p_density)
+        : ContinuousLoad(LoadKind::body_force, std::move(p_density)), m_instance(std::move(p_instance)), m_element(std::move(p_element))
     {
-        return 3;
     }
 
-    void BodyForce::validate_target(const Load &p_load, const Part &p_part, size_t) const
+    void BodyForce::describe_target(Load &p_definition) const
     {
-        if (!p_part.m_cells.contains(p_part.table_name(p_load.m_instance, p_load.m_set)))
-            throw std::invalid_argument("Unknown load target " + p_load.m_set);
+        p_definition.m_instance = m_instance;
+        p_definition.m_set = m_element;
     }
 
-    void BodyForce::mark_nodes(const Load &p_load, const Part &p_part, std::vector<bool> &p_active) const
+    void BodyForce::validate_target(const Part &p_part, size_t) const
     {
-        for (const int node : p_part.m_cells.at(p_part.table_name(p_load.m_instance, p_load.m_set)))
-            p_active[node] = true;
+        if (!p_part.m_cells.contains(p_part.table_name(m_instance, m_element)))
+            throw std::invalid_argument("Unknown load target " + m_element);
     }
 
-    void BodyForce::initialize(const Load &p_load, const Part &p_part, const Tensor &p_reference)
+    void BodyForce::mark_dofs(const Part &p_part, std::vector<bool> &p_active) const
     {
-        const auto block_key = p_part.table_name(p_load.m_instance, p_load.m_set);
-        const auto &cell = reference_cell(p_part.block_type(block_key));
+        for (const int node : p_part.m_cells.at(p_part.table_name(m_instance, m_element)))
+            std::fill_n(p_active.begin() + 3 * node, 3, true);
+    }
+
+    void BodyForce::initialize(const AssemblyAnalysis &p_assembly)
+    {
+        const auto &part = p_assembly.part();
+        const auto &reference = p_assembly.reference_nodes();
+        const auto block_key = part.table_name(m_instance, m_element);
+        const auto &cell = reference_cell(part.block_type(block_key));
         const auto [shape_values, shape_gradients] = cell.shape_functions();
-        auto connectivity = at::tensor(p_part.m_cells.at(block_key), at::kLong)
+        const auto connectivity = at::tensor(part.m_cells.at(block_key), at::kLong)
                                       .view({-1, shape_values.size(1)})
-                                      .to(p_reference.device());
+                                      .to(reference.device());
+        const auto reference_positions = reference.index({connectivity});
         const auto volume_weights =
-            shape_gradients.to(p_reference.device()).unsqueeze(1).matmul(p_reference.index({connectivity})).det() *
-            at::tensor(cell.m_weights, at::kDouble).to(p_reference.device()).unsqueeze(1);
-        m_nodal_weights = -at::einsum("ga,ge->ea", {shape_values.to(p_reference.device()), volume_weights});
-        m_nodal_cells = {std::move(connectivity)};
+            shape_gradients.to(reference.device()).unsqueeze(1).matmul(reference_positions).det() *
+            at::tensor(cell.m_weights, at::kDouble).to(reference.device()).unsqueeze(1);
+        m_nodal_weights = -at::einsum("ga,ge->ea", {shape_values.to(reference.device()), volume_weights});
+        m_dof_indices = (3 * connectivity.unsqueeze(-1) + at::arange(3, connectivity.options())).flatten();
+        m_reference_positions = reference_positions.flatten();
     }
 
-    /// Returns element nodal forces for the signed volume weights supplied by the caller.
-    Tensor body_nodal_forces(const Tensor &p_density, const Tensor &p_weights, const Tensor &p_shapes)
+    EquilibriumContribution BodyForce::assemble_rgc(const Tensor &, bool) const
     {
-        return at::einsum("i,ge,gea->eai", {p_density, p_weights, p_shapes});
+        return {{m_dof_indices, (m_nodal_weights.unsqueeze(-1) * parameters()).flatten()}, {}};
     }
 
-    /// Associates each Cartesian component with its assembly row.
-    Tensor cartesian_dofs(const Tensor &p_cells, int64_t p_start)
+    Tensor BodyForce::potential_energy(const Tensor &p_rgc) const
     {
-        return p_start + 3 * p_cells.to(at::kLong).unsqueeze(-1) +
-               at::arange(3, p_cells.options().dtype(at::kLong));
-    }
-
-    /// Integrates the force potential on current element coordinates.
-    Tensor body_energy(const Tensor &p_nodes, const Tensor &p_cells, const Tensor &p_density,
-                       const Tensor &p_weights, const Tensor &p_shapes)
-    {
-        return (p_nodes.index({p_cells}) * body_nodal_forces(p_density, p_weights, p_shapes)).sum();
-    }
-
-    EnergyEvaluation BodyForce::evaluate(const Tensor &p_positions, size_t, int64_t p_first_cell,
-                                         const Tensor &p_parameters, bool p_derivatives, bool p_tangent) const
-    {
-        const auto nodal_weights = m_nodal_weights.narrow(0, p_first_cell, p_positions.size(0));
-        const auto nodal_force = nodal_weights.unsqueeze(-1) * p_parameters;
-        EnergyEvaluation result;
-        result.m_energy = (nodal_force * p_positions).sum({1, 2});
-        if (p_derivatives)
-        {
-            result.m_residual = nodal_force.flatten(1);
-            if (p_tangent)
-            {
-                const auto cell_dofs = result.m_residual.size(1);
-                result.m_tangent = p_positions.new_zeros({1}).expand({p_positions.size(0), cell_dofs, cell_dofs});
-            }
-        }
-        return result;
+        const auto positions = m_reference_positions + p_rgc.index_select(0, m_dof_indices);
+        const auto nodal_force = (m_nodal_weights.unsqueeze(-1) * parameters()).flatten();
+        return nodal_force.dot(positions);
     }
 } // namespace torchfea

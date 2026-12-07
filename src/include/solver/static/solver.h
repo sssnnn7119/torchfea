@@ -104,7 +104,7 @@ namespace torchfea
         /// @return Work contraction with respect to the design tensor.
         static Tensor design_derivative(const Tensor &p_work, const Tensor &p_design);
 
-        /// Solves K W = -dJ/dGC using the analytic tangent at the converged state.
+        /// Solves K^T W = -dJ/dGC using the analytic tangent at the converged state.
         /// @param[in] p_assembly Model at the solved work conditions.
         /// @param[in] p_gc Converged generalized coordinates.
         /// @param[in] p_objective_gc Objective gradient in reduced coordinates.
@@ -129,7 +129,7 @@ namespace torchfea
         /// @param[in] p_initial Starting coordinates in reduced degree-of-freedom order.
         /// @return Nodal displacement, reduced coordinates and convergence statistics.
         /// @throws std::runtime_error If equilibrium or factorization fails.
-        StaticResult solve(Potential &p_potential,
+        StaticResult solve(AssemblyAnalysis &p_potential,
                            std::optional<std::reference_wrapper<std::ostream>> p_log = std::nullopt,
                            const Vector &p_initial = Vector{}) const;
 
@@ -151,7 +151,7 @@ namespace torchfea
         /// @param[in,out] p_trial State and diagnostics for this trial increment.
         /// @param[in] p_log Optional stream for iteration diagnostics.
         /// @return Whether the increment converged.
-        bool solve_increment(Potential &p_potential, Vector &p_gc, StaticResult &p_trial,
+        bool solve_increment(AssemblyAnalysis &p_potential, Vector &p_gc, StaticResult &p_trial,
                              std::optional<std::reference_wrapper<std::ostream>> p_log) const;
     };
 } // namespace torchfea

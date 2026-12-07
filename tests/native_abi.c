@@ -146,7 +146,7 @@ static bool tensor_field_round_trip(const torchfea_model *p_model)
     torchfea_value_free(reply);
     reply = NULL;
     call.count = 1;
-    if (torchfea_body_force_get_element(&call, &reply) != TORCHFEA_INVALID_ARGUMENT)
+    if (torchfea_body_force_get_element_name(&call, &reply) != TORCHFEA_INVALID_ARGUMENT)
         goto finish;
     if (torchfea_base_load_get_parameters(&call, &reply) == TORCHFEA_OK)
         ok = torchfea_value_view(reply)->kind == TORCHFEA_TENSOR;

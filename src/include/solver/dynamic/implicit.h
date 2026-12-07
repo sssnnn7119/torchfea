@@ -5,7 +5,7 @@
 
 namespace torchfea
 {
-    class Potential;
+    class AssemblyAnalysis;
 
     /// Advances the model with Newmark integration and a Newton solve for each step.
     class DynamicImplicitSolver final : public BaseSolver
@@ -38,10 +38,10 @@ namespace torchfea
         /// @param[in] p_previous State at the preceding step.
         /// @param[in] p_predictor Predicted generalized displacement for the time step.
         /// @param[in] p_inertia Effective mass operator for the time-discrete system.
-        /// @param[in,out] p_potential_energy Potential energy at the displacement iterate.
+        /// @param[in,out] p_potential_energy AssemblyAnalysis energy at the displacement iterate.
         /// @param[in,out] p_report_coordinates Coordinates retained for solver diagnostics.
         /// @return Accepted displacement at the end of the increment.
-        Vector displacement_step(Potential &p_potential, const Vector &p_previous, const Vector &p_predictor,
+        Vector displacement_step(AssemblyAnalysis &p_potential, const Vector &p_previous, const Vector &p_predictor,
                                  const Sparse &p_inertia, double &p_potential_energy,
                                  std::optional<Vector> &p_report_coordinates) const;
         /// Prints the Newmark iteration table.

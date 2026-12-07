@@ -23,7 +23,7 @@
 - C++ 内核与原生 C 接口的具名函数形参统一以 `p_` 开头，例如 `p_control_mesh`、`p_out_surface`。C++ 构造函数和 lambda 采用相同规则。普通局部变量直接使用语义名称，例如 `vertex_index`。声明、实现、参数注释和接口文档使用对应的前缀。
 - Python 参数、关键字参数、结果字段和公开属性直接使用语义名称，例如 `seed_size`、`control_points` 和 `max_error`。实例方法和类方法分别使用 `self`、`cls`，私有属性使用单个前导下划线，例如 `_handle`。
 - C 类型和函数使用 `cpgeo_` 前缀。函数按对象和动作命名，例如 `cpgeo_surface_set_control_points`。TorchFEA 对应使用 `torchfea_类名_方法名`，例如 `torchfea_static_solver_solve`。C 常量、宏和头文件保护宏使用 `CPGEO_` 前缀。
-- TorchFEA 的固定模型属性在 Python 类中显式声明 `@property`，读写转发到公开头文件中具名的 C 函数。例如 `BodyForce._element` 对应 `torchfea_body_force_get_element` 和 `torchfea_body_force_set_element`。C++ 在编译期指定成员，在调用边界校验句柄类型。用户自定义的集合键和归档字段可以按名称访问。
+- TorchFEA 的固定模型属性在 Python 类中显式声明 `@property`，读写转发到公开头文件中具名的 C 函数。载荷的 `parameters` 对应 `torchfea_base_load_get_parameters` 和 `torchfea_base_load_set_parameters`。C++ 在调用边界校验句柄类型。用户自定义的集合键和归档字段可以按名称访问。
 - 原生模型类的 Python 构造函数把参数传给 `torchfea_类名_init`。默认值处理、派生量计算和求解阶段缓存的初始化由所属 C++ 模块负责。Python 属性的类型写在 getter 和 setter 上，构造函数中省略重复的成员声明。
 - C、C++、Python、构建脚本和测试使用能直接说明用途的名称。函数名写明动作和对象，例如 `project_to_chart`。变量和参数名写明所代表的量，按需注明坐标空间、单位或计数对象，例如 `reference_points`、`max_seam_angle_deg`、`triangle_count`。
 - 循环索引、lambda 参数、结构化绑定和公式中的中间量同样使用语义名称。遍历三角形角点用 `corner_index`，比较轴分量用 `p_first_axis_component` 和 `p_second_axis_component`，样条节点用 `u_knots` 和 `v_knots`。单字母及缺少语义的字母组合仅用于文档中的数学记号。

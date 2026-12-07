@@ -14,53 +14,62 @@ namespace torchfea
         Sparse m_tangent;
     };
 
-    /// Assembles element and load contributions with a fixed nodal sparsity pattern.
-    class Potential
+    /// Assembles nodal and indexed contributions before reducing the RGC layout.
+    class AssemblyAnalysis
     {
         friend class AssemblySnapshot;
 
         ReducedCoordinates m_coordinates;
         at::Device m_device;
         Tensor m_column_starts, m_axes;
-        Tensor m_reference, m_device_reference, m_load_parameters, m_device_load_parameters;
+        Tensor m_reference, m_device_reference;
         std::vector<std::unique_ptr<BaseElement>> m_elements;
-        std::vector<std::unique_ptr<BaseLoad>> m_loads;
-        /// Stores compressed row offsets per connectivity group in assembly order.
+        std::vector<RegisteredLoad> m_loads;
+        /// Stores compressed row offsets per element block in assembly order.
         std::vector<Tensor> m_row_offsets;
         WorkCondition m_work_conditions;
         Sparse m_full_tangent;
-        Vector m_reference_force;
         double m_load_factor = 1;
 
-        /// Visits each solid element and each load's nodal groups in sparse assembly order.
-        /// @param[in] p_visit Function receiving connectivity, its group index and a local evaluation function.
-        template <typename Visitor> void visit_nodal_groups(Visitor p_visit) const;
-
-        /// Builds the compressed nodal matrix and maps local Hessian columns to its values.
+        /// Builds the compressed element tangent and maps local Hessian columns to its values.
         /// @param[in] p_node_count Total mesh nodes, including fixed and coupled nodes.
         void prepare_tangent(size_t p_node_count);
-        /// Adds a batch of analytic nodal derivatives to the global residual and tangent.
+        /// Adds a batch of analytic nodal derivatives to the compressed tangent.
         /// @param[in] p_nodes Global node indices of the cells in this batch.
-        /// @param[in] p_group Connectivity group in numerical assembly order.
+        /// @param[in] p_element_index Element block index in assembly order.
         /// @param[in] p_first_cell First connectivity row of this batch.
-        /// @param[in] p_response Local residuals and tangents.
-        /// @param[in,out] p_force Global nodal residual.
-        void add_derivatives(const Tensor &p_nodes, size_t p_group, int64_t p_first_cell,
-                             const EnergyEvaluation &p_response, Vector &p_force);
+        /// @param[in] p_tangent Local tangent in [cell, row, column] order.
+        void add_nodal_tangent(const Tensor &p_nodes, size_t p_element_index, int64_t p_first_cell,
+                               const Tensor &p_tangent);
+        /// Appends COO tangent entries in the full RGC layout.
+        /// @param[in] p_tangent Sparse tangent supplied by a load.
+        /// @param[in,out] p_entries Triplets accumulated for all indexed contributions.
+        void append_tangent(const CoordinateTangent &p_tangent, std::vector<Triplet> &p_entries) const;
 
         /// Sums element and load potentials on the differentiable assembly state.
         /// @param[in] p_gc Independent generalized coordinates.
-        /// @param[in] p_loads Current load parameters in assembly order.
         /// @return Scalar total potential energy.
-        Tensor potential_energy(const Tensor &p_gc, const Tensor &p_loads) const;
+        Tensor potential_energy(const Tensor &p_gc) const;
 
         /// Allocates RGC, initializes elements and loads, and determines the retained DOFs.
         /// @param[in] p_assembly AssemblySnapshot providing the execution device and load values.
         /// @param[in] p_reference Undeformed coordinates in mesh order.
+        /// @param[in] p_load_parameters Differentiable load values in assembly order, or an undefined tensor
+        ///                              to use the prescribed values.
         /// @param[in] p_with_tangent Whether to prepare the sparse nodal tangent.
-        Potential(const AssemblySnapshot &p_assembly, Tensor p_reference, bool p_with_tangent);
+        AssemblyAnalysis(const AssemblySnapshot &p_assembly, Tensor p_reference, const Tensor &p_load_parameters,
+                         bool p_with_tangent);
 
       public:
+        /// Returns the placed mesh used to initialize this analysis.
+        /// @return Borrowed placed mesh in assembly node order.
+        const Part &part() const { return *m_coordinates.m_part; }
+        /// Returns the current reference coordinates on the execution device.
+        /// @return Borrowed reference mesh retaining geometry derivatives.
+        const Tensor &reference_nodes() const { return m_device_reference; }
+        /// Returns the reference points in RGC order.
+        /// @return Borrowed reference-point definitions.
+        std::span<const ReferencePoint> reference_points() const { return m_coordinates.m_reference_points; }
         /// Counts coordinates in the reduced potential.
         /// @return Reduced dimension.
         int size() const;
@@ -82,13 +91,8 @@ namespace torchfea
         Evaluation evaluate(const Vector &p_generalized_coordinates, bool p_derivatives);
         /// Assembles differentiable reduced forces using the initialized cell and coordinate data.
         /// @param[in] p_gc Independent generalized coordinates on the autograd graph.
-        /// @param[in] p_loads Current load parameters in assembly order.
         /// @return Reduced residual retaining derivatives through the kinematic map.
-        Tensor assemble_force(const Tensor &p_gc, const Tensor &p_loads) const;
-        /// Evaluates forces using the loads captured during initialization.
-        /// @param[in] p_gc Independent generalized coordinates.
-        /// @return Reduced residual.
-        Tensor assemble_force(const Tensor &p_gc) const { return assemble_force(p_gc, m_load_parameters); }
+        Tensor assemble_force(const Tensor &p_gc) const;
         /// Expands generalized coordinates to the nodal displacement field.
         /// @param[in] p_generalized_coordinates Reduced translations and reference-point rotations.
         /// @return Cartesian displacements in node order.

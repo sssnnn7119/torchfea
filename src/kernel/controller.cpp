@@ -1,6 +1,6 @@
 #include "controller.h"
 #include "model/assembly/mesh_builder.h"
-#include "model/assembly/potential.h"
+#include "model/assembly/analysis.h"
 #include "model/elements/reference_cell.h"
 #include "source.hpp"
 #include <cmath>
@@ -14,7 +14,7 @@ namespace torchfea
     {
         return std::move(p_input).to_controller();
     }
-    Potential FEAController::initialize() const
+    AssemblyAnalysis FEAController::initialize() const
     {
         return m_assembly.initialize();
     }
@@ -69,11 +69,17 @@ namespace torchfea
                 output_stream << '\n';
             }
         }
-        for (const auto &load : m_assembly.m_loads)
+        for (const auto &entry : m_assembly.m_loads)
         {
-            output_stream << "load " << static_cast<int>(load.m_kind) << ' ' << std::quoted(load.m_instance)
-                          << ' ' << std::quoted(load.m_set) << ' ' << load.m_reference << ' '
-                          << std::quoted(load.m_name);
+            const auto &load = entry.object();
+            const auto definition = load.definition();
+            output_stream << "load " << static_cast<int>(definition.m_kind) << ' ' << std::quoted(definition.m_instance)
+                          << ' ' << std::quoted(definition.m_set) << ' ' << definition.m_reference << ' '
+                          << std::quoted(entry.m_name);
+            if (definition.m_kind == LoadKind::penalty_dof)
+                output_stream << ' ' << definition.m_local_dof;
+            if (definition.m_kind == LoadKind::spring_rp_rp)
+                output_stream << ' ' << definition.m_second_reference;
             for (double value : load.values())
                 output_stream << ' ' << value;
             output_stream << '\n';
@@ -128,6 +134,7 @@ namespace torchfea
             part->m_nodes = std::move(nodes);
             instance.m_part = std::move(part);
         }
+        std::vector<Load> load_records;
         std::istringstream input_stream(archive.read_bytes("setup"));
         for (std::string key; input_stream >> key;)
         {
@@ -227,14 +234,18 @@ namespace torchfea
                 Load load;
                 if (!(input_stream >> kind >> std::quoted(load.m_instance) >> std::quoted(load.m_set) >>
                       load.m_reference >> std::quoted(load.m_name)) ||
-                    kind < 0 || kind > 3)
+                    kind < 0 || kind > static_cast<int>(LoadKind::spring_rp_point))
                     throw std::runtime_error("Invalid archived load kind");
                 load.m_kind = static_cast<LoadKind>(kind);
-                std::vector<double> values(kind == 0 ? 1 : 3);
+                if (load.m_kind == LoadKind::penalty_dof)
+                    input_stream >> load.m_local_dof;
+                if (load.m_kind == LoadKind::spring_rp_rp)
+                    input_stream >> load.m_second_reference;
+                std::vector<double> values(load.parameter_count());
                 for (auto &value : values)
                     input_stream >> value;
                 load.m_parameters = at::tensor(values, at::kDouble);
-                controller.m_assembly.m_loads.push_back(std::move(load));
+                load_records.push_back(std::move(load));
             }
             else if (key == "pressure")
             {
@@ -243,7 +254,7 @@ namespace torchfea
                 input_stream >> std::quoted(load.m_instance) >> std::quoted(load.m_set) >>
                     value >> std::quoted(load.m_name);
                 load.m_parameters = at::tensor({value}, at::kDouble);
-                controller.m_assembly.add_load(std::move(load));
+                load_records.push_back(std::move(load));
             }
             else if (key == "boundary")
             {
@@ -292,10 +303,42 @@ namespace torchfea
                 throw std::runtime_error("Invalid archived " + key);
             }
         }
-        auto loads = std::move(controller.m_assembly.m_loads);
-        controller.m_assembly.m_loads.clear();
-        for (auto &load : loads)
-            controller.m_assembly.add_load(std::move(load));
+        auto &assembly = controller.m_assembly;
+        for (auto &record : load_records)
+        {
+            switch (record.m_kind)
+            {
+            case LoadKind::pressure:
+                assembly.add_load(std::move(record.m_name), Pressure(std::move(record.m_instance),
+                                  std::move(record.m_set), std::move(record.m_parameters)));
+                break;
+            case LoadKind::body_force:
+                assembly.add_load(std::move(record.m_name), BodyForce(std::move(record.m_instance),
+                                  std::move(record.m_set), std::move(record.m_parameters)));
+                break;
+            case LoadKind::concentrated_force:
+                assembly.add_load(std::move(record.m_name), ConcentrateForce(record.m_reference, std::move(record.m_parameters)));
+                break;
+            case LoadKind::moment:
+                assembly.add_load(std::move(record.m_name), Moment(record.m_reference, std::move(record.m_parameters)));
+                break;
+            case LoadKind::penalty_dof:
+                if (record.m_reference >= 0)
+                    assembly.add_load(std::move(record.m_name), PenaltyDoF(record.m_reference, record.m_local_dof,
+                                      std::move(record.m_parameters)));
+                else
+                    assembly.add_load(std::move(record.m_name), PenaltyDoF(std::move(record.m_instance), record.m_local_dof,
+                                      std::move(record.m_parameters)));
+                break;
+            case LoadKind::spring_rp_rp:
+                assembly.add_load(std::move(record.m_name), Spring(record.m_reference, record.m_second_reference,
+                                  std::move(record.m_parameters)));
+                break;
+            case LoadKind::spring_rp_point:
+                assembly.add_load(std::move(record.m_name), Spring(record.m_reference, std::move(record.m_parameters)));
+                break;
+            }
+        }
         return controller;
     }
 } // namespace torchfea

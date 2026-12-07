@@ -77,24 +77,30 @@ foreach(path IN LISTS snapshot)
     endwhile()
 endforeach()
 configure_file(cmake/source.hpp.in source.hpp @ONLY)
-add_library(torchfea SHARED src/torchfea.cpp ${kernel_sources})
-target_compile_features(torchfea PUBLIC cxx_std_20)
-target_include_directories(torchfea PUBLIC "$<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>" "$<INSTALL_INTERFACE:include>"
+add_library(torchfea_objects OBJECT src/torchfea.cpp ${kernel_sources})
+set_target_properties(torchfea_objects PROPERTIES POSITION_INDEPENDENT_CODE YES CXX_VISIBILITY_PRESET hidden
+    VISIBILITY_INLINES_HIDDEN YES)
+target_compile_features(torchfea_objects PUBLIC cxx_std_20)
+target_include_directories(torchfea_objects PUBLIC "$<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>"
     PRIVATE src/include thirdparty/json "${PROJECT_BINARY_DIR}" "${EIGEN_INCLUDE_DIR}" ${TORCH_INCLUDE_DIRS})
-target_link_libraries(torchfea PRIVATE ${TORCH_LIBRARIES} libzip::zip ZLIB::ZLIB)
+target_link_libraries(torchfea_objects PUBLIC ${TORCH_LIBRARIES} libzip::zip ZLIB::ZLIB)
+add_library(torchfea SHARED)
+target_link_libraries(torchfea PRIVATE torchfea_objects)
+target_compile_features(torchfea PUBLIC cxx_std_20)
+target_include_directories(torchfea PUBLIC "$<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>" "$<INSTALL_INTERFACE:include>")
 if(TORCHFEA_USE_PARDISO)
-    target_link_libraries(torchfea PRIVATE MKL::MKL)
-    target_compile_definitions(torchfea PRIVATE TORCHFEA_USE_PARDISO)
+    target_link_libraries(torchfea_objects PUBLIC MKL::MKL)
+    target_compile_definitions(torchfea_objects PUBLIC TORCHFEA_USE_PARDISO)
     message(STATUS "TorchFEA sparse solver: oneMKL PARDISO LDLT")
 else()
     message(STATUS "TorchFEA sparse solver: Eigen SimplicialLDLT")
 endif()
 if(TORCH_CXX_FLAGS)
     separate_arguments(torch_flags NATIVE_COMMAND "${TORCH_CXX_FLAGS}")
+    target_compile_options(torchfea_objects PUBLIC ${torch_flags})
     target_compile_options(torchfea PUBLIC ${torch_flags})
 endif()
-target_compile_definitions(torchfea PRIVATE TORCHFEA_BUILDING_LIBRARY)
-set_target_properties(torchfea PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN YES)
+target_compile_definitions(torchfea_objects PRIVATE TORCHFEA_BUILDING_LIBRARY)
 if(APPLE)
     set_target_properties(torchfea PROPERTIES INSTALL_RPATH "@loader_path;${CMAKE_INSTALL_RPATH}")
 elseif(UNIX)
@@ -132,22 +138,8 @@ if(BUILD_TESTING)
     target_compile_features(torchfea_placed_test PRIVATE c_std_99)
     target_link_libraries(torchfea_placed_test PRIVATE torchfea)
     add_test(NAME native_placed_assembly COMMAND torchfea_placed_test "${PROJECT_BINARY_DIR}/placed-test.npz")
-    add_executable(torchfea_cell_test tests/cell_derivatives.cpp
-        src/kernel/model/elements/base.cpp
-        src/kernel/model/elements/reference_cell.cpp
-        src/kernel/model/elements/dimension3/base.cpp
-        src/kernel/model/elements/dimension3/brick.cpp
-        src/kernel/model/elements/dimension3/tetrahedral.cpp
-        src/kernel/model/elements/dimension3/wedge.cpp
-        src/kernel/model/elements/dimension3/surfaces/base_surface.cpp
-        src/kernel/model/elements/materials/base.cpp
-        src/kernel/model/elements/materials/linear.cpp
-        src/kernel/model/elements/materials/hyperelastic.cpp
-        src/kernel/model/elements/materials/isotropic.cpp
-        src/kernel/model/loads/base.cpp
-        src/kernel/model/loads/body_force.cpp
-        src/kernel/model/loads/pressure.cpp)
-    target_include_directories(torchfea_cell_test PRIVATE src/include ${TORCH_INCLUDE_DIRS})
-    target_link_libraries(torchfea_cell_test PRIVATE torchfea ${TORCH_LIBRARIES})
+    add_executable(torchfea_cell_test tests/cell_derivatives.cpp)
+    target_include_directories(torchfea_cell_test PRIVATE src/include "${EIGEN_INCLUDE_DIR}" ${TORCH_INCLUDE_DIRS})
+    target_link_libraries(torchfea_cell_test PRIVATE torchfea_objects)
     add_test(NAME native_cell_derivatives COMMAND torchfea_cell_test)
 endif()

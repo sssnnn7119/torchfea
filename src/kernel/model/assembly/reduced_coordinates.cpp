@@ -32,15 +32,10 @@ namespace torchfea
     ReducedCoordinates::ReducedCoordinates(const AssemblySnapshot &p_model)
         : ReducedCoordinates(p_model.m_instance, p_model.m_reference_points)
     {
-        std::vector<std::unique_ptr<BaseLoad>> loads;
-        loads.reserve(p_model.m_loads.size());
-        for (const auto &load : p_model.m_loads)
-            loads.push_back(make_load(load.m_kind));
-        define_required_dofs(p_model, loads);
+        define_required_dofs(p_model);
     }
 
-    void ReducedCoordinates::define_required_dofs(const AssemblySnapshot &p_assembly,
-                                                  const std::vector<std::unique_ptr<BaseLoad>> &p_loads)
+    void ReducedCoordinates::define_required_dofs(const AssemblySnapshot &p_assembly)
     {
         const auto &instance = p_assembly.m_instance;
         const auto count = m_part->m_nodes.size();
@@ -49,82 +44,48 @@ namespace torchfea
         m_fixed = std::move(fixed.m_nodes);
         m_owner = coupled_node_owners(instance, p_assembly.m_constraints, references);
         const auto &rp_fixed = fixed.m_reference_points;
-        std::vector<int> used(references);
         const auto activate = [&](size_t p_full) {
             m_dof[p_full] = static_cast<int>(m_rgc_remain.size());
             m_rgc_remain.push_back(p_full);
         };
-        std::vector<bool> used_nodes(count, false);
+        std::vector<bool> active(m_dof.size(), false);
         const auto activate_nodes = [&](const auto &p_indices) {
             for (int node : p_indices)
-                used_nodes[node] = true;
+                std::fill_n(active.begin() + 3 * node, 3, true);
         };
         const auto &part = *m_part;
         for (const auto &[name, indices] : part.m_cells)
             if (p_assembly.block_enabled(name))
                 activate_nodes(indices);
-        for (size_t index = 0; index < p_loads.size(); ++index)
-        {
-            const auto &load = p_assembly.m_loads[index];
-            const auto &model = *p_loads[index];
-            if (const auto component = model.reference_component())
-                used.at(load.m_reference) |= 7 << *component;
-            model.mark_nodes(load, part, used_nodes);
-        }
+        for (const auto &load : p_assembly.m_loads)
+            load.object().mark_dofs(part, active);
         std::vector<std::vector<int64_t>> coupled(references);
         std::vector<int64_t> fixed_coupled_dofs;
         for (size_t node = 0; node < count; ++node)
         {
             if (m_owner[node] >= 0)
             {
-                used[m_owner[node]] = 63;
+                std::fill_n(active.begin() + 3 * count + 6 * m_owner[node], 6, true);
                 coupled[m_owner[node]].push_back(node);
                 for (int axis = 0; axis < 3; ++axis)
                     if (m_fixed[node] & (1 << axis))
                         fixed_coupled_dofs.push_back(3 * node + axis);
             }
-            else if (used_nodes[node])
+            else
                 for (int axis = 0; axis < 3; ++axis)
-                    if (!(m_fixed[node] & (1 << axis)))
+                    if (active[3 * node + axis] && !(m_fixed[node] & (1 << axis)))
                         activate(3 * node + axis);
         }
         for (size_t rp = 0; rp < references; ++rp)
         {
-            if (used[rp])
-                for (int axis = 0; axis < 6; ++axis)
-                    if ((used[rp] & (1 << axis)) && !(rp_fixed[rp] & (1 << axis)))
-                        activate(3 * count + 6 * rp + axis);
+            for (int axis = 0; axis < 6; ++axis)
+                if (active[3 * count + 6 * rp + axis] && !(rp_fixed[rp] & (1 << axis)))
+                    activate(3 * count + 6 * rp + axis);
             m_coupled_nodes.push_back(at::tensor(coupled[rp], at::kLong));
             m_centers.push_back(at::tensor(at::ArrayRef<double>(m_reference_points[rp].m_location), at::kDouble));
         }
         m_rgc_remain_index = at::tensor(m_rgc_remain, at::kLong);
         m_fixed_coupled_dofs = at::tensor(fixed_coupled_dofs, at::kLong);
-        int64_t offset = 0;
-        std::vector<int64_t> reference_rows, reference_load_columns;
-        for (size_t index = 0; index < p_assembly.m_loads.size(); ++index)
-        {
-            const auto &load = p_assembly.m_loads[index];
-            if (const auto component = p_loads[index]->reference_component())
-            {
-                const size_t start = 3 * count + 6 * load.m_reference + *component;
-                for (int axis = 0; axis < 3; ++axis)
-                    if (m_dof[start + axis] >= 0)
-                    {
-                        reference_rows.push_back(m_dof[start + axis]);
-                        reference_load_columns.push_back(offset + axis);
-                    }
-            }
-            offset += load.values().size();
-        }
-        m_reference_rows = at::tensor(reference_rows, at::kLong);
-        m_reference_load_columns = at::tensor(reference_load_columns, at::kLong);
-    }
-    Tensor ReducedCoordinates::reference_load_residual(const Tensor &p_loads) const
-    {
-        auto residual = p_loads.new_zeros({size()});
-        if (!m_reference_rows.numel())
-            return residual;
-        return residual.index_add(0, m_reference_rows, -p_loads.index_select(0, m_reference_load_columns));
     }
     int ReducedCoordinates::size() const
     {
@@ -188,6 +149,7 @@ namespace torchfea
                 if (m_fixed[node_index] & (1 << axis))
                     continue;
                 positions[node_index][axis] += displacement[axis];
+                full[3 * node_index + axis] = displacement[axis];
                 if (!p_derivatives)
                     continue;
                 if (m_dof[start + axis] >= 0)
@@ -203,9 +165,13 @@ namespace torchfea
             }
         }
         kinematics.m_position = points(positions);
+        kinematics.m_rgc = at::tensor(at::ArrayRef<double>(full.data(), full.size()), at::kDouble);
         if (p_derivatives)
         {
-            kinematics.m_jacobian.resize(3 * positions.size(), size());
+            for (size_t reference_dof = 3 * positions.size(); reference_dof < m_dof.size(); ++reference_dof)
+                if (m_dof[reference_dof] >= 0)
+                    entries.emplace_back(reference_dof, m_dof[reference_dof], 1.);
+            kinematics.m_jacobian.resize(m_dof.size(), size());
             kinematics.m_jacobian.setFromTriplets(entries.begin(), entries.end());
         }
         return kinematics;
@@ -217,16 +183,14 @@ namespace torchfea
             .index_copy(0, m_rgc_remain_index, p_gc);
     }
 
-    std::vector<Tensor> ReducedCoordinates::redundant(const Tensor &p_gc, const Tensor &p_reference) const
+    Tensor ReducedCoordinates::redundant_vector(const Tensor &p_gc, const Tensor &p_reference) const
     {
         auto full = expanded(p_gc);
         const int64_t nodes = m_owner.size();
         auto displacement = full.narrow(0, 0, 3 * nodes).view({nodes, 3});
-        std::vector<Tensor> fields{displacement};
         for (size_t rp = 0; rp < m_coupled_nodes.size(); ++rp)
         {
             const auto motion = full.narrow(0, 3 * nodes + 6 * rp, 6);
-            fields.push_back(motion);
             const auto &indices = m_coupled_nodes[rp];
             if (!indices.numel())
                 continue;
@@ -237,13 +201,22 @@ namespace torchfea
         }
         if (m_fixed_coupled_dofs.numel())
             displacement = displacement.flatten().index_fill(0, m_fixed_coupled_dofs, 0).view({nodes, 3});
-        fields[0] = displacement;
+        return at::cat({displacement.flatten(), full.slice(0, 3 * nodes)});
+    }
+
+    std::vector<Tensor> ReducedCoordinates::redundant(const Tensor &p_gc, const Tensor &p_reference) const
+    {
+        const auto rgc = redundant_vector(p_gc, p_reference);
+        const int64_t nodal_dofs = 3 * m_owner.size();
+        std::vector<Tensor> fields{rgc.narrow(0, 0, nodal_dofs).view({-1, 3})};
+        for (size_t reference = 0; reference < m_reference_points.size(); ++reference)
+            fields.push_back(rgc.narrow(0, nodal_dofs + 6 * reference, 6));
         return fields;
     }
 
     Tensor ReducedCoordinates::displacement(const Tensor &p_gc, const Tensor &p_reference) const
     {
-        return redundant(p_gc, p_reference).front();
+        return redundant_vector(p_gc, p_reference).narrow(0, 0, 3 * m_owner.size()).view({-1, 3});
     }
 
     Tensor ReducedCoordinates::reduced(at::TensorList p_fields) const
@@ -260,7 +233,7 @@ namespace torchfea
         return at::cat(flat).index_select(0, m_rgc_remain_index);
     }
 
-    Sparse ReducedCoordinates::curvature(const Kinematics &p_kinematics, const Vector &p_force) const
+    Sparse ReducedCoordinates::curvature(const Kinematics &p_kinematics, Eigen::Ref<const Vector> p_force) const
     {
         std::vector<Triplet> entries;
         for (size_t node_index = 0; node_index < m_owner.size(); ++node_index)

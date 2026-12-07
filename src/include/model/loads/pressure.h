@@ -4,45 +4,44 @@
 namespace torchfea
 {
     /// Integrates a uniform scalar pressure over a named surface.
-    class Pressure final : public BaseLoad
+    class Pressure final : public ContinuousLoad
     {
       public:
-        /// Returns the number of independent pressure parameters.
-        size_t parameter_count() const override;
+        /// Stores the target surface and prescribed pressure.
+        /// @param[in] p_instance Registered instance name.
+        /// @param[in] p_surface Surface name on the instance's part.
+        /// @param[in] p_magnitude Prescribed scalar pressure in a one-entry tensor.
+        Pressure(std::string p_instance, std::string p_surface, Tensor p_magnitude);
+
         /// Checks that the selected surface belongs to the placed mesh.
-        /// @param[in] p_load The load's stored definition.
         /// @param[in] p_part Placed mesh with named surfaces.
         /// @param[in] p_reference_count Number of reference points.
-        void validate_target(const Load &p_load, const Part &p_part, size_t p_reference_count) const override;
-        /// Marks the nodes of all face types in the loaded surface.
-        /// @param[in] p_load The load's stored definition.
+        void validate_target(const Part &p_part, size_t p_reference_count) const override;
+        /// Marks the Cartesian DOFs of all faces in the loaded surface.
         /// @param[in] p_part Placed mesh with named surfaces.
-        /// @param[in,out] p_active Markers in global node order.
-        void mark_nodes(const Load &p_load, const Part &p_part, std::vector<bool> &p_active) const override;
+        /// @param[in,out] p_active Markers in full RGC order.
+        void mark_dofs(const Part &p_part, std::vector<bool> &p_active) const override;
 
-        /// Initializes connectivity and quadrature for each face type on the loaded surface.
-        /// @param[in] p_load The load's stored definition.
-        /// @param[in] p_part Placed mesh with named surfaces.
-        /// @param[in] p_reference Undeformed Cartesian coordinates supplying the execution device.
-        void initialize(const Load &p_load, const Part &p_part, const Tensor &p_reference) override;
+        /// Initializes this load using the placed assembly.
+        /// @param[in] p_assembly Analysis supplying the mesh and reference coordinates.
+        void initialize(const AssemblyAnalysis &p_assembly) override;
 
-        /// Evaluates the pressure potential on a batch of faces from the same connectivity group.
-        /// @param[in] p_positions Current coordinates in [face, node, axis] order.
-        /// @param[in] p_group Index of the face connectivity group.
-        /// @param[in] p_first_cell First face in the batch within the group.
-        /// @param[in] p_parameters Single scalar pressure magnitude.
-        /// @param[in] p_derivatives Requests the nodal residual.
-        /// @param[in] p_tangent Requests the local tangent with the residual.
-        /// @return Per-face energy and requested derivatives in node-major order.
-        EnergyEvaluation evaluate(const Tensor &p_positions, size_t p_group, int64_t p_first_cell,
-                                  const Tensor &p_parameters, bool p_derivatives, bool p_tangent) const override;
+        /// Evaluates the pressure residual and optional tangent on the displaced surface.
+        /// @param[in] p_rgc Current redundant displacements and rotations.
+        /// @param[in] p_tangent Requests the tangent with the residual.
+        /// @return Indexed residual and optional COO tangent in the full RGC layout.
+        EquilibriumContribution assemble_rgc(const Tensor &p_rgc, bool p_tangent = true) const override;
+        /// Evaluates the pressure potential on the displaced surface.
+        /// @param[in] p_rgc Current redundant displacements and rotations.
+        /// @return Scalar oriented pressure potential.
+        Tensor potential_energy(const Tensor &p_rgc) const override;
 
         /// Evaluates oriented face contributions per unit pressure.
         /// @param[in] p_positions Current Cartesian coordinates of shape [face, node, axis].
         /// @param[in] p_derivatives Requests the nodal residual.
         /// @param[in] p_tangent Requests the local tangent with the residual.
         /// @return Per-face energy and requested derivatives in node-major order.
-        static EnergyEvaluation evaluate_faces(const Tensor &p_positions, bool p_derivatives,
+        static NodalEvaluation evaluate_faces(const Tensor &p_positions, bool p_derivatives,
                                                bool p_tangent = true);
 
         /// Evaluates a named pressure's potential or its sparse derivatives in component-major order.
@@ -56,14 +55,26 @@ namespace torchfea
                                                    const Tensor &p_pressure, int64_t p_offset, int64_t p_order);
 
       private:
+        /// Records the selected target for export.
+        /// @param[in,out] p_definition Numerical record receiving the target.
+        void describe_target(Load &p_definition) const override;
+
         struct FaceQuadrature
         {
-            Tensor m_mapping;
-            Tensor m_weights;
+            Tensor m_mapping; ///< Shape values and surface derivatives at each quadrature point.
+            Tensor m_weights; ///< Oriented volume weights for each quadrature point.
         };
 
-        /// Stores the quadrature in the same order as the face connectivity groups.
-        std::vector<FaceQuadrature> m_quadrature;
+        struct FaceGroup
+        {
+            Tensor m_dofs; ///< RGC indices in [face, node, axis] order.
+            Tensor m_reference_positions; ///< Reference coordinates in the same face order.
+            FaceQuadrature m_quadrature; ///< Integration data for this face type.
+        };
+
+        std::string m_instance; ///< Registered instance name.
+        std::string m_surface; ///< Loaded surface name.
+        std::vector<FaceGroup> m_face_groups; ///< Initialized surface data grouped by face type.
 
         /// Prepares the shape mapping and integration weights for one face type.
         /// @param[in] p_face_width Number of nodes on each face.
@@ -76,7 +87,7 @@ namespace torchfea
         /// @param[in] p_derivatives Requests the nodal residual.
         /// @param[in] p_tangent Requests the tangent with the residual.
         /// @return Per-face contributions per unit pressure.
-        static EnergyEvaluation evaluate_triangles(const Tensor &p_positions, bool p_derivatives,
+        static NodalEvaluation evaluate_triangles(const Tensor &p_positions, bool p_derivatives,
                                                    bool p_tangent);
 
         /// Evaluates oriented pressure contributions using the prepared face quadrature.
@@ -85,7 +96,7 @@ namespace torchfea
         /// @param[in] p_derivatives Requests the nodal residual.
         /// @param[in] p_tangent Requests the tangent with the residual.
         /// @return Per-face contributions per unit pressure.
-        static EnergyEvaluation evaluate_faces(const Tensor &p_positions, const FaceQuadrature &p_quadrature,
+        static NodalEvaluation evaluate_faces(const Tensor &p_positions, const FaceQuadrature &p_quadrature,
                                                bool p_derivatives, bool p_tangent);
     };
 } // namespace torchfea

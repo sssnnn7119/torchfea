@@ -1,64 +1,111 @@
 #include "model/loads/pressure.h"
+#include "model/assembly/analysis.h"
 #include "model/elements/dimension3/surfaces/base_surface.h"
 #include "model/part.h"
+#include <algorithm>
 #include <stdexcept>
 
 namespace torchfea
 {
-    size_t Pressure::parameter_count() const
+    Pressure::Pressure(std::string p_instance, std::string p_surface, Tensor p_magnitude)
+        : ContinuousLoad(LoadKind::pressure, std::move(p_magnitude)), m_instance(std::move(p_instance)), m_surface(std::move(p_surface))
     {
-        return 1;
     }
 
-    void Pressure::validate_target(const Load &p_load, const Part &p_part, size_t) const
+    void Pressure::describe_target(Load &p_definition) const
     {
-        if (!p_part.m_surfaces.contains(p_part.table_name(p_load.m_instance, p_load.m_set)))
-            throw std::invalid_argument("Unknown load target " + p_load.m_set);
+        p_definition.m_instance = m_instance;
+        p_definition.m_set = m_surface;
     }
 
-    void Pressure::mark_nodes(const Load &p_load, const Part &p_part, std::vector<bool> &p_active) const
+    void Pressure::validate_target(const Part &p_part, size_t) const
     {
-        const auto &faces = p_part.m_surface_cells.at(p_part.table_name(p_load.m_instance, p_load.m_set));
+        if (!p_part.m_surfaces.contains(p_part.table_name(m_instance, m_surface)))
+            throw std::invalid_argument("Unknown load target " + m_surface);
+    }
+
+    void Pressure::mark_dofs(const Part &p_part, std::vector<bool> &p_active) const
+    {
+        const auto &faces = p_part.m_surface_cells.at(p_part.table_name(m_instance, m_surface));
         for (const auto &[width, indices] : faces)
             for (const int node : indices)
-                p_active[node] = true;
+                std::fill_n(p_active.begin() + 3 * node, 3, true);
     }
 
-    void Pressure::initialize(const Load &p_load, const Part &p_part, const Tensor &p_reference)
+    void Pressure::initialize(const AssemblyAnalysis &p_assembly)
     {
-        const auto &faces = p_part.m_surface_cells.at(p_part.table_name(p_load.m_instance, p_load.m_set));
-        m_nodal_cells.clear();
-        m_quadrature.clear();
+        const auto &part = p_assembly.part();
+        const auto &reference = p_assembly.reference_nodes();
+        const auto &faces = part.m_surface_cells.at(part.table_name(m_instance, m_surface));
+        const auto axes = at::arange(3, reference.options().dtype(at::kLong));
+        m_face_groups.clear();
+        m_face_groups.reserve(faces.size());
         for (const auto &[face_width, indices] : faces)
         {
-            m_nodal_cells.push_back(at::tensor(indices, at::kLong).view({-1, face_width}).to(p_reference.device()));
-            m_quadrature.push_back(prepare_quadrature(face_width, p_reference.device()));
+            const auto nodes = at::tensor(indices, at::kLong).view({-1, face_width}).to(reference.device());
+            m_face_groups.push_back({3 * nodes.unsqueeze(-1) + axes, reference.index({nodes}),
+                                     prepare_quadrature(face_width, reference.device())});
         }
     }
 
-    EnergyEvaluation Pressure::evaluate(const Tensor &p_positions, size_t p_group, int64_t,
-                                         const Tensor &p_parameters, bool p_derivatives, bool p_tangent) const
+    EquilibriumContribution Pressure::assemble_rgc(const Tensor &p_rgc, bool p_tangent) const
     {
-        auto response = evaluate_faces(p_positions, m_quadrature[p_group], p_derivatives, p_tangent);
-        const auto pressure = p_parameters[0];
-        response.m_energy = response.m_energy * pressure;
-        if (p_derivatives)
+        std::vector<Tensor> residual_indices, residual_values;
+        std::vector<Tensor> tangent_rows, tangent_columns, tangent_values;
+        for (const auto &group : m_face_groups)
         {
-            response.m_residual = response.m_residual * pressure;
-            if (p_tangent)
-                response.m_tangent = response.m_tangent * pressure;
+            // Limit the dense quadrature intermediates for surface tangents.
+            constexpr int64_t tangent_batch_size = 4096;
+            const auto face_count = group.m_dofs.size(0);
+            const auto batch_size = p_tangent ? tangent_batch_size : face_count;
+            for (int64_t first_face = 0; first_face < face_count; first_face += batch_size)
+            {
+                const auto count = std::min(batch_size, face_count - first_face);
+                const auto dofs = group.m_dofs.narrow(0, first_face, count);
+                const auto positions = group.m_reference_positions.narrow(0, first_face, count) + p_rgc.index({dofs});
+                const auto response = evaluate_faces(positions, group.m_quadrature, true, p_tangent);
+                residual_indices.push_back(dofs.flatten());
+                residual_values.push_back(response.m_residual.flatten());
+                if (!p_tangent)
+                    continue;
+                const auto face_dofs = dofs.flatten(1);
+                const auto width = face_dofs.size(1);
+                const auto rows = face_dofs.unsqueeze(2).expand({-1, -1, width});
+                tangent_rows.push_back(rows.flatten());
+                tangent_columns.push_back(rows.transpose(1, 2).flatten());
+                tangent_values.push_back(response.m_tangent.flatten());
+            }
         }
+        if (residual_values.empty())
+            return {};
+
+        const auto pressure = parameters()[0];
+        EquilibriumContribution response;
+        response.m_residual = {at::cat(residual_indices), pressure * at::cat(residual_values)};
+        if (p_tangent)
+            response.m_tangent = {at::cat(tangent_rows), at::cat(tangent_columns), pressure * at::cat(tangent_values)};
         return response;
     }
 
-    EnergyEvaluation Pressure::evaluate_triangles(const Tensor &p_positions, bool p_derivatives,
+    Tensor Pressure::potential_energy(const Tensor &p_rgc) const
+    {
+        auto energy = p_rgc.narrow(0, 0, 0).sum();
+        for (const auto &group : m_face_groups)
+        {
+            const auto positions = group.m_reference_positions + p_rgc.index({group.m_dofs});
+            energy = energy + evaluate_faces(positions, group.m_quadrature, false, false).m_energy.sum();
+        }
+        return parameters()[0] * energy;
+    }
+
+    NodalEvaluation Pressure::evaluate_triangles(const Tensor &p_positions, bool p_derivatives,
                                                    bool p_tangent)
     {
         const auto first = p_positions.select(1, 0);
         const auto second = p_positions.select(1, 1);
         const auto third = p_positions.select(1, 2);
         const auto normal = at::cross(second, third, 1);
-        EnergyEvaluation response;
+        NodalEvaluation response;
         response.m_energy = (first * normal).sum(1) / 6;
         if (p_derivatives)
         {
@@ -95,13 +142,13 @@ namespace torchfea
                 at::tensor(surface.reference().m_weights, at::kDouble).to(p_device) / 3};
     }
 
-    EnergyEvaluation Pressure::evaluate_faces(const Tensor &p_positions, bool p_derivatives, bool p_tangent)
+    NodalEvaluation Pressure::evaluate_faces(const Tensor &p_positions, bool p_derivatives, bool p_tangent)
     {
         const auto quadrature = prepare_quadrature(p_positions.size(1), p_positions.device());
         return evaluate_faces(p_positions, quadrature, p_derivatives, p_tangent);
     }
 
-    EnergyEvaluation Pressure::evaluate_faces(const Tensor &p_positions, const FaceQuadrature &p_quadrature,
+    NodalEvaluation Pressure::evaluate_faces(const Tensor &p_positions, const FaceQuadrature &p_quadrature,
                                               bool p_derivatives, bool p_tangent)
     {
         if (!p_quadrature.m_mapping.defined())
@@ -112,7 +159,7 @@ namespace torchfea
         const auto mapped = mapping.unsqueeze(1).matmul(p_positions);
         const auto a = mapped.select(2, 0), b = mapped.select(2, 1), c = mapped.select(2, 2);
         const auto bc = at::cross(b, c, -1);
-        EnergyEvaluation result;
+        NodalEvaluation result;
         result.m_energy = at::einsum("gei,gei,g->e", {a, bc, weights});
         if (!p_derivatives)
             return result;

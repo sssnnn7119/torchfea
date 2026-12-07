@@ -1,6 +1,9 @@
 #include "model/definition_fields.h"
+#include "model/definition_initialization.h"
+#include "model/loads/load.h"
 #include "model/mesh_operations.h"
 #include <algorithm>
+#include <array>
 #include <functional>
 
 namespace torchfea
@@ -46,7 +49,6 @@ namespace torchfea
             {"_dNW", reflect<&ElementMembers::m_d_nw>()},
             {"_deltaT", reflect<&DynamicSolverMembers::m_delta_t>()},
             {"_density", reflect<&ElementMembers::m_density>()},
-            {"_element", reflect<&BodyForceMembers::m_element>()},
             {"_element_name", reflect<&BodyForceMembers::m_element_name>()},
             {"_elems", reflect<&ElementMembers::m_connectivity>()},
             {"_elems_index", reflect<&ElementMembers::m_elems_index>()},
@@ -59,13 +61,10 @@ namespace torchfea
             {"_instance_RGC_index", reflect<&SelectionMembers::m_instance_rgc_index>()},
             {"_instance_name", reflect<&BodyForceMembers::m_instance_name>()},
             {"_kappa", reflect<&MaterialMembers::m_neo_hookean_kappa>()},
-            {"_load_index", reflect<&LoadMembers::m_load_index>()},
             {"_mu", reflect<&MaterialMembers::m_neo_hookean_mu>()},
             {"_next_storage_time", reflect<&DynamicSolverMembers::m_next_storage_time>()},
             {"_node_lookup", reflect<&CoupleMembers::m_node_lookup>()},
             {"_parameter_storage", reflect<&LoadMembers::m_parameter_storage>()},
-            {"_pdU_indices", reflect<&BodyForceMembers::m_pd_u_indices>()},
-            {"_pdU_values", reflect<&BodyForceMembers::m_pd_u_values>()},
             {"_ref_location", reflect<&CoupleMembers::m_ref_location>()},
             {"_rotation", reflect<&InstanceMembers::m_rotation>()},
             {"_rp_index", reflect<&CoupleMembers::m_reference_index>()},
@@ -103,11 +102,14 @@ namespace torchfea
             {"node", reflect<&ReferencePointMembers::m_node>()},
             {"nodes", reflect<&PartMembers::m_nodes>()},
             {"nu", reflect<&MaterialMembers::m_nu>()},
+            {"obj_name", reflect<&PenaltyDoFMembers::m_object_name>()},
+            {"obj_type", reflect<&PenaltyDoFMembers::m_object_type>()},
+            {"s", reflect<&PenaltyDoFMembers::m_local_dof>()},
             {"part", reflect<&InstanceMembers::m_part>()},
             {"part_name", reflect<&InstanceMembers::m_part_name>()},
             {"rotation_matrix", reflect<&InstanceMembers::m_rotation_matrix>()},
-            {"rp_index", reflect<&LoadMembers::m_rp_index>()},
             {"rp_name", reflect<&SelectionMembers::m_rp_name>()},
+            {"rp_name2", reflect<&SelectionMembers::m_second_rp_name>()},
             {"set_nodes_name", reflect<&SelectionMembers::m_set_nodes_name>()},
             {"shape_function_d0_gaussian", reflect<&ElementMembers::m_shape_function_d0_gaussian>()},
             {"shape_function_d1_gaussian", reflect<&ElementMembers::m_shape_function_d1_gaussian>()},
@@ -156,7 +158,10 @@ namespace torchfea
             {"Ogden", {Class::Ogden, Class::MaterialsBase}},
             {"Part", {Class::Part}},
             {"Pressure", {Class::Pressure, Class::ContinuousLoad, Class::BaseLoad, Class::BaseObj}},
+            {"Penalty_DoF", {Class::PenaltyDoF, Class::ContinuousLoad, Class::BaseLoad, Class::BaseObj}},
             {"ReferencePoint", {Class::ReferencePoint, Class::BaseObj}},
+            {"Spring_RP_RP", {Class::SpringRpRp, Class::BaseLoad, Class::BaseObj}},
+            {"Spring_RP_Point", {Class::SpringRpPoint, Class::BaseLoad, Class::BaseObj}},
             {"StaticImplicitSolver", {Class::StaticImplicitSolver}},
             {"Yeoh", {Class::Yeoh, Class::MaterialsBase}},
             {"_InvariantHyperelastic", {Class::MaterialsBase}},
@@ -178,6 +183,41 @@ namespace torchfea
             }
             start = stop + 1;
         }
+    }
+
+    std::optional<LoadKind> DefinitionFields::load_kind() const
+    {
+        using Class = DefinitionClass;
+        using Kind = LoadKind;
+        constexpr std::array kinds{std::pair{Class::Pressure, Kind::pressure},
+                                   std::pair{Class::BodyForce, Kind::body_force},
+                                   std::pair{Class::ConcentrateForce, Kind::concentrated_force},
+                                   std::pair{Class::Moment, Kind::moment},
+                                   std::pair{Class::PenaltyDoF, Kind::penalty_dof},
+                                   std::pair{Class::SpringRpRp, Kind::spring_rp_rp},
+                                   std::pair{Class::SpringRpPoint, Kind::spring_rp_point}};
+        for (const auto &[type, kind] : kinds)
+            if (supports(type))
+                return kind;
+        return std::nullopt;
+    }
+
+    Tensor DefinitionFields::load_parameters() const
+    {
+        const auto values = read(&LoadMembers::m_parameter_storage).toTensor();
+        return supports(DefinitionClass::Pressure) ? values.reshape({}) : values;
+    }
+
+    void DefinitionFields::set_load_parameters(const c10::IValue &p_parameters)
+    {
+        auto values = numeric_tensor(p_parameters, at::kDouble);
+        if (const auto kind = load_kind())
+        {
+            const auto count = static_cast<int64_t>(Load{.m_kind = *kind}.parameter_count());
+            TORCH_CHECK_VALUE(values.numel() == count, "Invalid parameter count for ", m_type, ": expected ", count);
+            values = values.reshape({count});
+        }
+        write(&LoadMembers::m_parameter_storage, std::move(values));
     }
 
     void DefinitionFields::set_indices(const std::string &p_name, std::vector<int64_t> p_values)

@@ -6,7 +6,7 @@
 
 - `BaseElement` 持有连接表和材料，`Element3D` 负责参考几何、变形梯度、质量以及能量、残差和切线的积分。具体实体单元按 `tetrahedral`、`wedge`、`brick` 分组，各自定义形函数、Gauss 规则和面编号。`BaseSurface` 及其三角形和四边形子类提供对应的面规则和几何运算。[三维基类](../src/include/model/elements/dimension3/base.h) · [四面体规则](../src/kernel/model/elements/dimension3/tetrahedral.cpp)
 - `BaseMaterial` 对单元批次选择材料参数，具体模型负责本构响应。`NeoHookeanLnJ` 继承 `NeoHookean`，Mooney–Rivlin、Yeoh、Gent 和 Arruda–Boyce 在 `InvariantHyperelastic` 中共享从不变量导数到应力和切线的计算，Ogden 在同一 `IsotropicMaterial` 接口下实现主伸长谱响应。`MaterialRegion` 用于描述分配范围和参数，构建单元时据此创建材料对象。[材料基类](../src/include/model/elements/materials/base.h) · [各向同性材料](../src/include/model/elements/materials/isotropic.h)
-- `BaseObject` 提供冗余自由度计数。载荷类负责解析施加目标并计算各自的势能贡献，`BaseBoundary` 负责节点和参考点的固定掩码，`BaseConstraint` 负责从属坐标归属。`Assembly` 直接管理可编辑对象和 RGC 布局。求解时从它创建 `AssemblySnapshot`，再构建 `Potential` 以组装和约化残差、切线。[装配](../src/include/model/assembly.h) · [求解快照](../src/include/model/assembly/snapshot.h) · [载荷](../src/include/model/loads/base.h) · [边界](../src/include/model/boundarys/base.h) · [约束](../src/include/model/constraints/base.h)
+- `BaseObject` 提供冗余自由度计数。载荷类负责解析施加目标并计算各自的势能贡献，`BaseBoundary` 负责节点和参考点的固定掩码，`BaseConstraint` 负责从属坐标归属。`Assembly` 直接管理可编辑对象和 RGC 布局。求解时从它创建 `AssemblySnapshot`，再构建 `AssemblyAnalysis` 以组装和约化残差、切线。[装配](../src/include/model/assembly.h) · [求解快照](../src/include/model/assembly/snapshot.h) · [载荷](../src/include/model/loads/base.h) · [边界](../src/include/model/boundarys/base.h) · [约束](../src/include/model/constraints/base.h)
 - `BaseSolver` 提供约化坐标布局的共同入口，静力、显式动力学和隐式动力学类各自管理求解过程，静力和动力学返回各自的结果类型。原生模型描述、归档和 LibTorch 操作由 C ABI 适配，动态历史在绑定边界按 Python 现有顺序传出。[求解器基类](../src/include/solver/basesolver.h) · [动力学结果](../src/include/solver/dynamic/result.h)
 
 | 旧 Python 模块 | C++ 模块入口 | 职责 |
@@ -20,16 +20,17 @@
 | `model.elements.dimension3.tetrahedral` | [实体单元构造](../src/kernel/model/elements/base.cpp)、[dimension3/tetrahedral](../src/kernel/model/elements/dimension3/tetrahedral.cpp) | 按类型创建三维单元。C3D4 提供线性四面体规则，三维基类负责批量积分。 |
 | `model.elements.materials.hyperelastic` | [materials/hyperelastic](../src/kernel/model/elements/materials/hyperelastic.cpp) | 计算可压缩 Neo-Hookean 应变能密度、一阶应力和解析材料切线。 |
 | `model.loads.pressure` | [压力载荷](../src/kernel/model/loads/pressure.cpp) | 对线性和二次三角形、四边形面计算压力势能、节点残差和解析载荷切线。 |
-| `model.loads.body_force`、`concentrate_force`、`moment` | [体力积分](../src/kernel/model/loads/body_force.cpp)、[参考点载荷](../src/kernel/model/assembly/reduced_coordinates.cpp) | 在参考构形上积分均布体力，将集中力和力矩装配到参考点的平移和旋转自由度。 |
+| `model.loads.body_force`、`concentrate_force`、`moment` | [体力积分](../src/kernel/model/loads/body_force.cpp)、[参考点载荷](../src/kernel/model/loads/reference_point_load.cpp) | 在参考构形上积分均布体力，将集中力和力矩装配到参考点的平移和旋转自由度。 |
+| `model.loads.penalty_dof`、`spring` | [自由度罚载荷](../src/kernel/model/loads/penalty_dof.cpp)、[弹簧](../src/kernel/model/loads/spring.cpp) | 在 RGC 布局中装配节点或参考点的罚约束，以及参考点之间或参考点到固定点的轴向弹簧。 |
 | `model.boundarys.boundary_condition`、`model.constraints.couple` | [boundary_condition](../src/kernel/model/boundarys/boundary_condition.cpp)、[刚性耦合](../src/kernel/model/constraints/coordinate_fields.cpp) | 确定固定节点和耦合节点所属的参考点，检查重叠约束。 |
-| `model.assembly`、`utils.rotation` | [assembly/potential](../src/kernel/model/assembly/potential.cpp)、[assembly/reduced_coordinates](../src/kernel/model/assembly/reduced_coordinates.cpp)、[utils/rotation](../src/kernel/utils/rotation.cpp) | 复用节点切线的稀疏结构，累加单元和载荷的解析残差与切线。刚性耦合使用旋转向量的一阶和二阶解析导数，用于自由度约化。 |
+| `model.assembly`、`utils.rotation` | [装配分析](../src/kernel/model/assembly/analysis.cpp)、[坐标约化](../src/kernel/model/assembly/reduced_coordinates.cpp)、[旋转](../src/kernel/utils/rotation.cpp) | 复用实体单元的压缩稀疏结构，按全局 RGC 索引累加各载荷的残差和 COO 切线。刚性耦合使用旋转向量的一阶和二阶解析导数。 |
 | `solver.sparse_solver` | [solver/sparse_solver](../src/kernel/solver/sparse_solver.cpp) | 分解约化刚度矩阵，使用已分解的矩阵求解右端项。Linux / Windows x86-64 默认使用 oneMKL PARDISO。 |
 | `solver.static.solver`、`solver.static.result` | [static/solver](../src/kernel/solver/static/solver.cpp)、[静力结果](../src/include/solver/static/result.h) | Newton 迭代和能量线搜索，生成静力结果，在收敛坐标处分解刚度，静力求解器计算载荷雅可比、平衡伴随和单步或多步雅可比灵敏度。Python 的 StaticResult 持有可复用的刚度分解。 |
 | `solver.dynamic.explicit`、`solver.dynamic.implicit` | [显式中心差分](../src/kernel/solver/dynamic/explicit.cpp)、[隐式 Newmark](../src/kernel/solver/dynamic/implicit.cpp) | 按旧版时间步和采样规则生成位移、速度、加速度历史。 |
 
 Python 装配入口直接调用 C++ 的 `Assembly::initialize()`。装配先为实例、参考点及其他对象分配 RGC 和偏移量，再准备部件的参考几何、绑定实例、初始化载荷及条件。约束依赖检查完成后，装配生成保留 DOF 索引，供 GC 和 RGC 双向转换。工况启用状态变化时重建索引，并将已有 RGC 投影到新的 GC 布局。[原生装配初始化](../src/kernel/model/assembly.cpp) · [原生坐标布局](../src/kernel/model/assembly/reduced_coordinates.cpp)
 
-原生控制器在进入 Newton 迭代前初始化装配。三维单元持有连接表、参考节点、积分几何和材料。`BodyForce` 保存参考体积积分权重，`Pressure` 按面类型保存连接表和积分规则。装配直接调用单元和载荷计算局部势能、残差和切线，再累加到全局向量和稀疏矩阵并约化自由度。显式动力学复用同一批已初始化的对象装配力。[单元初始化](../src/kernel/model/elements/dimension3/base.cpp) · [体力](../src/kernel/model/loads/body_force.cpp) · [压力](../src/kernel/model/loads/pressure.cpp) · [装配](../src/kernel/model/assembly/potential.cpp)
+三维单元持有连接表、参考节点、积分几何和材料。登记载荷时直接调用具体构造函数，装配快照按值保存载荷对象。每次分析复制这些对象，再调用 `initialize(assembly)` 准备积分数据或 RGC 索引。载荷从总体 RGC 提取自身所需的位移和转角，计算势能以及带索引的残差和切线。显式动力学沿用同一接口，只请求残差。装配汇总贡献，再按约束约化残差和切线。[载荷接口](../src/include/model/loads/base.h) · [单元初始化](../src/kernel/model/elements/dimension3/base.cpp) · [装配](../src/kernel/model/assembly/analysis.cpp)
 
 可编辑 INP 与求解器共享 C++ 关键字和网格转换。`FEA_INP` 持有可编辑的记录，`to_controller()` 将文档转换为模型，`from_part()` 创建包含部件网格和集合的文档。编辑器按字节偏移保留原文，修改记录时由原生格式化器重建。通过 C 接口取得的文档缓冲区使用返回的长度读取，并由调用方调用 `torchfea_library_free_bytes` 释放。[Python 文档](../python/torchfea/io/inp.py) · [INP 文档内核](../src/kernel/io/inp_document.cpp)
 

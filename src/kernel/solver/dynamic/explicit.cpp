@@ -1,6 +1,6 @@
 #include "solver/dynamic/explicit.h"
 #include "model/assembly/snapshot.h"
-#include "model/assembly/potential.h"
+#include "model/assembly/analysis.h"
 #include <iostream>
 #include <ATen/core/grad_mode.h>
 #include <cmath>

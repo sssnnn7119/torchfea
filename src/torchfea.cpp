@@ -10,7 +10,7 @@
 #include "io/inp.h"
 #include "io/inp_document.h"
 #include "io/inp_views.h"
-#include "model/assembly/potential.h"
+#include "model/assembly/analysis.h"
 #include <torch/csrc/autograd/autograd.h>
 #include <ATen/DynamicLibrary.h>
 #include "model/assembly/reduced_coordinates.h"
@@ -414,7 +414,7 @@ torchfea_status torchfea_assembly_add_pressure(torchfea_model *p_model, const ch
         std::unique_lock lock(p_model->m_mutex);
         auto &assembly = p_model->m_model.m_assembly;
         const std::string name = p_name ? p_name : "pressure-" + std::to_string(assembly.m_loads.size() + 1);
-        assembly.add_load({LoadKind::pressure, p_instance, p_surface, name, at::tensor({p_pressure}, at::kDouble)});
+        assembly.add_load(name, Pressure(p_instance, p_surface, at::tensor({p_pressure}, at::kDouble)));
     });
 }
 torchfea_status torchfea_assembly_fix_nodes(torchfea_model *p_model, const char *p_instance, const char *p_node_set)
@@ -542,10 +542,11 @@ torchfea_status torchfea_static_solver_solve(const torchfea_model *p_model, cons
         if (p_load_parameters)
         {
             size_t index = 0;
-            for (auto &load : assembly.m_loads)
-                {
+            for (auto &entry : assembly.m_loads)
+            {
+                auto &load = entry.object();
                 const auto width = load.values().size();
-                load.m_parameters = at::tensor(at::ArrayRef<double>(p_load_parameters + index, width), at::kDouble);
+                load.set_parameters(at::tensor(at::ArrayRef<double>(p_load_parameters + index, width), at::kDouble));
                 index += width;
             }
         }
@@ -736,11 +737,18 @@ torchfea_status torchfea_assembly_get_item_info(const torchfea_model *p_model, t
         switch (p_kind)
         {
         case TORCHFEA_PRESSURE: {
-            const auto &load = assembly.m_loads.at(p_index);
-            names = {load.m_name, load.m_instance, load.m_set};
-            p_out->value = load.values()[0];
-            p_out->reference = load.m_reference;
-            std::copy(load.values().begin(), load.values().end(), p_out->location);
+            const auto &entry = assembly.m_loads.at(p_index);
+            const auto &load = entry.object();
+            const auto definition = load.definition();
+            const auto values = load.values();
+            names = {entry.m_name, definition.m_instance, definition.m_set};
+            p_out->value = values[0];
+            if (definition.m_kind == LoadKind::penalty_dof)
+                p_out->value = static_cast<double>(definition.m_local_dof);
+            if (definition.m_kind == LoadKind::spring_rp_rp)
+                p_out->value = definition.m_second_reference;
+            p_out->reference = definition.m_reference;
+            std::copy_n(values.begin(), std::min(values.size(), std::size(p_out->location)), p_out->location);
             break;
         }
         case TORCHFEA_BOUNDARY: {
@@ -777,9 +785,15 @@ torchfea_status torchfea_assembly_add_vector_load(torchfea_model *p_model, int32
     return guarded([&] {
         require(p_model && p_name && p_values && p_kind >= 1 && p_kind <= 3);
         std::unique_lock lock(p_model->m_mutex);
-        p_model->m_model.m_assembly.add_load(Load{static_cast<LoadKind>(p_kind), p_instance ? p_instance : "",
-                                                  p_set ? p_set : "", p_name,
-                                                  at::tensor(at::ArrayRef<double>(p_values, 3), at::kDouble), p_reference});
+        auto &assembly = p_model->m_model.m_assembly;
+        const auto parameters = at::tensor(at::ArrayRef<double>(p_values, 3), at::kDouble);
+        const auto kind = static_cast<LoadKind>(p_kind);
+        if (kind == LoadKind::body_force)
+            assembly.add_load(p_name, BodyForce(p_instance ? p_instance : "", p_set ? p_set : "", parameters));
+        else if (kind == LoadKind::concentrated_force)
+            assembly.add_load(p_name, ConcentrateForce(p_reference, parameters));
+        else
+            assembly.add_load(p_name, Moment(p_reference, parameters));
     });
 }
 torchfea_status torchfea_assembly_load_kind(const torchfea_model *p_model, size_t p_index, int32_t *p_kind)
@@ -787,7 +801,7 @@ torchfea_status torchfea_assembly_load_kind(const torchfea_model *p_model, size_
     return guarded([&] {
         require(p_model && p_kind);
         std::shared_lock lock(p_model->m_mutex);
-        *p_kind = static_cast<int>(p_model->m_model.m_assembly.m_loads.at(p_index).m_kind);
+        *p_kind = static_cast<int>(p_model->m_model.m_assembly.m_loads.at(p_index).object().kind());
     });
 }
 torchfea_status torchfea_assembly_set_node_set(torchfea_model *p_model, const char *p_name, const int32_t *p_nodes,
@@ -821,7 +835,7 @@ torchfea_status torchfea_assembly_get_load_tensor(const torchfea_model *p_model,
         *p_tensor = nullptr;
         require(p_model);
         std::shared_lock lock(p_model->m_mutex);
-        *p_tensor = new Tensor(p_model->m_model.m_assembly.m_loads.at(p_index).m_parameters);
+        *p_tensor = new Tensor(p_model->m_model.m_assembly.m_loads.at(p_index).object().parameters());
     });
 }
 torchfea_status torchfea_assembly_set_load_tensor(torchfea_model *p_model, size_t p_index, const void *p_tensor)
@@ -832,9 +846,9 @@ torchfea_status torchfea_assembly_set_load_tensor(torchfea_model *p_model, size_
         require(p_model && tensor.device().is_cpu() && tensor.scalar_type() == at::kDouble &&
                 tensor.dim() == 1 && tensor.is_contiguous() && at::isfinite(tensor).all().item<bool>());
         std::unique_lock lock(p_model->m_mutex);
-        auto &load = p_model->m_model.m_assembly.m_loads.at(p_index);
-        require(tensor.numel() == load.m_parameters.numel());
-        load.m_parameters = std::move(tensor);
+        auto &load = p_model->m_model.m_assembly.m_loads.at(p_index).object();
+        require(tensor.numel() == load.parameters().numel());
+        load.set_parameters(std::move(tensor));
     });
 }
 torchfea_status torchfea_assembly_set_all_load_parameters(torchfea_model *p_model, torchfea_array p_values)
@@ -849,10 +863,11 @@ torchfea_status torchfea_assembly_set_all_load_parameters(torchfea_model *p_mode
         require(std::all_of(p_values.data, p_values.data + p_values.count, [](double v) { return std::isfinite(v); }));
         auto values = at::tensor(at::ArrayRef<double>(p_values.data, p_values.count), at::kDouble);
         int64_t offset = 0;
-        for (auto &load : assembly.m_loads)
+        for (auto &entry : assembly.m_loads)
         {
-            const auto width = load.m_parameters.numel();
-            load.m_parameters = values.narrow(0, offset, width);
+            auto &load = entry.object();
+            const auto width = load.parameters().numel();
+            load.set_parameters(values.narrow(0, offset, width));
             offset += width;
         }
     });
@@ -862,11 +877,11 @@ torchfea_status torchfea_assembly_set_load_parameters(torchfea_model *p_model, s
     return guarded([&] {
         require(p_model && p_values.data);
         std::unique_lock lock(p_model->m_mutex);
-        auto &values = p_model->m_model.m_assembly.m_loads.at(p_index).m_parameters;
-        require(static_cast<size_t>(values.numel()) == p_values.count &&
+        auto &load = p_model->m_model.m_assembly.m_loads.at(p_index).object();
+        require(static_cast<size_t>(load.parameters().numel()) == p_values.count &&
                 std::all_of(p_values.data, p_values.data + p_values.count,
                             [](double value) { return std::isfinite(value); }));
-        values = at::tensor(at::ArrayRef<double>(p_values.data, p_values.count), at::kDouble);
+        load.set_parameters(at::tensor(at::ArrayRef<double>(p_values.data, p_values.count), at::kDouble));
     });
 }
 torchfea_status torchfea_assembly_set_pressure(torchfea_model *p_model, size_t p_index, double p_value)
@@ -874,9 +889,9 @@ torchfea_status torchfea_assembly_set_pressure(torchfea_model *p_model, size_t p
     return guarded([&] {
         require(p_model && std::isfinite(p_value));
         std::unique_lock lock(p_model->m_mutex);
-        auto &load = p_model->m_model.m_assembly.m_loads.at(p_index);
-        require(load.m_kind == LoadKind::pressure);
-        load.m_parameters = at::tensor({p_value}, at::kDouble);
+        auto &load = p_model->m_model.m_assembly.m_loads.at(p_index).object();
+        require(load.kind() == LoadKind::pressure);
+        load.set_parameters(at::tensor({p_value}, at::kDouble));
     });
 }
 torchfea_status torchfea_static_solver_get_options(const torchfea_model *p_model, double *p_tolerance,

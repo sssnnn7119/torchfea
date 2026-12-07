@@ -18,7 +18,7 @@ namespace torchfea
         static FEAController from_inp(FeaInp p_input);
         /// Initializes the assembly's numerical objects and independent coordinate layout.
         /// @return Prepared assembly for the solver.
-        Potential initialize() const;
+        AssemblyAnalysis initialize() const;
         /// Solves static equilibrium using the configured assembly and solver.
         /// @param[in] p_log Optional stream borrowed for the duration of the solve.
         /// @param[in] p_initial Starting coordinates in reduced degree-of-freedom order.

@@ -211,6 +211,7 @@ class SparseSolver:
         x0: torch.Tensor | np.ndarray | None = None,
         tol: float = 1e-3,
         max_iter: int = 1500,
+        transpose: bool = False,
     ) -> _RHS:
         """
         Solve a vector or columns of RHS. CG stops at squared relative residual <= tol.
@@ -220,6 +221,7 @@ class SparseSolver:
             x0: Initial guess for the iterative solve.
             tol: Convergence tolerance.
             max_iter: Upper limit on iterative solver steps.
+            transpose: Solve the transposed system with the retained factors.
 
         Returns:
             Solution in the ordering of the right-hand side.
@@ -233,7 +235,7 @@ class SparseSolver:
         )
         if array.size:
             with self._lock:
-                solution: np.ndarray = _solve_sparse_array(self, array)
+                solution: np.ndarray = _solve_sparse_array(self, array, transpose)
         else:
             solution = np.empty(array.shape, dtype=self.matrix.dtype)
         if isinstance(rhs, torch.Tensor):
@@ -321,17 +323,24 @@ def _factorize_sparse(solver: SparseSolver, /) -> None:
     solver._superlu = splu(solver.matrix.tocsc())
 
 
-def _solve_sparse_array(solver: SparseSolver, rhs: np.ndarray, /) -> np.ndarray:
+def _solve_sparse_array(solver: SparseSolver, rhs: np.ndarray, transpose: bool, /) -> np.ndarray:
     """Solve using cached direct factors.
 
     Args:
         solver: Sparse or static solver that owns this operation.
         rhs: Right-hand side vector or matrix.
+        transpose: Solve the transposed system when true.
 
     Returns:
         Solution in the same right-hand-side column order.
     """
     _factorize_sparse(solver)
+    if transpose:
+        if solver._superlu is None:
+            from scipy.sparse.linalg import splu
+
+            solver._superlu = splu(solver.matrix.tocsc())
+        return solver._superlu.solve(rhs, trans="T")
     if solver._pardiso:
         try:
             result = solver._pardiso.solve(solver.matrix, rhs)

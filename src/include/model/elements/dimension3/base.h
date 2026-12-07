@@ -21,7 +21,7 @@ namespace torchfea
         /// @param[in] p_derivatives Requests the cell residual.
         /// @param[in] p_tangent Requests the cell tangent when derivatives are enabled.
         /// @return Per-cell energy, residual and tangent in node-major order.
-        EnergyEvaluation evaluate(const Tensor &p_positions, int64_t p_first_cell, bool p_derivatives,
+        NodalEvaluation evaluate(const Tensor &p_positions, int64_t p_first_cell, bool p_derivatives,
                                        bool p_tangent = true) const override;
 
         /// Prepares the editable block's reference quadrature and sparse assembly indices.
@@ -41,7 +41,7 @@ namespace torchfea
         /// @param[in] p_derivatives Requests the cell residual.
         /// @param[in] p_tangent Requests the cell tangent when derivatives are enabled.
         /// @return Per-cell energy, residual and tangent in node-major order.
-        EnergyEvaluation evaluate_constant_gradient(const Tensor &p_positions, int64_t p_first_cell,
+        NodalEvaluation evaluate_constant_gradient(const Tensor &p_positions, int64_t p_first_cell,
                                                          bool p_derivatives, bool p_tangent) const;
 
         struct DefinitionIndices

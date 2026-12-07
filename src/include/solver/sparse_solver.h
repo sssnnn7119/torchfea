@@ -1,5 +1,6 @@
 #pragma once
 #include "types/sparse.h"
+#include <Eigen/SparseLU>
 #include <mutex>
 #include <c10/core/Device.h>
 #ifdef TORCHFEA_USE_PARDISO
@@ -17,13 +18,26 @@ namespace torchfea
         using Factor = Eigen::SimplicialLDLT<Sparse>;
 #endif
         Factor m_factor;
+        mutable Eigen::SparseLU<Sparse> m_lu;
+        bool m_use_lu = false;
         Vector m_previous_direction;
         int m_low_alpha_count = 0;
         // PARDISO updates its workspace while solving with retained factors.
         mutable std::mutex m_solve_mutex;
 
+        /// Factors the matrix with the appropriate direct solver.
+        /// @param[in] p_tangent Reduced equilibrium tangent.
+        /// @param[in] p_symmetric Whether the full matrix is symmetric within numerical tolerance.
+        void factorize_direct(const Sparse &p_tangent, bool p_symmetric);
+
+        /// Solves the direct or transposed system using the retained factors.
+        /// @param[in] p_rhs Right-hand side in reduced coordinates.
+        /// @param[in] p_transpose Solves the transposed system when true.
+        /// @return Solution in reduced coordinates.
+        Vector solve_system(const Vector &p_rhs, bool p_transpose) const;
+
       public:
-        /// Computes the sparse symmetric factorization for subsequent right-hand sides.
+        /// Computes a sparse factorization for subsequent right-hand sides.
         /// @param[in] p_tangent Reduced equilibrium tangent.
         void factorize(const Sparse &p_tangent);
         /// Solves the diagonally scaled Newton system, retaining the last direction for CUDA CG.
@@ -39,5 +53,9 @@ namespace torchfea
         /// @param[in] p_rhs Right-hand side in reduced coordinates.
         /// @return Solution in reduced coordinates.
         Vector solve(const Vector &p_rhs) const;
+        /// Solves the transposed system with the current factors.
+        /// @param[in] p_rhs Right-hand side in reduced coordinates.
+        /// @return Solution in reduced coordinates.
+        Vector solve_transposed(const Vector &p_rhs) const;
     };
 } // namespace torchfea

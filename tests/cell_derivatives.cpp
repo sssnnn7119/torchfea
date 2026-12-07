@@ -3,6 +3,7 @@
 #include "model/elements/materials/hyperelastic.h"
 #include "model/elements/materials/isotropic.h"
 #include "model/loads/pressure.h"
+#include "solver/sparse_solver.h"
 #include <concepts>
 #include <functional>
 #include <iostream>
@@ -15,6 +16,20 @@ namespace
     static_assert(std::derived_from<C3D4, Element3D> && std::derived_from<Element3D, BaseElement>);
     static_assert(std::derived_from<NeoHookeanLnJ, NeoHookean>);
     static_assert(std::derived_from<MooneyRivlin, InvariantHyperelastic>);
+
+    /// Checks that direct and adjoint solves retain both triangles of a general tangent.
+    void check_nonsymmetric_tangent()
+    {
+        const std::array<Triplet, 4> entries{{{0, 0, 3.}, {0, 1, 5.}, {1, 0, -1.}, {1, 1, 4.}}};
+        Sparse tangent(2, 2);
+        tangent.setFromTriplets(entries.begin(), entries.end());
+        const Vector expected = (Vector(2) << 1.2, -0.7).finished();
+        SparseSolver solver;
+        solver.factorize(tangent);
+        if (!solver.solve(tangent * expected).isApprox(expected) ||
+            !solver.solve_transposed(tangent.transpose() * expected).isApprox(expected))
+            throw std::runtime_error("General tangent factors changed the direct or transposed system");
+    }
 
     /// Checks all force components and tangent columns independently for every cell in a batch.
     ///
@@ -97,6 +112,7 @@ int main()
         }
         const auto quadrilaterals = connectivity(std::vector<std::array<int32_t, 4>>{{0, 1, 3, 2}, {0, 1, 4, 2}});
         check_derivatives(evaluate_pressure, deformed.index({quadrilaterals}));
+        check_nonsymmetric_tangent();
     }
     catch (const std::exception &error)
     {

@@ -3,7 +3,7 @@
 #include "model/elements/material_region.h"
 #include "model/elements/materials/base.h"
 #include "model/elements/reference_cell.h"
-#include "model/energy_evaluation.h"
+#include "types/equilibrium.h"
 
 namespace torchfea
 {
@@ -28,7 +28,7 @@ namespace torchfea
         /// @param[in] p_derivatives Requests the nodal residual.
         /// @param[in] p_tangent Requests the consistent tangent with the residual.
         /// @return Per-cell energy and requested derivatives in node-major order.
-        virtual EnergyEvaluation evaluate(const Tensor &p_positions, int64_t p_first_cell,
+        virtual NodalEvaluation evaluate(const Tensor &p_positions, int64_t p_first_cell,
                                           bool p_derivatives, bool p_tangent = true) const = 0;
 
         /// Releases the connectivity, material and integration data owned by the element.

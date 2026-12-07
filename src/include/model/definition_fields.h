@@ -9,6 +9,7 @@
 namespace torchfea
 {
     class DefinitionRegistry;
+    enum class LoadKind;
 
     /// Mutable fields of a model definition. Tensor entries retain their autograd edges.
     class DefinitionFields : public torch::CustomClassHolder
@@ -40,6 +41,15 @@ namespace torchfea
         {
             return m_classes.test(static_cast<size_t>(p_class));
         }
+        /// Identifies the numerical load represented by this definition.
+        /// @return Concrete load kind, or no value for a generic or custom definition.
+        std::optional<LoadKind> load_kind() const;
+        /// Returns the editable load parameters.
+        /// @return Scalar pressure or the prescribed parameter tensor for other load types.
+        at::Tensor load_parameters() const;
+        /// Replaces the editable load parameters while retaining their autograd history.
+        /// @param[in] p_parameters Scalar, sequence or tensor in the load's parameter order.
+        void set_load_parameters(const c10::IValue &p_parameters);
         /// Class of the domain object represented by these fields.
         std::string m_type;
         /// Assigns an integer sequence, including an empty list.

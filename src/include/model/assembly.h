@@ -124,6 +124,16 @@ namespace torchfea
         /// Builds the placed mesh and publishes its active coordinate reduction.
         /// @return Compiled snapshot handle released by release_tensor_assembly().
         int64_t compile();
+        /// Resolves the numerical index of a reference point after the RGC layout has been assigned.
+        /// @param[in] p_name Registered name of the reference point.
+        /// @return Zero-based index in the ordered reference-point registry.
+        int reference_index(const std::string &p_name) const;
+        /// Resolves a registered load's targets in the placed assembly.
+        /// @param[in,out] p_snapshot Numerical assembly receiving the concrete load.
+        /// @param[in] p_name Registered load name.
+        /// @param[in] p_definition Editable load with its prescribed parameters.
+        void place_load(AssemblySnapshot &p_snapshot, const std::string &p_name,
+                        const DefinitionFields &p_definition) const;
 
         /// Collects placed reference nodes while retaining geometry and placement gradients.
         /// @return Tensor of shape [node_count, 3] in solver mesh order.

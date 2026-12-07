@@ -8,6 +8,15 @@ namespace torchfea
 {
     namespace
     {
+        /// Tests the full matrix without discarding entries in either triangle.
+        /// @param[in] p_matrix Sparse real coefficient matrix.
+        /// @return Whether the coefficient matrix is symmetric to the scalar's numerical tolerance.
+        bool is_symmetric(const Sparse &p_matrix)
+        {
+            const Sparse transpose = p_matrix.transpose();
+            return p_matrix.isApprox(transpose);
+        }
+
         /// Solves one right-hand side, using the Hermitian inner product for complex systems.
         Tensor solve_column(const Tensor &p_matrix, const Tensor &p_rhs, const Tensor &p_initial,
                             double p_tolerance, int64_t p_max_iterations)
@@ -88,11 +97,24 @@ namespace torchfea
 
     void SparseSolver::factorize(const Sparse &p_tangent)
     {
-        m_factor.compute(p_tangent);
-        if (m_factor.info() != Eigen::Success)
+        factorize_direct(p_tangent, is_symmetric(p_tangent));
+    }
+
+    void SparseSolver::factorize_direct(const Sparse &p_tangent, bool p_symmetric)
+    {
+        m_use_lu = true;
+        if (p_symmetric)
         {
-            throw std::runtime_error("Failed to factorize the stiffness matrix");
+            m_factor.compute(p_tangent);
+            if (m_factor.info() == Eigen::Success)
+            {
+                m_use_lu = false;
+                return;
+            }
         }
+        m_lu.compute(p_tangent);
+        if (m_lu.info() != Eigen::Success)
+            throw std::runtime_error("Failed to factorize the stiffness matrix");
     }
     // The reference solver selects CG or direct factorization after symmetric diagonal scaling.
     Vector SparseSolver::newton_step(Sparse &p_matrix, const Vector &p_residual, c10::Device p_device,
@@ -106,15 +128,16 @@ namespace torchfea
             for (Sparse::InnerIterator entry(p_matrix, col); entry; ++entry)
                 entry.valueRef() /= scale[entry.row()] * scale[col];
         const Vector rhs = -p_residual.cwiseQuotient(scale);
-        if (!p_device.is_cuda())
+        const bool symmetric = is_symmetric(p_matrix);
+        if (!p_device.is_cuda() || !symmetric)
         {
-            factorize(p_matrix);
+            factorize_direct(p_matrix, symmetric);
             return solve(rhs).cwiseQuotient(scale);
         }
         m_low_alpha_count = p_previous_alpha < 0.1 ? m_low_alpha_count + 1 : 0;
         if (m_low_alpha_count > 5 || rhs.lpNorm<Eigen::Infinity>() < 1e-2)
         {
-            factorize(p_matrix);
+            factorize_direct(p_matrix, symmetric);
             m_previous_direction = solve(rhs).cwiseQuotient(scale);
             m_low_alpha_count = 0;
         }
@@ -150,9 +173,25 @@ namespace torchfea
 
     Vector SparseSolver::solve(const Vector &p_rhs) const
     {
+        return solve_system(p_rhs, false);
+    }
+
+    Vector SparseSolver::solve_transposed(const Vector &p_rhs) const
+    {
+        return solve_system(p_rhs, true);
+    }
+
+    Vector SparseSolver::solve_system(const Vector &p_rhs, bool p_transpose) const
+    {
         const std::lock_guard lock(m_solve_mutex);
-        const Vector solution = m_factor.solve(p_rhs);
-        if (m_factor.info() != Eigen::Success || !solution.allFinite())
+        Vector solution;
+        if (!m_use_lu)
+            solution = m_factor.solve(p_rhs);
+        else if (p_transpose)
+            solution = m_lu.transpose().solve(p_rhs);
+        else
+            solution = m_lu.solve(p_rhs);
+        if ((m_use_lu ? m_lu.info() : m_factor.info()) != Eigen::Success || !solution.allFinite())
         {
             throw std::runtime_error("Failed to solve the reduced linear system");
         }

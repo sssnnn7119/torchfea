@@ -79,7 +79,11 @@ def _solve_result_tangent(rhs: torch.Tensor) -> torch.Tensor:
 
 def _adjoint_callback(operation: int, field: Any) -> Any:
     """Serve a tangent solve or a saved Jacobian state for this synchronous C ABI call."""
-    return _solve_result_tangent(field) if operation == 0 else _next_jacobian_step()
+    if operation == 0:
+        return _solve_result_tangent(field)
+    if operation == 9:
+        return _result_factor.get().solve(field, transpose=True)
+    return _next_jacobian_step()
 
 
 class StaticImplicitSolver(BaseSolver):

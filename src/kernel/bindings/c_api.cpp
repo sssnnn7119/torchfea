@@ -1,7 +1,6 @@
 #include "bindings/c_api.h"
 #include "model/assembly.h"
 #include "model/definition_initialization.h"
-#include "model/loads/definition_response.h"
 #include "model/constraints/coordinate_fields.h"
 #include "solver/definition_initialization.h"
 #include "model/elements/dimension3/base.h"
@@ -422,15 +421,12 @@ namespace
                 return {};
             }
             auto replacement = unpack(value);
-            if constexpr (std::is_same_v<decltype(Member),
-                                         decltype(&torchfea::BodyForceMembers::m_element)> ||
-                          std::is_same_v<decltype(Member), decltype(&torchfea::InstanceMembers::m_part)> ||
+            if constexpr (std::is_same_v<decltype(Member), decltype(&torchfea::InstanceMembers::m_part)> ||
                           std::is_same_v<decltype(Member), decltype(&torchfea::PartMembers::m_surfaces)>)
             {
                 constexpr auto expected =
-                    Owner == torchfea::DefinitionClass::BodyForce  ? torchfea::DefinitionClass::Element3D
-                    : Owner == torchfea::DefinitionClass::Instance ? torchfea::DefinitionClass::Part
-                                                                   : torchfea::DefinitionClass::Surfaces;
+                    Owner == torchfea::DefinitionClass::Instance ? torchfea::DefinitionClass::Part
+                                                                  : torchfea::DefinitionClass::Surfaces;
                 TORCH_CHECK_VALUE(
                     replacement.isNone() ||
                         (replacement.isObject() &&
@@ -471,12 +467,6 @@ TORCHFEA_MEMBER(BaseElement, base_element_get_materials, base_element_set_materi
                 ElementMembers::m_materials)
 TORCHFEA_MEMBER(BaseLoad, base_load_get_parameter_storage, base_load_set_parameter_storage,
                 LoadMembers::m_parameter_storage)
-TORCHFEA_MEMBER(BaseLoad, base_load_get_indices_force, base_load_set_indices_force,
-                AssemblyIndicesMembers::m_indices_force)
-TORCHFEA_MEMBER(BaseLoad, base_load_get_indices_matrix, base_load_set_indices_matrix,
-                AssemblyIndicesMembers::m_indices_matrix)
-TORCHFEA_MEMBER(BaseLoad, base_load_get_index_matrix_coalesce, base_load_set_index_matrix_coalesce,
-                AssemblyIndicesMembers::m_index_matrix_coalesce)
 TORCHFEA_MEMBER(BaseObj, base_obj_get_enabled, base_obj_set_enabled, ObjectMembers::m_enabled)
 TORCHFEA_MEMBER(BaseObj, base_obj_get_index_start, base_obj_set_index_start, ObjectMembers::m_index_start)
 TORCHFEA_MEMBER(BaseObj, base_obj_get_rgc_requirements, base_obj_set_rgc_requirements,
@@ -486,13 +476,6 @@ TORCHFEA_MEMBER(BodyForce, body_force_get_instance_name, body_force_set_instance
                 BodyForceMembers::m_instance_name)
 TORCHFEA_MEMBER(BodyForce, body_force_get_element_name, body_force_set_element_name,
                 BodyForceMembers::m_element_name)
-TORCHFEA_MEMBER(BodyForce, body_force_get_pd_u_indices, body_force_set_pd_u_indices,
-                BodyForceMembers::m_pd_u_indices)
-TORCHFEA_MEMBER(BodyForce, body_force_get_pd_u_values, body_force_set_pd_u_values,
-                BodyForceMembers::m_pd_u_values)
-TORCHFEA_MEMBER(BodyForce, body_force_get_instance_rgc_index, body_force_set_instance_rgc_index,
-                SelectionMembers::m_instance_rgc_index)
-TORCHFEA_MEMBER(BodyForce, body_force_get_element, body_force_set_element, BodyForceMembers::m_element)
 TORCHFEA_MEMBER(BoundaryCondition, boundary_condition_get_instance_name, boundary_condition_set_instance_name,
                 SelectionMembers::m_instance_name)
 TORCHFEA_MEMBER(BoundaryCondition, boundary_condition_get_index_do_f, boundary_condition_set_index_do_f,
@@ -511,8 +494,6 @@ TORCHFEA_MEMBER(BoundaryConditionRP, boundary_condition_rp_get_constraint_index,
                 boundary_condition_rp_set_constraint_index, BoundaryMembers::m_constraint_index)
 TORCHFEA_MEMBER(ConcentrateForce, concentrate_force_get_rp_name, concentrate_force_set_rp_name,
                 SelectionMembers::m_rp_name)
-TORCHFEA_MEMBER(ConcentrateForce, concentrate_force_get_rp_index, concentrate_force_set_rp_index,
-                LoadMembers::m_rp_index)
 torchfea_status torchfea_continuous_load_get_continuation_factor(const torchfea_call *p_call,
                                                                  torchfea_value_result **p_out)
 {
@@ -590,7 +571,6 @@ TORCHFEA_MEMBER(LinearElastic, linear_elastic_get_lambda, linear_elastic_set_lam
 TORCHFEA_MEMBER(LinearElastic, linear_elastic_get_mu, linear_elastic_set_mu, MaterialMembers::m_mu)
 TORCHFEA_MEMBER(MaterialsBase, materials_base_get_type, materials_base_set_type, MaterialMembers::m_type)
 TORCHFEA_MEMBER(Moment, moment_get_rp_name, moment_set_rp_name, SelectionMembers::m_rp_name)
-TORCHFEA_MEMBER(Moment, moment_get_rp_index, moment_set_rp_index, LoadMembers::m_rp_index)
 TORCHFEA_MEMBER(MooneyRivlin, mooney_rivlin_get_c10, mooney_rivlin_set_c10, MaterialMembers::m_c10)
 TORCHFEA_MEMBER(MooneyRivlin, mooney_rivlin_get_c01, mooney_rivlin_set_c01, MaterialMembers::m_c01)
 TORCHFEA_MEMBER(MooneyRivlin, mooney_rivlin_get_kappa, mooney_rivlin_set_kappa, MaterialMembers::m_kappa)
@@ -650,7 +630,6 @@ TORCHFEA_MEMBER(Part, part_get_elems, part_set_elems, PartMembers::m_elems)
 TORCHFEA_MEMBER(Pressure, pressure_get_instance_name, pressure_set_instance_name,
                 SelectionMembers::m_instance_name)
 TORCHFEA_MEMBER(Pressure, pressure_get_surface_set, pressure_set_surface_set, LoadMembers::m_surface_set)
-TORCHFEA_MEMBER(Pressure, pressure_get_load_index, pressure_set_load_index, LoadMembers::m_load_index)
 TORCHFEA_MEMBER(StaticImplicitSolver, static_implicit_solver_get_maximum_iteration,
                 static_implicit_solver_set_maximum_iteration, SolverMembers::m_maximum_iteration)
 TORCHFEA_MEMBER(StaticImplicitSolver, static_implicit_solver_get_tol_error,
@@ -1042,25 +1021,84 @@ torchfea_status torchfea_continuous_load_init(const torchfea_call *p_call, torch
 torchfea_status torchfea_body_force_init(const torchfea_call *p_call, torchfea_value_result **p_out)
 {
     return initialize_definition<torchfea::DefinitionClass::BodyForce>(p_call, p_out,
-                                                                       torchfea::initialize_body_force);
+        +[](torchfea::DefinitionFields &p_fields, const std::string &p_instance,
+            const std::string &p_element, const Value &p_density) {
+            p_fields.write(&torchfea::BodyForceMembers::m_instance_name, p_instance);
+            p_fields.write(&torchfea::BodyForceMembers::m_element_name, p_element);
+            p_fields.set_load_parameters(p_density.isNone() ? Value(at::tensor({0., 0., -9.81e-6}, at::kDouble))
+                                                            : p_density);
+        });
 }
 
 torchfea_status torchfea_pressure_init(const torchfea_call *p_call, torchfea_value_result **p_out)
 {
     return initialize_definition<torchfea::DefinitionClass::Pressure>(p_call, p_out,
-                                                                      torchfea::initialize_pressure);
+        +[](torchfea::DefinitionFields &p_fields, const std::string &p_instance,
+            const std::string &p_surface, const Value &p_pressure) {
+            p_fields.write(&torchfea::SelectionMembers::m_instance_name, p_instance);
+            p_fields.write(&torchfea::LoadMembers::m_surface_set, p_surface);
+            p_fields.set_load_parameters(p_pressure);
+        });
 }
 
 torchfea_status torchfea_concentrate_force_init(const torchfea_call *p_call, torchfea_value_result **p_out)
 {
-    return initialize_definition<torchfea::DefinitionClass::ConcentrateForce>(
-        p_call, p_out, torchfea::initialize_concentrate_force);
+    return initialize_definition<torchfea::DefinitionClass::ConcentrateForce>(p_call, p_out,
+        +[](torchfea::DefinitionFields &p_fields, const std::string &p_reference_point, const Value &p_force) {
+            p_fields.write(&torchfea::SelectionMembers::m_rp_name, p_reference_point);
+            p_fields.set_load_parameters(p_force);
+        });
 }
 
 torchfea_status torchfea_moment_init(const torchfea_call *p_call, torchfea_value_result **p_out)
 {
     return initialize_definition<torchfea::DefinitionClass::Moment>(p_call, p_out,
-                                                                    torchfea::initialize_moment);
+        +[](torchfea::DefinitionFields &p_fields, const std::string &p_reference_point, const Value &p_moment) {
+            p_fields.write(&torchfea::SelectionMembers::m_rp_name, p_reference_point);
+            p_fields.set_load_parameters(p_moment);
+        });
+}
+
+torchfea_status torchfea_penalty_dof_init(const torchfea_call *p_call, torchfea_value_result **p_out)
+{
+    return initialize_definition<torchfea::DefinitionClass::PenaltyDoF>(p_call, p_out,
+        +[](torchfea::DefinitionFields &p_fields, const std::string &p_object_name, int64_t p_local_dof,
+            const Value &p_target, const Value &p_stiffness, const std::string &p_object_type) {
+            TORCH_CHECK_INDEX(p_local_dof >= 0, "Penalty DOF must be nonnegative");
+            TORCH_CHECK_VALUE(p_object_type == "auto" || p_object_type == "instance" || p_object_type == "rp",
+                              "Invalid penalty object type ", p_object_type);
+            p_fields.write(&torchfea::PenaltyDoFMembers::m_object_name, p_object_name);
+            p_fields.write(&torchfea::PenaltyDoFMembers::m_object_type, p_object_type);
+            p_fields.write(&torchfea::PenaltyDoFMembers::m_local_dof, p_local_dof);
+            p_fields.set_load_parameters(at::stack({torchfea::numeric_tensor(p_stiffness, at::kDouble).reshape({}),
+                                                   torchfea::numeric_tensor(p_target, at::kDouble).reshape({})}));
+        });
+}
+
+torchfea_status torchfea_spring_rp_rp_init(const torchfea_call *p_call, torchfea_value_result **p_out)
+{
+    return initialize_definition<torchfea::DefinitionClass::SpringRpRp>(p_call, p_out,
+        +[](torchfea::DefinitionFields &p_fields, const std::string &p_first, const std::string &p_second,
+            const Value &p_stiffness, const Value &p_rest_length) {
+            p_fields.write(&torchfea::SelectionMembers::m_rp_name, p_first);
+            p_fields.write(&torchfea::SelectionMembers::m_second_rp_name, p_second);
+            const auto rest_length = p_rest_length.isNone() ? Value(-1.) : p_rest_length;
+            p_fields.set_load_parameters(at::stack({torchfea::numeric_tensor(p_stiffness, at::kDouble).reshape({}),
+                                                   torchfea::numeric_tensor(rest_length, at::kDouble).reshape({})}));
+        });
+}
+
+torchfea_status torchfea_spring_rp_point_init(const torchfea_call *p_call, torchfea_value_result **p_out)
+{
+    return initialize_definition<torchfea::DefinitionClass::SpringRpPoint>(p_call, p_out,
+        +[](torchfea::DefinitionFields &p_fields, const std::string &p_first, const Value &p_anchor,
+            const Value &p_stiffness, const Value &p_rest_length) {
+            p_fields.write(&torchfea::SelectionMembers::m_rp_name, p_first);
+            const auto rest_length = p_rest_length.isNone() ? Value(-1.) : p_rest_length;
+            const auto properties = at::stack({torchfea::numeric_tensor(p_stiffness, at::kDouble).reshape({}),
+                                               torchfea::numeric_tensor(rest_length, at::kDouble).reshape({})});
+            p_fields.set_load_parameters(at::cat({properties, torchfea::numeric_tensor(p_anchor, at::kDouble).reshape({3})}));
+        });
 }
 
 torchfea_status torchfea_boundary_condition_init(const torchfea_call *p_call, torchfea_value_result **p_out)
@@ -1175,8 +1213,7 @@ torchfea_status torchfea_base_load_get_parameters(const torchfea_call *p_call, t
 {
     return invoke(p_call, p_out, [](const torchfea_call &args) -> Value {
         const auto load = definition<torchfea::DefinitionClass::BaseLoad>(args, 1);
-        const auto value = load->read(&torchfea::LoadMembers::m_parameter_storage).toTensor();
-        return load->supports(torchfea::DefinitionClass::Pressure) ? value.reshape({}) : value;
+        return load->load_parameters();
     });
 }
 
@@ -1184,7 +1221,7 @@ torchfea_status torchfea_base_load_set_parameters(const torchfea_call *p_call, t
 {
     return invoke(p_call, p_out, [](const torchfea_call &args) -> Value {
         const auto load = definition<torchfea::DefinitionClass::BaseLoad>(args, 2);
-        torchfea::set_load_value(*load, unpack(args.arguments[1]), load->supports(torchfea::DefinitionClass::Pressure));
+        load->set_load_parameters(unpack(args.arguments[1]));
         return {};
     });
 }
@@ -1194,7 +1231,7 @@ torchfea_status torchfea_body_force_get_force_density(const torchfea_call *p_cal
 {
     return invoke(p_call, p_out, [](const torchfea_call &args) -> Value {
         const auto object = definition<torchfea::DefinitionClass::BodyForce>(args, 1);
-        return object->read(&torchfea::LoadMembers::m_parameter_storage);
+        return object->load_parameters();
     });
 }
 
@@ -1203,7 +1240,7 @@ torchfea_status torchfea_body_force_set_force_density(const torchfea_call *p_cal
 {
     return invoke(p_call, p_out, [](const torchfea_call &args) -> Value {
         const auto object = definition<torchfea::DefinitionClass::BodyForce>(args, 2);
-        torchfea::set_load_value(*object, unpack(args.arguments[1]), false);
+        object->set_load_parameters(unpack(args.arguments[1]));
         return {};
     });
 }
@@ -1212,7 +1249,7 @@ torchfea_status torchfea_pressure_get_pressure(const torchfea_call *p_call, torc
 {
     return invoke(p_call, p_out, [](const torchfea_call &args) -> Value {
         const auto object = definition<torchfea::DefinitionClass::Pressure>(args, 1);
-        return object->read(&torchfea::LoadMembers::m_parameter_storage).toTensor().reshape({});
+        return object->load_parameters();
     });
 }
 
@@ -1220,7 +1257,7 @@ torchfea_status torchfea_pressure_set_pressure(const torchfea_call *p_call, torc
 {
     return invoke(p_call, p_out, [](const torchfea_call &args) -> Value {
         const auto object = definition<torchfea::DefinitionClass::Pressure>(args, 2);
-        torchfea::set_load_value(*object, unpack(args.arguments[1]), true);
+        object->set_load_parameters(unpack(args.arguments[1]));
         return {};
     });
 }
@@ -1230,7 +1267,7 @@ torchfea_status torchfea_concentrate_force_get_force(const torchfea_call *p_call
 {
     return invoke(p_call, p_out, [](const torchfea_call &args) -> Value {
         const auto object = definition<torchfea::DefinitionClass::ConcentrateForce>(args, 1);
-        return object->read(&torchfea::LoadMembers::m_parameter_storage);
+        return object->load_parameters();
     });
 }
 
@@ -1239,7 +1276,7 @@ torchfea_status torchfea_concentrate_force_set_force(const torchfea_call *p_call
 {
     return invoke(p_call, p_out, [](const torchfea_call &args) -> Value {
         const auto object = definition<torchfea::DefinitionClass::ConcentrateForce>(args, 2);
-        torchfea::set_load_value(*object, unpack(args.arguments[1]), false);
+        object->set_load_parameters(unpack(args.arguments[1]));
         return {};
     });
 }
@@ -1248,7 +1285,7 @@ torchfea_status torchfea_moment_get_moment(const torchfea_call *p_call, torchfea
 {
     return invoke(p_call, p_out, [](const torchfea_call &args) -> Value {
         const auto object = definition<torchfea::DefinitionClass::Moment>(args, 1);
-        return object->read(&torchfea::LoadMembers::m_parameter_storage);
+        return object->load_parameters();
     });
 }
 
@@ -1256,7 +1293,7 @@ torchfea_status torchfea_moment_set_moment(const torchfea_call *p_call, torchfea
 {
     return invoke(p_call, p_out, [](const torchfea_call &args) -> Value {
         const auto object = definition<torchfea::DefinitionClass::Moment>(args, 2);
-        torchfea::set_load_value(*object, unpack(args.arguments[1]), false);
+        object->set_load_parameters(unpack(args.arguments[1]));
         return {};
     });
 }

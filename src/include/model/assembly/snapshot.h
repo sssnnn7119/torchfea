@@ -1,32 +1,54 @@
 #pragma once
+#include "model/boundarys/base.h"
+#include "model/constraints/couple.h"
 #include "model/instance.h"
+#include "model/loads/body_force.h"
+#include "model/loads/penalty_dof.h"
+#include "model/loads/pressure.h"
+#include "model/loads/reference_point_load.h"
+#include "model/loads/spring.h"
+#include "model/reference_points.h"
 #include <ATen/core/Tensor.h>
 #include <set>
-#include "model/loads/load.h"
-#include "model/constraints/couple.h"
-#include "model/reference_points.h"
-#include "model/boundarys/base.h"
+#include <variant>
 
 namespace torchfea
 {
     class BaseElement;
-    class Potential;
+    class AssemblyAnalysis;
+
+    /// Owns a named concrete load that can be copied into a solver analysis.
+    struct RegisteredLoad
+    {
+        using Model = std::variant<Pressure, BodyForce, ConcentrateForce, Moment, PenaltyDoF, Spring>;
+
+        std::string m_name; ///< Name used by load ordering and work conditions.
+        Model m_model;     ///< Concrete load in the placed assembly.
+
+        /// Returns the load through its common interface.
+        /// @return Borrowed concrete load.
+        BaseLoad &object()
+        {
+            return std::visit([](auto &p_load) -> BaseLoad & { return p_load; }, m_model);
+        }
+        /// Returns the load through its read-only interface.
+        /// @return Borrowed concrete load.
+        const BaseLoad &object() const
+        {
+            return std::visit([](const auto &p_load) -> const BaseLoad & { return p_load; }, m_model);
+        }
+    };
 
     /// Stores placed mesh geometry and conditions for one numerical analysis.
     class AssemblySnapshot
     {
-        friend class Potential;
+        friend class AssemblyAnalysis;
 
         /// Resolves a node set used by a boundary or coupling on this instance.
         ///
         /// @param[in] p_instance Registered name of the placed instance.
         /// @param[in] p_node_set Registered name of the nodal set.
         void require_node_set(const std::string &p_instance, const std::string &p_node_set) const;
-        /// Initializes the analysis objects on an optional differentiable reference mesh.
-        /// @param[in] p_reference Reference nodes, or an undefined tensor for the configured mesh.
-        /// @param[in] p_with_tangent Whether to prepare the sparse nodal tangent.
-        /// @return Owned analysis state.
-        Potential initialize_analysis(const at::Tensor &p_reference, bool p_with_tangent) const;
         /// Initializes the active solid elements with their assigned materials.
         /// @param[in] p_reference Undeformed coordinates in mesh node order.
         /// @return Initialized solid elements with their own connectivity and integration data.
@@ -43,17 +65,17 @@ namespace torchfea
         /// @return Whether the block belongs to an enabled instance.
         bool block_enabled(const std::string &p_block) const;
         std::map<std::string, std::vector<MaterialRegion>> m_material_overrides;
-        std::vector<Load> m_loads;
+        std::vector<RegisteredLoad> m_loads;
         std::vector<BoundaryDefinition> m_boundaries;
         std::vector<ReferencePoint> m_reference_points;
         std::vector<Couple> m_constraints;
 
         /// Allocates RGC, initializes the integration objects and builds the retained DOF map.
         /// @return Independently owned evaluation state for the current analysis.
-        Potential initialize() const;
+        AssemblyAnalysis initialize() const;
         /// Initializes the objects and RGC map for a solver that only evaluates forces.
         /// @return Force evaluation state with the configured geometry and load values.
-        Potential initialize_force() const;
+        AssemblyAnalysis initialize_force() const;
 
         /// Assembles the reduced analytic cell forces with a differentiable coordinate map.
         ///
@@ -72,8 +94,9 @@ namespace torchfea
                                     const at::Tensor &p_loads) const;
         /// Registers a load in assembly order.
         ///
-        /// @param[in] p_load Load definition moved into the snapshot.
-        void add_load(Load p_load);
+        /// @param[in] p_name Registered name of the load.
+        /// @param[in] p_load Concrete load moved into the assembly.
+        void add_load(std::string p_name, RegisteredLoad::Model p_load);
         /// Copies load tensors before lending or cloning a numerical model.
         void freeze_load_parameters();
         /// Counts the scalar parameters across registered loads.

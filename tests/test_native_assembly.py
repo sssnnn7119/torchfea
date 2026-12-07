@@ -492,3 +492,67 @@ def test_native_initialization_preserves_registered_state_on_error() -> None:
     assert record["surface_set"][0] == "Loaded"
     assert list(fe.boundarys.Boundary_Condition("Tet", "Fixed", []).indexDoF) == []
     assert list(fe.boundarys.Boundary_Condition_RP("head").indexDoF) == list(range(6))
+
+
+def test_indexed_penalty_assembles_nodal_and_rotational_dofs(tmp_path: Path) -> None:
+    """Check the full RGC residual, COO tangent, load derivative and archive replay."""
+    model = fe.FEAController.from_inp(Path(__file__).with_name("pressure_tetra.inp"))
+    assembly = model.assembly
+    model.add_reference_point([0.2, 0.3, 0.4])
+    reference_name = next(iter(assembly.get_reference_points()))
+    target = torch.tensor(0.015, dtype=torch.float64, requires_grad=True)
+    assembly.add_load(fe.loads.Penalty_DoF("Tet", 11, -0.04, 23.), "nodal")
+    assembly.add_load(fe.loads.Penalty_DoF(reference_name, 4, target, 13., "rp"), "rotation")
+    assembly.initialize()
+    state = torch.linspace(-0.02, 0.03, 13, dtype=torch.float64, requires_grad=True)
+    direction = torch.arange(state.numel(), dtype=state.dtype).cos()
+    potential = assembly.get_potential_energy(GC=state)
+    (gradient,) = torch.autograd.grad(potential, state, create_graph=True)
+    residual = assembly.assemble_force(GC=state)
+    torch.testing.assert_close(gradient, residual)
+    torch.testing.assert_close(residual[-1], 13. * (state[-1] - target))
+    (target_derivative,) = torch.autograd.grad(residual[-1], target)
+    torch.testing.assert_close(target_derivative, target.new_tensor(-13.))
+
+    assembled_residual, indices, values = assembly.assemble_Stiffness_Matrix(GC=state)
+    matrix = torch.sparse_coo_tensor(indices, values, (state.numel(), state.numel())).to_dense()
+    (hessian_product,) = torch.autograd.grad(gradient.dot(direction), state)
+    torch.testing.assert_close(assembled_residual, residual)
+    torch.testing.assert_close(matrix @ direction, hessian_product)
+    torch.testing.assert_close(matrix[-1, -1], state.new_tensor(13.))
+
+    path = tmp_path / "penalty.npz"
+    model.save_model(path)
+    restored = fe.FEAController.load_model(path)
+    assert isinstance(restored.assembly.get_load("rotation"), fe.loads.Penalty_DoF)
+    torch.testing.assert_close(restored.assembly.assemble_force(GC=state), residual)
+
+
+def test_springs_couple_reference_translations_in_coo(tmp_path: Path) -> None:
+    """Check the spring residual, cross-reference tangent and archive replay."""
+    model = fe.FEAController()
+    assembly = model.assembly = fe.Assembly()
+    model.solver = fe.solver.StaticImplicitSolver()
+    assembly.add_reference_point(fe.ReferencePoint([0., 0., 0.]), "left")
+    assembly.add_reference_point(fe.ReferencePoint([2., 0., 0.]), "right")
+    assembly.add_load(fe.loads.Spring_RP_RP("left", "right", 10.), "between")
+    assembly.add_load(fe.loads.Spring_RP_Point("right", [4., 0., 0.], 5.), "anchor")
+    assembly.initialize()
+
+    state = torch.tensor([0.0, 0., 0., 0.2, 0., 0.], dtype=torch.float64, requires_grad=True)
+    energy = assembly.get_potential_energy(GC=state)
+    (gradient,) = torch.autograd.grad(energy, state, create_graph=True)
+    residual = assembly.assemble_force(GC=state)
+    torch.testing.assert_close(residual, state.new_tensor([-2., 0., 0., 3., 0., 0.]))
+    torch.testing.assert_close(gradient, residual)
+    assembled_residual, indices, values = assembly.assemble_Stiffness_Matrix(GC=state)
+    matrix = torch.sparse_coo_tensor(indices, values, (6, 6)).to_dense()
+    (left_column,) = torch.autograd.grad(gradient[0], state)
+    torch.testing.assert_close(assembled_residual, residual)
+    torch.testing.assert_close(matrix[:, 0], left_column)
+    torch.testing.assert_close(matrix[0, 3], state.new_tensor(-10.))
+
+    path = tmp_path / "springs.npz"
+    model.save_model(path)
+    restored = fe.FEAController.load_model(path)
+    torch.testing.assert_close(restored.assembly.assemble_force(GC=state), residual)

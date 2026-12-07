@@ -146,19 +146,6 @@ namespace torchfea
                 mark_components(p_masks.at(p_obj->read(&CoupleMembers::m_reference_index).toInt()), {}, {},
                                 true);
             }
-            else if (p_obj->m_type == "BodyForce")
-            {
-                const auto block =
-                    p_obj->read(&BodyForceMembers::m_element).toCustomClass<DefinitionFields>();
-                mark_components(p_masks.at(0), block->read(&ElementMembers::m_connectivity).toTensor(), {},
-                                true);
-            }
-            else if (p_obj->m_type == "Concentrate_Force" || p_obj->m_type == "Moment")
-            {
-                const std::vector<int64_t> axes =
-                    p_obj->m_type == "Moment" ? std::vector<int64_t>{3, 4, 5} : std::vector<int64_t>{0, 1, 2};
-                mark_components(p_masks.at(p_obj->read(&LoadMembers::m_rp_index).toInt()), {}, axes, true);
-            }
             else
             {
                 const auto rows = p_obj->m_type == "Boundary_Condition"

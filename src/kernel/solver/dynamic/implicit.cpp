@@ -1,5 +1,5 @@
 #include "solver/dynamic/implicit.h"
-#include "model/assembly/potential.h"
+#include "model/assembly/analysis.h"
 #include "solver/sparse_solver.h"
 #include <iostream>
 #include <torch/library.h>
@@ -131,7 +131,7 @@ namespace torchfea
             {"step", fixed_decimal(p_times[3]), 15}});
     }
 
-    Vector DynamicImplicitSolver::displacement_step(Potential &p_potential, const Vector &p_previous,
+    Vector DynamicImplicitSolver::displacement_step(AssemblyAnalysis &p_potential, const Vector &p_previous,
                                                      const Vector &p_predictor, const Sparse &p_inertia,
                                                      double &p_potential_energy,
                                                      std::optional<Vector> &p_report_coordinates) const
