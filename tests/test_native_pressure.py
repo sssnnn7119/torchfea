@@ -693,6 +693,24 @@ def test_cuda_equilibrium_and_pressure_adjoint(tmp_path: Path) -> None:
         torch.testing.assert_close(actual, reference, rtol=1e-8, atol=1e-12)
 
 
+def test_controller_and_input_document_are_independent() -> None:
+    """Export the current mesh and loads into a document with independent records."""
+    source = Path(__file__).with_name("pressure_tetra.inp").read_text()
+    controller = torchfea.FEA_INP.from_text(source).to_controller()
+    controller.assembly.add_load(
+        torchfea.loads.Pressure("Tet", "Loaded", 0.25), "pressure"
+    )
+    document = torchfea.FEA_INP.from_controller(controller, nlgeom=False)
+    assert "*DSLOAD" in document.to_text()
+    assert len(document.steps) == 1
+    assert len(document.steps[0].surface_loads) == 1
+    assert document.to_controller().assembly.get_part("Global").nodes.shape == (4, 3)
+    exported = document.to_text()
+    controller.assembly.get_load("pressure").parameters = 0.5
+    assert document.to_text() == exported
+    assert torchfea.FEA_INP.from_controller(controller, nlgeom=False).to_text() != exported
+
+
 def test_editable_input_and_hashes_follow_model_changes(tmp_path: Path) -> None:
     """Exercise lossless INP editing and native model identities through the public API.
 

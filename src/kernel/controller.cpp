@@ -46,10 +46,6 @@ namespace torchfea
         }
     } // namespace
 
-    FEAController FEAController::from_inp(FEA_INP p_input)
-    {
-        return std::move(p_input).to_controller();
-    }
     AssemblyAnalysis FEAController::initialize() const
     {
         return assembly.initialize_analysis();
@@ -63,7 +59,8 @@ namespace torchfea
     }
 
     void FEAController::save_model(const std::filesystem::path &p_path, bool p_include_source,
-                                   const std::optional<ArchiveRecordInput> &p_record) const
+                                   const std::optional<ArchiveRecordInput> &p_record,
+                                   Archive::Fields p_metadata) const
     {
         std::ostringstream output_stream;
         output_stream << std::setprecision(17) << "solver " << solver.tol_error << ' '
@@ -134,42 +131,26 @@ namespace torchfea
                           << std::quoted(couple.set_nodes_name) << ' ' << couple.m_reference_point << ' '
                           << std::quoted(couple.m_name) << '\n';
         }
-        Archive::Fields fields{{"input", Archive::encode_bytes(m_input.m_text)},
-                               {"setup", Archive::encode_bytes(output_stream.str())},
+        Archive::Fields fields{{"setup", Archive::encode_bytes(output_stream.str())},
+                               {"mesh_layout", Archive::encode_bytes(MeshBuilder::encode_layout(*assembly.m_placed_mesh))},
                                {"_loads", Archive::encode_bytes(loads.dump())},
                                {"_boundarys", Archive::encode_bytes(boundarys.dump())}};
-        if (m_input.m_text.empty())
-            fields["mesh_layout"] = Archive::encode_bytes(MeshBuilder::encode_layout(*assembly.m_placed_mesh));
         const auto &nodes = assembly.m_placed_mesh->m_nodes;
         fields["nodes"] = Archive::encode_array(std::span(nodes));
         if (p_include_source)
         {
             fields["source_code"] = Archive::encode_bytes(kernel_source());
         }
+        fields.merge(p_metadata);
         Archive::write(p_path, std::move(fields), p_record);
     }
 
-    FEAController FEAController::load_model(const std::filesystem::path &p_path)
+    FEAController FEAController::load_model(const Archive &p_archive)
     {
-        const Archive archive(p_path);
         FEAController controller;
-        const bool placed = archive.contains("mesh_layout");
-        if (placed)
-            controller.assembly.m_placed_mesh = std::make_shared<PlacedMesh>(
-                MeshBuilder::decode_layout(archive.read_bytes("mesh_layout"), archive.read_array<Point>("nodes")));
-        else
-            controller = FEAController::from_inp({archive.read_bytes("input")});
-        if (!placed && archive.contains("nodes"))
-        {
-            auto nodes = archive.read_array<Point>("nodes");
-            auto &assembly = controller.assembly;
-            if (nodes.size() != assembly.m_placed_mesh->m_nodes.size())
-                throw std::runtime_error("Archived reference nodes do not match the mesh");
-            auto part = std::make_shared<PlacedMesh>(*assembly.m_placed_mesh);
-            part->m_nodes = std::move(nodes);
-            assembly.m_placed_mesh = std::move(part);
-        }
-        std::istringstream input_stream(archive.read_bytes("setup"));
+        controller.assembly.m_placed_mesh = std::make_shared<PlacedMesh>(
+            MeshBuilder::decode_layout(p_archive.read_bytes("mesh_layout"), p_archive.read_array<Point>("nodes")));
+        std::istringstream input_stream(p_archive.read_bytes("setup"));
         for (std::string key; input_stream >> key;)
         {
             if (key == "solver")
@@ -294,7 +275,7 @@ namespace torchfea
             }
         }
         auto &assembly = controller.assembly;
-        const auto boundarys = nlohmann::json::parse(archive.read_bytes("_boundarys"));
+        const auto boundarys = nlohmann::json::parse(p_archive.read_bytes("_boundarys"));
         for (const auto &record : boundarys)
         {
             const auto name = record.at(0).get<std::string>();
@@ -317,10 +298,10 @@ namespace torchfea
                                                          attributes.at("set_nodes_name").get<std::string>(),
                                                          std::move(indexDoF)));
         }
-        if (!archive.contains("_loads"))
+        if (!p_archive.contains("_loads"))
             return controller;
 
-        const auto loads = nlohmann::json::parse(archive.read_bytes("_loads"));
+        const auto loads = nlohmann::json::parse(p_archive.read_bytes("_loads"));
         for (const auto &record : loads)
         {
             const auto name = record.at(0).get<std::string>();

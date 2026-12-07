@@ -16,8 +16,8 @@ namespace torchfea
         /// @return Owned source text.
         static FEA_INP read(const std::filesystem::path &p_path);
         /// Imports solid parts and places them in a native controller.
-        /// @return Controller retaining the original input deck.
-        FEAController to_controller() &&;
+        /// @return Independent controller initialized from this document.
+        FEAController to_controller() const;
         /// Uses the same mesh and section import as the native controller.
         /// @return JSON array of editable part definitions.
         std::string editable_parts() const;

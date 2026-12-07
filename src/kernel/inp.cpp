@@ -245,6 +245,8 @@ namespace torchfea
         std::vector<PlacedMesh> import_parts(std::string_view p_text, std::optional<std::reference_wrapper<Json>> p_editable)
         {
             std::vector<PartInput> inputs;
+            PartInput flat_mesh;
+            flat_mesh.m_part.m_name = "Global";
             std::map<std::string, Material> materials;
             std::map<std::string, double> densities;
             std::string material;
@@ -283,16 +285,22 @@ namespace torchfea
                 }
                 else if (type == "Density")
                     densities[material] = a.at(0);
-                else if (active)
+                else if (active || inputs.empty())
                 {
+                    auto &part = active ? active->get() : flat_mesh;
                     if (type == "RawRecord" && (word == "NODE" || word == "ELEMENT"))
                         throw std::invalid_argument("Unsupported numerical data in " +
-                                                    word.get<std::string>() + " in " + active->get().m_part.m_name);
-                    add_record(active->get(), type.get_ref<const std::string &>(), a);
+                                                    word.get<std::string>() + " in " + part.m_part.m_name);
+                    if (!active && type == "Elements" &&
+                        (a.at(0) == "SPRING1" || a.at(0) == "SPRINGA" || a.at(0) == "CONN3D2"))
+                        continue;
+                    add_record(part, type.get_ref<const std::string &>(), a);
                 }
             }
+            if (inputs.empty() && !flat_mesh.m_cells.empty())
+                inputs.push_back(std::move(flat_mesh));
             if (inputs.empty())
-                throw std::invalid_argument("The solver importer needs part-based solid meshes");
+                throw std::invalid_argument("The solver importer needs a solid mesh");
             std::vector<PlacedMesh> parts;
             for (auto &input_part : inputs)
             {
@@ -313,11 +321,10 @@ namespace torchfea
         return {std::string(std::istreambuf_iterator<char>(stream), {})};
     }
 
-    FEAController FEA_INP::to_controller() &&
+    FEAController FEA_INP::to_controller() const
     {
         auto parts = import_parts(m_text, std::nullopt);
         FEAController controller;
-        controller.m_input = std::move(*this);
         if (parts.size() == 1)
         {
             auto part = std::make_shared<PlacedMesh>(std::move(parts.front()));
@@ -344,7 +351,12 @@ namespace torchfea
         auto mesh = std::make_shared<PlacedMesh>(std::move(builder).finish());
         for (auto &part : parts)
             for (auto &[type, regions] : part.m_regions)
-                controller.assembly.m_material_overrides.emplace(mesh->table_name(part.m_name, type), std::move(regions));
+            {
+                const auto key = mesh->table_name(part.m_name, type);
+                controller.assembly.m_material_overrides.emplace(key, std::move(regions));
+                mesh->m_labels.emplace(key, std::move(part.m_labels.at(type)));
+                mesh->m_densities.emplace(key, std::move(part.m_densities.at(type)));
+            }
         controller.assembly.m_placed_mesh = std::move(mesh);
         return controller;
     }

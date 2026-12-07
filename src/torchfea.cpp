@@ -28,7 +28,24 @@ using namespace torchfea;
 struct torchfea_model
 {
     FEAController m_model;
+    std::shared_ptr<const std::string> m_original_input; ///< Source bytes retained for the public provenance query.
     mutable std::shared_mutex m_mutex;
+
+    /// Borrows the retained source text for the lifetime of the handle.
+    /// @return Imported source text or an empty view.
+    std::string_view original_input() const
+    {
+        return m_original_input ? std::string_view(*m_original_input) : std::string_view{};
+    }
+
+    /// Packs optional provenance retained by the C interface.
+    /// @return Additional encoded model archive entries.
+    Archive::Fields archive_metadata() const
+    {
+        if (const auto input = original_input(); !input.empty())
+            return {{"input", Archive::encode_bytes(input)}};
+        return {};
+    }
 };
 struct torchfea_result
 {
@@ -160,8 +177,8 @@ torchfea_status torchfea_model_input_text(const torchfea_model *p_model, const c
     return guarded([&] {
         require(p_model && p_text && p_size);
         std::shared_lock lock(p_model->m_mutex);
-        const auto &input = p_model->m_model.m_input.m_text;
-        *p_text = input.data();
+        const auto input = p_model->original_input();
+        *p_text = input.empty() ? "" : input.data();
         *p_size = input.size();
     });
 }
@@ -256,7 +273,10 @@ torchfea_status torchfea_model_read_inp(const char *p_path, torchfea_model **p_o
         require(p_out_model);
         *p_out_model = nullptr;
         require(p_path);
-        *p_out_model = new torchfea_model{FEAController::from_inp(FEA_INP::read(native_path(p_path)))};
+        auto document = FEA_INP::read(native_path(p_path));
+        auto model = document.to_controller();
+        *p_out_model = new torchfea_model{std::move(model),
+                                           std::make_shared<const std::string>(std::move(document.m_text))};
     });
 }
 torchfea_status torchfea_model_read_inp_text(const char *p_text, size_t p_length, torchfea_model **p_out_model)
@@ -265,7 +285,10 @@ torchfea_status torchfea_model_read_inp_text(const char *p_text, size_t p_length
         require(p_out_model);
         *p_out_model = nullptr;
         require(p_text);
-        *p_out_model = new torchfea_model{FEAController::from_inp(FEA_INP{std::string(p_text, p_length)})};
+        auto document = FEA_INP{std::string(p_text, p_length)};
+        auto model = document.to_controller();
+        *p_out_model = new torchfea_model{std::move(model),
+                                           std::make_shared<const std::string>(std::move(document.m_text))};
     });
 }
 torchfea_status torchfea_archive_write_record(const char *p_path, const char *p_document, size_t p_length,
@@ -281,7 +304,7 @@ torchfea_status torchfea_archive_write_record(const char *p_path, const char *p_
         if (p_model)
         {
             std::shared_lock lock(p_model->m_mutex);
-            p_model->m_model.save_model(path, p_include_source, record);
+            p_model->m_model.save_model(path, p_include_source, record, p_model->archive_metadata());
         }
         else if (p_result)
             p_result->m_result.save(path, record);
@@ -407,7 +430,12 @@ torchfea_status torchfea_model_load(const char *p_path, torchfea_model **p_out_m
         require(p_out_model);
         *p_out_model = nullptr;
         require(p_path);
-        *p_out_model = new torchfea_model{FEAController::load_model(native_path(p_path))};
+        const Archive archive(native_path(p_path));
+        auto model = FEAController::load_model(archive);
+        auto source = archive.contains("input")
+                          ? std::make_shared<const std::string>(archive.read_bytes("input"))
+                          : nullptr;
+        *p_out_model = new torchfea_model{std::move(model), std::move(source)};
     });
 }
 torchfea_status torchfea_assembly_add_pressure(torchfea_model *p_model, const char *p_instance, const char *p_surface,
@@ -505,7 +533,7 @@ torchfea_status torchfea_model_save_with_options(const torchfea_model *p_model, 
     return guarded([&] {
         require(p_model && p_path);
         std::shared_lock lock(p_model->m_mutex);
-        p_model->m_model.save_model(native_path(p_path), p_include_source);
+        p_model->m_model.save_model(native_path(p_path), p_include_source, std::nullopt, p_model->archive_metadata());
     });
 }
 torchfea_status torchfea_assembly_mesh_cells(const torchfea_model *p_model, const char *p_type,
@@ -721,7 +749,7 @@ torchfea_status torchfea_model_clone(const torchfea_model *p_model, torchfea_mod
         std::shared_lock lock(p_model->m_mutex);
         auto model = p_model->m_model;
         model.assembly = p_model->m_model.assembly.analysis_copy();
-        *p_out = new torchfea_model{std::move(model)};
+        *p_out = new torchfea_model{std::move(model), p_model->m_original_input};
     });
 }
 torchfea_status torchfea_assembly_item_count(const torchfea_model *p_model, torchfea_item_kind p_kind, size_t *p_out)
@@ -1080,7 +1108,7 @@ torchfea_status torchfea_assembly_with_nodes(const torchfea_model *p_model, torc
             std::memcpy(part->m_nodes.data(), p_nodes.data, p_nodes.count * sizeof(double));
         assembly.m_placed_mesh = std::move(part);
         assembly.invalidate_part_geometry();
-        *p_out = new torchfea_model{std::move(model)};
+        *p_out = new torchfea_model{std::move(model), p_model->m_original_input};
     });
 }
 torchfea_status torchfea_result_loads(const torchfea_result *p_result, double *p_out, size_t p_count,

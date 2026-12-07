@@ -1,5 +1,7 @@
 """Integration tests for portable native archive records."""
 
+import ctypes as ct
+import os
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -7,7 +9,7 @@ import numpy as np
 import pytest
 import torch
 import torchfea
-from torchfea import _records
+from torchfea import _native, _records
 from torchfea.interfaces import Serializable
 from torchfea.io.archive import read_record, write_record
 from torchfea.solver import DynamicResult
@@ -109,6 +111,54 @@ def test_native_source_snapshot(tmp_path: Path) -> None:
     model.save_model(path, if_save_source_code=False)
     with pytest.raises(ValueError, match="source_code"):
         torchfea.retrieve_source_code(str(path), str(source))
+
+
+def test_native_model_archive_restores_without_original_input(tmp_path: Path) -> None:
+    """Compare native solutions with and without the optional INP provenance.
+
+    Args:
+        tmp_path: Destination directory for the native archives.
+    """
+    fixture = Path(__file__).with_name("pressure_tetra.inp")
+    lib = _native.lib
+    model = _native.ModelHandle(lib.torchfea_model_read_inp, os.fsencode(fixture))
+    _native.check(lib.torchfea_assembly_fix_nodes(model.ptr, b"Tet", b"Fixed"))
+    _native.check(
+        lib.torchfea_assembly_add_pressure(model.ptr, b"Tet", b"Loaded", 0.08, b"pressure")
+    )
+    with_input = tmp_path / "with_input.npz"
+    without_input = tmp_path / "without_input.npz"
+    _native.check(
+        lib.torchfea_model_save_with_options(model.ptr, os.fsencode(with_input), False)
+    )
+    with np.load(with_input, allow_pickle=False) as archive:
+        assert archive["input"].tobytes() == fixture.read_bytes()
+        assert "mesh_layout" in archive.files
+        np.savez_compressed(
+            without_input,
+            **{name: archive[name] for name in archive.files if name != "input"},
+        )
+
+    restored = _native.ModelHandle(lib.torchfea_model_load, os.fsencode(without_input))
+    solutions: list[np.ndarray] = []
+    for handle in (model, restored):
+        result = ct.c_void_p()
+        _native.check(
+            lib.torchfea_static_solver_solve(
+                handle.ptr, None, 0, 1e-10, None, ct.byref(result)
+            )
+        )
+        try:
+            displacement = (ct.c_double * 12)()
+            _native.check(lib.torchfea_result_displacement(result, displacement, 12))
+            solutions.append(np.array(displacement))
+        finally:
+            lib.torchfea_result_free(result)
+    assert np.linalg.norm(solutions[0]) > 0
+    np.testing.assert_array_equal(solutions[0], solutions[1])
+    editable = torchfea.FEAController.load_model(without_input)
+    assert set(editable.assembly.get_parts()) == {"Tet"}
+    assert set(editable.assembly.get_loads()) == {"pressure"}
 
 
 def test_registered_record_precision_and_exclusions() -> None:

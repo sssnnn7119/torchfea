@@ -12,20 +12,29 @@ import dataclasses
 import json
 import math
 import os
+import warnings
+from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
+from textwrap import wrap
 from typing import TYPE_CHECKING, ClassVar, TextIO
 
 import numpy as np
+import torch
 
 from .._native import ModelHandle, check, cpu_tensors, lib
+from ..model import boundarys, constraints, loads
+from ..model.elements import C3D4, C3D6, C3D8, C3D10, C3D15, C3D20, materials
+from ..utils import Rotation
 
 if TYPE_CHECKING:
     from typing import Any, Self
 
     from ..controller import FEAController
+    from ..model import Assembly as ModelAssembly
     from ..model import Part
     from ..model.elements.base import BaseElement
+    from ..model.elements.materials.base import Materials_Base
 
 
 def _encode_fields(values: list[Any]) -> bytes:
@@ -1478,7 +1487,7 @@ class FEA_INP:
         """Import the document's supported solid parts as an editable model.
 
         Args:
-            create_instance: Place one instance of each imported part.
+            create_instance: Place one instance of each imported part or flat solid mesh.
 
         Returns:
             Controller with an editable assembly and a static solver.
@@ -1498,6 +1507,7 @@ class FEA_INP:
         return controller
 
     @classmethod
+    @cpu_tensors()
     def from_controller(
         cls,
         controller: FEAController,
@@ -1508,11 +1518,654 @@ class FEA_INP:
         maximum_increment: float = 0.1,
         maximum_increments: int = 1000,
         native_interactions: bool = False,
-    ) -> FEA_INP:
-        """Retain the full job export entry point from the Python implementation."""
-        raise NotImplementedError(
-            "Exporting a complete controller to INP is unsupported."
+    ) -> Self:
+        """Build an independent Abaqus/Standard job from an editable model.
+
+        Args:
+            controller: Controller with the assembly and static solver to export.
+            nlgeom: Enable Abaqus geometric nonlinearity.
+            initial_increment: Initial fraction of the unit-duration static step.
+            minimum_increment: Smallest permitted increment.
+            maximum_increment: Largest permitted increment.
+            maximum_increments: Maximum number of increments in the step.
+            native_interactions: Allow ideal Abaqus connectors for penalty joints.
+
+        Returns:
+            Editable INP document with the placed mesh and supported analysis objects.
+        """
+        from ..solver import StaticImplicitSolver
+
+        if controller.assembly is None:
+            raise ValueError("The controller has no assembly.")
+        if (
+            controller.solver is not None
+            and type(controller.solver) is not StaticImplicitSolver
+        ):
+            raise NotImplementedError("INP export supports static implicit analyses.")
+        if not 0 < minimum_increment <= initial_increment <= maximum_increment <= 1:
+            raise ValueError("Require 0 < minimum <= initial <= maximum increment <= 1.")
+        if not isinstance(maximum_increments, int) or maximum_increments < 1:
+            raise ValueError("maximum_increments must be a positive integer.")
+        model = cls()
+        deck = _ControllerToInp(model, controller.assembly, nlgeom, native_interactions)
+        deck.write(
+            "*Heading",
+            "torchfea static analysis",
+            "** Units are inherited from the model.",
+            "** Instance transforms are included in the nodal coordinates.",
+            "*Preprint, echo=NO, model=NO, history=NO, contact=NO",
         )
+        deck.mesh()
+        deck.constraints()
+        deck.boundary()
+        deck.loads()
+        deck.step(
+            initial_increment, minimum_increment, maximum_increment, maximum_increments
+        )
+        for notice in sorted(deck.notices):
+            warnings.warn(notice, UserWarning, stacklevel=2)
+        model.refresh_views()
+        return model
+
+
+_EXPORT_SOLIDS = {C3D4, C3D6, C3D8, C3D10, C3D15, C3D20}
+
+
+def _export_array(value: Any) -> np.ndarray:
+    """Convert a model value to a finite CPU array."""
+    if isinstance(value, torch.Tensor):
+        value = value.detach().cpu().numpy()
+    result = np.asarray(value)
+    if not np.isfinite(result).all():
+        raise ValueError("Abaqus export requires finite numeric values.")
+    return result
+
+
+def _export_scalar(value: Any, description: str) -> float:
+    """Read a uniform scalar from a prescribed model value."""
+    array = _export_array(value)
+    if array.size != 1:
+        raise NotImplementedError(f"{description}: a uniform scalar is required.")
+    return float(array.reshape(-1)[0])
+
+
+class _ControllerToInp:
+    """Map an editable assembly to one independent Abaqus static-job document."""
+
+    def __init__(
+        self,
+        model: FEA_INP,
+        assembly: ModelAssembly,
+        nlgeom: bool,
+        native_interactions: bool,
+    ) -> None:
+        """Collect the assembly registries and allocate export tables."""
+        self.assembly = assembly
+        self.nlgeom = nlgeom
+        self.native_interactions = native_interactions
+        self.model = model
+        self.instances = assembly.get_instances()
+        self.references = assembly.get_reference_points()
+        self.next_node = 1
+        self.next_element = 1
+        self.name_count = 0
+        self.node_ids: dict[str, np.ndarray] = {}
+        self.element_ids: dict[str, dict[int, int]] = {}
+        self.surfaces: dict[tuple[str, str], str] = {}
+        self.rp_ids: dict[str, int] = {}
+        self.fixed: dict[tuple[int, int], float] = {}
+        self.cload: dict[tuple[int, int], float] = defaultdict(float)
+        self.dload: dict[tuple[int, str], float] = defaultdict(float)
+        self.dsload: dict[str, float] = defaultdict(float)
+        self.material_records: list[InpRecord] = []
+        self.notices: set[str] = set()
+        self.coupled_nodes: set[int] = set()
+        self.contact_pairs: set[tuple[str, str]] = set()
+
+    def write(self, *lines: str) -> None:
+        """Append raw lines for untyped job records."""
+        for line in lines:
+            self.model.append_line(line + "\n")
+
+    def name(self, prefix: str) -> str:
+        """Allocate a globally unique Abaqus set or object name."""
+        self.name_count += 1
+        return f"TF_{prefix}_{self.name_count}"
+
+    def comment(self, text: str) -> None:
+        """Append an ASCII comment describing an exported object."""
+        text = text.replace("\n", " ").replace("\r", " ")
+        text = text.encode("ascii", errors="backslashreplace").decode("ascii")
+        self.write(*("** " + line for line in wrap(text, width=240)))
+
+    def set(self, kind: str, ids: np.ndarray | list[int], name: str | None = None) -> str:
+        """Append a named set of unique node or element labels."""
+        ids = np.unique(np.asarray(ids, dtype=np.int64).reshape(-1))
+        if not ids.size:
+            raise ValueError(f"Cannot export an empty {kind}.")
+        name = self.name(kind) if name is None else name
+        members = list(map(str, ids))
+        if kind.lower() == "nset":
+            self.model.records.append(NodeSet(name, members))
+        elif kind.lower() == "elset":
+            self.model.records.append(ElementSet(name, members))
+        else:
+            raise ValueError(f"Unsupported set type '{kind}'.")
+        return name
+
+    def add_node(self, point: Any) -> int:
+        """Append an auxiliary node and return its Abaqus label."""
+        point = _export_array(point).reshape(-1)
+        if point.size != 3:
+            raise ValueError("Node coordinates must have three components.")
+        label = self.next_node
+        self.next_node += 1
+        self.model.records.append(Nodes(np.array([label]), point.reshape(1, 3)))
+        return label
+
+    def part(self, instance_name: str) -> Part:
+        """Find the part of an enabled instance."""
+        instance = self.instances[instance_name]
+        if instance.enabled is False:
+            raise ValueError(f"Object references disabled instance '{instance_name}'.")
+        return self.assembly.get_part(instance.part_name)
+
+    def nodes_in_set(self, instance_name: str, set_name: str) -> np.ndarray:
+        """Translate the part-local node set into Abaqus labels."""
+        part = self.part(instance_name)
+        indices = _export_array(part.set_nodes[set_name])
+        if indices.size == 0:
+            raise ValueError(f"Empty node set '{instance_name}.{set_name}'.")
+        indices = indices.astype(np.int64).reshape(-1)
+        nodes = self.node_ids[instance_name]
+        if np.any(indices < 0) or np.any(indices >= nodes.size):
+            raise ValueError(f"Invalid node set '{instance_name}.{set_name}'.")
+        return nodes[indices]
+
+    def _field(self, value: Any, block: BaseElement, description: str) -> np.ndarray:
+        """Allow homogeneous or element-wise fields, reject Gauss variation."""
+        array = _export_array(value)
+        count = len(block._elems)
+        gauss = block._num_gaussian
+        if array.size == 1:
+            return np.full(count, float(array.reshape(-1)[0]))
+        if array.ndim == 1 and array.size == gauss:
+            # Match the material API, which gives Gaussian axes precedence.
+            if not np.all(array == array[0]):
+                raise NotImplementedError(f"{description}: Gauss-point variation.")
+            return np.full(count, float(array[0]))
+        if array.shape in {(count,), (1, count)}:
+            return array.reshape(count)
+        if array.shape == (gauss, count) and np.all(array == array[:1]):
+            return array[0]
+        raise NotImplementedError(f"{description}: unsupported parameter field {array.shape}.")
+
+    def _material(self, material: Materials_Base, block: BaseElement) -> np.ndarray:
+        """Return the Abaqus constitutive constants for each element."""
+        if type(material) is materials.LinearElastic:
+            if self.nlgeom:
+                self.notices.add(
+                    "Abaqus *ELASTIC uses the same E and nu as LinearElastic. "
+                    "Its finite-strain law differs from torchfea's St Venant-Kirchhoff law."
+                )
+            fields = [self._field(material.E, block, "E"),
+                      self._field(material.nu, block, "nu")]
+            if np.any(fields[0] <= 0) or np.any(fields[1] <= -1) or np.any(fields[1] >= .5):
+                raise ValueError("Elastic material requires E > 0 and -1 < nu < 0.5.")
+            return np.column_stack(fields)
+        if type(material) is materials.NeoHookean:
+            mu = self._field(material.mu, block, "mu")
+            bulk = self._field(material.kappa, block, "kappa")
+            fields = [mu / 2, self._compressibility(bulk)]
+            return np.column_stack(fields)
+        if type(material) is materials.MooneyRivlin:
+            fields = [self._field(material.c10, block, "c10"),
+                      self._field(material.c01, block, "c01"),
+                      self._compressibility(self._field(material.kappa, block, "kappa"))]
+            return np.column_stack(fields)
+        if type(material) is materials.Yeoh:
+            fields = [self._field(material.c1, block, "c1"),
+                      self._field(material.c2, block, "c2"),
+                      self._field(material.c3, block, "c3"),
+                      self._compressibility(self._field(material.kappa, block, "kappa")),
+                      np.zeros(len(block._elems)), np.zeros(len(block._elems))]
+            return np.column_stack(fields)
+        if type(material) is materials.Ogden:
+            mu = _export_array(material.mu).reshape(-1)
+            alpha = _export_array(material.alpha).reshape(-1)
+            if mu.size != alpha.size or not 1 <= mu.size <= 6:
+                raise NotImplementedError("Abaqus supports one to six Ogden terms.")
+            bulk = self._field(material.kappa, block, "kappa")
+            columns = [np.full(len(block._elems), x)
+                       for pair in zip(mu, alpha) for x in pair]
+            columns += [self._compressibility(bulk)]
+            columns += [np.zeros(len(block._elems)) for _ in range(mu.size - 1)]
+            return np.column_stack(columns)
+        raise NotImplementedError(
+            f"Material '{type(material).__name__}' has no supported Abaqus mapping."
+        )
+
+    @staticmethod
+    def _compressibility(bulk: np.ndarray) -> np.ndarray:
+        """Translate the bulk modulus into Abaqus compressibility."""
+        if np.any(bulk <= 0):
+            raise ValueError("Hyperelastic bulk modulus must be positive.")
+        return 2.0 / bulk
+
+    def sections(self, block: BaseElement, ids: np.ndarray) -> None:
+        """Create homogeneous sections from the element material and density fields."""
+        count = ids.size
+        owners = np.full(count, -1, dtype=int)
+        assignments = block.material_element_indices
+        if not assignments and len(block.materials) != 1:
+            raise NotImplementedError(
+                "Abaqus export requires one material per element; summed materials "
+                "cannot be exported as separate solid sections."
+            )
+        density = (np.zeros(count) if block.density is None else
+                   self._density(block.density, count))
+        for index, (mat_name, mat) in enumerate(block.materials.items()):
+            local = (np.asarray(assignments[mat_name], dtype=int).reshape(-1)
+                     if assignments else np.arange(count))
+            if not local.size:
+                continue
+            if np.any(local < 0) or np.any(local >= count) or np.any(owners[local] != -1):
+                raise ValueError("Material assignments overlap or contain invalid indices.")
+            owners[local] = index
+            constants = self._material(mat, block)
+            rows = np.column_stack((constants[local], density[local]))
+            unique, inverse = np.unique(rows, axis=0, return_inverse=True)
+            for region, row in enumerate(unique):
+                material_name = self.name("MAT")
+                region_name = self.set("Elset", ids[local[inverse == region]])
+                self.comment(f"Material {mat_name}: {type(mat).__name__}")
+                self.model.records.append(SolidSection(region_name, material_name))
+                self.material_records.append(MaterialDefinition(material_name))
+                if type(mat) is materials.LinearElastic:
+                    self.material_records.append(Elastic(row[0], row[1]))
+                else:
+                    if type(mat) is materials.NeoHookean:
+                        model, order = "NEO HOOKE", 1
+                    elif type(mat) is materials.MooneyRivlin:
+                        model, order = "MOONEY-RIVLIN", 1
+                    elif type(mat) is materials.Yeoh:
+                        model, order = "YEOH", 1
+                    else:
+                        model, order = "OGDEN", int(mat.mu.numel())
+                    self.material_records.append(Hyperelastic(model, order, row[:-1].tolist()))
+                if row[-1] > 0:
+                    self.material_records.append(Density(row[-1]))
+        if np.any(owners == -1):
+            raise ValueError("Every exported solid element needs a material assignment.")
+
+    @staticmethod
+    def _density(value: Any, count: int) -> np.ndarray:
+        """Normalize scalar and per-element density to one value per cell."""
+        array = _export_array(value).reshape(-1)
+        if array.size == 1:
+            array = np.full(count, array[0])
+        if array.size != count or np.any(array < 0):
+            raise ValueError("Density must be non-negative and scalar or element-wise.")
+        return array
+
+    def mesh(self) -> None:
+        """Export the undeformed placed solids, their sets and their surfaces."""
+        for instance_name, instance in sorted(self.instances.items()):
+            if instance.enabled is False:
+                continue
+            part = self.part(instance_name)
+            self.comment(f"Instance {instance_name} of part {instance.part_name}")
+            nodes = _export_array(part.nodes)
+            if nodes.ndim != 2 or nodes.shape[1] != 3 or not len(nodes):
+                raise ValueError(f"Invalid nodes in part '{instance.part_name}'.")
+            matrix = Rotation.from_rotvec(instance._rotation).as_matrix()
+            points = nodes @ _export_array(matrix).T + _export_array(instance._translation)
+            labels = np.arange(self.next_node, self.next_node + len(nodes))
+            self.next_node += len(nodes)
+            self.node_ids[instance_name] = labels
+            self.model.records.append(Nodes(labels, points))
+            self.set("Nset", labels)
+            mapping: dict[int, int] = {}
+            side_counts: dict[int, int] = {}
+            for block_name, block in sorted(part.elems.items()):
+                if type(block) not in _EXPORT_SOLIDS:
+                    raise NotImplementedError(f"Unsupported element '{type(block).__name__}'.")
+                connectivity = _export_array(block._elems).astype(np.int64)
+                original_ids = _export_array(block._elems_index).astype(np.int64).reshape(-1)
+                if connectivity.shape != (original_ids.size, block.num_nodes_per_elem):
+                    raise ValueError(f"Invalid connectivity in '{block_name}'.")
+                if np.any(connectivity < 0) or np.any(connectivity >= len(nodes)):
+                    raise ValueError(f"Invalid node index in '{block_name}'.")
+                if np.any(original_ids < 0) or len(np.unique(original_ids)) != len(original_ids):
+                    raise ValueError(f"Invalid or duplicate element IDs in '{block_name}'.")
+                if set(map(int, original_ids)) & mapping.keys():
+                    raise ValueError("Element IDs must be unique within a part.")
+                ids = np.arange(self.next_element, self.next_element + len(connectivity))
+                self.next_element += len(connectivity)
+                mapping.update(zip(map(int, original_ids), map(int, ids)))
+                side_counts.update((int(e), block.num_surfaces) for e in original_ids)
+                if not len(ids):
+                    continue
+                elset = self.name("BLOCK")
+                self.model.records.append(
+                    Elements(type(block).__name__, ids, labels[connectivity], elset)
+                )
+                self.sections(block, ids)
+            if not mapping:
+                raise ValueError(f"Instance '{instance_name}' contains no solid elements.")
+            self.element_ids[instance_name] = mapping
+            for set_name in sorted(part.set_nodes):
+                if _export_array(part.set_nodes[set_name]).size:
+                    self.comment(f"Node set {instance_name}.{set_name}")
+                    self.set(
+                        "Nset", self.nodes_in_set(instance_name, set_name))
+            for set_name, element_indices in sorted(part.set_elements.items()):
+                if _export_array(element_indices).size:
+                    self.comment(f"Element set {instance_name}.{set_name}")
+                    element_labels = _export_array(element_indices).reshape(-1)
+                    self.set("Elset", [mapping[int(i)] for i in element_labels])
+            for surface_name in sorted(part.surfaces.keys()):
+                items = part.surfaces[surface_name]
+                if not items:
+                    if part.extract_surfaces(surface_name):
+                        raise ValueError(
+                            f"Surface '{instance_name}.{surface_name}' needs element "
+                            "and side labels."
+                        )
+                    continue
+                entries = set()
+                for element_indices, side in items:
+                    for eid in _export_array(element_indices).reshape(-1):
+                        eid = int(eid)
+                        if eid not in mapping or not 0 <= int(side) < side_counts[eid]:
+                            raise ValueError(f"Invalid surface '{instance_name}.{surface_name}'.")
+                        entries.add((mapping[eid], int(side) + 1))
+                if entries:
+                    name = self.name("SURF")
+                    self.surfaces[instance_name, surface_name] = name
+                    self.comment(f"Surface {instance_name}.{surface_name}")
+                    self.model.records.append(Surface(
+                        name, "ELEMENT", [SurfaceEntry(str(eid), f"S{side}")
+                                          for eid, side in sorted(entries)]))
+        if not self.node_ids:
+            raise ValueError("No enabled solid instances to export.")
+        for name, rp in sorted(self.references.items()):
+            self.comment(f"Reference point {name}")
+            self.rp_ids[name] = self.add_node(rp.node)
+            self.set("Nset", [self.rp_ids[name]])
+
+    def couple(self, node_ids: np.ndarray, rp_id: int) -> None:
+        """Attach the selected nodes to an Abaqus kinematic reference point."""
+        overlap = self.coupled_nodes.intersection(map(int, node_ids))
+        if overlap:
+            raise ValueError("Abaqus kinematic couplings cannot share dependent nodes.")
+        self.coupled_nodes.update(map(int, node_ids))
+        nset = self.set("Nset", node_ids)
+        surface = self.name("COUPLING_SURF")
+        self.model.records.append(Surface(
+            surface, "NODE", [SurfaceEntry(nset, "1.")]))
+        name = self.name("COUPLING")
+        self.model.records.extend([Coupling(name, str(rp_id), surface),
+                                   Kinematic(1, 3)])
+
+    def constraints(self) -> None:
+        """Export each enabled kinematic coupling."""
+        for name, constraint in sorted(self.assembly.get_constraints().items()):
+            if constraint.enabled is False:
+                continue
+            self.comment(f"Constraint {name}")
+            if type(constraint) is not constraints.Couple:
+                raise NotImplementedError(f"Unsupported constraint '{type(constraint).__name__}'.")
+            self.couple(self.nodes_in_set(constraint.instance_name, constraint.set_nodes_name),
+                        self.rp_ids[constraint.rp_name])
+
+    def boundary(self) -> None:
+        """Collect prescribed fixed coordinates for the static step."""
+        for name, boundary in sorted(self.assembly.get_boundaries().items()):
+            if boundary.enabled is False:
+                continue
+            if type(boundary) is boundarys.Boundary_Condition_RP:
+                nodes = [self.rp_ids[boundary.rp_name]]
+                upper = 6
+            elif type(boundary) is boundarys.Boundary_Condition:
+                nodes = self.nodes_in_set(boundary.instance_name, boundary.set_nodes_name)
+                if self.coupled_nodes.intersection(map(int, nodes)):
+                    raise ValueError(
+                        f"Boundary '{name}' acts on kinematically coupled nodes; "
+                        "apply it to the reference point for Abaqus export."
+                    )
+                upper = 3
+            else:
+                raise NotImplementedError(f"Unsupported boundary '{type(boundary).__name__}'.")
+            for dof in boundary.indexDoF:
+                if not 0 <= dof < upper:
+                    raise ValueError(f"Invalid boundary DoF in '{name}'.")
+                for node in nodes:
+                    self.fixed[int(node), dof + 1] = 0.0
+
+    def spring(self, nodes: list[int], k: float, dof: int | None = None) -> None:
+        """Append an axial or coordinate spring and its stiffness."""
+        if k <= 0:
+            raise ValueError("Spring/penalty stiffness must be positive.")
+        eid = self.next_element
+        self.next_element += 1
+        name = self.name("SPRING")
+        spring_type = "SPRING1" if dof is not None else "SPRINGA"
+        self.model.records.extend([
+            Elements(spring_type, np.array([eid]), np.array([nodes]), name),
+            Spring(name, k, dof),
+        ])
+
+    def penalty(self, load: loads.Penalty_DoF) -> None:
+        """Translate a coordinate penalty into a spring and equivalent force."""
+        fields = load._definition_fields
+        name = fields.get("obj_name")
+        index = fields.get("s")
+        obj = self.assembly.get_object(name, fields.get("obj_type"))
+        if name in self.references and obj is self.references[name]:
+            if not 0 <= index < 6:
+                raise ValueError("RP penalty DoF must be in [0, 5].")
+            node, dof = self.rp_ids[name], index + 1
+        elif name in self.instances and obj is self.instances[name]:
+            labels = self.node_ids[name]
+            if not 0 <= index < labels.size * 3:
+                raise ValueError("Instance penalty DoF is out of range.")
+            node, dof = int(labels[index // 3]), index % 3 + 1
+        else:
+            raise NotImplementedError(
+                "Penalty_DoF export supports instances and reference points."
+            )
+        if node in self.coupled_nodes:
+            raise ValueError("Penalty_DoF on coupled nodes must be applied at the RP for export.")
+        k = _export_scalar(load.k, "penalty stiffness")
+        self.spring([node], k, dof)
+        self.cload[node, dof] += k * _export_scalar(load.target, "penalty target")
+        if dof > 3 and self.nlgeom:
+            self.notices.add(
+                "Abaqus rotational springs differ from a quadratic rotation-vector "
+                "penalty at finite rotations."
+            )
+
+    def axial_spring(self, load: loads.Spring_RP_RP | loads.Spring_RP_Point) -> None:
+        """Translate a stress-free axial spring between its undeformed endpoints."""
+        fields = load._definition_fields
+        first = fields.get("rp_name")
+        a = self.rp_ids[first]
+        x1 = _export_array(self.references[first].node)
+        if type(load) is loads.Spring_RP_RP:
+            second = fields.get("rp_name2")
+            b = self.rp_ids[second]
+            x2 = _export_array(self.references[second].node)
+        else:
+            x2 = _export_array(load.point)
+            b = self.add_node(x2)
+            for dof in range(1, 4):
+                self.fixed[b, dof] = 0.
+        length = float(np.linalg.norm(x2 - x1))
+        rest = _export_scalar(load.rest_length, "rest length")
+        if rest < 0:
+            rest = length
+        if length <= 0 or not np.isclose(rest, length, rtol=1e-10, atol=1e-12):
+            raise NotImplementedError(
+                "SPRINGA export requires a nonzero, initially stress-free spring."
+            )
+        self.spring([a, b], _export_scalar(load.k, "spring stiffness"))
+
+    def joint(self, load: loads.SphericalJoint | loads.SingleDoFJoint) -> None:
+        """Map allowed motions to ideal Abaqus connectors after explicit opt-in."""
+        connection = "JOIN"
+        orientation = None
+        if type(load) is loads.SingleDoFJoint:
+            direction = _export_array(load.free_direction)
+            translation = np.linalg.norm(direction[:3])
+            rotation = np.linalg.norm(direction[3:])
+            if translation > 0 and rotation > 0:
+                raise NotImplementedError(
+                    "Mixed translation/rotation SingleDoFJoint directions need "
+                    "a screw connector; no native mapping is implemented."
+                )
+            connection = "HINGE" if rotation > 0 else "TRANSLATOR"
+            axis = direction[3:] if rotation > 0 else direction[:3]
+            axis = axis / np.linalg.norm(axis)
+            second = np.eye(3)[np.argmin(np.abs(axis))]
+            second -= np.dot(second, axis) * axis
+            second /= np.linalg.norm(second)
+            orientation = self.name("ORIENT")
+            self.model.records.append(Orientation(
+                orientation, tuple(axis), tuple(second)))
+        point = _export_array(load.connection_point)
+        nodes = []
+        for rp_name in (load.rp_name1, load.rp_name2):
+            rp = self.references[rp_name]
+            node = self.rp_ids[rp_name]
+            if not np.array_equal(_export_array(rp.node), point):
+                anchor = self.add_node(point)
+                # First BEAM MPC node is dependent; RP remains the master.
+                self.model.records.append(MultiPointConstraint([
+                    MpcValue("BEAM", [str(anchor), str(node)])]))
+                node = anchor
+            nodes.append(node)
+        eid = self.next_element
+        self.next_element += 1
+        elset = self.name("JOINT")
+        self.model.records.extend([
+            Elements("CONN3D2", np.array([eid]), np.array([nodes]), elset),
+            ConnectorSection(elset, connection, orientation, orientation),
+        ])
+        self.notices.add(
+            "native_interactions=True: penalty joints are exported as ideal "
+            "JOIN/HINGE/TRANSLATOR connectors with ideal constraints."
+        )
+
+    def contact(self, load: loads.Contact | loads.ContactSelf) -> None:
+        """Register the surface pair for frictionless Abaqus general contact."""
+        fields = load._definition_fields
+        if type(load) is loads.ContactSelf:
+            first = self.surfaces[fields.get("instance_name"), fields.get("surface_name")]
+            second = first
+        else:
+            first = self.surfaces[fields.get("instance_name1"), fields.get("surface_name1")]
+            second = self.surfaces[fields.get("instance_name2"), fields.get("surface_name2")]
+        self.contact_pairs.add(tuple(sorted((first, second))))
+        self.notices.add(
+            "Contact and ContactSelf are exported as frictionless hard general "
+            "contact. Penalty parameters and self-contact "
+            "initial exclusion filters are not retained."
+        )
+
+    def loads(self) -> None:
+        """Translate active TorchFEA loads into Abaqus static loads and interactions."""
+        for name, load in sorted(self.assembly.get_loads().items()):
+            if load.enabled is False:
+                continue
+            self.comment(f"Load {name}: {type(load).__name__}")
+            fields = load._definition_fields
+            if type(load) in (loads.Concentrate_Force, loads.Moment):
+                node = self.rp_ids[fields.get("rp_name")]
+                offset = 1 if type(load) is loads.Concentrate_Force else 4
+                values = _export_array(load.parameters).reshape(-1)
+                if values.size != 3:
+                    raise ValueError("Force and moment loads require three components.")
+                for dof, value in enumerate(values, offset):
+                    self.cload[node, dof] += float(value)
+            elif type(load) is loads.Pressure:
+                target = fields.get("instance_name"), fields.get("surface_set")
+                self.dsload[self.surfaces[target]] += _export_scalar(
+                    load.parameters, "pressure"
+                )
+            elif type(load) is loads.BodyForce:
+                instance_name = fields.get("_instance_name")
+                block = self.part(instance_name).elems[fields.get("_element_name")]
+                mapping = self.element_ids[instance_name]
+                values = _export_array(load.parameters).reshape(-1)
+                if values.size != 3:
+                    raise ValueError("Body force requires three components.")
+                for eid in _export_array(block._elems_index).reshape(-1):
+                    for kind, value in zip(("BX", "BY", "BZ"), values):
+                        self.dload[mapping[int(eid)], kind] += float(value)
+            elif type(load) is loads.Penalty_DoF:
+                self.penalty(load)
+            elif type(load) in (loads.Spring_RP_RP, loads.Spring_RP_Point):
+                self.axial_spring(load)
+            elif self.native_interactions and type(load) in (
+                loads.SingleDoFJoint,
+                loads.SphericalJoint,
+            ):
+                self.joint(load)
+            elif type(load) in (loads.Contact, loads.ContactSelf):
+                self.contact(load)
+            else:
+                raise NotImplementedError(
+                    f"Load '{name}' ({type(load).__name__}) has no supported Abaqus mapping. "
+                    "Choose an Abaqus-supported load before exporting."
+                )
+
+    def step(self, initial: float, minimum: float, maximum: float, increments: int) -> None:
+        """Append the static step, loads, boundary conditions and field outputs."""
+        self.set("Elset", [eid for mapping in self.element_ids.values()
+                           for eid in mapping.values()], name="TF_SOLIDS")
+        self.model.records.extend(self.material_records)
+        for notice in sorted(self.notices):
+            self.comment(notice)
+        if self.contact_pairs:
+            interaction = self.name("CONTACT_PROPERTY")
+            self.model.records.extend([
+                SurfaceInteraction(interaction),
+                SurfaceBehavior(),
+                GeneralContact(),
+                ContactInclusions([
+                    ContactPair(first, second) for first, second in sorted(self.contact_pairs)]),
+                ContactPropertyAssignment([
+                    ContactProperty(first, second, interaction)
+                    for first, second in sorted(self.contact_pairs)]),
+            ])
+        self.model.records.extend([
+            StepDefinition("Static", self.nlgeom, increments),
+            Static(initial, 1., minimum, maximum),
+        ])
+        if self.fixed:
+            self.model.records.append(Boundary([
+                BoundaryValue(str(node), dof, dof, value)
+                for (node, dof), value in sorted(self.fixed.items())]))
+        concentrated = [(key, value) for key, value in sorted(self.cload.items()) if value != 0]
+        if concentrated:
+            self.model.records.append(ConcentratedLoad([
+                NodalForce(str(node), dof, value) for (node, dof), value in concentrated]))
+        distributed = [(key, value) for key, value in sorted(self.dload.items()) if value != 0]
+        if distributed:
+            self.model.records.append(DistributedLoad([
+                DistributedForce(str(eid), kind, value) for (eid, kind), value in distributed]))
+        pressure = [(key, value) for key, value in sorted(self.dsload.items()) if value != 0]
+        if pressure:
+            self.model.records.append(SurfaceLoad([
+                DistributedForce(surface, "P", value) for surface, value in pressure]))
+        self.model.records.extend([
+            Output(),
+            NodeOutput(),
+            ElementOutput(element_set="TF_SOLIDS"),
+            RawRecord("END STEP", "*End Step\n"),
+        ])
+
 
 
 def from_inp(inp: FEA_INP, create_instance: bool = True) -> FEAController:

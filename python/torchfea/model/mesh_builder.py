@@ -23,7 +23,7 @@ def restore_parts(
     Args:
         model: Compiled mesh containing the current node and material values.
         source: Retained input deck containing original labels and authored sets.
-        instance: Name of the unqualified part in an imported input deck.
+        instance: Name of the unqualified part, when the model has one.
 
     Returns:
         Editable parts with local node numbering.
@@ -67,25 +67,16 @@ def restore_parts(
                     part.surfaces._definition_fields, key, table
                 )
             else:
-                labels: torch.Tensor = torch.arange(
-                    next_label[owner], next_label[owner] + len(table)
-                )
-                next_label[owner] += len(table)
+                name: str = names[owner]
+                qualified: str = key if instance else f"{len(name.encode())}:{name}{key}"
+                labels, _, *material = _native.element_data(handle, qualified)
+                if not instance:
+                    labels = torch.arange(next_label[owner], next_label[owner] + len(table))
+                    next_label[owner] += len(table)
                 block: BaseElement = elements.initialize_element(
                     cell_type, labels, table
                 )
-                instance: Any = names[owner]
-                qualified: str = f"{len(instance.encode())}:{instance}{key}"
-                density: Any
-                regions: Any
-                laws: Any
-                rows: Any
-                counts: Any
-                params: Any
-                _, _, density, regions, laws, rows, counts, params = (
-                    _native.element_data(handle, qualified)
-                )
-                _restore_material(block, density, regions, laws, rows, counts, params)
+                _restore_material(block, *material)
                 part.add_element(block, key)
     return dict(zip(names, parts))
 

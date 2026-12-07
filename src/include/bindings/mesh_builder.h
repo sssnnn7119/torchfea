@@ -72,14 +72,14 @@ namespace torchfea
         ///
         /// @return Owned part with the assembled mesh and named regions.
         PlacedMesh finish() &&;
-        /// Stores placed table names and local indices in archive order.
+        /// Stores mesh tables, labels, and material assignments in archive order.
         ///
         /// @param[in] p_part PlacedMesh containing the mesh and its named regions.
-        /// @return Serialized placement and connectivity metadata.
+        /// @return Serialized mesh data excluding nodal coordinates.
         static std::string encode_layout(const PlacedMesh &p_part);
         /// Restores placed tables against the coordinate rows of a model archive.
         ///
-        /// @param[in] p_layout Packed offsets and sizes describing the assembly.
+        /// @param[in] p_layout Serialized mesh data excluding nodal coordinates.
         /// @param[in] p_nodes Nodal coordinates in mesh order.
         /// @return PlacedMesh reconstructed from the layout and supplied coordinates.
         static PlacedMesh decode_layout(const std::string &p_layout, std::span<const Point> p_nodes);

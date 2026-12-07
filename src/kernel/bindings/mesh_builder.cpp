@@ -1,8 +1,9 @@
 #include "bindings/mesh_builder.h"
 #include "model/elements/reference_cell.h"
+#include <nlohmann/json.hpp>
+#include <algorithm>
 #include <cmath>
-#include <iomanip>
-#include <sstream>
+#include <limits>
 
 namespace torchfea
 {
@@ -73,74 +74,148 @@ namespace torchfea
     }
     std::string MeshBuilder::encode_layout(const PlacedMesh &p_part)
     {
-        std::ostringstream output;
-        size_t offset = 0;
-        for (const auto &instance : p_part.m_instance_order)
+        using Json = nlohmann::json;
+        auto regions = Json::object();
+        for (const auto &[name, assignments] : p_part.m_regions)
         {
-            const auto prefix = p_part.table_name(instance, "");
-            output << "instance " << std::quoted(instance) << ' ' << p_part.m_instance_sizes.at(instance)
-                   << '\n';
-            const auto write = [&](const std::string &p_key, const std::string &p_type,
-                                   const auto &p_indices) {
-                output << "table " << std::quoted(p_key.substr(prefix.size())) << ' ' << std::quoted(p_type)
-                       << ' ' << p_indices.size();
-                for (int node : p_indices)
-                    output << ' ' << node - offset;
-                output << '\n';
-            };
-            for (const auto &[key, indices] : p_part.m_cells)
-                if (key.starts_with(prefix))
-                    write(key, p_part.block_type(key), indices);
-            for (const auto &[key, indices] : p_part.m_node_sets)
-                if (key.starts_with(prefix))
-                    write(key, "", indices);
-            for (const auto &[key, face_blocks] : p_part.m_surface_cells)
-                if (key.starts_with(prefix))
-                    for (const auto &[width, indices] : face_blocks)
-                        write(key, surface_name(width), indices);
-            offset += p_part.m_instance_sizes.at(instance);
+            auto records = Json::array();
+            for (const auto &region : assignments)
+            {
+                auto parameters = Json::array();
+                for (const auto &parameter : region.m_parameters)
+                {
+                    const auto values = parameter.detach().to(at::kCPU, at::kDouble).contiguous();
+                    const std::span scalars(values.const_data_ptr<double>(), values.numel());
+                    parameters.push_back({parameter.scalar_type() == at::kFloat, values.sizes().vec(),
+                                          std::vector<double>(scalars.begin(), scalars.end())});
+                }
+                records.push_back({region.m_name, region.m_law, region.m_rows, region.m_whole_block,
+                                   std::move(parameters)});
+            }
+            regions[name] = std::move(records);
         }
-        return output.str();
+
+        auto blocks = Json::array();
+        for (const auto &block : p_part.m_element_blocks)
+            blocks.push_back({block.m_type, block.m_indices, block.m_first_parameter, block.m_second_parameter,
+                              static_cast<int>(block.m_material)});
+
+        return Json{{"name", p_part.m_name},
+                    {"instance_sizes", p_part.m_instance_sizes},
+                    {"instance_order", p_part.m_instance_order},
+                    {"block_types", p_part.m_block_types},
+                    {"block_instances", p_part.m_block_instances},
+                    {"cells", p_part.m_cells},
+                    {"labels", p_part.m_labels},
+                    {"densities", p_part.m_densities},
+                    {"regions", std::move(regions)},
+                    {"element_blocks", std::move(blocks)},
+                    {"node_sets", p_part.m_node_sets},
+                    {"surface_cells", p_part.m_surface_cells}}.dump();
     }
 
     PlacedMesh MeshBuilder::decode_layout(const std::string &p_layout, std::span<const Point> p_nodes)
     {
-        MeshBuilder builder;
-        size_t offset = 0, instance_count = 0;
-        std::istringstream input(p_layout);
-        for (std::string kind; input >> kind;)
+        using Json = nlohmann::json;
+        const auto data = Json::parse(p_layout);
+        if (p_nodes.size() > std::numeric_limits<int32_t>::max() / 3)
+            throw std::invalid_argument("Too many archived mesh nodes");
+        for (const auto &node : p_nodes)
+            if (std::ranges::any_of(node, [](double coordinate) { return !std::isfinite(coordinate); }))
+                throw std::invalid_argument("Nonfinite archived node coordinate");
+
+        PlacedMesh mesh;
+        mesh.m_nodes.assign(p_nodes.begin(), p_nodes.end());
+        mesh.m_name = data.at("name").get<std::string>();
+        mesh.m_instance_sizes = data.at("instance_sizes").get<decltype(mesh.m_instance_sizes)>();
+        mesh.m_instance_order = data.at("instance_order").get<decltype(mesh.m_instance_order)>();
+        mesh.m_block_types = data.at("block_types").get<decltype(mesh.m_block_types)>();
+        mesh.m_block_instances = data.at("block_instances").get<decltype(mesh.m_block_instances)>();
+        mesh.m_cells = data.at("cells").get<decltype(mesh.m_cells)>();
+        mesh.m_labels = data.at("labels").get<decltype(mesh.m_labels)>();
+        mesh.m_densities = data.at("densities").get<decltype(mesh.m_densities)>();
+        mesh.m_node_sets = data.at("node_sets").get<decltype(mesh.m_node_sets)>();
+        mesh.m_surface_cells = data.at("surface_cells").get<decltype(mesh.m_surface_cells)>();
+
+        size_t offset = 0;
+        std::map<std::string, size_t> offsets;
+        for (const auto &name : mesh.m_instance_order)
         {
-            std::string name, type;
-            size_t count;
-            if (!(input >> std::quoted(name)))
-                throw std::invalid_argument("Invalid archived mesh name");
-            if (kind == "instance")
+            if (!offsets.emplace(name, offset).second || mesh.m_instance_sizes.at(name) > p_nodes.size() - offset)
+                throw std::invalid_argument("Invalid archived instance range");
+            offset += mesh.m_instance_sizes.at(name);
+        }
+        if (offsets.size() != mesh.m_instance_sizes.size() || (!offsets.empty() && offset != p_nodes.size()))
+            throw std::invalid_argument("Incomplete archived mesh");
+
+        const auto check_nodes = [&](const auto &p_indices, size_t p_width, size_t p_start, size_t p_count) {
+            if (p_indices.size() % p_width || std::ranges::any_of(p_indices, [&](int32_t p_index) {
+                    return p_index < 0 || static_cast<size_t>(p_index) < p_start ||
+                           static_cast<size_t>(p_index) - p_start >= p_count;
+                }))
+                throw std::invalid_argument("Invalid archived mesh connectivity");
+        };
+        for (const auto &[name, cells] : mesh.m_cells)
+        {
+            const auto &rule = reference_cell(mesh.block_type(name));
+            if (rule.m_dimension != 3)
+                throw std::invalid_argument("Archived solid block has a surface cell type");
+            if (const auto owner = mesh.m_block_instances.find(name); owner != mesh.m_block_instances.end())
             {
-                if (!(input >> count) || count > p_nodes.size() - offset)
-                    throw std::invalid_argument("Invalid archived instance range");
-                std::vector<double> coordinates;
-                coordinates.reserve(3 * count);
-                for (const auto &point : p_nodes.subspan(offset, count))
-                    coordinates.insert(coordinates.end(), point.begin(), point.end());
-                builder.add_instance(name, coordinates);
-                offset += count;
-                ++instance_count;
-            }
-            else if (kind == "table" && instance_count)
-            {
-                if (!(input >> std::quoted(type) >> count) || count > p_layout.size())
-                    throw std::invalid_argument("Invalid archived mesh table");
-                std::vector<int32_t> indices(count);
-                for (auto &index : indices)
-                    if (!(input >> index))
-                        throw std::invalid_argument("Invalid archived node index");
-                builder.add_table(instance_count - 1, name, type, indices);
+                const auto &instance = owner->second;
+                check_nodes(cells, rule.m_coefficients.size(), offsets.at(instance), mesh.m_instance_sizes.at(instance));
             }
             else
-                throw std::invalid_argument("Unknown archived mesh record " + kind);
+                check_nodes(cells, rule.m_coefficients.size(), 0, p_nodes.size());
         }
-        if (offset != p_nodes.size())
-            throw std::invalid_argument("Incomplete archived mesh");
-        return std::move(builder).finish();
+        for (const auto &[name, indices] : mesh.m_node_sets)
+            check_nodes(indices, 1, 0, p_nodes.size());
+        for (const auto &[name, groups] : mesh.m_surface_cells)
+        {
+            auto &triangles = mesh.m_surfaces[name];
+            for (const auto &[width, faces] : groups)
+            {
+                const auto &rule = reference_cell(surface_name(width));
+                check_nodes(faces, width, 0, p_nodes.size());
+                for (size_t start = 0; start < faces.size(); start += width)
+                    for (const auto &face : rule.m_faces)
+                        triangles.push_back({faces[start + face[0]], faces[start + face[1]], faces[start + face[2]]});
+            }
+        }
+        for (const auto &record : data.at("element_blocks"))
+        {
+            auto &block = mesh.m_element_blocks.emplace_back();
+            block.m_type = record.at(0).get<std::string>();
+            block.m_indices = record.at(1).get<std::vector<int32_t>>();
+            block.m_first_parameter = record.at(2).get<std::vector<double>>();
+            block.m_second_parameter = record.at(3).get<std::vector<double>>();
+            const auto law = record.at(4).get<int>();
+            if (law != static_cast<int>(ElementBlock::Material::neo_hookean) &&
+                law != static_cast<int>(ElementBlock::Material::linear_elastic))
+                throw std::invalid_argument("Unknown archived material law");
+            block.m_material = static_cast<ElementBlock::Material>(law);
+            const auto width = reference_cell(block.m_type).m_coefficients.size();
+            check_nodes(block.m_indices, width, 0, p_nodes.size());
+            const size_t count = block.m_indices.size() / width;
+            if (count != block.m_first_parameter.size() || count != block.m_second_parameter.size())
+                throw std::invalid_argument("Invalid archived element parameters");
+        }
+        const auto &regions = data.at("regions");
+        for (auto entry = regions.begin(); entry != regions.end(); ++entry)
+            for (const auto &record : entry.value())
+            {
+                auto &region = mesh.m_regions[entry.key()].emplace_back();
+                region.m_name = record.at(0).get<std::string>();
+                region.m_law = record.at(1).get<std::string>();
+                region.m_rows = record.at(2).get<std::vector<int32_t>>();
+                region.m_whole_block = record.at(3).get<bool>();
+                for (const auto &parameter : record.at(4))
+                {
+                    const auto dtype = parameter.at(0).get<bool>() ? at::kFloat : at::kDouble;
+                    auto values = at::tensor(parameter.at(2).get<std::vector<double>>(), at::kDouble).to(dtype);
+                    region.m_parameters.push_back(values.reshape(parameter.at(1).get<std::vector<int64_t>>()));
+                }
+            }
+        return mesh;
     }
 } // namespace torchfea

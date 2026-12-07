@@ -132,8 +132,7 @@ namespace torchfea
             PlacedTables result;
             auto &[instances, sizes, owners, names, types, tables] = result;
             size_t offset = 0;
-            for (const auto &instance : part.m_instance_order)
-            {
+            const auto append_instance = [&](const std::string &instance, size_t count) {
                 const auto prefix = part.table_name(instance, "");
                 const auto append = [&](const std::string &p_name, const std::string &p_type,
                                         const auto &p_rows) {
@@ -155,9 +154,14 @@ namespace torchfea
                         for (const auto &[width, indices] : blocks)
                             append(key, surface_name(width), indices);
                 instances.push_back(instance);
-                sizes.push_back(part.m_instance_sizes.at(instance));
-                offset += sizes.back();
-            }
+                sizes.push_back(count);
+                offset += count;
+            };
+            if (part.m_instance_order.empty() && !part.m_name.empty())
+                append_instance(part.m_name, part.m_nodes.size());
+            else
+                for (const auto &instance : part.m_instance_order)
+                    append_instance(instance, part.m_instance_sizes.at(instance));
             return result;
         }
 
