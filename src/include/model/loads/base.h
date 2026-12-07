@@ -37,7 +37,7 @@ namespace torchfea
         std::span<const double> values() const;
         /// Collects the persistent object attributes and prescribed load parameters.
         /// @return Base load fields keyed by name.
-        std::map<std::string, c10::IValue> _serialize() const override;
+        Fields _serialize() const override;
         /// Replaces the working parameters while retaining their autograd history.
         /// @param[in] p_parameters Flat tensor on the execution device in this load's parameter order.
         void set_parameters(Tensor p_parameters);

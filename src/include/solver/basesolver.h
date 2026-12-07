@@ -22,7 +22,7 @@ namespace torchfea
         void initialize(const Assembly &assembly);
         /// Collects persistent solver attributes before any derived settings are added.
         /// @return Empty base fields.
-        std::map<std::string, c10::IValue> _serialize() const override;
+        Fields _serialize() const override;
 
       protected:
         std::optional<std::reference_wrapper<const Assembly>> assembly; ///< Model bound for the solve.

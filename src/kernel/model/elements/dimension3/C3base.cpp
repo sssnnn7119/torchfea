@@ -47,7 +47,7 @@ namespace torchfea
 
     void Element_3D::prepare_definition(DefinitionFields &p_element, const Tensor &p_nodes)
     {
-        const auto cells = p_element.read(&ElementMembers::m_connectivity).toTensor();
+        const auto cells = p_element.get_field(&ElementMembers::m_connectivity).value();
         const auto [coefficients, quadrature, reference_weights, face_rows] =
             reference_cell_data(p_nodes, p_element.m_type);
         const auto [shape_values, natural_gradients, natural_hessians] =

@@ -160,12 +160,15 @@ def test_instance_work_conditions_preserve_coordinate_segments() -> None:
     """Disabling solid stiffness keeps its node sets available to independently enabled objects."""
     source: Path = Path(__file__).with_name("pressure_tetra.inp")
     assembly: Assembly = fe.from_inp(fe.FEA_INP.from_text(source.read_text())).assembly
-    assembly.add_instance(fe.Instance("Tet", [2, 0, 0]), "extra")
+    extra = fe.Instance("Tet", [2, 0, 0])
+    extra.enabled = None
+    assembly.add_instance(extra, "extra")
     assembly.add_load(fe.loads.Pressure("extra", "Loaded", 0.03), "pressure")
     assembly.add_boundary(fe.boundarys.Boundary_Condition("extra", "Fixed"), "fixed")
     assembly.initialize()
     original: WorkCondition = assembly.get_work_conditions()
-    conditions: WorkCondition = assembly.get_work_conditions()
+    assert original.ins_enabled["extra"] is True
+    conditions: WorkCondition = fe.WorkCondition()
     conditions.ins_enabled["extra"] = False
     conditions.load_enabled["pressure"] = False
     assembly.set_work_conditions(conditions)
@@ -452,6 +455,15 @@ def test_named_accessors_preserve_graph_and_validate_child_types(
     nodes = torch.arange(12, dtype=torch.float64, requires_grad=True)
     part = fe.Part(nodes.reshape(4, 3))
     instance = fe.Instance("mesh")
+    assert instance._RGC_index is None
+    assert instance._index_start is None
+    instance._RGC_requirements = (4, 3)
+    assert instance._RGC_requirements == (4, 3)
+    instance._RGC_requirements = [4]
+    instance._RGC_requirements.append(3)
+    assert list(instance._RGC_requirements) == [4, 3]
+    instance._RGC_requirements = 6
+    assert instance._RGC_requirements == 6
     instance.part = part
     with pytest.raises(ValueError, match="child definition"):
         _native.instance_set_part(instance._definition_fields, block._definition_fields)

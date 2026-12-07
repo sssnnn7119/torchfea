@@ -46,7 +46,7 @@ namespace torchfea
       private:
         /// Collects the persistent fields of this load.
         /// @return Prescribed parameters and target fields keyed by name.
-        std::map<std::string, c10::IValue> _serialize() const override;
+        Fields _serialize() const override;
 
         /// Resolves the scalar coordinate within the placed mesh or reference-point layout.
         /// @param[in] p_part Placed mesh containing the instance ranges.

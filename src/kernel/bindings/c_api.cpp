@@ -1305,6 +1305,57 @@ torchfea_status torchfea_moment_set_moment(const torchfea_call *p_call, torchfea
 
 namespace torchfea
 {
+    namespace
+    {
+        using BoundFlags = c10::Dict<std::string, bool>;
+        using BoundLoads = c10::Dict<std::string, Tensor>;
+        using BoundWorkCondition = std::tuple<BoundFlags, BoundFlags, BoundFlags, BoundFlags, BoundLoads>;
+
+        /// Exposes the work condition through the existing binding schema.
+        /// @param[in] p_assembly Model whose work conditions are captured.
+        /// @return Activation dictionaries followed by named tensors in registration order.
+        BoundWorkCondition get_work_conditions(const c10::intrusive_ptr<Assembly> &p_assembly)
+        {
+            const auto conditions = p_assembly->get_work_conditions();
+            const auto pack = [](const WorkCondition::Flags &p_flags) {
+                BoundFlags result;
+                for (const auto &[name, enabled] : p_flags)
+                    result.insert(name, enabled);
+                return result;
+            };
+            BoundLoads loads;
+            for (const auto &[name, value] : conditions.load_info)
+                loads.insert(name, value);
+            return {pack(conditions.ins_enabled), pack(conditions.load_enabled),
+                    pack(conditions.constraint_enabled), pack(conditions.boundary_enabled), std::move(loads)};
+        }
+
+        /// Restores work conditions from the existing binding schema.
+        /// @param[in,out] p_assembly Assembly whose work conditions are replaced.
+        /// @param[in] p_fields Activation flags and named load values supplied by the caller.
+        /// @return Whether the independent coordinate map needs to be refreshed.
+        bool set_work_conditions(const c10::intrusive_ptr<Assembly> &p_assembly,
+                                 const BoundWorkCondition &p_fields)
+        {
+            const auto unpack = [](const BoundFlags &p_flags) {
+                WorkCondition::Flags result;
+                for (const auto &item : p_flags)
+                    result.emplace(item.key(), item.value());
+                return result;
+            };
+            const auto &[instances, loads, constraints, boundaries, values] = p_fields;
+            WorkCondition conditions;
+            conditions.ins_enabled = unpack(instances);
+            conditions.load_enabled = unpack(loads);
+            conditions.constraint_enabled = unpack(constraints);
+            conditions.boundary_enabled = unpack(boundaries);
+            conditions.load_info.reserve(values.size());
+            for (const auto &item : values)
+                conditions.load_info.emplace_back(item.key(), item.value());
+            return p_assembly->set_work_conditions(conditions);
+        }
+    } // namespace
+
     TORCH_LIBRARY_FRAGMENT(torchfea, m)
     {
         auto fields = m.class_<DefinitionFields>("DefinitionFields");
@@ -1367,21 +1418,8 @@ namespace torchfea
             .def("expand", &Assembly::_GC2RGC)
             .def("reduce", &Assembly::_RGC2GC)
             .def("retained_dofs", &Assembly::retained_dofs)
-            .def("work_conditions", [](const c10::intrusive_ptr<Assembly> &p_assembly) {
-                const auto conditions = p_assembly->get_work_conditions();
-                return std::make_tuple(conditions.ins_enabled, conditions.load_enabled,
-                                       conditions.constraint_enabled, conditions.boundary_enabled,
-                                       conditions.load_info);
-            })
-            .def("set_work_conditions",
-                 [](const c10::intrusive_ptr<Assembly> &p_assembly,
-                    const std::tuple<WorkCondition::Flags, WorkCondition::Flags, WorkCondition::Flags,
-                                     WorkCondition::Flags, WorkCondition::LoadInfo> &p_fields) {
-                     WorkCondition conditions;
-                     std::tie(conditions.ins_enabled, conditions.load_enabled, conditions.constraint_enabled,
-                              conditions.boundary_enabled, conditions.load_info) = p_fields;
-                     return p_assembly->set_work_conditions(conditions);
-                 })
+            .def("work_conditions", &get_work_conditions)
+            .def("set_work_conditions", &set_work_conditions)
             .def("offsets", &Assembly::offsets)
             .def("coordinates", &Assembly::coordinates)
             .def("generalized_coordinates", &Assembly::generalized_coordinates)

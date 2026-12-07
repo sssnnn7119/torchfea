@@ -206,7 +206,7 @@ namespace torchfea
         initialize_surface(surface_element2, instance_name2, surface_name2, m_initial2, m_start2);
     }
 
-    std::map<std::string, c10::IValue> ContactBase::_serialize() const
+    Serializable::Fields ContactBase::_serialize() const
     {
         auto fields = BaseLoad::_serialize();
         fields.emplace("instance_name1", instance_name1);
@@ -218,7 +218,7 @@ namespace torchfea
         return fields;
     }
 
-    std::map<std::string, c10::IValue> ContactSelf::_serialize() const
+    Serializable::Fields ContactSelf::_serialize() const
     {
         auto fields = ContactBase::_serialize();
         fields.emplace("_ignore_min_normal", _ignore_min_normal);

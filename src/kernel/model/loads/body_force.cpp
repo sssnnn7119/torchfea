@@ -13,7 +13,7 @@ namespace torchfea
     {
     }
 
-    std::map<std::string, c10::IValue> BodyForce::_serialize() const
+    Serializable::Fields BodyForce::_serialize() const
     {
         auto fields = BaseLoad::_serialize();
         fields.emplace("_instance_name", _instance_name);

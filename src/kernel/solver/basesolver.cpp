@@ -14,7 +14,7 @@ namespace torchfea
         this->assembly = std::cref(assembly);
     }
 
-    std::map<std::string, c10::IValue> BaseSolver::_serialize() const
+    Serializable::Fields BaseSolver::_serialize() const
     {
         return {};
     }

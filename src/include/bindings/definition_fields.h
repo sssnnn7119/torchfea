@@ -204,18 +204,44 @@ namespace torchfea
         /// Reads a declared member under the definition lock.
         /// @param[in] p_member Pointer-to-member selecting a statically declared field.
         /// @return Current value, with shared ownership of tensor or object storage.
-        template <class T, class Group> c10::IValue read(DefinitionMember<T> Group::*p_member) const
+        template <class Member> c10::IValue read(Member p_member) const
         {
             std::lock_guard lock(m_mutex);
-            return m_members.field(p_member).get();
+            return m_members.read(p_member);
         }
         /// Updates a declared member under the definition lock.
         /// @param[in] p_member Pointer-to-member selecting a statically declared field.
         /// @param[in] p_value Value to move into the member.
-        template <class T, class Group> void write(DefinitionMember<T> Group::*p_member, c10::IValue p_value)
+        template <class Member> void write(Member p_member, c10::IValue p_value)
         {
             std::lock_guard lock(m_mutex);
-            m_members.edit(p_member).set(std::move(p_value));
+            m_members.write(p_member, std::move(p_value));
+        }
+        /// Reads a declared property in its native type while holding the definition lock.
+        /// @param[in] p_member Slot in the definition's typed property groups.
+        /// @return A copy of the property or an empty optional if explicitly cleared.
+        template <class T, class Group> std::optional<T> get_field(DefinitionMember<T> Group::*p_member) const
+        {
+            std::lock_guard lock(m_mutex);
+            const auto &field = m_members.field(p_member);
+            TORCH_CHECK_INDEX(field.m_initialized, "Uninitialized definition attribute");
+            return field.m_value;
+        }
+        /// Returns the typed value of a common model-object field.
+        /// @param[in] p_member Field declared by BaseObj.
+        /// @return Independent value of the selected field.
+        template <class T> std::optional<T> get_object_field(std::optional<T> BaseObj::*p_member) const
+        {
+            std::lock_guard lock(m_mutex);
+            return m_members.object_field(p_member);
+        }
+        /// Replaces a typed model-object field.
+        /// @param[in] p_member Field declared by BaseObj.
+        /// @param[in] p_value Value to store.
+        template <class T> void set_object_field(std::optional<T> BaseObj::*p_member, std::optional<T> p_value)
+        {
+            std::lock_guard lock(m_mutex);
+            m_members.set_object_field(p_member, std::move(p_value));
         }
         /// Returns the current value of a named field.
         /// @param[in] p_name Registered field name.

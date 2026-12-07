@@ -45,8 +45,9 @@ namespace torchfea
         /// @param[in] K_values Optional COO tangent values.
         /// @param[in] if_onlyforce Only return the residual when true.
         /// @return Residual, plus COO indices and values when requested.
-        c10::IValue modify_R_K(at::TensorList RGC, const Tensor &R0, const std::optional<Tensor> &K_indices,
-                               const std::optional<Tensor> &K_values, bool if_onlyforce) const;
+        std::tuple<Tensor, Tensor, Tensor> modify_R_K(at::TensorList RGC, const Tensor &R0,
+                                                     const std::optional<Tensor> &K_indices,
+                                                     const std::optional<Tensor> &K_values, bool if_onlyforce) const;
 
         /// Assigns the reference point to each node of this rigid coupling.
         /// @param[in] p_assembly Assembly providing the placed nodes and named sets.

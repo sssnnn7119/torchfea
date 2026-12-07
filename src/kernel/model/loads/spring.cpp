@@ -30,7 +30,7 @@ namespace torchfea
         TORCH_CHECK_INDEX(second_reference >= 0, "Missing second spring reference point");
     }
 
-    std::map<std::string, c10::IValue> Spring_RP_RP::_serialize() const
+    Serializable::Fields Spring_RP_RP::_serialize() const
     {
         auto fields = BaseLoad::_serialize();
         fields.emplace("reference_index", m_reference);
@@ -110,7 +110,7 @@ namespace torchfea
     {
     }
 
-    std::map<std::string, c10::IValue> Spring_RP_Point::_serialize() const
+    Serializable::Fields Spring_RP_Point::_serialize() const
     {
         auto fields = BaseLoad::_serialize();
         fields.emplace("reference_index", m_reference);

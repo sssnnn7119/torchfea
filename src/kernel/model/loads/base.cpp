@@ -41,7 +41,7 @@ namespace torchfea
         return {_parameters.const_data_ptr<double>(), static_cast<size_t>(_parameters.numel())};
     }
 
-    std::map<std::string, c10::IValue> BaseLoad::_serialize() const
+    Serializable::Fields BaseLoad::_serialize() const
     {
         auto fields = BaseObj::_serialize();
         fields.emplace("_parameters", _parameters);

@@ -32,7 +32,7 @@ namespace torchfea
 
         /// Saves the named reference point together with the component selection.
         /// @return Persistent fields of the boundary.
-        std::map<std::string, c10::IValue> _serialize() const override;
+        Fields _serialize() const override;
 
       private:
         std::string rp_name; ///< Reference point to constrain.

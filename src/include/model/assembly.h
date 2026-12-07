@@ -33,40 +33,24 @@ namespace torchfea
     /// Captures the active objects and named load parameters of an equilibrium.
     struct WorkCondition : Serializable
     {
-        using Flags = c10::Dict<std::string, std::optional<bool>>;
-        using LoadInfo = c10::Dict<std::string, at::Tensor>;
-
-        LoadInfo load_info; ///< Parameter tensor for each named load in registration order.
+        NamedTensors load_info; ///< Parameter tensor for each named load in registration order.
         Flags ins_enabled; ///< Activation state of each named instance.
         Flags load_enabled; ///< Activation state of each named load.
         Flags constraint_enabled; ///< Activation state of each named constraint.
         Flags boundary_enabled; ///< Activation state of each named boundary.
 
-        /// Returns an independent set of dictionaries sharing only their immutable parameter tensors.
-        /// @return Work conditions whose entries can be replaced independently.
-        WorkCondition copy() const
-        {
-            WorkCondition result;
-            result.load_info = load_info.copy();
-            result.ins_enabled = ins_enabled.copy();
-            result.load_enabled = load_enabled.copy();
-            result.constraint_enabled = constraint_enabled.copy();
-            result.boundary_enabled = boundary_enabled.copy();
-            return result;
-        }
-
         /// Returns whether a named load contributes to the solve.
         /// @param[in] p_name Registered load name.
-        /// @return Whether the load is enabled. Missing or unspecified flags default to enabled.
+        /// @return Whether the load is enabled. Missing flags default to enabled.
         bool is_load_enabled(const std::string &p_name) const
         {
             const auto flag = load_enabled.find(p_name);
-            return flag == load_enabled.end() || flag->value().value_or(true);
+            return flag == load_enabled.end() || flag->second;
         }
 
         /// Returns the original work condition fields for serialization.
         /// @return Activation and parameter dictionaries.
-        std::map<std::string, c10::IValue> _serialize() const override
+        Fields _serialize() const override
         {
             return {{"load_info", load_info}, {"ins_enabled", ins_enabled},
                     {"load_enabled", load_enabled}, {"constraint_enabled", constraint_enabled},
@@ -373,11 +357,6 @@ namespace torchfea
         /// @param[in] p_object Editable definition with an optional activation flag.
         /// @return Whether the object participates in the current analysis.
         static bool is_enabled(const DefinitionFields &p_object);
-
-        /// Converts scalar, tuple or list fields to a uniform index vector.
-        /// @param[in] p_selection Stored dimensions or selected axes.
-        /// @return Indices in the order supplied by the model object.
-        static std::vector<int64_t> index_values(const c10::IValue &p_selection);
 
         c10::intrusive_ptr<DefinitionRegistry> _parts = c10::make_intrusive<DefinitionRegistry>();
         c10::intrusive_ptr<DefinitionRegistry> _instances = c10::make_intrusive<DefinitionRegistry>();

@@ -20,7 +20,7 @@ namespace torchfea
         void initialize(const AssemblyAnalysis &assembly) override;
         /// Collects the persistent geometry and parameters of this joint.
         /// @return Joint fields keyed by name.
-        std::map<std::string, c10::IValue> _serialize() const override;
+        Fields _serialize() const override;
 
       protected:
         /// Stores the reference points, initial anchor and penalty properties.

@@ -21,7 +21,7 @@ namespace torchfea
         void initialize(const AssemblyAnalysis &assembly) override;
         /// Collects the contact parameters and persistent selection fields.
         /// @return Named attributes used to restore the interaction.
-        std::map<std::string, c10::IValue> _serialize() const override;
+        Fields _serialize() const override;
 
       protected:
         /// Stores the penalty coefficients and the contact search and integration limits.
@@ -190,7 +190,7 @@ namespace torchfea
         LoadKind kind() const override { return LoadKind::contact_self; }
         /// Collects the contact fields and the initial normal exclusion parameters.
         /// @return Persistent self-contact attributes.
-        std::map<std::string, c10::IValue> _serialize() const override;
+        Fields _serialize() const override;
 
       private:
         /// Filters candidate pairs whose normals point apart in the initial configuration.

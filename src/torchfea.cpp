@@ -1,4 +1,5 @@
 #include "torchfea.h"
+#include "bindings/definition_initialization.h"
 #include "bindings/c_api.h"
 #include "bindings/tensor_assembly.h"
 #include "controller.h"
@@ -768,38 +769,38 @@ torchfea_status torchfea_assembly_get_item_info(const torchfea_model *p_model, t
             p_out->value = values[0];
             if (load.kind() == LoadKind::pressure)
             {
-                names[1] = fields.at("instance_name").toStringRef();
-                names[2] = fields.at("surface_set").toStringRef();
+                names[1] = std::get<std::string>(fields.at("instance_name"));
+                names[2] = std::get<std::string>(fields.at("surface_set"));
             }
             else if (load.kind() == LoadKind::body_force)
             {
-                names[1] = fields.at("_instance_name").toStringRef();
-                names[2] = fields.at("_element_name").toStringRef();
+                names[1] = std::get<std::string>(fields.at("_instance_name"));
+                names[2] = std::get<std::string>(fields.at("_element_name"));
             }
             else if (load.kind() == LoadKind::penalty_dof)
             {
-                names[1] = fields.at("obj_name").toStringRef();
-                p_out->value = static_cast<double>(fields.at("s").toInt());
+                names[1] = std::get<std::string>(fields.at("obj_name"));
+                p_out->value = static_cast<double>(std::get<int64_t>(fields.at("s")));
             }
             else if (load.kind() == LoadKind::contact || load.kind() == LoadKind::contact_self)
             {
-                names[1] = fields.at("instance_name1").toStringRef();
-                nlohmann::json target{{"instance_name2", fields.at("instance_name2").toStringRef()},
-                                     {"surface_name1", fields.at("surface_name1").toStringRef()},
-                                     {"surface_name2", fields.at("surface_name2").toStringRef()},
-                                     {"mesh_size", fields.at("mesh_size").toDouble()},
-                                     {"pair_batch_size", fields.at("pair_batch_size").toInt()}};
+                names[1] = std::get<std::string>(fields.at("instance_name1"));
+                nlohmann::json target{{"instance_name2", std::get<std::string>(fields.at("instance_name2"))},
+                                     {"surface_name1", std::get<std::string>(fields.at("surface_name1"))},
+                                     {"surface_name2", std::get<std::string>(fields.at("surface_name2"))},
+                                     {"mesh_size", std::get<double>(fields.at("mesh_size"))},
+                                     {"pair_batch_size", std::get<int64_t>(fields.at("pair_batch_size"))}};
                 if (load.kind() == LoadKind::contact_self)
                 {
-                    target["ignore_min_normal"] = fields.at("_ignore_min_normal").toDouble();
-                    target["ignore_max_normal"] = fields.at("_ignore_max_normal").toDouble();
-                    target["initial_detact_ratio"] = fields.at("_initial_detact_ratio").toDouble();
+                    target["ignore_min_normal"] = std::get<double>(fields.at("_ignore_min_normal"));
+                    target["ignore_max_normal"] = std::get<double>(fields.at("_ignore_max_normal"));
+                    target["initial_detact_ratio"] = std::get<double>(fields.at("_initial_detact_ratio"));
                 }
                 names[2] = target.dump();
             }
             else if (fields.contains("second_reference_index"))
-                p_out->value = fields.at("second_reference_index").toInt();
-            p_out->reference = fields.contains("reference_index") ? fields.at("reference_index").toInt() : -1;
+                p_out->value = std::get<int64_t>(fields.at("second_reference_index"));
+            p_out->reference = fields.contains("reference_index") ? std::get<int64_t>(fields.at("reference_index")) : -1;
             std::copy_n(values.begin(), std::min(values.size(), std::size(p_out->location)), p_out->location);
             break;
         }
@@ -810,21 +811,21 @@ torchfea_status torchfea_assembly_get_item_info(const torchfea_model *p_model, t
             p_out->reference = -1;
             if (fields.contains("instance_name"))
             {
-                names[1] = fields.at("instance_name").toStringRef();
-                names[2] = fields.at("set_nodes_name").toStringRef();
+                names[1] = std::get<std::string>(fields.at("instance_name"));
+                names[2] = std::get<std::string>(fields.at("set_nodes_name"));
             }
             else if (fields.contains("reference_index"))
-                p_out->reference = fields.at("reference_index").toInt();
+                p_out->reference = std::get<int64_t>(fields.at("reference_index"));
             else
             {
                 const auto &references = assembly.m_reference_points;
-                const auto point = std::ranges::find(references, fields.at("rp_name").toStringRef(),
+                const auto point = std::ranges::find(references, std::get<std::string>(fields.at("rp_name")),
                                                      &ReferencePoint::m_name);
                 require(point != references.end());
                 p_out->reference = static_cast<int32_t>(point - references.begin());
             }
             int axes = 0;
-            for (const auto axis : fields.at("indexDoF").toIntVector())
+            for (const auto axis : std::get<std::vector<int64_t>>(fields.at("indexDoF")))
                 axes |= 1 << axis;
             p_out->value = axes;
             break;
@@ -1089,16 +1090,16 @@ torchfea_status torchfea_result_loads(const torchfea_result *p_result, double *p
         require(p_result && p_size);
         const auto &conditions = p_result->m_result.work_conditions;
         size_t count = 0;
-        for (const auto &item : conditions.load_info)
-            if (conditions.is_load_enabled(item.key()))
-                count += item.value().numel();
+        for (const auto &[name, value] : conditions.load_info)
+            if (conditions.is_load_enabled(name))
+                count += value.numel();
         require(p_out ? p_count == count : !p_count);
         *p_size = count;
         if (p_out)
-            for (const auto &item : conditions.load_info)
-                if (conditions.is_load_enabled(item.key()))
+            for (const auto &[name, value] : conditions.load_info)
+                if (conditions.is_load_enabled(name))
                 {
-                    const auto values = item.value().contiguous();
+                    const auto values = value.contiguous();
                     const std::span components(values.const_data_ptr<double>(), values.numel());
                     p_out = std::ranges::copy(components, p_out).out;
                 }
@@ -1109,14 +1110,13 @@ torchfea_status torchfea_result_load_name(const torchfea_result *p_result, size_
     return guarded([&] {
         require(p_result && p_out);
         const auto &conditions = p_result->m_result.work_conditions;
-        const auto loads = c10::impl::toGenericDict(conditions.load_info);
-        for (const auto &item : loads)
-            if (conditions.is_load_enabled(item.key().toStringRef()))
+        for (const auto &[name, value] : conditions.load_info)
+            if (conditions.is_load_enabled(name))
             {
-                const auto count = static_cast<size_t>(item.value().toTensor().numel());
+                const auto count = static_cast<size_t>(value.numel());
                 if (p_index < count)
                 {
-                    *p_out = item.key().toStringRef().c_str();
+                    *p_out = name.c_str();
                     return;
                 }
                 p_index -= count;

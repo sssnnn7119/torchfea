@@ -13,7 +13,7 @@ namespace torchfea
     {
     }
 
-    std::map<std::string, c10::IValue> Pressure::_serialize() const
+    Serializable::Fields Pressure::_serialize() const
     {
         auto fields = BaseLoad::_serialize();
         fields.emplace("instance_name", instance_name);

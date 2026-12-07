@@ -48,7 +48,7 @@ namespace torchfea
         return RGC_remain_index;
     }
 
-    std::map<std::string, c10::IValue> BaseBoundary::_serialize() const
+    Serializable::Fields BaseBoundary::_serialize() const
     {
         auto fields = BaseObj::_serialize();
         fields.emplace("indexDoF", indexDoF);

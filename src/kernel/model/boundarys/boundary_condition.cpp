@@ -14,9 +14,9 @@ namespace torchfea
     {
         BaseObj::initialize(assembly);
         const auto instance = assembly.registry("instance")->get(instance_name);
-        const auto part = assembly.registry("part")->get(instance->read(&InstanceMembers::m_part_name).toStringRef());
+        const auto part = assembly.registry("part")->get(instance->get_field(&InstanceMembers::m_part_name).value());
         index_nodes = part->index_set(&MeshSetsMembers::m_set_nodes, set_nodes_name);
-        _constraint_index = instance->read(ObjectMembers::_RGC_index).toInt();
+        _constraint_index = instance->get_object_field(ObjectMembers::_RGC_index).value();
     }
 
     void Boundary_Condition::apply(const Assembly &assembly, std::vector<int> &p_nodes,
@@ -27,7 +27,7 @@ namespace torchfea
             p_nodes.at(node) |= mask;
     }
 
-    std::map<std::string, c10::IValue> Boundary_Condition::_serialize() const
+    Serializable::Fields Boundary_Condition::_serialize() const
     {
         auto fields = BaseBoundary::_serialize();
         fields.emplace("instance_name", instance_name);

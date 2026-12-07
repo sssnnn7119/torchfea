@@ -31,7 +31,7 @@ namespace torchfea
       private:
         /// Collects the persistent fields of this load.
         /// @return Prescribed parameters and target fields keyed by name.
-        std::map<std::string, c10::IValue> _serialize() const override;
+        Fields _serialize() const override;
         /// Forms the current vector from the first endpoint to the second.
         /// @param[in] RGC Redundant coordinate fields in assembly order.
         /// @return Cartesian segment between the endpoints.
@@ -85,7 +85,7 @@ namespace torchfea
       private:
         /// Collects the persistent fields of this load.
         /// @return Prescribed parameters and target fields keyed by name.
-        std::map<std::string, c10::IValue> _serialize() const override;
+        Fields _serialize() const override;
         /// Forms the current vector from the first endpoint to the second.
         /// @param[in] RGC Redundant coordinate fields in assembly order.
         /// @return Cartesian segment between the endpoints.

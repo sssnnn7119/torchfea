@@ -16,16 +16,16 @@ namespace torchfea
         {
             const auto encode_flags = [](const WorkCondition::Flags &p_flags) {
                 auto entries = Json::array();
-                for (const auto &item : p_flags)
-                    entries.push_back({item.key(), item.value().has_value() ? Json(*item.value()) : Json(nullptr)});
+                for (const auto &[name, enabled] : p_flags)
+                    entries.push_back({name, enabled});
                 return entries;
             };
             auto load_info = Json::array();
-            for (const auto &item : p_conditions.load_info)
+            for (const auto &[name, value] : p_conditions.load_info)
             {
-                const auto tensor = item.value().cpu().contiguous();
+                const auto tensor = value.cpu().contiguous();
                 const std::span data(tensor.const_data_ptr<double>(), tensor.numel());
-                load_info.push_back({item.key(), tensor.sizes().vec(), std::vector<double>(data.begin(), data.end())});
+                load_info.push_back({name, tensor.sizes().vec(), std::vector<double>(data.begin(), data.end())});
             }
             return Json{{"load_info", std::move(load_info)},
                         {"ins_enabled", encode_flags(p_conditions.ins_enabled)},
@@ -43,11 +43,7 @@ namespace torchfea
             const auto decode_flags = [](const Json &p_entries) {
                 WorkCondition::Flags flags;
                 for (const auto &item : p_entries)
-                {
-                    const auto &value = item.at(1);
-                    flags.insert(item.at(0).get<std::string>(),
-                                 value.is_null() ? std::optional<bool>{} : std::optional{value.get<bool>()});
-                }
+                    flags.emplace(item.at(0).get<std::string>(), item.at(1).get<bool>());
                 return flags;
             };
             WorkCondition result;
@@ -59,7 +55,7 @@ namespace torchfea
             {
                 const auto shape = item.at(1).get<std::vector<int64_t>>();
                 const auto data = item.at(2).get<std::vector<double>>();
-                result.load_info.insert(item.at(0).get<std::string>(), at::tensor(data, at::kDouble).reshape(shape));
+                result.load_info.emplace_back(item.at(0).get<std::string>(), at::tensor(data, at::kDouble).reshape(shape));
             }
             return result;
         }

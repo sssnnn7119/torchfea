@@ -1,4 +1,5 @@
 #include "bindings/tensor_assembly.h"
+#include "bindings/definition_initialization.h"
 #include "bindings/mesh_builder.h"
 #include "model/assembly.h"
 #include "model/elements/reference_cell.h"

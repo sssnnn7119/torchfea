@@ -20,7 +20,7 @@ int main(int p_argc, char **p_argv)
                                           {0, "base", NULL, fixed, 3},
                                           {1, "solid", "C3D4", cell, 4},
                                           {1, "base", NULL, fixed, 3}};
-    const double young = 1000., poisson = .3, density[] = {0, 0, 1};
+    const double young = 1000., poisson = .3, density[] = {0, 0, 1}, unloaded[] = {0, 0, 0};
     const torchfea_material_parameter parameters[] = {{{&young, 1}, 0, {0, 0}}, {{&poisson, 1}, 0, {0, 0}}};
     torchfea_model *model = NULL, *restored = NULL;
     torchfea_result *solution = NULL, *replayed = NULL;
@@ -40,7 +40,8 @@ int main(int p_argc, char **p_argv)
         torchfea_assembly_add_reference_point(model, 1., 0., 0., &second_point) ||
         second_point == first_point ||
         torchfea_assembly_add_boundary_components(model, NULL, NULL, second_point, 32, "rotation") ||
-        torchfea_assembly_add_vector_load(model, 1, "right", "solid", -1, density, "body") ||
+        torchfea_assembly_add_vector_load(model, 1, "right", "solid", -1, density, "z-body") ||
+        torchfea_assembly_add_vector_load(model, 1, "left", "solid", -1, unloaded, "a-body") ||
         torchfea_model_save_with_options(model, p_argv[1], false) || torchfea_model_load(p_argv[1], &restored) ||
         torchfea_static_solver_solve(restored, NULL, 0, 1e-12, NULL, &solution))
         goto finish;
@@ -54,11 +55,13 @@ int main(int p_argc, char **p_argv)
     if (torchfea_result_save(solution, p_argv[1]) || torchfea_result_load(p_argv[1], &replayed))
         goto finish;
     size_t parameter_count;
-    double parameters_replayed[3];
-    const char *name;
-    if (torchfea_result_loads(replayed, parameters_replayed, 3, &parameter_count) || parameter_count != 3 ||
-        torchfea_result_load_name(replayed, 2, &name) || strcmp(name, "body") != 0 ||
-        memcmp(density, parameters_replayed, sizeof(density)) != 0)
+    double parameters_replayed[6];
+    const char *first_name, *second_name;
+    if (torchfea_result_loads(replayed, parameters_replayed, 6, &parameter_count) || parameter_count != 6 ||
+        torchfea_result_load_name(replayed, 2, &first_name) || torchfea_result_load_name(replayed, 3, &second_name) ||
+        strcmp(first_name, "z-body") != 0 || strcmp(second_name, "a-body") != 0 ||
+        memcmp(density, parameters_replayed, sizeof(density)) != 0 ||
+        memcmp(unloaded, parameters_replayed + 3, sizeof(unloaded)) != 0)
         goto finish;
     if (fabs(displacement[11]) < 1e-13 && displacement[23] > 0)
         status = 0;

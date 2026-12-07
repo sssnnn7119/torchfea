@@ -1,7 +1,7 @@
 #pragma once
-#include "bindings/definition_member.h"
 #include "interfaces.h"
 #include <functional>
+#include <optional>
 #include <vector>
 
 namespace torchfea
@@ -16,7 +16,7 @@ namespace torchfea
 
       public:
         /// Creates an enabled model object with an empty redundant coordinate field.
-        BaseObj();
+        BaseObj() = default;
         /// Copies the model object's coordinate and activation state.
         BaseObj(const BaseObj &) = default;
         /// Moves the model object's coordinate and activation state.
@@ -46,16 +46,16 @@ namespace torchfea
         virtual void reinitialize(const std::vector<at::Tensor> &RGC) {}
         /// Collects the activation and coordinate shape used to recreate the object.
         /// @return Persistent BaseObj attributes.
-        std::map<std::string, c10::IValue> _serialize() const override;
+        Fields _serialize() const override;
         /// Releases an owned model object.
         virtual ~BaseObj() = default;
 
-        DefinitionMember<bool> enabled; ///< Whether the object participates in analysis.
+        std::optional<bool> enabled = true; ///< Whether the object participates in analysis.
 
       protected:
-        DefinitionMember<c10::IValue> _RGC_requirements; ///< Shape of the object's RGC field.
-        DefinitionMember<int64_t> _RGC_index; ///< Position of the field in the assembly's RGC list.
-        DefinitionMember<int64_t> _index_start; ///< First flattened coordinate of the field.
+        std::optional<std::vector<int64_t>> _RGC_requirements = std::vector<int64_t>{0}; ///< Shape of the RGC field.
+        std::optional<int64_t> _RGC_index; ///< Position of the field in the assembly's RGC list.
+        std::optional<int64_t> _index_start; ///< First flattened coordinate of the field.
         std::optional<std::reference_wrapper<const Assembly>> _assembly; ///< Owning editable assembly during initialization.
     };
 } // namespace torchfea

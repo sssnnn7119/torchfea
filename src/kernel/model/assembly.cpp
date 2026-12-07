@@ -23,11 +23,11 @@ namespace torchfea
         auto &regions = p_snapshot.m_material_overrides[p_block_key];
         regions.clear();
         const auto materials =
-            p_element_block.read(&ElementMembers::m_materials).toCustomClass<DefinitionRegistry>();
+            p_element_block.get_field(&ElementMembers::m_materials).value();
         const auto assigned_regions =
             p_element_block.index_names(&MeshSetsMembers::m_material_element_indices);
         const bool covers_whole_block = assigned_regions.empty();
-        const auto element_count = p_element_block.read(&ElementMembers::m_connectivity).toTensor().size(0);
+        const auto element_count = p_element_block.get_field(&ElementMembers::m_connectivity).value().size(0);
         for (const auto &material_name : materials->names())
         {
             const auto material = materials->get(material_name);
@@ -61,9 +61,9 @@ namespace torchfea
     {
         for (const auto &[name, instance] : _instances->entries())
         {
-            const auto part = _parts->get(instance->read(&InstanceMembers::m_part_name).toStringRef());
+            const auto part = _parts->get(instance->get_field(&InstanceMembers::m_part_name).value());
             for (const auto &[key, block] :
-                 part->read(&PartMembers::m_elems).toCustomClass<DefinitionRegistry>()->entries())
+                 part->get_field(&PartMembers::m_elems).value()->entries())
                 apply_block_materials(p_snapshot, p_snapshot.m_placed_mesh->table_name(name, key), *block);
         }
     }
@@ -73,14 +73,14 @@ namespace torchfea
         p_assembly.invalidate_part_geometry();
         for (const auto &[name, object] : _instances->entries())
         {
-            const auto part_name = object->read(&InstanceMembers::m_part_name).toStringRef();
+            const auto part_name = object->get_field(&InstanceMembers::m_part_name).value();
             if (!p_assembly.m_part_nodes.contains(part_name))
             {
-                const auto nodes = _parts->get(part_name)->read(&PartMembers::m_nodes).toTensor();
+                const auto nodes = _parts->get(part_name)->get_field(&PartMembers::m_nodes).value();
                 p_assembly.m_part_nodes.emplace(part_name, nodes.detach().clone());
             }
-            const auto translation = object->read(&InstanceMembers::m_translation).toOptional<Tensor>();
-            const auto rotation = object->read(&InstanceMembers::m_rotation).toOptional<Tensor>();
+            const auto translation = object->get_field(&InstanceMembers::m_translation);
+            const auto rotation = object->get_field(&InstanceMembers::m_rotation);
             p_assembly.m_placed_instances.try_emplace(
                 name, part_name,
                 translation ? std::optional{translation->detach().clone()} : std::nullopt,
@@ -177,7 +177,7 @@ namespace torchfea
     int Assembly::reference_index(const std::string &p_name) const
     {
         const auto point = _reference_points->get(p_name);
-        const auto rgc_index = point->read(ObjectMembers::_RGC_index).toInt();
+        const auto rgc_index = point->get_object_field(ObjectMembers::_RGC_index).value();
         return static_cast<int>(rgc_index - _instances->size());
     }
 
@@ -191,20 +191,20 @@ namespace torchfea
         {
         case LoadKind::pressure:
             p_snapshot.add_load(p_name,
-                                Pressure(p_definition.read(&SelectionMembers::m_instance_name).toStringRef(),
-                                         p_definition.read(&LoadMembers::m_surface_set).toStringRef(), parameters));
+                                Pressure(p_definition.get_field(&SelectionMembers::m_instance_name).value(),
+                                         p_definition.get_field(&LoadMembers::m_surface_set).value(), parameters));
             break;
         case LoadKind::body_force:
             p_snapshot.add_load(p_name,
-                                BodyForce(p_definition.read(&BodyForceMembers::m_instance_name).toStringRef(),
-                                          p_definition.read(&BodyForceMembers::m_element_name).toStringRef(), parameters));
+                                BodyForce(p_definition.get_field(&BodyForceMembers::m_instance_name).value(),
+                                          p_definition.get_field(&BodyForceMembers::m_element_name).value(), parameters));
             break;
         case LoadKind::penalty_dof:
         {
-            const auto name = p_definition.read(&PenaltyDoFMembers::m_object_name).toStringRef();
-            const auto target = resolve(p_definition.read(&PenaltyDoFMembers::m_object_type).toStringRef(), name);
+            const auto name = p_definition.get_field(&PenaltyDoFMembers::m_object_name).value();
+            const auto target = resolve(p_definition.get_field(&PenaltyDoFMembers::m_object_type).value(), name);
             TORCH_CHECK_VALUE(target == "instance" || target == "rp", "Penalty target has no coordinate block");
-            const auto local_dof = p_definition.read(&PenaltyDoFMembers::m_local_dof).toInt();
+            const auto local_dof = p_definition.get_field(&PenaltyDoFMembers::m_local_dof).value();
             if (target == "rp")
                 p_snapshot.add_load(p_name, Penalty_DoF(reference_index(name), local_dof, parameters));
             else
@@ -218,7 +218,7 @@ namespace torchfea
         case LoadKind::single_dof_joint:
         case LoadKind::spherical_joint:
         {
-            const auto reference = reference_index(p_definition.read(&SelectionMembers::m_rp_name).toStringRef());
+            const auto reference = reference_index(p_definition.get_field(&SelectionMembers::m_rp_name).value());
             if (*kind == LoadKind::concentrated_force)
                 p_snapshot.add_load(p_name, Concentrate_Force(reference, parameters));
             else if (*kind == LoadKind::moment)
@@ -227,7 +227,7 @@ namespace torchfea
                 p_snapshot.add_load(p_name, Spring_RP_Point(reference, parameters));
             else
             {
-                const auto second = reference_index(p_definition.read(&SelectionMembers::m_second_rp_name).toStringRef());
+                const auto second = reference_index(p_definition.get_field(&SelectionMembers::m_second_rp_name).value());
                 if (*kind == LoadKind::spring_rp_rp)
                     p_snapshot.add_load(p_name, Spring_RP_RP(reference, second, parameters));
                 else if (*kind == LoadKind::single_dof_joint)
@@ -261,28 +261,15 @@ namespace torchfea
 
     bool Assembly::is_enabled(const DefinitionFields &p_object)
     {
-        const auto flag = p_object.read(ObjectMembers::enabled);
-        return !flag.isBool() || flag.toBool();
-    }
-
-    std::vector<int64_t> Assembly::index_values(const c10::IValue &p_selection)
-    {
-        if (p_selection.isInt())
-            return {p_selection.toInt()};
-        if (p_selection.isIntList())
-            return p_selection.toIntVector();
-        std::vector<int64_t> indices;
-        for (const auto &item : p_selection.toTupleRef().elements())
-            indices.push_back(item.toInt());
-        return indices;
+        return p_object.get_object_field(ObjectMembers::enabled).value_or(true);
     }
 
     Tensor Assembly::instance_coordinates(const DefinitionFields &p_instance, const DefinitionFields &p_part)
     {
-        const Instance instance(p_instance.read(&InstanceMembers::m_part_name).toStringRef(),
-                                p_instance.read(&InstanceMembers::m_translation).toOptional<Tensor>(),
-                                p_instance.read(&InstanceMembers::m_rotation).toOptional<Tensor>());
-        return instance.nodes(p_part.read(&PartMembers::m_nodes).toTensor());
+        const Instance instance(p_instance.get_field(&InstanceMembers::m_part_name).value(),
+                                p_instance.get_field(&InstanceMembers::m_translation),
+                                p_instance.get_field(&InstanceMembers::m_rotation));
+        return instance.nodes(p_part.get_field(&PartMembers::m_nodes).value());
     }
 
     void Assembly::add_mesh_table(MeshBuilder &p_mesh_builder, size_t p_instance_index,
@@ -345,7 +332,7 @@ namespace torchfea
                               c10::intrusive_ptr<DefinitionFields>>> bindings;
         for (const auto &[instance_name, instance] : assembly._instances->entries())
         {
-            const auto part_name = instance->read(&InstanceMembers::m_part_name).toStringRef();
+            const auto part_name = instance->get_field(&InstanceMembers::m_part_name).value();
             bindings.emplace_back(instance, assembly._parts->get(part_name));
         }
         for (const auto &[instance, part] : bindings)
@@ -438,7 +425,7 @@ namespace torchfea
         const auto instance_definitions = _instances->entries();
         for (const auto &[name, instance] : instance_definitions)
         {
-            const auto part = _parts->get(instance->read(&InstanceMembers::m_part_name).toStringRef());
+            const auto part = _parts->get(instance->get_field(&InstanceMembers::m_part_name).value());
             const auto reference_nodes = instance_coordinates(*instance, *part).to(at::kDouble).contiguous();
             const std::span coordinates(reference_nodes.const_data_ptr<double>(),
                                         static_cast<size_t>(reference_nodes.numel()));
@@ -448,14 +435,14 @@ namespace torchfea
         size_t instance_index = 0;
         for (const auto &[name, instance] : instance_definitions)
         {
-            const auto part_name = instance->read(&InstanceMembers::m_part_name).toStringRef();
+            const auto part_name = instance->get_field(&InstanceMembers::m_part_name).value();
             const auto part = _parts->get(part_name);
-            const auto blocks = part->read(&PartMembers::m_elems).toCustomClass<DefinitionRegistry>();
+            const auto blocks = part->get_field(&PartMembers::m_elems).value();
             for (const auto &key : blocks->names())
             {
                 const auto block = blocks->get(key);
                 add_mesh_table(mesh_builder, instance_index, key, block->m_type,
-                           block->read(&ElementMembers::m_connectivity).toTensor());
+                           block->get_field(&ElementMembers::m_connectivity).value());
             }
             for (const auto &set_name : part->index_names(&MeshSetsMembers::m_set_nodes))
                 add_mesh_table(mesh_builder, instance_index, set_name, "",
@@ -463,7 +450,7 @@ namespace torchfea
             auto [part_entry, added_part] = part_surfaces.try_emplace(part_name);
             if (added_part)
             {
-                const auto boundary = part->read(&PartMembers::m_surfaces).toCustomClass<DefinitionFields>();
+                const auto boundary = part->get_field(&PartMembers::m_surfaces).value();
                 for (const auto &key : boundary->face_names())
                     part_entry->second.emplace(key, part->named_surface(key));
             }
@@ -485,8 +472,7 @@ namespace torchfea
                 compiled_assembly.m_disabled_instances.insert(name);
         for (const auto &[name, definition] : _reference_points->entries())
         {
-            const auto node = definition->read(&ReferencePointMembers::m_node)
-                                  .toTensor()
+            const auto node = definition->get_field(&ReferencePointMembers::m_node).value()
                                   .reshape({3})
                                   .to(at::kDouble)
                                   .contiguous();
@@ -500,10 +486,10 @@ namespace torchfea
         for (const auto &name : _constraints_forward)
         {
             const auto definition = _constraints->get(name);
-            const auto reference_name = definition->read(&SelectionMembers::m_rp_name).toStringRef();
+            const auto reference_name = definition->get_field(&SelectionMembers::m_rp_name).value();
             compiled_assembly.add_constraint(
-                {definition->read(&SelectionMembers::m_instance_name).toStringRef(),
-                 definition->read(&SelectionMembers::m_set_nodes_name).toStringRef(),
+                {definition->get_field(&SelectionMembers::m_instance_name).value(),
+                 definition->get_field(&SelectionMembers::m_set_nodes_name).value(),
                  reference_indices.at(reference_name), name});
         }
         for (const auto &[name, definition] : _loads->entries())
@@ -582,17 +568,16 @@ namespace torchfea
             {
                 const auto block_shape = namespace_name == "instance"
                                        ? assembly._parts
-                                             ->get(definition->read(&InstanceMembers::m_part_name).toStringRef())
-                                             ->read(&PartMembers::m_nodes)
-                                             .toTensor()
+                                             ->get(definition->get_field(&InstanceMembers::m_part_name).value())
+                                             ->get_field(&PartMembers::m_nodes).value()
                                              .sizes()
                                              .vec()
-                                       : index_values(definition->read(ObjectMembers::_RGC_requirements));
+                                       : definition->get_object_field(ObjectMembers::_RGC_requirements).value();
                 auto coordinates = at::zeros(block_shape, at::TensorOptions().device(at::kCPU).dtype(at::kDouble));
                 if (namespace_name == "rp")
                     coordinates[-1] = 1e-5;
                 if (namespace_name == "instance")
-                    definition->write(ObjectMembers::_RGC_requirements, block_shape);
+                    definition->set_object_field(ObjectMembers::_RGC_requirements, std::optional{block_shape});
                 definition->set_RGC_index(static_cast<int64_t>(coordinate_blocks.size()));
                 offsets.push_back(offsets.back() + coordinates.numel());
                 coordinate_blocks.push_back(std::move(coordinates));
@@ -617,7 +602,7 @@ namespace torchfea
         std::vector<at::Tensor> fields;
         for (const auto &[name, instance] : _instances->entries())
         {
-            const auto part = _parts->get(instance->read(&InstanceMembers::m_part_name).toStringRef());
+            const auto part = _parts->get(instance->get_field(&InstanceMembers::m_part_name).value());
             fields.push_back(instance_coordinates(*instance, *part));
         }
         return fields.empty() ? at::empty({0, 3}, at::TensorOptions().device(at::kCPU).dtype(at::kDouble))
@@ -687,7 +672,7 @@ namespace torchfea
         const auto flags = [&](const std::string &p_namespace) {
             WorkCondition::Flags result;
             for (const auto &[name, obj] : registry(p_namespace)->entries())
-                result.insert(name, obj->read(ObjectMembers::enabled).toOptional<bool>());
+                result.emplace(name, is_enabled(*obj));
             return result;
         };
         WorkCondition result;
@@ -696,30 +681,30 @@ namespace torchfea
         result.constraint_enabled = flags("constraint");
         result.boundary_enabled = flags("boundary");
         for (const auto &[name, obj] : _loads->entries())
-            result.load_info.insert(name, obj->load_parameters().detach().reshape({-1}).clone());
+            result.load_info.emplace_back(name, obj->load_parameters().detach().reshape({-1}).clone());
         return result;
     }
     bool Assembly::set_work_conditions(const WorkCondition &p_conditions)
     {
-        std::vector<std::pair<c10::intrusive_ptr<DefinitionFields>, c10::IValue>> flags;
+        std::vector<std::pair<c10::intrusive_ptr<DefinitionFields>, bool>> flags;
         std::vector<std::pair<c10::intrusive_ptr<DefinitionFields>, at::Tensor>> parameters;
         const auto collect = [&](const std::string &p_namespace, const WorkCondition::Flags &p_selection) {
             const auto objects = registry(p_namespace);
-            for (const auto &item : p_selection)
+            for (const auto &[name, enabled] : p_selection)
             {
-                auto obj = objects->get(item.key());
-                if (obj->read(ObjectMembers::enabled).toOptional<bool>() != item.value())
-                    flags.emplace_back(std::move(obj), item.value());
+                auto obj = objects->get(name);
+                if (is_enabled(*obj) != enabled)
+                    flags.emplace_back(std::move(obj), enabled);
             }
         };
         collect("instance", p_conditions.ins_enabled);
         collect("load", p_conditions.load_enabled);
         collect("constraint", p_conditions.constraint_enabled);
         collect("boundary", p_conditions.boundary_enabled);
-        for (const auto &item : p_conditions.load_info)
-            parameters.emplace_back(_loads->get(item.key()), item.value().reshape({-1}));
+        for (const auto &[name, value] : p_conditions.load_info)
+            parameters.emplace_back(_loads->get(name), value.reshape({-1}));
         for (auto &[object, flag] : flags)
-            object->write(ObjectMembers::enabled, std::move(flag));
+            object->set_object_field(ObjectMembers::enabled, std::optional{flag});
         for (auto &[object, value] : parameters)
             object->write(&LoadMembers::m_parameter_storage, std::move(value));
         return !flags.empty();
@@ -729,7 +714,7 @@ namespace torchfea
         std::vector<at::Tensor> fields;
         for (const auto &[name, obj] : _loads->entries())
             if (is_enabled(*obj))
-                fields.push_back(obj->read(&LoadMembers::m_parameter_storage).toTensor().reshape({-1}));
+                fields.push_back(obj->get_field(&LoadMembers::m_parameter_storage).value().reshape({-1}));
         return fields.empty() ? at::empty({0}, at::TensorOptions().device(at::kCPU).dtype(at::kDouble))
                               : at::cat(fields);
     }
@@ -1068,7 +1053,7 @@ namespace torchfea
             _RGC_list_indexStart.push_back(_RGC_list_indexStart.back() + 6);
         }
 
-        m_work_conditions = p_assembly.m_work_conditions.copy();
+        m_work_conditions = p_assembly.m_work_conditions;
         const auto &instance_order = mesh.m_instance_order;
         if (instance_order.empty())
             m_work_conditions.ins_enabled.insert_or_assign(mesh.m_name, !p_assembly.m_disabled_instances.contains(mesh.m_name));
@@ -1076,9 +1061,13 @@ namespace torchfea
             for (const auto &name : instance_order)
                 m_work_conditions.ins_enabled.insert_or_assign(name, !p_assembly.m_disabled_instances.contains(name));
         for (const auto &[name, boundary] : p_assembly.m_boundaries)
-            m_work_conditions.boundary_enabled.insert(name, true);
+            m_work_conditions.boundary_enabled.emplace(name, true);
         for (const auto &constraint : p_assembly.m_constraints)
-            m_work_conditions.constraint_enabled.insert(constraint.m_name, true);
+            m_work_conditions.constraint_enabled.emplace(constraint.m_name, true);
+        auto &named_loads = m_work_conditions.load_info;
+        std::map<std::string, size_t> load_positions;
+        for (size_t index = 0; index < named_loads.size(); ++index)
+            load_positions.emplace(named_loads[index].first, index);
         const auto working_parameters =
             (p_load_parameters.defined() ? p_load_parameters : at::tensor(p_assembly.load_parameters(), at::kDouble))
                 .to(m_device);
@@ -1090,8 +1079,13 @@ namespace torchfea
             // Reference data uses the prescribed values even when evaluation uses a design tensor.
             load.initialize(*this);
             load.set_parameters(working_parameters.narrow(0, parameter_offset, parameter_count));
-            m_work_conditions.load_enabled.insert(entry.m_name, true);
-            m_work_conditions.load_info.insert_or_assign(entry.m_name, load.parameters().detach().cpu().clone());
+            m_work_conditions.load_enabled.emplace(entry.m_name, true);
+            auto value = load.parameters().detach().cpu().clone();
+            const auto [position, added] = load_positions.try_emplace(entry.m_name, named_loads.size());
+            if (added)
+                named_loads.emplace_back(entry.m_name, std::move(value));
+            else
+                named_loads[position->second].second = std::move(value);
             parameter_offset += parameter_count;
         }
         m_coordinates.define_required_dofs(p_assembly);
@@ -1296,7 +1290,7 @@ namespace torchfea
         result.m_boundaries = m_boundaries;
         result.m_reference_points = m_reference_points;
         result.m_constraints = m_constraints;
-        result.m_work_conditions = m_work_conditions.copy();
+        result.m_work_conditions = m_work_conditions;
         result.m_part_nodes = m_part_nodes;
         result.m_placed_instances = m_placed_instances;
         for (auto &entry : result.m_loads)

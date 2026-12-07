@@ -18,7 +18,7 @@ namespace torchfea
     {
         BaseObj::initialize(assembly);
         const auto reference_point = assembly.registry("rp")->get(rp_name);
-        _constraint_index = reference_point->read(ObjectMembers::_RGC_index).toInt();
+        _constraint_index = reference_point->get_object_field(ObjectMembers::_RGC_index).value();
     }
 
     void Boundary_Condition_RP::apply(const Assembly &assembly, std::vector<int> &,
@@ -35,7 +35,7 @@ namespace torchfea
         }
     }
 
-    std::map<std::string, c10::IValue> Boundary_Condition_RP::_serialize() const
+    Serializable::Fields Boundary_Condition_RP::_serialize() const
     {
         auto fields = BaseBoundary::_serialize();
         if (m_reference_index)

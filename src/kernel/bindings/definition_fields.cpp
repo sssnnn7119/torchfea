@@ -11,7 +11,7 @@ namespace torchfea
     void DefinitionFields::reset_base_obj()
     {
         std::lock_guard lock(m_mutex);
-        m_members.base_obj() = BaseObj{};
+        m_members.reset_base_obj();
     }
 
     void DefinitionFields::set_RGC_index(int64_t index)
@@ -40,10 +40,10 @@ namespace torchfea
         /// @return Accessors for initialization state, reads and writes.
         template <auto Member> ReflectedMember reflect()
         {
-            return {[](const DefinitionMembers &p_members) { return p_members.field(Member).m_initialized; },
-                    [](const DefinitionMembers &p_members) { return p_members.field(Member).get(); },
+            return {[](const DefinitionMembers &p_members) { return p_members.initialized(Member); },
+                    [](const DefinitionMembers &p_members) { return p_members.read(Member); },
                     [](DefinitionMembers &p_members, c10::IValue p_value) {
-                        p_members.edit(Member).set(std::move(p_value));
+                        p_members.write(Member, std::move(p_value));
                     }};
         }
 

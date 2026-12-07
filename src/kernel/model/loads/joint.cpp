@@ -176,7 +176,7 @@ namespace torchfea
                                   at::arange(start2, start2 + 6, indices_options)});
     }
 
-    std::map<std::string, c10::IValue> _PenaltyJoint::_serialize() const
+    Serializable::Fields _PenaltyJoint::_serialize() const
     {
         auto fields = BaseLoad::_serialize();
         fields.emplace("reference_index", m_reference);

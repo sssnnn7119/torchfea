@@ -10,7 +10,7 @@ namespace torchfea
     {
     }
 
-    std::map<std::string, c10::IValue> Moment::_serialize() const
+    Serializable::Fields Moment::_serialize() const
     {
         auto fields = BaseLoad::_serialize();
         fields.emplace("reference_index", m_reference);

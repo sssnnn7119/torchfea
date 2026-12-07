@@ -31,7 +31,7 @@ namespace torchfea
 
         /// Saves the component selection together with the common object fields.
         /// @return Persistent fields of the boundary.
-        std::map<std::string, c10::IValue> _serialize() const override;
+        Fields _serialize() const override;
 
       protected:
         /// Stores and validates the constrained component indices.

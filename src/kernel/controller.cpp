@@ -25,23 +25,24 @@ namespace torchfea
         /// Converts a persistent object field to a value in the native model archive.
         /// @param[in] field Scalar, shape vector or numeric tensor returned by the object.
         /// @return JSON value encoded as part of the model fields.
-        nlohmann::json encode_field(const c10::IValue &field)
+        nlohmann::json encode_field(const Serializable::Field &field)
         {
-            if (field.isNone())
-                return nullptr;
-            if (field.isBool())
-                return field.toBool();
-            if (field.isInt())
-                return field.toInt();
-            if (field.isDouble())
-                return field.toDouble();
-            if (field.isString())
-                return field.toStringRef();
-            if (field.isIntList())
-                return field.toIntVector();
-            const auto values = field.toTensor().cpu().contiguous();
-            const std::span scalars(values.const_data_ptr<double>(), values.numel());
-            return std::vector<double>(scalars.begin(), scalars.end());
+            return std::visit([](const auto &p_value) -> nlohmann::json {
+                using Value = std::decay_t<decltype(p_value)>;
+                if constexpr (std::is_same_v<Value, at::Tensor>)
+                {
+                    const at::Tensor values = p_value.cpu().contiguous();
+                    const std::span scalars(values.const_data_ptr<double>(), values.numel());
+                    return std::vector<double>(scalars.begin(), scalars.end());
+                }
+                else if constexpr (std::is_same_v<Value, std::monostate>)
+                    return nullptr;
+                else if constexpr (std::is_same_v<Value, Serializable::Flags> ||
+                                   std::is_same_v<Value, Serializable::NamedTensors>)
+                    throw std::logic_error("Work conditions belong to a result archive");
+                else
+                    return p_value;
+            }, field);
         }
     } // namespace
 

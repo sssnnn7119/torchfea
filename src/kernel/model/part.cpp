@@ -18,26 +18,26 @@ namespace torchfea
                               const Tensor &p_reference)
     {
         part = std::move(p_part);
-        _RGC_requirements.set(p_reference.sizes().vec());
+        _RGC_requirements = p_reference.sizes().vec();
         set_RGC_index(RGC_index);
-        _index_start.set(3 * p_first_node);
+        _index_start = 3 * p_first_node;
         if (_rotation && _rotation->count_nonzero().item<int64_t>() != 0)
             rotation_matrix = torchfea::rotation(_rotation->to(p_reference));
     }
 
     Tensor Instance::potential_energy(at::TensorList RGC) const
     {
-        return part->potential_energy(RGC.at(_RGC_index.m_value.value()), rotation_matrix);
+        return part->potential_energy(RGC.at(_RGC_index.value()), rotation_matrix);
     }
 
     std::vector<Tensor> Instance::structural_stiffness(at::TensorList RGC, bool if_onlyforce) const
     {
-        const auto &U = RGC.at(_RGC_index.m_value.value());
+        const auto &U = RGC.at(_RGC_index.value());
         auto response = if_onlyforce ? part->structural_force(U, rotation_matrix)
                                      : part->structural_stiffness(U, rotation_matrix);
         if (response.empty())
             return response;
-        const auto index_start = _index_start.m_value.value();
+        const auto index_start = _index_start.value();
         response[0] = response[0] + index_start;
         if (!if_onlyforce)
             response[2] = response[2] + index_start;

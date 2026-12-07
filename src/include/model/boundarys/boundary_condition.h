@@ -29,7 +29,7 @@ namespace torchfea
 
         /// Saves the named instance and node set together with the component selection.
         /// @return Persistent fields of the boundary.
-        std::map<std::string, c10::IValue> _serialize() const override;
+        Fields _serialize() const override;
 
       private:
         std::string instance_name; ///< Instance that owns the constrained nodes.

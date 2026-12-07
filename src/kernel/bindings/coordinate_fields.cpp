@@ -78,7 +78,7 @@ namespace torchfea
     void DefinitionFields::initialize_boundary(const Assembly &assembly)
     {
         auto object = boundary(false);
-        object->set_RGC_index(read(ObjectMembers::_RGC_index).toInt());
+        object->set_RGC_index(get_object_field(ObjectMembers::_RGC_index).value());
         object->initialize(assembly);
         write(&BoundaryMembers::m_constraint_index, object->_constraint_index);
         if (object->index_nodes)
@@ -109,7 +109,7 @@ namespace torchfea
         Couple object(read(&SelectionMembers::m_instance_name).toStringRef(),
                       read(&SelectionMembers::m_set_nodes_name).toStringRef(),
                       read(&SelectionMembers::m_rp_name).toStringRef());
-        object.set_RGC_index(read(ObjectMembers::_RGC_index).toInt());
+        object.set_RGC_index(get_object_field(ObjectMembers::_RGC_index).value());
         object.initialize(assembly);
         write(&CoupleMembers::m_reference_index, object._rp_index);
         write(&CoupleMembers::m_node_indices, object._indexNodes);
@@ -162,7 +162,10 @@ namespace torchfea
                                     const std::optional<Tensor> &p_indices,
                                     const std::optional<Tensor> &p_values, bool p_only_force)
         {
-            return p_obj->couple(p_offsets).modify_R_K(p_rgc, p_residual, p_indices, p_values, p_only_force);
+            auto result = p_obj->couple(p_offsets).modify_R_K(p_rgc, p_residual, p_indices, p_values, p_only_force);
+            if (p_only_force)
+                return std::get<0>(std::move(result));
+            return result;
         }
         TORCH_LIBRARY_FRAGMENT(torchfea, m)
         {

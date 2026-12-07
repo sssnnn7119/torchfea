@@ -34,16 +34,16 @@ namespace torchfea
         BaseObj::initialize(assembly);
         const auto instance = assembly.registry("instance")->get(instance_name);
         const auto point = assembly.registry("rp")->get(rp_name);
-        const auto part = assembly.registry("part")->get(instance->read(&InstanceMembers::m_part_name).toStringRef());
+        const auto part = assembly.registry("part")->get(instance->get_field(&InstanceMembers::m_part_name).value());
         _indexNodes = std::get<0>(part->index_set(&MeshSetsMembers::m_set_nodes, set_nodes_name).sort());
-        _instance_RGC_index = instance->read(ObjectMembers::_RGC_index).toInt();
+        _instance_RGC_index = instance->get_object_field(ObjectMembers::_RGC_index).value();
         _couple_index = _instance_RGC_index;
-        _rp_index = point->read(ObjectMembers::_RGC_index).toInt();
-        const auto nodes = placed_nodes(part->read(&PartMembers::m_nodes).toTensor(),
-                                        instance->read(&InstanceMembers::m_rotation).toOptional<Tensor>(),
-                                        instance->read(&InstanceMembers::m_translation).toOptional<Tensor>());
+        _rp_index = point->get_object_field(ObjectMembers::_RGC_index).value();
+        const auto nodes = placed_nodes(part->get_field(&PartMembers::m_nodes).value(),
+                                        instance->get_field(&InstanceMembers::m_rotation),
+                                        instance->get_field(&InstanceMembers::m_translation));
         _ref_location = nodes.index_select(0, _indexNodes.to(at::kLong)) -
-                        point->read(&ReferencePointMembers::m_node).toTensor();
+                        point->get_field(&ReferencePointMembers::m_node).value();
         const auto offsets = assembly.offsets();
         m_node_start = offsets.at(_instance_RGC_index);
         m_rp_start = offsets.at(_rp_index);
@@ -89,8 +89,9 @@ namespace torchfea
                 at::einsum("abij,nb->naij", {second, offsets})};
     }
 
-    c10::IValue Couple::modify_R_K(at::TensorList RGC, const Tensor &R0, const std::optional<Tensor> &K_indices,
-                                  const std::optional<Tensor> &K_values, bool if_onlyforce) const
+    std::tuple<Tensor, Tensor, Tensor> Couple::modify_R_K(at::TensorList RGC, const Tensor &R0,
+                                                        const std::optional<Tensor> &K_indices,
+                                                        const std::optional<Tensor> &K_values, bool if_onlyforce) const
     {
         TORCH_CHECK_VALUE(if_onlyforce || (K_indices && K_values),
                           "K_indices and K_values must be provided when if_onlyforce is False");
@@ -102,7 +103,7 @@ namespace torchfea
         if (!n)
         {
             if (if_onlyforce)
-                return force;
+                return {force, Tensor{}, Tensor{}};
             return std::make_tuple(force, coupled_nodes.new_empty({2, 0}), R0.new_empty({0}));
         }
         const auto axes = at::arange(3, coupled_nodes.options());
@@ -111,7 +112,7 @@ namespace torchfea
         const auto reaction = at::cat({nodal.sum(0), at::einsum("na,nai->i", {nodal, first})});
         force.narrow(0, m_rp_start, 6).copy_(reaction);
         if (if_onlyforce)
-            return force;
+            return {force, Tensor{}, Tensor{}};
         const auto lookup = at::full({m_node_count}, -1, coupled_nodes.options())
                                 .index_copy(0, coupled_nodes, at::arange(n, coupled_nodes.options()));
         const auto local = *K_indices - m_node_start;

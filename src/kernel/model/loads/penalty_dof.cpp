@@ -44,7 +44,7 @@ namespace torchfea
         TORCH_CHECK_VALUE(false, "Unknown penalty instance ", m_instance_name);
     }
 
-    std::map<std::string, c10::IValue> Penalty_DoF::_serialize() const
+    Serializable::Fields Penalty_DoF::_serialize() const
     {
         auto fields = BaseLoad::_serialize();
         fields.emplace("obj_name", m_instance_name);

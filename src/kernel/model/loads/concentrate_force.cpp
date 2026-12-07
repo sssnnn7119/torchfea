@@ -10,7 +10,7 @@ namespace torchfea
     {
     }
 
-    std::map<std::string, c10::IValue> Concentrate_Force::_serialize() const
+    Serializable::Fields Concentrate_Force::_serialize() const
     {
         auto fields = BaseLoad::_serialize();
         fields.emplace("reference_index", m_reference);
