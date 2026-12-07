@@ -170,6 +170,9 @@ namespace torchfea
         /// Identifies the load for model archives and language bindings.
         /// @return Kind of this contact.
         LoadKind kind() const override { return LoadKind::contact; }
+        /// Copies this load for an independent analysis.
+        /// @return Load with the same targets and parameter tensors.
+        std::shared_ptr<BaseLoad> clone() const override { return std::make_shared<Contact>(*this); }
     };
 
     /// Applies contact within one surface using the initial-configuration exclusion rule.
@@ -191,6 +194,9 @@ namespace torchfea
         /// Identifies the load for model archives and language bindings.
         /// @return Kind of this self-contact.
         LoadKind kind() const override { return LoadKind::contact_self; }
+        /// Copies this load for an independent analysis.
+        /// @return Load with the same targets and parameter tensors.
+        std::shared_ptr<BaseLoad> clone() const override { return std::make_shared<ContactSelf>(*this); }
         /// Collects the contact fields and the initial normal exclusion parameters.
         /// @return Persistent self-contact attributes.
         Fields _serialize() const override;

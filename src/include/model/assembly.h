@@ -2,14 +2,7 @@
 #include "bindings/definition_fields.h"
 #include "model/boundarys/base.h"
 #include "model/constraints/couple.h"
-#include "model/loads/body_force.h"
-#include "model/loads/contact.h"
-#include "model/loads/joint.h"
-#include "model/loads/penalty_dof.h"
-#include "model/loads/pressure.h"
-#include "model/loads/concentrate_force.h"
-#include "model/loads/moment.h"
-#include "model/loads/spring.h"
+#include "model/loads/base.h"
 #include "model/part.h"
 #include "model/reference_points.h"
 #include "interfaces.h"
@@ -18,16 +11,12 @@
 #include <memory>
 #include <optional>
 #include <set>
-#include <variant>
 
-#include "types/sparse.h"
 #include <array>
-#include "model/loads/base.h"
 namespace torchfea
 {
     class MeshBuilder;
     struct PlacedMesh;
-    class ReducedCoordinates;
 
     /// Captures the active objects and named load parameters of an equilibrium.
     struct WorkCondition : Serializable
@@ -57,37 +46,6 @@ namespace torchfea
         }
     };
 
-    /// Owns a named concrete load that can be copied into a solver analysis.
-    struct RegisteredLoad
-    {
-        using Model = std::variant<Pressure, BodyForce, Concentrate_Force, Moment, Penalty_DoF, Spring_RP_RP,
-                                   Spring_RP_Point, SingleDoFJoint, SphericalJoint, Contact, ContactSelf>;
-
-        std::string m_name; ///< Name used by load ordering and work conditions.
-        Model m_model;     ///< Concrete load in the placed assembly.
-
-        /// Returns the load through its common interface.
-        /// @return Borrowed concrete load.
-        BaseLoad &object()
-        {
-            return std::visit([](auto &p_load) -> BaseLoad & { return p_load; }, m_model);
-        }
-        /// Returns the load through its read-only interface.
-        /// @return Borrowed concrete load.
-        const BaseLoad &object() const
-        {
-            return std::visit([](const auto &p_load) -> const BaseLoad & { return p_load; }, m_model);
-        }
-    };
-
-    /// Stores the assembled potential and its requested derivatives.
-    struct Evaluation
-    {
-        double m_energy = 0;
-        Vector m_residual;
-        Sparse m_tangent;
-    };
-
     /// Owns model objects, their redundant coordinates and the independent DOF layout.
     class Assembly : public torch::CustomClassHolder
     {
@@ -100,7 +58,7 @@ namespace torchfea
         std::map<std::string, std::optional<std::vector<int>>> m_node_set_changes; ///< Replaced or deleted sets.
         std::set<std::string> m_disabled_instances; ///< Placements whose solid elements are inactive.
         std::map<std::string, std::vector<MaterialRegion>> m_material_overrides;
-        std::vector<RegisteredLoad> m_loads;
+        std::vector<std::pair<std::string, std::shared_ptr<const BaseLoad>>> m_loads; ///< Named loads in registration order.
         std::vector<std::pair<std::string, std::shared_ptr<const BaseBoundary>>> m_boundaries;
         std::vector<ReferencePoint> m_reference_points;
         std::vector<Couple> m_constraints;
@@ -188,10 +146,16 @@ namespace torchfea
         /// @return Independent generalized coordinates in solver order.
         /// @throws c10::ValueError If the coordinate reduction has not been initialized.
         at::Tensor _RGC2GC(const std::vector<at::Tensor> &RGC) const;
+        /// Builds the retained coordinate masks and prefix sums for the initialized objects.
+        void define_required_DoFs();
+
         /// Returns the retained-coordinate mask for each placed object.
         /// @return Boolean masks with the shapes and order of the redundant coordinate blocks.
         /// @throws c10::ValueError If the active reduction and redundant layout differ.
         std::vector<at::Tensor> retained_dofs() const;
+        /// Maps flattened RGC indices to reduced indices, using -1 for eliminated entries.
+        /// @return Full-to-reduced coordinate map on the CPU.
+        const Tensor &full_to_reduced() const { return _RGC_to_GC; }
         /// Counts coordinates in the reduced potential.
         /// @return Reduced dimension.
         int size() const;
@@ -254,7 +218,7 @@ namespace torchfea
         ///
         /// @param[in] p_name Registered name of the load.
         /// @param[in] p_load Concrete load moved into the assembly.
-        void add_load(std::string p_name, RegisteredLoad::Model p_load);
+        void add_load(std::string p_name, std::shared_ptr<const BaseLoad> p_load);
 
         /// Captures current work conditions for solver output or replay.
         /// @return Activation flags and independent copies of the registered load values.
@@ -281,6 +245,10 @@ namespace torchfea
         /// Assigns parameter views to the registered numerical loads in assembly order.
         /// @param[in] p_parameters Flat CPU load tensor, including its design graph when available.
         void set_load_parameters(const Tensor &p_parameters);
+        /// Replaces one registered load's prescribed parameters.
+        /// @param[in] p_index Load index in registration order.
+        /// @param[in] p_parameters Parameter vector on the CPU.
+        void set_load_parameters(size_t p_index, Tensor p_parameters);
 
         /// Assembles the differentiable total potential of the elements and loads.
         /// @param[in] GC Independent generalized coordinates.
@@ -292,16 +260,15 @@ namespace torchfea
         /// @param[in] RGC Optional full state at which to evaluate the forces.
         /// @return Reduced residual retaining derivatives through the kinematic map.
         Tensor assemble_force(const Tensor &GC, const Tensor &RGC = {}) const;
-        /// Assembles the total potential and requested derivatives.
-        /// @param[in] p_generalized_coordinates Reduced translations and reference-point rotations.
-        /// @param[in] p_derivatives Requests the tangent and kinematic derivatives.
-        /// @param[in] RGC Optional full state at which to evaluate the contributions.
-        /// @return Energy and requested reduced equilibrium operators.
-        Evaluation evaluate(const Vector &p_generalized_coordinates, bool p_derivatives, const Tensor &RGC = {});
+        /// Assembles the reduced residual and sparse tangent.
+        /// @param[in] GC Independent coordinates.
+        /// @param[in] RGC Optional full state in assembly order.
+        /// @return Reduced residual and COO tangent indices and values on the assembly device.
+        std::tuple<Tensor, Tensor, Tensor> assemble_Stiffness_Matrix(const Tensor &GC, const Tensor &RGC = {}) const;
         /// Expands generalized coordinates to the nodal displacement field.
         /// @param[in] p_generalized_coordinates Reduced translations and reference-point rotations.
         /// @return Cartesian displacements in node order.
-        Tensor displacement(const Vector &p_generalized_coordinates) const;
+        Tensor displacement(const Tensor &p_generalized_coordinates) const;
 
       private:
         c10::intrusive_ptr<DefinitionRegistry> _parts = c10::make_intrusive<DefinitionRegistry>();
@@ -321,11 +288,12 @@ namespace torchfea
         std::vector<std::string> _boundarys_enabled; ///< Active boundary conditions applied after constraints.
         std::map<std::string, Tensor> m_part_nodes; ///< Local reference coordinates by authored part name.
         std::map<std::string, Instance> m_placed_instances; ///< Authored rigid placements by instance name.
-        std::shared_ptr<const ReducedCoordinates> m_reduction; ///< Active coordinate map of the compiled topology.
+        Tensor _RGC_to_GC; ///< Reduced index of every full coordinate, with -1 for eliminated components.
+        Tensor _fixed_coupled_dofs; ///< Coupled coordinates overwritten by boundary conditions.
         Tensor m_placed_nodes; ///< Undeformed placed nodes retaining the part and placement graphs.
         Tensor m_device_reference; ///< Reference nodes on the integration device.
         std::vector<Instance> _instances_enabled; ///< Enabled placements with initialized part data.
-        std::vector<RegisteredLoad> _loads_enabled; ///< Initialized loads with per-solve working parameters.
+        std::vector<std::shared_ptr<BaseLoad>> _loads_enabled; ///< Initialized loads with per-solve working parameters.
 
         /// Initializes enabled boundaries and orders constraints by their RGC dependencies.
         void _initialize_enabled_objects();
@@ -343,7 +311,7 @@ namespace torchfea
             const std::vector<std::string> &p_constraint_names, at::TensorList p_read_indices,
             at::TensorList p_write_indices);
 
-        /// Places the authored parts and initializes the assembly's active coordinate layout.
+        /// Places the authored parts and registers enabled conditions and loads.
         void _initialize_placed_model();
         /// Computes an instance's current reference node positions.
         /// @param[in] p_instance Editable instance supplying rotation and translation.
@@ -409,104 +377,24 @@ namespace torchfea
         /// @param[in] RGC_flat Flat redundant displacements and rotations.
         /// @return Shared views in assembly order.
         std::vector<Tensor> _RGC_fields(const Tensor &RGC_flat) const;
+        /// Assembles element and load contributions in the full redundant coordinate layout.
+        /// @param[in] RGC Redundant coordinate blocks in assembly order.
+        /// @param[in] if_onlyforce Skips tangent evaluation when requested.
+        /// @return Full residual and optional COO tangent entries.
+        std::tuple<Tensor, Tensor, Tensor> _assemble_generalized_Matrix(at::TensorList RGC,
+                                                                       bool if_onlyforce) const;
+        /// Applies constraints in reverse order and selects the retained coordinates.
+        /// @param[in] RGC Redundant coordinate blocks in assembly order.
+        /// @param[in] R Assembled full residual.
+        /// @param[in] K_indices Full tangent COO indices, if requested.
+        /// @param[in] K_values Full tangent values in index order, if requested.
+        /// @return Reduced residual and optional COO tangent indices and values.
+        std::tuple<Tensor, Tensor, Tensor> _assemble_reduced_Matrix(at::TensorList RGC, Tensor R,
+                                                                   Tensor K_indices, Tensor K_values) const;
+
         /// Sums the structural and load contributions to the total potential.
         /// @param[in] RGC Redundant coordinates in assembly order.
         /// @return Internal strain energy minus the work of the loads.
         Tensor _total_Potential_Energy(at::TensorList RGC) const;
-
-        /// Appends COO tangent entries in the full RGC layout.
-        /// @param[in] K_indices Index pairs of shape [2, nonzeros].
-        /// @param[in] K_values Tangent values in matching order.
-        /// @param[in] p_weight Weight of this contribution to the total potential.
-        /// @param[in,out] p_entries Triplets accumulated for all contributions.
-        void append_tangent(const Tensor &K_indices, const Tensor &K_values, double p_weight,
-                            std::vector<Triplet> &p_entries) const;
     };
-} // namespace torchfea
-
-namespace torchfea
-{
-    /// Stores the expanded state and the derivatives of the full RGC coordinate map.
-    struct Kinematics
-    {
-        Tensor m_position;
-        Tensor m_rgc; ///< Nodal displacements followed by reference-point translations and rotations.
-        Sparse m_jacobian;
-        // Per RP and rotation component pair: second derivative of the rotation.
-        using RotationHessian = std::array<Eigen::Matrix3d, 9>;
-        std::vector<RotationHessian> m_rotation_hessians;
-    };
-
-    class ReducedCoordinates
-    {
-        std::shared_ptr<const PlacedMesh> m_placed_mesh;
-        Tensor m_nodes; ///< Undeformed nodal coordinates used by the differentiable map.
-        std::vector<ReferencePoint> m_reference_points;
-        std::vector<int> m_owner, m_fixed, m_dof;
-        std::vector<int64_t> m_rgc_remain;
-        Tensor m_rgc_remain_index, m_fixed_coupled_dofs;
-        std::vector<Tensor> m_coupled_nodes;
-
-        /// Resolves active objects and builds the gather and scatter maps for the independent DOFs.
-        /// @param[in] p_assembly Assembly whose objects have been initialized.
-        void define_required_dofs(const Assembly &p_assembly);
-        /// Expands independent coordinates into the full coordinate vector.
-        ///
-        /// @param[in] p_gc Independent generalized coordinates.
-        /// @return Full coordinate vector, including constrained components.
-        Tensor expanded(const Tensor &p_gc) const;
-
-      public:
-        /// Indexes free nodes and coupled nodes in the assembly.
-        /// @param[in] p_model Assembly from which the coordinate layout is built.
-        explicit ReducedCoordinates(const Assembly &p_model);
-
-        /// Counts the independent generalized coordinates.
-        /// @return Number of free degrees of freedom.
-        int size() const;
-        /// Counts the redundant DOFs, including constrained and inactive coordinates.
-        /// @return Full RGC vector length.
-        size_t redundant_size() const { return m_dof.size(); }
-        /// Builds the index map from full to independent coordinates.
-        ///
-        /// @return Index map from full to independent coordinates.
-        Tensor full_to_reduced() const
-        {
-            return at::tensor(m_dof, at::kLong);
-        }
-
-        /// Maps the reduced state to nodal positions.
-        /// @param[in] p_generalized_coordinates Reduced translations and reference-point rotations.
-        /// @param[in] p_derivatives Requests the tangent and kinematic derivatives.
-        /// @param[in] RGC Optional full state supplying constrained entries for the kinematic derivatives.
-        /// @return Nodal positions and requested derivatives.
-        Kinematics evaluate(const Vector &p_generalized_coordinates, bool p_derivatives, const Tensor &RGC = {}) const;
-        /// Expands the state and applies its constraints on the tensor graph.
-        /// @param[in] p_gc Independent generalized coordinates.
-        /// @param[in] RGC Optional full state supplying constrained entries for the coordinate map.
-        /// @return Flat redundant displacements and rotations after applying constraints.
-        Tensor redundant_vector(const Tensor &p_gc, const Tensor &RGC = {}) const;
-        /// Reconstructs the individual redundant coordinate fields.
-        ///
-        /// @param[in] p_gc Independent generalized coordinates.
-        /// @return Individual redundant coordinate fields.
-        std::vector<Tensor> redundant(const Tensor &p_gc) const;
-        /// Gathers the independent components of the redundant fields.
-        ///
-        /// @param[in] p_fields Fields.
-        /// @return Independent components of the redundant fields.
-        Tensor reduced(at::TensorList p_fields) const;
-        /// Expands generalized coordinates using tensor operations that retain shape and state derivatives.
-        ///
-        /// @param[in] p_gc Independent generalized coordinates.
-        /// @return Cartesian nodal displacement in mesh order.
-        Tensor displacement(const Tensor &p_gc) const;
-
-        /// Contracts nodal forces with the second derivative of the rigid motion.
-        /// @param[in] p_kinematics Current coordinate map and its rotational curvature.
-        /// @param[in] p_force Residual in full RGC order.
-        /// @return Geometric stiffness contribution in reduced coordinates.
-        Sparse curvature(const Kinematics &p_kinematics, Eigen::Ref<const Vector> p_force) const;
-    };
-
 } // namespace torchfea

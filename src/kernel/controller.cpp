@@ -4,6 +4,14 @@
 #include "model/boundarys/boundary_condition.h"
 #include "model/boundarys/boundary_condition_rp.h"
 #include "model/elements/reference_cell.h"
+#include "model/loads/body_force.h"
+#include "model/loads/concentrate_force.h"
+#include "model/loads/contact.h"
+#include "model/loads/joint.h"
+#include "model/loads/moment.h"
+#include "model/loads/penalty_dof.h"
+#include "model/loads/pressure.h"
+#include "model/loads/spring.h"
 #include "source.hpp"
 #include <nlohmann/json.hpp>
 #include <algorithm>
@@ -51,7 +59,7 @@ namespace torchfea
         assembly.initialize();
     }
     StaticResult FEAController::solve(std::optional<std::reference_wrapper<std::ostream>> p_log,
-                                      const Vector &p_initial, bool if_initialize)
+                                      const Tensor &p_initial, bool if_initialize)
     {
         if (if_initialize)
             initialize();
@@ -106,13 +114,12 @@ namespace torchfea
             }
         }
         auto loads = nlohmann::json::array();
-        for (const auto &entry : assembly.m_loads)
+        for (const auto &[name, load] : assembly.m_loads)
         {
-            const auto &load = entry.object();
             auto attributes = nlohmann::json::object();
-            for (const auto &[name, value] : load._serialize())
-                attributes[name] = encode_field(value);
-            loads.push_back({entry.m_name, load_classes.at(static_cast<size_t>(load.kind())), std::move(attributes)});
+            for (const auto &[field, value] : load->_serialize())
+                attributes[field] = encode_field(value);
+            loads.push_back({name, load_classes.at(static_cast<size_t>(load->kind())), std::move(attributes)});
         }
         auto boundarys = nlohmann::json::array();
         for (const auto &[name, boundary] : assembly.m_boundaries)
@@ -320,62 +327,70 @@ namespace torchfea
             switch (kind)
             {
             case LoadKind::pressure:
-                assembly.add_load(name, Pressure(attributes.at("instance_name").get<std::string>(),
-                                                 attributes.at("surface_set").get<std::string>(),
-                                                 std::move(parameters)));
+                assembly.add_load(name, std::make_shared<Pressure>(
+                                            attributes.at("instance_name").get<std::string>(),
+                                            attributes.at("surface_set").get<std::string>(),
+                                            std::move(parameters)));
                 break;
             case LoadKind::body_force:
-                assembly.add_load(name, BodyForce(attributes.at("_instance_name").get<std::string>(),
-                                                 attributes.at("_element_name").get<std::string>(),
-                                                 std::move(parameters)));
+                assembly.add_load(name, std::make_shared<BodyForce>(
+                                            attributes.at("_instance_name").get<std::string>(),
+                                            attributes.at("_element_name").get<std::string>(),
+                                            std::move(parameters)));
                 break;
             case LoadKind::concentrated_force:
-                assembly.add_load(name, Concentrate_Force(reference, std::move(parameters)));
+                assembly.add_load(name, std::make_shared<Concentrate_Force>(reference, std::move(parameters)));
                 break;
             case LoadKind::moment:
-                assembly.add_load(name, Moment(reference, std::move(parameters)));
+                assembly.add_load(name, std::make_shared<Moment>(reference, std::move(parameters)));
                 break;
             case LoadKind::penalty_dof:
             {
                 const auto s = attributes.at("s").get<int64_t>();
                 if (reference >= 0)
-                    assembly.add_load(name, Penalty_DoF(reference, s, std::move(parameters)));
+                    assembly.add_load(name, std::make_shared<Penalty_DoF>(reference, s, std::move(parameters)));
                 else
-                    assembly.add_load(name, Penalty_DoF(attributes.at("obj_name").get<std::string>(), s,
-                                                       std::move(parameters)));
+                    assembly.add_load(name, std::make_shared<Penalty_DoF>(
+                                                attributes.at("obj_name").get<std::string>(), s,
+                                                std::move(parameters)));
                 break;
             }
             case LoadKind::spring_rp_rp:
-                assembly.add_load(name, Spring_RP_RP(reference, attributes.at("second_reference_index").get<int>(),
-                                                     std::move(parameters)));
+                assembly.add_load(name, std::make_shared<Spring_RP_RP>(
+                                            reference, attributes.at("second_reference_index").get<int>(),
+                                            std::move(parameters)));
                 break;
             case LoadKind::spring_rp_point:
-                assembly.add_load(name, Spring_RP_Point(reference, std::move(parameters)));
+                assembly.add_load(name, std::make_shared<Spring_RP_Point>(reference, std::move(parameters)));
                 break;
             case LoadKind::single_dof_joint:
-                assembly.add_load(name, SingleDoFJoint(reference, attributes.at("second_reference_index").get<int>(),
-                                                       std::move(parameters)));
+                assembly.add_load(name, std::make_shared<SingleDoFJoint>(
+                                            reference, attributes.at("second_reference_index").get<int>(),
+                                            std::move(parameters)));
                 break;
             case LoadKind::spherical_joint:
-                assembly.add_load(name, SphericalJoint(reference, attributes.at("second_reference_index").get<int>(),
-                                                       std::move(parameters)));
+                assembly.add_load(name, std::make_shared<SphericalJoint>(
+                                            reference, attributes.at("second_reference_index").get<int>(),
+                                            std::move(parameters)));
                 break;
             case LoadKind::contact:
-                assembly.add_load(name, Contact(attributes.at("instance_name1").get<std::string>(),
-                                                attributes.at("instance_name2").get<std::string>(),
-                                                attributes.at("surface_name1").get<std::string>(),
-                                                attributes.at("surface_name2").get<std::string>(),
-                                                std::move(parameters), attributes.at("mesh_size").get<double>(),
-                                                attributes.at("pair_batch_size").get<int64_t>()));
+                assembly.add_load(name, std::make_shared<Contact>(
+                                            attributes.at("instance_name1").get<std::string>(),
+                                            attributes.at("instance_name2").get<std::string>(),
+                                            attributes.at("surface_name1").get<std::string>(),
+                                            attributes.at("surface_name2").get<std::string>(),
+                                            std::move(parameters), attributes.at("mesh_size").get<double>(),
+                                            attributes.at("pair_batch_size").get<int64_t>()));
                 break;
             case LoadKind::contact_self:
-                assembly.add_load(name, ContactSelf(attributes.at("instance_name1").get<std::string>(),
-                                                    attributes.at("surface_name1").get<std::string>(),
-                                                    attributes.at("_ignore_min_normal").get<double>(),
-                                                    attributes.at("_ignore_max_normal").get<double>(),
-                                                    attributes.at("_initial_detact_ratio").get<double>(),
-                                                    std::move(parameters), attributes.at("mesh_size").get<double>(),
-                                                    attributes.at("pair_batch_size").get<int64_t>()));
+                assembly.add_load(name, std::make_shared<ContactSelf>(
+                                            attributes.at("instance_name1").get<std::string>(),
+                                            attributes.at("surface_name1").get<std::string>(),
+                                            attributes.at("_ignore_min_normal").get<double>(),
+                                            attributes.at("_ignore_max_normal").get<double>(),
+                                            attributes.at("_initial_detact_ratio").get<double>(),
+                                            std::move(parameters), attributes.at("mesh_size").get<double>(),
+                                            attributes.at("pair_batch_size").get<int64_t>()));
                 break;
             }
         }

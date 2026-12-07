@@ -67,7 +67,7 @@ namespace torchfea
                                          *rotation_matrix, *rotation_matrix})
                                  .reshape_as(Ka_element);
             const auto offsets = _index_matrix_coalesce.narrow(0, first_cell, count);
-            if (nodes.device().is_cpu() && Ka_element.scalar_type() == at::kDouble)
+            if (nodes.device().is_cpu() && Ka_element.scalar_type() == at::kDouble && !Ka_element.requires_grad())
                 add_cell_tangent(offsets, Ka_element, K_values);
             else
             {
@@ -113,6 +113,7 @@ namespace torchfea
                     indices[1][slot] = 3 * pair.second + column;
                 }
         _index_matrix_coalesce = offsets.to(nodes.device());
+        _indices_matrix = _indices_matrix.to(nodes.device());
     }
 
     void BaseElement::add_cell_tangent(const Tensor &p_offsets, const Tensor &p_tangent, Tensor &p_values) const

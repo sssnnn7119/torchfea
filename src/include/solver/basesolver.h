@@ -35,10 +35,6 @@ namespace torchfea
             std::size_t m_width;
         };
 
-        /// Counts the independent generalized coordinates of a compiled assembly.
-        /// @param[in] p_assembly Placed model with its active constraints.
-        /// @return Number of active reduced degrees of freedom.
-        static int reduced_size(const Assembly &p_assembly);
         /// Returns the elapsed time in seconds between two solver events.
         /// @param[in] p_start Starting time point.
         /// @param[in] p_end Ending time point.

@@ -16,6 +16,9 @@ namespace torchfea
         /// Identifies this spring for the assembly and its archive.
         /// @return Load kind of the spring.
         LoadKind kind() const override { return LoadKind::spring_rp_rp; }
+        /// Copies this load for an independent analysis.
+        /// @return Load with the same targets and parameter tensors.
+        std::shared_ptr<BaseLoad> clone() const override { return std::make_shared<Spring_RP_RP>(*this); }
         /// Checks that the movable endpoints belong to the assembly.
         /// @param[in] p_part Placed mesh containing the point layout.
         /// @param[in] p_reference_count Number of registered reference points.
@@ -70,6 +73,9 @@ namespace torchfea
         /// Identifies this spring for the assembly and its archive.
         /// @return Load kind of the spring.
         LoadKind kind() const override { return LoadKind::spring_rp_point; }
+        /// Copies this load for an independent analysis.
+        /// @return Load with the same targets and parameter tensors.
+        std::shared_ptr<BaseLoad> clone() const override { return std::make_shared<Spring_RP_Point>(*this); }
         /// Checks that the movable endpoints belong to the assembly.
         /// @param[in] p_part Placed mesh containing the point layout.
         /// @param[in] p_reference_count Number of registered reference points.

@@ -36,7 +36,7 @@ C/C++ 提示由 CMake Tools 提供，使用实际目标的头文件、编译宏�
 
 两个压力算例默认选择 CUDA，使用 CPU 时传入 `--device cpu`，指定显卡时传入 `--device cuda:1`。其他模型的静力求解器默认使用 CPU。Python 通过 `StaticImplicitSolver(device="cuda")` 选择设备，其他语言通过 `torchfea_static_solver_set_device(model, "cuda")` 设置。CUDA 运行需要 NVIDIA 驱动和带 CUDA 的 LibTorch，独立 C++ 程序从运行库搜索路径加载 Linux 的 `libtorch_cuda.so` 或 Windows 的 `torch_cuda.dll`。
 
-CUDA 模式在显卡上计算单元和压力的能量、解析残差、切线与节点稀疏组装。约束矩阵的约化在 CPU 上完成。Newton 步按旧版判据在 CUDA CG 与 CPU 稀疏直接求解之间切换，伴随方程使用 CPU 直接分解，残差对设计变量的导数沿同一条 LibTorch 计算图反传。C ABI 通过主机缓冲区交换数据。Python 侧的模型、压力和设计变量均使用 CPU 张量。即使选择 `device="cuda"`，`result.GC`、`result.displacement`、载荷雅可比和伴随灵敏度也都在 CPU；设计映射和目标函数回调直接操作 CPU 张量。
+CUDA 模式在显卡上计算单元和压力的能量、解析残差与切线。残差、刚度组装和约束约化使用同一设备上的 Tensor。Newton 步按旧版判据在 CUDA CG 与 CPU 稀疏直接求解之间切换。CG 直接读取设备上的稀疏矩阵，CPU 直接分解时才转换成 Eigen。伴随方程使用 CPU 直接分解，残差对设计变量的导数沿 LibTorch 计算图反传。C ABI 通过主机缓冲区交换数据。Python 侧的模型、压力和设计变量均使用 CPU 张量。即使选择 `device="cuda"`，`result.GC`、`result.displacement`、载荷雅可比和伴随灵敏度也都在 CPU。设计映射和目标函数回调直接操作 CPU 张量。
 
 图形版支持 `--render`，会离屏渲染这两个视图并将 PNG 写到输出目录。无 VTK 的机器默认构建无窗口版本，运行时使用 `--headless`。原生程序通过 [torchfea.h](include/torchfea.h) 调用 C99 ABI，同一接口适用于 C、C++ 和其他 FFI 调用方。运行时需提供与构建匹配的 LibTorch；使用系统动态 zlib 时也需提供其运行库。启用 PARDISO 的动态链接构建还需要对应的 oneMKL 运行库和线程运行库，原生 SDK 和 Python wheel 遵循同一要求。
 

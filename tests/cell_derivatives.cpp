@@ -53,10 +53,10 @@ namespace
         assembly.get_loads()->add("body", "", load);
 
         assembly.initialize();
-        const Vector zero = Vector::Zero(assembly.size());
-        const auto full_residual = assembly.evaluate(zero, true).m_residual;
+        const auto zero = at::zeros({assembly.size()}, at::kDouble);
+        const auto full_residual = assembly.assemble_force(zero);
         assembly.set_load_factor(0.5);
-        if (!assembly.evaluate(zero, true).m_residual.isApprox(0.5 * full_residual) ||
+        if (!at::allclose(assembly.assemble_force(zero), 0.5 * full_residual) ||
             assembly.load_parameters().back() != 1.)
             throw std::runtime_error("Load continuation changed the assembly's prescribed load");
         const auto first = controller.solve();
@@ -70,14 +70,14 @@ namespace
     /// Checks that direct and adjoint solves retain both triangles of a general tangent.
     void check_nonsymmetric_tangent()
     {
-        const std::array<Triplet, 4> entries{{{0, 0, 3.}, {0, 1, 5.}, {1, 0, -1.}, {1, 1, 4.}}};
-        Sparse tangent(2, 2);
-        tangent.setFromTriplets(entries.begin(), entries.end());
-        const Vector expected = (Vector(2) << 1.2, -0.7).finished();
+        const auto indices = at::tensor({0, 0, 1, 1, 0, 1, 0, 1}, at::kLong).view({2, 4});
+        const auto values = at::tensor({3., 5., -1., 4.}, at::kDouble);
+        const auto tangent = at::sparse_coo_tensor(indices, values, {2, 2}, values.options().layout(at::kSparse));
+        const auto expected = at::tensor({1.2, -0.7}, at::kDouble);
         SparseSolver solver;
         solver.factorize(tangent);
-        if (!solver.solve(tangent * expected).isApprox(expected) ||
-            !solver.solve_transposed(tangent.transpose() * expected).isApprox(expected))
+        if (!at::allclose(solver.solve(tangent.mm(expected.unsqueeze(1)).squeeze(1)), expected) ||
+            !at::allclose(solver.solve_transposed(tangent.t().mm(expected.unsqueeze(1)).squeeze(1)), expected))
             throw std::runtime_error("General tangent factors changed the direct or transposed system");
     }
 

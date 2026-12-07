@@ -89,6 +89,9 @@ namespace torchfea
         /// Identifies the load at the archive and C interfaces.
         /// @return Load kind of the single-DOF joint.
         LoadKind kind() const override { return LoadKind::single_dof_joint; }
+        /// Copies this load for an independent analysis.
+        /// @return Load with the same targets and parameter tensors.
+        std::shared_ptr<BaseLoad> clone() const override { return std::make_shared<SingleDoFJoint>(*this); }
 
       private:
         /// Projects motion onto the complement of the free direction.
@@ -116,6 +119,9 @@ namespace torchfea
         /// Identifies the load at the archive and C interfaces.
         /// @return Load kind of the spherical joint.
         LoadKind kind() const override { return LoadKind::spherical_joint; }
+        /// Copies this load for an independent analysis.
+        /// @return Load with the same targets and parameter tensors.
+        std::shared_ptr<BaseLoad> clone() const override { return std::make_shared<SphericalJoint>(*this); }
 
       private:
         /// Selects the translational part of the motion.

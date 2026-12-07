@@ -31,19 +31,32 @@ namespace torchfea
 
     void Couple::initialize(const Assembly &assembly)
     {
-        BaseObj::initialize(assembly);
-        const auto instance = assembly.get_instances()->get(instance_name);
-        const auto point = assembly.get_reference_points()->get(rp_name);
-        const auto part = assembly.get_parts()->get(instance->get_field(&InstanceMembers::m_part_name).value());
-        _indexNodes = std::get<0>(part->index_set(&MeshSetsMembers::m_set_nodes, set_nodes_name).sort());
-        _instance_RGC_index = instance->get_object_field(ObjectMembers::_RGC_index).value();
+        if (m_reference_point >= 0)
+        {
+            _instance_RGC_index = assembly.instance_RGC_index(instance_name);
+            _rp_index = assembly.reference_point_RGC_index(m_reference_point);
+            const auto &node_set = assembly.require_node_set(instance_name, set_nodes_name);
+            const auto nodes = std::get<0>(at::tensor(node_set, at::kLong).sort());
+            _indexNodes = nodes - assembly.index_start(_instance_RGC_index) / 3;
+            _ref_location = assembly.placed_nodes().index_select(0, nodes) -
+                            assembly.reference_points()[m_reference_point].node;
+        }
+        else
+        {
+            BaseObj::initialize(assembly);
+            const auto instance = assembly.get_instances()->get(instance_name);
+            const auto point = assembly.get_reference_points()->get(rp_name);
+            const auto part = assembly.get_parts()->get(instance->get_field(&InstanceMembers::m_part_name).value());
+            _indexNodes = std::get<0>(part->index_set(&MeshSetsMembers::m_set_nodes, set_nodes_name).sort());
+            _instance_RGC_index = instance->get_object_field(ObjectMembers::_RGC_index).value();
+            _rp_index = point->get_object_field(ObjectMembers::_RGC_index).value();
+            const auto nodes = placed_nodes(part->get_field(&PartMembers::m_nodes).value(),
+                                            instance->get_field(&InstanceMembers::m_rotation),
+                                            instance->get_field(&InstanceMembers::m_translation));
+            _ref_location = nodes.index_select(0, _indexNodes.to(at::kLong)) -
+                            point->get_field(&ReferencePointMembers::m_node).value();
+        }
         _couple_index = _instance_RGC_index;
-        _rp_index = point->get_object_field(ObjectMembers::_RGC_index).value();
-        const auto nodes = placed_nodes(part->get_field(&PartMembers::m_nodes).value(),
-                                        instance->get_field(&InstanceMembers::m_rotation),
-                                        instance->get_field(&InstanceMembers::m_translation));
-        _ref_location = nodes.index_select(0, _indexNodes.to(at::kLong)) -
-                        point->get_field(&ReferencePointMembers::m_node).value();
         const auto offsets = assembly.offsets();
         m_node_start = offsets.at(_instance_RGC_index);
         m_rp_start = offsets.at(_rp_index);

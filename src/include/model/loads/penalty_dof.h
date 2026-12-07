@@ -21,6 +21,9 @@ namespace torchfea
         /// Identifies this load when exported or queried through the C interface.
         /// @return Penalty load kind for either target type.
         LoadKind kind() const override { return LoadKind::penalty_dof; }
+        /// Copies this load for an independent analysis.
+        /// @return Load with the same targets and parameter tensors.
+        std::shared_ptr<BaseLoad> clone() const override { return std::make_shared<Penalty_DoF>(*this); }
 
         /// Validates the selected object's local coordinate.
         /// @param[in] p_part Placed mesh containing the instance ranges.

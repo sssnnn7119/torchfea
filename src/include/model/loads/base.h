@@ -1,6 +1,7 @@
 #pragma once
 #include "model/obj_base.h"
 #include "utils/tensor.h"
+#include <memory>
 #include <span>
 #include <utility>
 #include <variant>
@@ -29,6 +30,9 @@ namespace torchfea
         /// Returns the numerical load type used at the archive and C boundaries.
         /// @return Kind of this load.
         virtual LoadKind kind() const = 0;
+        /// Copies the concrete load for an independent analysis or parameter update.
+        /// @return Load object with the same prescribed data and integration state.
+        virtual std::shared_ptr<BaseLoad> clone() const = 0;
         /// Returns the current parameters.
         /// @return Borrowed parameter tensor retaining design derivatives.
         const Tensor &parameters() const { return _parameters; }

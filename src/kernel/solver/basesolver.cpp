@@ -19,11 +19,6 @@ namespace torchfea
         return {};
     }
 
-    int BaseSolver::reduced_size(const Assembly &p_assembly)
-    {
-        return ReducedCoordinates(p_assembly).size();
-    }
-
     double BaseSolver::elapsed(SolverClock::time_point p_start, SolverClock::time_point p_end)
     {
         return std::chrono::duration<double>(p_end - p_start).count();

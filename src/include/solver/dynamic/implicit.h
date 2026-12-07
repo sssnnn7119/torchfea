@@ -1,7 +1,6 @@
 #pragma once
 #include "solver/basesolver.h"
 #include "solver/dynamic/result.h"
-#include "types/sparse.h"
 
 namespace torchfea
 {
@@ -44,9 +43,9 @@ namespace torchfea
         /// @param[in,out] p_potential_energy Assembly energy at the displacement iterate.
         /// @param[in,out] p_report_coordinates Coordinates retained for solver diagnostics.
         /// @return Accepted displacement at the end of the increment.
-        Vector _solve_iteration(Assembly &p_potential, const Vector &p_previous, const Vector &p_predictor,
-                                 const Sparse &p_inertia, double &p_potential_energy,
-                                 std::optional<Vector> &p_report_coordinates) const;
+        Tensor _solve_iteration(Assembly &p_potential, const Tensor &p_previous, const Tensor &p_predictor,
+                                 const Tensor &p_inertia, double &p_potential_energy,
+                                 std::optional<Tensor> &p_report_coordinates) const;
         /// Prints the Newmark iteration table.
         /// @param[in] p_iteration One-based nonlinear iteration number.
         /// @param[in] p_alpha Accepted line-search step size.

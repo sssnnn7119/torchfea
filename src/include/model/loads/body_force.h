@@ -15,6 +15,9 @@ namespace torchfea
         /// Identifies this load when exported or queried through the C interface.
         /// @return Body force load kind.
         LoadKind kind() const override { return LoadKind::body_force; }
+        /// Copies this load for an independent analysis.
+        /// @return Load with the same targets and parameter tensors.
+        std::shared_ptr<BaseLoad> clone() const override { return std::make_shared<BodyForce>(*this); }
 
         /// Checks that the selected solid block belongs to the placed mesh.
         /// @param[in] p_part Placed mesh with named element blocks.

@@ -12,7 +12,14 @@
 #include <string_view>
 #include <unordered_map>
 
-#include "model/loads/base.h"
+#include "model/loads/body_force.h"
+#include "model/loads/concentrate_force.h"
+#include "model/loads/contact.h"
+#include "model/loads/joint.h"
+#include "model/loads/moment.h"
+#include "model/loads/penalty_dof.h"
+#include "model/loads/pressure.h"
+#include "model/loads/spring.h"
 #include <torch/csrc/autograd/autograd.h>
 #include <limits>
 #include <type_traits>
@@ -79,7 +86,7 @@ namespace torchfea
         _RGC_list_indexStart = std::move(offsets);
         _RGC = std::move(coordinate_blocks);
         _RGC_size = std::move(RGC_size);
-        m_reduction.reset();
+        _RGC_to_GC.reset();
 
         for (const auto &[name, part] : _parts->entries())
             prepare_part(*part);
@@ -89,6 +96,7 @@ namespace torchfea
 
         _initialize_enabled_objects();
         _initialize_placed_model();
+        define_required_DoFs();
         _initialize_evaluation(true);
     }
 
@@ -99,6 +107,7 @@ namespace torchfea
         link_instance_parts();
         _initialize_enabled_objects();
         _initialize_placed_model();
+        define_required_DoFs();
         _initialize_evaluation(true);
     }
 
@@ -117,36 +126,14 @@ namespace torchfea
 
     void Assembly::initialize_placed_mesh(bool p_with_tangent)
     {
-        TORCH_CHECK_VALUE(_GC_list_indexStart.empty(), "Use initialize() for an editable assembly");
-        m_reduction = std::make_shared<const ReducedCoordinates>(*this);
 
-        _RGC_size.clear();
-        _RGC_list_indexStart.assign(1, 0);
-        const auto &mesh = placed_mesh();
-        const auto add_instance = [&](int64_t node_count) {
-            _RGC_size.push_back({node_count, 3});
-            _RGC_list_indexStart.push_back(_RGC_list_indexStart.back() + 3 * node_count);
-        };
-        if (mesh.m_instance_order.empty() && !mesh.m_name.empty())
-            add_instance(static_cast<int64_t>(mesh.m_nodes.size()));
-        else
-            for (const auto &name : mesh.m_instance_order)
-                add_instance(static_cast<int64_t>(mesh.m_instance_sizes.at(name)));
-        for (size_t rp_index = 0; rp_index < m_reference_points.size(); ++rp_index)
-        {
-            _RGC_size.push_back({6});
-            _RGC_list_indexStart.push_back(_RGC_list_indexStart.back() + 6);
-        }
-
-        const auto retained = m_reduction->full_to_reduced().ge(0);
-        _RGC_remain_index = _RGC_fields(retained);
-        _RGC_remain_index_flatten = at::nonzero(retained).flatten();
+        define_required_DoFs();
         _initialize_evaluation(p_with_tangent);
     }
 
     Assembly Assembly::snapshot(const std::optional<at::Tensor> &p_load_parameters) const
     {
-        TORCH_CHECK_VALUE(m_reduction, "Initialize the assembly before creating a solver snapshot");
+        TORCH_CHECK_VALUE(_RGC_to_GC.defined(), "Initialize the assembly before creating a solver snapshot");
         auto snapshot = analysis_copy();
         snapshot.m_work_conditions = get_work_conditions();
         snapshot.set_placed_nodes(nodes().to(at::kDouble).contiguous());
@@ -170,17 +157,18 @@ namespace torchfea
         result.m_node_set_changes = m_node_set_changes;
         result.m_disabled_instances = m_disabled_instances;
         result.m_material_overrides = m_material_overrides;
-        result.m_loads = m_loads;
         result.m_boundaries = m_boundaries;
         result.m_reference_points = m_reference_points;
         result.m_constraints = m_constraints;
         result.m_work_conditions = m_work_conditions;
         result.m_part_nodes = m_part_nodes;
         result.m_placed_instances = m_placed_instances;
-        for (auto &entry : result.m_loads)
+        result.m_loads.reserve(m_loads.size());
+        for (const auto &[name, load] : m_loads)
         {
-            auto &load = entry.object();
-            load.set_parameters(load.parameters().clone());
+            auto copy = load->clone();
+            copy->set_parameters(load->parameters().clone());
+            result.m_loads.emplace_back(name, std::move(copy));
         }
         return result;
     }
@@ -192,9 +180,9 @@ namespace torchfea
 
     at::Tensor Assembly::generalized_coordinates() const
     {
-        TORCH_CHECK_VALUE(m_reduction, "Initialize the assembly before reading its coordinates");
+        TORCH_CHECK_VALUE(_RGC_to_GC.defined(), "Initialize the assembly before reading its coordinates");
         if (_RGC.empty())
-            return nodes().new_zeros({m_reduction->size()});
+            return nodes().new_zeros({size()});
         return _RGC2GC(_RGC);
     }
 
@@ -206,37 +194,26 @@ namespace torchfea
 
     std::vector<at::Tensor> Assembly::_GC2RGC(const at::Tensor &GC) const
     {
-        TORCH_CHECK_VALUE(m_reduction && GC.dim() == 1 && GC.numel() == m_reduction->size(),
+        TORCH_CHECK_VALUE(_RGC_to_GC.defined() && GC.dim() == 1 && GC.numel() == size(),
                           "Invalid generalized coordinate count");
-        if (_GC_list_indexStart.empty())
-            return _RGC_fields(m_reduction->redundant_vector(GC));
-
-        std::vector<Tensor> RGC;
-        RGC.reserve(_RGC_size.size());
-        for (size_t index = 0; index < _RGC_size.size(); ++index)
+        const auto retained = _RGC_remain_index_flatten.to(GC.device());
+        auto coordinates = GC.new_zeros({_RGC_list_indexStart.back()}).index_copy(0, retained, GC);
+        auto RGC = _RGC_fields(coordinates);
+        for (const auto &constraint : m_constraints)
+            RGC = constraint.modify_RGC(std::move(RGC));
+        if (_fixed_coupled_dofs.numel())
         {
-            const auto first = _GC_list_indexStart[index];
-            const auto last = _GC_list_indexStart[index + 1];
-            auto field = GC.new_zeros(_RGC_size[index]);
-            field.index_put_({_RGC_remain_index[index].to(GC.device())}, GC.slice(0, first, last));
-            RGC.push_back(std::move(field));
-        }
-        for (const auto &name : _constraints_forward)
-        {
-            const auto [index, value] = condition_coordinate(_constraints->get(name), RGC);
-            RGC.at(index) = value;
-        }
-        for (const auto &name : _boundarys_enabled)
-        {
-            const auto [index, value] = condition_coordinate(_boundarys->get(name), RGC);
-            RGC.at(index) = value;
+            std::vector<Tensor> flattened;
+            for (const auto &field : RGC)
+                flattened.push_back(field.flatten());
+            RGC = _RGC_fields(at::cat(flattened).index_fill(0, _fixed_coupled_dofs.to(GC.device()), 0));
         }
         return RGC;
     }
 
     at::Tensor Assembly::_RGC2GC(const std::vector<at::Tensor> &RGC) const
     {
-        TORCH_CHECK_VALUE(m_reduction && RGC.size() == _RGC_size.size(),
+        TORCH_CHECK_VALUE(_RGC_to_GC.defined() && RGC.size() == _RGC_size.size(),
                           "Invalid redundant coordinate block count");
         if (RGC.empty())
             return at::empty({0}, at::kDouble);
@@ -249,14 +226,14 @@ namespace torchfea
 
     std::vector<at::Tensor> Assembly::retained_dofs() const
     {
-        TORCH_CHECK_VALUE(m_reduction, "Initialize the assembly before reading its coordinate mask");
+        TORCH_CHECK_VALUE(_RGC_to_GC.defined(), "Initialize the assembly before reading its coordinate mask");
         return _RGC_remain_index;
     }
 
     int Assembly::size() const
     {
-        TORCH_CHECK_VALUE(m_reduction, "Initialize the assembly before reading its coordinates");
-        return m_reduction->size();
+        TORCH_CHECK_VALUE(_RGC_to_GC.defined(), "Initialize the assembly before reading its coordinates");
+        return static_cast<int>(_RGC_remain_index_flatten.numel());
     }
 
     int64_t Assembly::instance_RGC_index(const std::string &instance_name) const
@@ -298,7 +275,7 @@ namespace torchfea
                 mesh->m_nodes[node][axis] = rows[node][axis];
         m_placed_mesh = std::move(mesh);
         m_placed_nodes = std::move(p_nodes);
-        m_reduction.reset();
+        _RGC_to_GC.reset();
         m_device_reference.reset();
         invalidate_part_geometry();
     }
@@ -366,21 +343,21 @@ namespace torchfea
         m_constraints.push_back(std::move(p_constraint));
     }
 
-    void Assembly::add_load(std::string p_name, RegisteredLoad::Model p_load)
+    void Assembly::add_load(std::string p_name, std::shared_ptr<const BaseLoad> p_load)
     {
-        RegisteredLoad entry{std::move(p_name), std::move(p_load)};
-        const auto &load = entry.object();
-        const auto values = load.values();
-        if (!m_placed_mesh || values.size() != torchfea::load_parameter_count(load.kind()) ||
+        if (!m_placed_mesh || !p_load)
+            throw std::invalid_argument("Invalid load");
+        const auto values = p_load->values();
+        if (values.size() != torchfea::load_parameter_count(p_load->kind()) ||
             !std::all_of(values.begin(), values.end(),
                          [](double p_value) { return std::isfinite(p_value); }))
             throw std::invalid_argument("Invalid load parameters");
-        load.validate_target(*m_placed_mesh, m_reference_points.size());
-        if (entry.m_name.empty() || std::any_of(m_loads.begin(), m_loads.end(), [&](const RegisteredLoad &p_other) {
-                return p_other.m_name == entry.m_name;
+        p_load->validate_target(*m_placed_mesh, m_reference_points.size());
+        if (p_name.empty() || std::ranges::any_of(m_loads, [&](const auto &p_entry) {
+                return p_entry.first == p_name;
             }))
             throw std::invalid_argument("Empty or duplicate load name");
-        m_loads.push_back(std::move(entry));
+        m_loads.emplace_back(std::move(p_name), std::move(p_load));
     }
 
     WorkCondition Assembly::get_work_conditions() const
@@ -428,27 +405,25 @@ namespace torchfea
 
     void Assembly::set_load_factor(double factor)
     {
-        for (auto &entry : _loads_enabled)
-            std::visit([factor](auto &load) {
-                if constexpr (std::is_base_of_v<ContinuousLoad, std::decay_t<decltype(load)>>)
-                    load.continuation_factor(factor);
-            }, entry.m_model);
+        for (const auto &load : _loads_enabled)
+            if (const auto continuous = std::dynamic_pointer_cast<ContinuousLoad>(load))
+                continuous->continuation_factor(factor);
     }
 
     size_t Assembly::load_parameter_count() const
     {
         size_t count = 0;
-        for (const auto &load : m_loads)
-            count += load.object().values().size();
+        for (const auto &[name, load] : m_loads)
+            count += load->parameters().numel();
         return count;
     }
 
     std::vector<double> Assembly::load_parameters() const
     {
         std::vector<double> values;
-        for (const auto &load : m_loads)
+        for (const auto &[name, load] : m_loads)
         {
-            const auto prescribed = load.object().values();
+            const auto prescribed = load->values();
             values.insert(values.end(), prescribed.begin(), prescribed.end());
         }
         return values;
@@ -461,96 +436,60 @@ namespace torchfea
                               values.numel() == static_cast<int64_t>(load_parameter_count()) &&
                               at::isfinite(values).all().item<bool>(),
                           "Invalid assembly load parameters");
+        auto updated = m_loads;
         int64_t offset = 0;
-        for (auto &entry : m_loads)
+        for (auto &[name, load] : updated)
         {
-            auto &load = entry.object();
-            const auto count = load.parameters().numel();
-            load.set_parameters(values.narrow(0, offset, count).clone());
+            const auto count = load->parameters().numel();
+            auto copy = load->clone();
+            copy->set_parameters(values.narrow(0, offset, count).clone());
+            load = std::move(copy);
             offset += count;
         }
+        m_loads = std::move(updated);
+        m_device_reference.reset();
+    }
+
+    void Assembly::set_load_parameters(size_t p_index, Tensor p_parameters)
+    {
+        auto &load = m_loads.at(p_index).second;
+        auto copy = load->clone();
+        copy->set_parameters(std::move(p_parameters));
+        load = std::move(copy);
         m_device_reference.reset();
     }
 
     Tensor Assembly::potential_energy(const Tensor &GC, const Tensor &RGC) const
     {
-        TORCH_CHECK_VALUE(m_device_reference.defined(), "Initialize assembly evaluation before computing energy");
-        const auto RGC_flat = (RGC.defined() ? RGC : m_reduction->redundant_vector(GC)).to(m_device);
-        return (_total_Potential_Energy(_RGC_fields(RGC_flat)) + RGC_flat.narrow(0, 0, 0).sum())
-            .to(GC.device());
+        TORCH_CHECK_VALUE(m_device_reference.defined(), "Initialize the assembly before computing energy");
+        const auto coordinates = GC.to(m_device);
+        const auto fields = RGC.defined() ? _RGC_fields(RGC.to(m_device)) : _GC2RGC(coordinates);
+        return (_total_Potential_Energy(fields) + coordinates.narrow(0, 0, 0).sum()).to(GC.device());
     }
 
     Tensor Assembly::assemble_force(const Tensor &GC, const Tensor &RGC) const
     {
-        TORCH_CHECK_VALUE(m_device_reference.defined(), "Initialize assembly evaluation before assembling forces");
-        const auto rgc = m_reduction->redundant_vector(GC, RGC);
-        const auto RGC_flat = (RGC.defined() ? RGC : rgc).to(m_device);
-        const auto fields = _RGC_fields(RGC_flat);
-        auto R0 = at::zeros_like(RGC_flat);
-        for (const auto &ins : _instances_enabled)
-        {
-            const auto entries = ins.structural_stiffness(fields, true);
-            if (!entries.empty())
-                R0 = R0.index_add(0, entries[0], entries[1]);
-        }
-        for (const auto &entry : _loads_enabled)
-        {
-            const auto entries = entry.object().get_stiffness(fields, true);
-            if (!entries.empty())
-                R0 = R0.index_add(0, entries[0], -entries[1]);
-        }
-
-        // Applies the transpose of the coordinate map while retaining reference geometry derivatives.
-        return torch::autograd::grad({rgc}, {GC}, {R0.to(GC.device())}, true, true).front();
+        TORCH_CHECK_VALUE(m_device_reference.defined(), "Initialize the assembly before assembling forces");
+        const auto fields = RGC.defined() ? _RGC_fields(RGC.to(m_device)) : _GC2RGC(GC.to(m_device));
+        auto [force, indices, values] = _assemble_generalized_Matrix(fields, true);
+        auto [residual, reduced_indices, reduced_values] = _assemble_reduced_Matrix(fields, std::move(force), {}, {});
+        return (residual + GC.narrow(0, 0, 0).sum().to(residual.device())).to(GC.device());
     }
 
-    Evaluation Assembly::evaluate(const Vector &p_generalized_coordinates, bool p_derivatives, const Tensor &RGC)
+    std::tuple<Tensor, Tensor, Tensor> Assembly::assemble_Stiffness_Matrix(const Tensor &GC, const Tensor &RGC) const
     {
-        TORCH_CHECK_VALUE(m_device_reference.defined(), "Initialize assembly evaluation before assembling the response");
-        at::AutoGradMode enable_grad(p_derivatives);
-        const auto kinematics = m_reduction->evaluate(p_generalized_coordinates, p_derivatives, RGC);
-        const auto RGC_flat = (RGC.defined() ? RGC : kinematics.m_rgc).to(m_device);
-        const auto fields = _RGC_fields(RGC_flat);
-        Evaluation evaluation;
-        evaluation.m_energy = _total_Potential_Energy(fields).item<double>();
-        if (!p_derivatives)
-            return evaluation;
-
-        auto force = at::zeros_like(RGC_flat);
-        std::vector<Triplet> tangent_entries;
-        for (const auto &ins : _instances_enabled)
-        {
-            const auto entries = ins.structural_stiffness(fields);
-            if (entries.empty())
-                continue;
-            force.index_add_(0, entries[0], entries[1]);
-            append_tangent(entries[2], entries[3], 1., tangent_entries);
-        }
-        for (const auto &entry : _loads_enabled)
-        {
-            const auto entries = entry.object().get_stiffness(fields);
-            if (entries.empty())
-                continue;
-            force.index_add_(0, entries[0], -entries[1]);
-            append_tangent(entries[2], entries[3], -1., tangent_entries);
-        }
-
-        const auto host_force = force.cpu().contiguous();
-        const Eigen::Map<const Vector> residual(host_force.const_data_ptr<double>(), host_force.numel());
-        const auto dof_count = m_reduction->redundant_size();
-        Sparse tangent(dof_count, dof_count);
-        tangent.setFromTriplets(tangent_entries.begin(), tangent_entries.end());
-        const Sparse transpose = kinematics.m_jacobian.transpose();
-        evaluation.m_residual = transpose * residual;
-        evaluation.m_tangent = transpose * (tangent * kinematics.m_jacobian) +
-                               m_reduction->curvature(kinematics, residual);
-        return evaluation;
+        TORCH_CHECK_VALUE(m_device_reference.defined(), "Initialize the assembly before assembling stiffness");
+        const auto fields = RGC.defined() ? _RGC_fields(RGC.to(m_device)) : _GC2RGC(GC.to(m_device));
+        auto [force, indices, values] = _assemble_generalized_Matrix(fields, false);
+        return _assemble_reduced_Matrix(fields, std::move(force), std::move(indices), std::move(values));
     }
 
-    Tensor Assembly::displacement(const Vector &p_generalized_coordinates) const
+    Tensor Assembly::displacement(const Tensor &p_generalized_coordinates) const
     {
-        TORCH_CHECK_VALUE(m_device_reference.defined(), "Initialize assembly evaluation before computing displacement");
-        return m_reduction->evaluate(p_generalized_coordinates, false).m_position - placed_nodes();
+        const auto RGC = _GC2RGC(p_generalized_coordinates);
+        const auto instances = reference_point_RGC_index(0);
+        std::vector<Tensor> nodal(RGC.begin(), RGC.begin() + instances);
+        return nodal.empty() ? p_generalized_coordinates.new_empty({0, 3}) : at::cat(nodal);
     }
 
     void Assembly::_initialize_enabled_objects()
@@ -637,6 +576,91 @@ namespace torchfea
         return forward;
     }
 
+    void Assembly::define_required_DoFs()
+    {
+        if (_RGC_list_indexStart.empty())
+        {
+            _RGC_size.clear();
+            _RGC_list_indexStart.assign(1, 0);
+            const auto &mesh = placed_mesh();
+            const auto add_instance = [&](int64_t node_count) {
+                _RGC_size.push_back({node_count, 3});
+                _RGC_list_indexStart.push_back(_RGC_list_indexStart.back() + 3 * node_count);
+            };
+            if (mesh.m_instance_order.empty() && !mesh.m_name.empty())
+                add_instance(static_cast<int64_t>(mesh.m_nodes.size()));
+            else
+                for (const auto &name : mesh.m_instance_order)
+                    add_instance(static_cast<int64_t>(mesh.m_instance_sizes.at(name)));
+            for (size_t rp_index = 0; rp_index < m_reference_points.size(); ++rp_index)
+            {
+                _RGC_size.push_back({6});
+                _RGC_list_indexStart.push_back(_RGC_list_indexStart.back() + 6);
+            }
+        }
+        const auto &mesh = placed_mesh();
+        const auto nodes = mesh.m_nodes.size();
+        const auto references = m_reference_points.size();
+        const auto full_size = _RGC_list_indexStart.back();
+        TORCH_CHECK_VALUE(full_size <= std::numeric_limits<int>::max(),
+                          "Reduced coordinate count exceeds 32-bit indexing");
+        std::vector<bool> active(full_size, false);
+        for (const auto &[name, cells] : mesh.m_cells)
+            if (block_enabled(name))
+                for (const int node : cells)
+                    std::fill_n(active.begin() + 3 * node, 3, true);
+        for (const auto &[name, load] : m_loads)
+            load->mark_dofs(mesh, active);
+
+        std::vector<int> owners(nodes, -1), fixed_nodes(nodes), fixed_references(references);
+        for (auto &constraint : m_constraints)
+        {
+            constraint.assign_owners(*this, references, owners);
+            constraint.initialize(*this);
+        }
+        for (const auto &[name, boundary] : m_boundaries)
+            boundary->apply(*this, fixed_nodes, fixed_references);
+
+        std::vector<int64_t> fixed_coupled_dofs;
+        for (size_t node = 0; node < nodes; ++node)
+        {
+            const auto owner = owners[node];
+            if (owner >= 0)
+            {
+                std::fill_n(active.begin() + 3 * nodes + 6 * owner, 6, true);
+                std::fill_n(active.begin() + 3 * node, 3, false);
+            }
+            for (int axis = 0; axis < 3; ++axis)
+                if (fixed_nodes[node] & (1 << axis))
+                {
+                    active[3 * node + axis] = false;
+                    if (owner >= 0)
+                        fixed_coupled_dofs.push_back(3 * node + axis);
+                }
+        }
+        for (size_t rp = 0; rp < references; ++rp)
+            for (int axis = 0; axis < 6; ++axis)
+                if (fixed_references[rp] & (1 << axis))
+                    active[3 * nodes + 6 * rp + axis] = false;
+
+        std::vector<int64_t> retained, full_to_reduced(full_size, -1);
+        _GC_list_indexStart.assign(1, 0);
+        for (size_t block = 0; block < _RGC_size.size(); ++block)
+        {
+            for (auto dof = _RGC_list_indexStart[block]; dof < _RGC_list_indexStart[block + 1]; ++dof)
+                if (active[dof])
+                {
+                    full_to_reduced[dof] = retained.size();
+                    retained.push_back(dof);
+                }
+            _GC_list_indexStart.push_back(retained.size());
+        }
+        _RGC_to_GC = at::tensor(full_to_reduced, at::kLong);
+        _RGC_remain_index = _RGC_fields(_RGC_to_GC.ge(0));
+        _RGC_remain_index_flatten = at::tensor(retained, at::kLong);
+        _fixed_coupled_dofs = at::tensor(fixed_coupled_dofs, at::kLong);
+    }
+
     void Assembly::_initialize_placed_model()
     {
         // Place the part meshes before remapping their local index tables.
@@ -713,20 +737,6 @@ namespace torchfea
         for (const auto &[name, definition] : _loads->entries())
             if (is_enabled(*definition))
                 place_load(compiled_assembly, name, *definition);
-        auto reduction = std::make_shared<const ReducedCoordinates>(compiled_assembly);
-        auto retained = reduction->full_to_reduced().ge(0);
-        auto _RGC_remain_index_flatten_next = at::nonzero(retained).flatten();
-        std::vector<Tensor> RGC_remain_index;
-        std::vector<int64_t> GC_list_indexStart{0};
-        RGC_remain_index.reserve(_RGC_size.size());
-        for (size_t index = 0; index < _RGC_size.size(); ++index)
-        {
-            const auto start = _RGC_list_indexStart[index];
-            const auto size = _RGC_list_indexStart[index + 1] - start;
-            auto mask = retained.narrow(0, start, size).view(_RGC_size[index]);
-            GC_list_indexStart.push_back(GC_list_indexStart.back() + mask.count_nonzero().item<int64_t>());
-            RGC_remain_index.push_back(std::move(mask));
-        }
         m_placed_mesh = std::move(compiled_assembly.m_placed_mesh);
         m_placed_nodes = std::move(compiled_assembly.m_placed_nodes);
         m_disabled_instances = std::move(compiled_assembly.m_disabled_instances);
@@ -738,10 +748,6 @@ namespace torchfea
         m_material_overrides = std::move(compiled_assembly.m_material_overrides);
         m_part_nodes = std::move(compiled_assembly.m_part_nodes);
         m_placed_instances = std::move(compiled_assembly.m_placed_instances);
-        m_reduction = std::move(reduction);
-        _RGC_remain_index_flatten = std::move(_RGC_remain_index_flatten_next);
-        _RGC_remain_index = std::move(RGC_remain_index);
-        _GC_list_indexStart = std::move(GC_list_indexStart);
     }
 
     Tensor Assembly::instance_coordinates(const DefinitionFields &p_instance, const DefinitionFields &p_part)
@@ -858,14 +864,16 @@ namespace torchfea
         switch (*kind)
         {
         case LoadKind::pressure:
-            p_snapshot.add_load(p_name,
-                                Pressure(p_definition.get_field(&SelectionMembers::m_instance_name).value(),
-                                         p_definition.get_field(&LoadMembers::m_surface_set).value(), parameters));
+            p_snapshot.add_load(p_name, std::make_shared<Pressure>(
+                                            p_definition.get_field(&SelectionMembers::m_instance_name).value(),
+                                            p_definition.get_field(&LoadMembers::m_surface_set).value(),
+                                            parameters));
             break;
         case LoadKind::body_force:
-            p_snapshot.add_load(p_name,
-                                BodyForce(p_definition.get_field(&BodyForceMembers::m_instance_name).value(),
-                                          p_definition.get_field(&BodyForceMembers::m_element_name).value(), parameters));
+            p_snapshot.add_load(p_name, std::make_shared<BodyForce>(
+                                            p_definition.get_field(&BodyForceMembers::m_instance_name).value(),
+                                            p_definition.get_field(&BodyForceMembers::m_element_name).value(),
+                                            parameters));
             break;
         case LoadKind::penalty_dof:
         {
@@ -874,9 +882,9 @@ namespace torchfea
             TORCH_CHECK_VALUE(target == "instance" || target == "rp", "Penalty target has no coordinate block");
             const auto local_dof = p_definition.get_field(&PenaltyDoFMembers::m_local_dof).value();
             if (target == "rp")
-                p_snapshot.add_load(p_name, Penalty_DoF(reference_index(name), local_dof, parameters));
+                p_snapshot.add_load(p_name, std::make_shared<Penalty_DoF>(reference_index(name), local_dof, parameters));
             else
-                p_snapshot.add_load(p_name, Penalty_DoF(name, local_dof, parameters));
+                p_snapshot.add_load(p_name, std::make_shared<Penalty_DoF>(name, local_dof, parameters));
             break;
         }
         case LoadKind::concentrated_force:
@@ -888,35 +896,35 @@ namespace torchfea
         {
             const auto reference = reference_index(p_definition.get_field(&SelectionMembers::m_rp_name).value());
             if (*kind == LoadKind::concentrated_force)
-                p_snapshot.add_load(p_name, Concentrate_Force(reference, parameters));
+                p_snapshot.add_load(p_name, std::make_shared<Concentrate_Force>(reference, parameters));
             else if (*kind == LoadKind::moment)
-                p_snapshot.add_load(p_name, Moment(reference, parameters));
+                p_snapshot.add_load(p_name, std::make_shared<Moment>(reference, parameters));
             else if (*kind == LoadKind::spring_rp_point)
-                p_snapshot.add_load(p_name, Spring_RP_Point(reference, parameters));
+                p_snapshot.add_load(p_name, std::make_shared<Spring_RP_Point>(reference, parameters));
             else
             {
                 const auto second = reference_index(p_definition.get_field(&SelectionMembers::m_second_rp_name).value());
                 if (*kind == LoadKind::spring_rp_rp)
-                    p_snapshot.add_load(p_name, Spring_RP_RP(reference, second, parameters));
+                    p_snapshot.add_load(p_name, std::make_shared<Spring_RP_RP>(reference, second, parameters));
                 else if (*kind == LoadKind::single_dof_joint)
-                    p_snapshot.add_load(p_name, SingleDoFJoint(reference, second, parameters));
+                    p_snapshot.add_load(p_name, std::make_shared<SingleDoFJoint>(reference, second, parameters));
                 else
-                    p_snapshot.add_load(p_name, SphericalJoint(reference, second, parameters));
+                    p_snapshot.add_load(p_name, std::make_shared<SphericalJoint>(reference, second, parameters));
             }
             break;
         }
         case LoadKind::contact:
-            p_snapshot.add_load(p_name,
-                                Contact(p_definition.get("instance_name1").toStringRef(),
-                                        p_definition.get("instance_name2").toStringRef(),
-                                        p_definition.get("surface_name1").toStringRef(),
-                                        p_definition.get("surface_name2").toStringRef(), parameters,
-                                        p_definition.get("mesh_size").toDouble(),
-                                        p_definition.get("pair_batch_size").toInt()));
+            p_snapshot.add_load(p_name, std::make_shared<Contact>(
+                                            p_definition.get("instance_name1").toStringRef(),
+                                            p_definition.get("instance_name2").toStringRef(),
+                                            p_definition.get("surface_name1").toStringRef(),
+                                            p_definition.get("surface_name2").toStringRef(), parameters,
+                                            p_definition.get("mesh_size").toDouble(),
+                                            p_definition.get("pair_batch_size").toInt()));
             break;
         case LoadKind::contact_self:
-            p_snapshot.add_load(p_name,
-                                ContactSelf(p_definition.get("instance_name").toStringRef(),
+            p_snapshot.add_load(p_name, std::make_shared<ContactSelf>(
+                                            p_definition.get("instance_name").toStringRef(),
                                             p_definition.get("surface_name").toStringRef(),
                                             p_definition.get("_ignore_min_normal").toDouble(),
                                             p_definition.get("_ignore_max_normal").toDouble(),
@@ -934,7 +942,8 @@ namespace torchfea
         const auto device_nodes = placed_nodes().to(m_device);
         m_device_reference = device_nodes;
         _instances_enabled.clear();
-        _loads_enabled = m_loads;
+        _loads_enabled.clear();
+        _loads_enabled.reserve(m_loads.size());
 
         const auto &instances = mesh.m_instance_order;
         const bool unqualified_instance = instances.empty() && !mesh.m_name.empty();
@@ -981,18 +990,19 @@ namespace torchfea
         std::map<std::string, size_t> load_positions;
         for (size_t index = 0; index < named_loads.size(); ++index)
             load_positions.emplace(named_loads[index].first, index);
-        for (auto &entry : _loads_enabled)
+        for (const auto &[name, prescribed] : m_loads)
         {
-            auto &load = entry.object();
-            load.initialize(*this);
-            load.set_parameters(load.parameters().to(m_device));
-            m_work_conditions.load_enabled.emplace(entry.m_name, true);
-            auto value = load.parameters().detach().cpu().clone();
-            const auto [position, added] = load_positions.try_emplace(entry.m_name, named_loads.size());
+            auto load = prescribed->clone();
+            load->initialize(*this);
+            load->set_parameters(load->parameters().to(m_device));
+            m_work_conditions.load_enabled.emplace(name, true);
+            auto value = load->parameters().detach().cpu().clone();
+            const auto [position, added] = load_positions.try_emplace(name, named_loads.size());
             if (added)
-                named_loads.emplace_back(entry.m_name, std::move(value));
+                named_loads.emplace_back(name, std::move(value));
             else
                 named_loads[position->second].second = std::move(value);
+            _loads_enabled.push_back(std::move(load));
         }
     }
 
@@ -1085,324 +1095,85 @@ namespace torchfea
         return RGC;
     }
 
+    std::tuple<Tensor, Tensor, Tensor> Assembly::_assemble_generalized_Matrix(at::TensorList RGC,
+                                                                              bool if_onlyforce) const
+    {
+        auto force = m_device_reference.new_zeros({_RGC_list_indexStart.back()});
+        std::vector<Tensor> tangent_indices, tangent_values;
+        const auto add_response = [&](const std::vector<Tensor> &p_entries, double p_sign) {
+            if (p_entries.empty())
+                return;
+            force.index_add_(0, p_entries[0].to(m_device), p_sign * p_entries[1]);
+            if (!if_onlyforce && p_entries[3].numel())
+            {
+                tangent_indices.push_back(p_entries[2].to(m_device));
+                tangent_values.push_back(p_sign * p_entries[3]);
+            }
+        };
+        for (const auto &instance : _instances_enabled)
+            add_response(instance.structural_stiffness(RGC, if_onlyforce), 1.);
+        for (const auto &load : _loads_enabled)
+            add_response(load->get_stiffness(RGC, if_onlyforce), -1.);
+        if (if_onlyforce)
+            return {force, {}, {}};
+
+        auto indices = tangent_indices.empty() ? at::empty({2, 0}, force.options().dtype(at::kLong))
+                                               : at::cat(tangent_indices, 1);
+        auto values = tangent_values.empty() ? force.new_empty({0}) : at::cat(tangent_values);
+        return {force, std::move(indices), std::move(values)};
+    }
+
+    std::tuple<Tensor, Tensor, Tensor> Assembly::_assemble_reduced_Matrix(
+        at::TensorList RGC, Tensor R, Tensor K_indices, Tensor K_values) const
+    {
+        const bool if_onlyforce = !K_values.defined();
+        if (_fixed_coupled_dofs.numel())
+        {
+            const auto fixed = _fixed_coupled_dofs.to(R.device());
+            R = R.index_fill(0, fixed, 0);
+            if (!if_onlyforce)
+            {
+                const auto free = at::ones_like(R, R.options().dtype(at::kBool)).index_fill(0, fixed, false);
+                const auto kept = at::nonzero(free.index_select(0, K_indices.flatten())
+                                                          .view_as(K_indices).all(0)).flatten();
+                K_indices = K_indices.index_select(1, kept);
+                K_values = K_values.index_select(0, kept);
+            }
+        }
+
+        for (auto constraint = m_constraints.rbegin(); constraint != m_constraints.rend(); ++constraint)
+        {
+            const auto [force, indices, values] =
+                constraint->modify_R_K(RGC, R, if_onlyforce ? std::nullopt : std::optional{K_indices},
+                                       if_onlyforce ? std::nullopt : std::optional{K_values}, if_onlyforce);
+            R = R + force;
+            if (!if_onlyforce)
+            {
+                K_indices = at::cat({K_indices, indices}, 1);
+                K_values = at::cat({K_values, values});
+            }
+        }
+        const auto residual = R.index_select(0, _RGC_remain_index_flatten.to(R.device()));
+        if (if_onlyforce)
+            return {residual, {}, {}};
+
+        const auto reduced = _RGC_to_GC.to(R.device()).index_select(0, K_indices.flatten()).view_as(K_indices);
+        const auto kept = at::nonzero(reduced.ge(0).all(0)).flatten();
+        return {residual, reduced.index_select(1, kept), K_values.index_select(0, kept)};
+    }
+
     Tensor Assembly::_total_Potential_Energy(at::TensorList RGC) const
     {
         auto energy = m_device_reference.new_zeros({});
         for (const auto &ins : _instances_enabled)
             energy = energy + ins.potential_energy(RGC);
-        for (const auto &entry : _loads_enabled)
+        for (const auto &load : _loads_enabled)
         {
-            const auto work = entry.object().get_potential_energy(RGC);
+            const auto work = load->get_potential_energy(RGC);
             if (work.defined())
                 energy = energy - work;
         }
         return energy;
     }
 
-    void Assembly::append_tangent(const Tensor &K_indices, const Tensor &K_values, double p_weight,
-                                          std::vector<Triplet> &p_entries) const
-    {
-        const auto host_indices = K_indices.cpu();
-        const auto host_rows = host_indices.select(0, 0);
-        const auto host_columns = host_indices.select(0, 1);
-        const auto host_values = K_values.cpu();
-        const auto rows = host_rows.accessor<int64_t, 1>();
-        const auto columns = host_columns.accessor<int64_t, 1>();
-        const auto values = host_values.accessor<double, 1>();
-        const auto dof_count = static_cast<int64_t>(m_reduction->redundant_size());
-        TORCH_CHECK_VALUE(rows.size(0) == values.size(0) && columns.size(0) == values.size(0),
-                          "COO tangent indices and values have different lengths");
-        const auto capacity = static_cast<size_t>(std::numeric_limits<int>::max());
-        if (static_cast<size_t>(values.size(0)) > capacity - p_entries.size())
-            throw std::length_error("Assembly tangent exceeds 32-bit sparse capacity");
-        for (int64_t entry = 0; entry < values.size(0); ++entry)
-        {
-            const auto row = rows[entry];
-            const auto column = columns[entry];
-            TORCH_CHECK_INDEX(row >= 0 && row < dof_count && column >= 0 && column < dof_count,
-                              "COO tangent indices are outside the redundant coordinates");
-            p_entries.emplace_back(static_cast<int>(row), static_cast<int>(column), p_weight * values[entry]);
-        }
-    }
-} // namespace torchfea
-
-namespace torchfea
-{
-    namespace
-    {
-        /// Converts one point to a Cartesian Eigen vector.
-        /// @param[in] p_point Three coordinates in model units.
-        /// @return Cartesian vector.
-        Eigen::Vector3d vector3(const Point &p_point)
-        {
-            return {p_point[0], p_point[1], p_point[2]};
-        }
-        /// Reads Cartesian values from an owned CPU coordinate tensor.
-        /// @param[in] p_point Contiguous tensor of three coordinates.
-        /// @return Cartesian vector in model units.
-        Eigen::Vector3d vector3(const Tensor &p_point)
-        {
-            return Eigen::Map<const Eigen::Vector3d>(p_point.const_data_ptr<double>());
-        }
-        using Mat = Eigen::Matrix<double, 3, 3, Eigen::RowMajor>;
-    } // namespace
-
-    ReducedCoordinates::ReducedCoordinates(const Assembly &p_model)
-        : m_placed_mesh(p_model.m_placed_mesh), m_nodes(p_model.placed_nodes()),
-          m_reference_points(p_model.m_reference_points)
-    {
-        const size_t references = m_reference_points.size();
-        const auto node_dofs = 3 * m_placed_mesh->m_nodes.size();
-        constexpr size_t reference_dofs = 6;
-        if (node_dofs > INT32_MAX || (references && references > (INT32_MAX - node_dofs) / reference_dofs))
-            throw std::length_error("Reduced coordinate count exceeds 32-bit indexing");
-        m_dof.assign(node_dofs + reference_dofs * references, -1);
-        define_required_dofs(p_model);
-    }
-
-    void ReducedCoordinates::define_required_dofs(const Assembly &p_assembly)
-    {
-        const auto count = m_placed_mesh->m_nodes.size();
-        const auto references = m_reference_points.size();
-        m_fixed.assign(count, 0);
-        std::vector<int> rp_fixed(references);
-        for (const auto &[name, boundary] : p_assembly.m_boundaries)
-            boundary->apply(p_assembly, m_fixed, rp_fixed);
-        m_owner.assign(count, -1);
-        for (const auto &constraint : p_assembly.m_constraints)
-            constraint.assign_owners(p_assembly, references, m_owner);
-        const auto activate = [&](size_t p_full) {
-            m_dof[p_full] = static_cast<int>(m_rgc_remain.size());
-            m_rgc_remain.push_back(p_full);
-        };
-        std::vector<bool> active(m_dof.size(), false);
-        const auto activate_nodes = [&](const auto &p_indices) {
-            for (int node : p_indices)
-                std::fill_n(active.begin() + 3 * node, 3, true);
-        };
-        const auto &part = *m_placed_mesh;
-        for (const auto &[name, indices] : part.m_cells)
-            if (p_assembly.block_enabled(name))
-                activate_nodes(indices);
-        for (const auto &load : p_assembly.m_loads)
-            load.object().mark_dofs(part, active);
-        std::vector<std::vector<int64_t>> coupled(references);
-        std::vector<int64_t> fixed_coupled_dofs;
-        for (size_t node = 0; node < count; ++node)
-        {
-            if (m_owner[node] >= 0)
-            {
-                std::fill_n(active.begin() + 3 * count + 6 * m_owner[node], 6, true);
-                coupled[m_owner[node]].push_back(node);
-                for (int axis = 0; axis < 3; ++axis)
-                    if (m_fixed[node] & (1 << axis))
-                        fixed_coupled_dofs.push_back(3 * node + axis);
-            }
-            else
-                for (int axis = 0; axis < 3; ++axis)
-                    if (active[3 * node + axis] && !(m_fixed[node] & (1 << axis)))
-                        activate(3 * node + axis);
-        }
-        for (size_t rp = 0; rp < references; ++rp)
-        {
-            for (int axis = 0; axis < 6; ++axis)
-                if (active[3 * count + 6 * rp + axis] && !(rp_fixed[rp] & (1 << axis)))
-                    activate(3 * count + 6 * rp + axis);
-            m_coupled_nodes.push_back(at::tensor(coupled[rp], at::kLong));
-        }
-        m_rgc_remain_index = at::tensor(m_rgc_remain, at::kLong);
-        m_fixed_coupled_dofs = at::tensor(fixed_coupled_dofs, at::kLong);
-    }
-
-    Tensor ReducedCoordinates::expanded(const Tensor &p_gc) const
-    {
-        TORCH_CHECK(p_gc.dim() == 1 && p_gc.numel() == size(), "Invalid reduced coordinate count");
-        return at::zeros({static_cast<int64_t>(m_dof.size())}, p_gc.options())
-            .index_copy(0, m_rgc_remain_index, p_gc);
-    }
-
-    int ReducedCoordinates::size() const
-    {
-        return static_cast<int>(m_rgc_remain.size());
-    }
-
-    Kinematics ReducedCoordinates::evaluate(const Vector &p_gc, bool p_derivatives, const Tensor &RGC) const
-    {
-        if (p_gc.size() != size())
-            throw std::invalid_argument("Invalid reduced coordinate count");
-        Vector full = Vector::Zero(m_dof.size());
-        if (RGC.defined())
-        {
-            TORCH_CHECK_VALUE(RGC.device().is_cpu() && RGC.scalar_type() == at::kDouble &&
-                                  RGC.dim() == 1 && RGC.numel() == full.size(),
-                              "Invalid redundant coordinate vector");
-            const auto values = RGC.contiguous();
-            full = Eigen::Map<const Vector>(values.const_data_ptr<double>(), full.size());
-        }
-        for (int i = 0; i < size(); ++i)
-            full[m_rgc_remain[i]] = p_gc[i];
-        Kinematics kinematics;
-        const auto &reference = m_placed_mesh->m_nodes;
-        auto positions = reference;
-        std::vector<Triplet> entries;
-        entries.reserve(reference.size() * 3);
-        std::vector<Mat> rotations;
-        std::vector<std::array<Mat, 3>> first;
-        for (size_t reference_index = 0; reference_index < m_reference_points.size();
-             ++reference_index)
-        {
-            int start = 3 * reference.size() + 6 * reference_index + 3;
-            auto rotation_vector = at::tensor({full[start], full[start + 1], full[start + 2]}, at::kDouble);
-            if (!p_derivatives)
-            {
-                const auto matrix = rotation(rotation_vector).contiguous();
-                rotations.emplace_back(Eigen::Map<const Mat>(matrix.const_data_ptr<double>()));
-                continue;
-            }
-            const auto [matrix, jacobian, hessian] = rotation_derivatives(rotation_vector);
-            const auto values = matrix.contiguous();
-            rotations.emplace_back(Eigen::Map<const Mat>(values.const_data_ptr<double>()));
-            first.emplace_back();
-            kinematics.m_rotation_hessians.emplace_back();
-            for (int axis = 0; axis < 3; ++axis)
-            {
-                const auto derivative = jacobian.select(2, axis).contiguous();
-                first.back()[axis] = Eigen::Map<const Mat>(derivative.const_data_ptr<double>());
-                for (int component = 0; component < 3; ++component)
-                {
-                    const auto derivative2 = hessian.select(2, axis).select(2, component).contiguous();
-                    kinematics.m_rotation_hessians.back()[3 * axis + component] =
-                        Eigen::Map<const Mat>(derivative2.const_data_ptr<double>());
-                }
-            }
-        }
-        for (size_t node_index = 0; node_index < positions.size(); ++node_index)
-        {
-            auto position = vector3(positions[node_index]);
-            const int rp = m_owner[node_index];
-            const size_t start = rp >= 0 ? 3 * reference.size() + 6 * rp : 3 * node_index;
-            const auto offset =
-                rp >= 0 ? (position - vector3(m_reference_points[rp].node)).eval()
-                        : Eigen::Vector3d::Zero().eval();
-            const Eigen::Vector3d displacement =
-                rp >= 0 ? (full.segment<3>(start) + rotations[rp] * offset - offset).eval()
-                        : full.segment<3>(start).eval();
-            for (int axis = 0; axis < 3; ++axis)
-            {
-                if (m_fixed[node_index] & (1 << axis))
-                    continue;
-                positions[node_index][axis] += displacement[axis];
-                full[3 * node_index + axis] = displacement[axis];
-                if (!p_derivatives)
-                    continue;
-                if (m_dof[start + axis] >= 0)
-                    entries.emplace_back(3 * node_index + axis, m_dof[start + axis], 1.);
-                if (rp >= 0)
-                    for (int rotation_axis = 0; rotation_axis < 3; ++rotation_axis)
-                    {
-                        const auto column = m_dof[start + 3 + rotation_axis];
-                        if (column >= 0)
-                            entries.emplace_back(3 * node_index + axis, column,
-                                                 first[rp][rotation_axis].row(axis).dot(offset));
-                    }
-            }
-        }
-        kinematics.m_position = points(positions);
-        kinematics.m_rgc = at::tensor(at::ArrayRef<double>(full.data(), full.size()), at::kDouble);
-        if (p_derivatives)
-        {
-            for (size_t reference_dof = 3 * positions.size(); reference_dof < m_dof.size(); ++reference_dof)
-                if (m_dof[reference_dof] >= 0)
-                    entries.emplace_back(reference_dof, m_dof[reference_dof], 1.);
-            kinematics.m_jacobian.resize(m_dof.size(), size());
-            kinematics.m_jacobian.setFromTriplets(entries.begin(), entries.end());
-        }
-        return kinematics;
-    }
-
-    Tensor ReducedCoordinates::redundant_vector(const Tensor &p_gc, const Tensor &RGC) const
-    {
-        auto full = RGC.defined() ? RGC.index_copy(0, m_rgc_remain_index, p_gc) : expanded(p_gc);
-        const int64_t nodes = m_owner.size();
-        auto displacement = full.narrow(0, 0, 3 * nodes).view({nodes, 3});
-        for (size_t rp = 0; rp < m_coupled_nodes.size(); ++rp)
-        {
-            const auto motion = full.narrow(0, 3 * nodes + 6 * rp, 6);
-            const auto &indices = m_coupled_nodes[rp];
-            if (!indices.numel())
-                continue;
-            const auto offset = m_nodes.index_select(0, indices) - m_reference_points[rp].node;
-            const auto moved =
-                motion.narrow(0, 0, 3) + offset.matmul(rotation(motion.narrow(0, 3, 3)).t()) - offset;
-            displacement = displacement.index_copy(0, indices, moved);
-        }
-        if (m_fixed_coupled_dofs.numel())
-            displacement = displacement.flatten().index_fill(0, m_fixed_coupled_dofs, 0).view({nodes, 3});
-        return at::cat({displacement.flatten(), full.slice(0, 3 * nodes)});
-    }
-
-    std::vector<Tensor> ReducedCoordinates::redundant(const Tensor &p_gc) const
-    {
-        const auto rgc = redundant_vector(p_gc);
-        const int64_t nodal_dofs = 3 * m_owner.size();
-        std::vector<Tensor> fields{rgc.narrow(0, 0, nodal_dofs).view({-1, 3})};
-        for (size_t reference = 0; reference < m_reference_points.size(); ++reference)
-            fields.push_back(rgc.narrow(0, nodal_dofs + 6 * reference, 6));
-        return fields;
-    }
-
-    Tensor ReducedCoordinates::reduced(at::TensorList p_fields) const
-    {
-        TORCH_CHECK_VALUE(p_fields.size() == 1 + m_reference_points.size(),
-                          "Invalid RGC field count");
-        std::vector<Tensor> flat;
-        for (size_t i = 0; i < p_fields.size(); ++i)
-        {
-            TORCH_CHECK_VALUE(p_fields[i].numel() == (i == 0 ? 3 * m_owner.size() : 6),
-                              "Invalid RGC field size");
-            flat.push_back(p_fields[i].reshape({-1}));
-        }
-        return at::cat(flat).index_select(0, m_rgc_remain_index);
-    }
-
-    Tensor ReducedCoordinates::displacement(const Tensor &p_gc) const
-    {
-        return redundant_vector(p_gc).narrow(0, 0, 3 * m_owner.size()).view({-1, 3});
-    }
-
-    Sparse ReducedCoordinates::curvature(const Kinematics &p_kinematics, Eigen::Ref<const Vector> p_force) const
-    {
-        std::vector<Triplet> entries;
-        for (size_t node_index = 0; node_index < m_owner.size(); ++node_index)
-        {
-            int reference_index = m_owner[node_index];
-            if (reference_index < 0)
-            {
-                continue;
-            }
-            Eigen::Vector3d offset = vector3(m_placed_mesh->m_nodes[node_index]) -
-                                     vector3(m_reference_points[reference_index].node);
-            int start = 3 * m_owner.size() + 6 * reference_index + 3;
-            Eigen::Vector3d force = p_force.segment<3>(3 * node_index);
-            for (int axis = 0; axis < 3; ++axis)
-                if (m_fixed[node_index] & (1 << axis))
-                    force[axis] = 0;
-            for (int rotation_axis = 0; rotation_axis < 3; ++rotation_axis)
-            {
-                for (int component = 0; component < 3; ++component)
-                {
-                    if (m_dof[start + rotation_axis] < 0 || m_dof[start + component] < 0)
-                        continue;
-                    entries.emplace_back(
-                        m_dof[start + rotation_axis], m_dof[start + component],
-                        force.dot(
-                            p_kinematics.m_rotation_hessians[reference_index][3 * rotation_axis + component] *
-                            offset));
-                }
-            }
-        }
-        Sparse result(size(), size());
-        result.setFromTriplets(entries.begin(), entries.end());
-        return result;
-    }
 } // namespace torchfea

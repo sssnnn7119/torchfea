@@ -1,6 +1,7 @@
 #include "solver/dynamic/implicit.h"
 #include "model/assembly.h"
 #include "solver/sparse_solver.h"
+#include <ATen/core/grad_mode.h>
 #include <iostream>
 #include <torch/library.h>
 
@@ -14,27 +15,15 @@ namespace torchfea
         /// @param[in] p_values Values corresponding to the entries in index order.
         /// @param[in] p_size Receives the number of entries required.
         /// @return Sparse mass matrix from coordinate entries.
-        Sparse mass_matrix(const Tensor &p_indices, const Tensor &p_values, int p_size)
+        Tensor mass_matrix(const Tensor &p_indices, const Tensor &p_values, int p_size)
         {
-            auto indices = p_indices.to(at::kLong).contiguous();
-            auto values = p_values.to(at::kDouble).contiguous();
+            const auto indices = p_indices.to(at::kLong);
+            const auto values = p_values.to(at::kDouble);
             TORCH_CHECK(indices.device().is_cpu() && values.device().is_cpu() && indices.dim() == 2 &&
                             indices.size(0) == 2 && values.dim() == 1 && indices.size(1) == values.numel(),
                         "Invalid mass matrix");
-            const auto rows = indices.accessor<int64_t, 2>();
-            const auto data = values.accessor<double, 1>();
-            std::vector<Triplet> entries;
-            entries.reserve(values.numel());
-            for (int64_t i = 0; i < values.numel(); ++i)
-            {
-                TORCH_CHECK_INDEX(rows[0][i] >= 0 && rows[0][i] < p_size && rows[1][i] >= 0 &&
-                                      rows[1][i] < p_size,
-                                  "Mass index out of range");
-                entries.emplace_back(rows[0][i], rows[1][i], data[i]);
-            }
-            Sparse result(p_size, p_size);
-            result.setFromTriplets(entries.begin(), entries.end());
-            return result;
+            TORCH_CHECK_INDEX((indices.ge(0) & indices.lt(p_size)).all().item<bool>(), "Mass index out of range");
+            return at::sparse_coo_tensor(indices, values, {p_size, p_size}, values.options().layout(at::kSparse)).coalesce();
         }
 
         /// Updates the Newmark velocity and acceleration.
@@ -131,15 +120,15 @@ namespace torchfea
             {"step", fixed_decimal(p_times[3]), 15}});
     }
 
-    Vector DynamicImplicitSolver::_solve_iteration(Assembly &p_potential, const Vector &p_previous,
-                                                     const Vector &p_predictor, const Sparse &p_inertia,
+    Tensor DynamicImplicitSolver::_solve_iteration(Assembly &p_potential, const Tensor &p_previous,
+                                                     const Tensor &p_predictor, const Tensor &p_inertia,
                                                      double &p_potential_energy,
-                                                     std::optional<Vector> &p_report_coordinates) const
+                                                     std::optional<Tensor> &p_report_coordinates) const
     {
         auto current = p_previous;
-        auto kinetic = [&](const Vector &value) {
-            const Vector diff = value - p_predictor;
-            return diff.dot(p_inertia * diff) / 2;
+        auto kinetic = [&](const Tensor &value) {
+            const Tensor diff = value - p_predictor;
+            return diff.dot(p_inertia.mm(diff.unsqueeze(1)).squeeze(1)).item<double>() / 2;
         };
         SparseSolver solver;
         int small_steps = 0;
@@ -147,28 +136,30 @@ namespace torchfea
         for (int64_t iteration = 0; iteration <= maximum_iteration; ++iteration)
         {
             const auto step_start = SolverClock::now();
-            auto state = p_potential.evaluate(current, true);
-            state.m_residual += p_inertia * (current - p_predictor);
-            state.m_tangent += p_inertia;
+            const auto [mechanical_force, indices, values] = p_potential.assemble_Stiffness_Matrix(current);
+            const auto residual = mechanical_force.cpu() + p_inertia.mm((current - p_predictor).unsqueeze(1)).squeeze(1);
+            const auto mechanical = at::sparse_coo_tensor(indices, values, p_inertia.sizes(), values.options().layout(at::kSparse));
+            const auto tangent = mechanical.cpu() + p_inertia;
+            const auto potential = p_potential.potential_energy(current).item<double>();
             const auto assembled = SolverClock::now();
-            auto step = solver.newton_step(state.m_tangent, state.m_residual);
+            auto step = solver.newton_step(tangent, residual);
             const auto solved = SolverClock::now();
-            const double error = state.m_residual.lpNorm<Eigen::Infinity>();
-            const double length = step.lpNorm<Eigen::Infinity>();
-            double slope = step.dot(state.m_residual);
+            const double error = residual.abs().max().item<double>();
+            const double length = step.abs().max().item<double>();
+            double slope = step.dot(residual).item<double>();
             if (slope > 0)
             {
                 std::cout << "the newton dirction is not the decrease direction" << std::endl;
                 step = -step;
                 slope = -slope;
             }
-            const double initial = state.m_energy + kinetic(current);
-            Vector trial;
-            double alpha = 1, trial_potential = state.m_energy, energy = initial;
+            const double initial = potential + kinetic(current);
+            Tensor trial;
+            double alpha = 1, trial_potential = potential, energy = initial;
             for (; alpha >= 1e-12; alpha *= 0.5)
             {
                 trial = current + alpha * step;
-                trial_potential = p_potential.evaluate(trial, false).m_energy;
+                trial_potential = p_potential.potential_energy(trial).item<double>();
                 energy = trial_potential + kinetic(trial);
                 if (std::isfinite(energy) && energy <= initial + 0.3 * alpha * slope &&
                     alpha * length <= 1e10)
@@ -214,6 +205,7 @@ namespace torchfea
                           "Invalid implicit time controls");
         const auto started = SolverClock::now();
         TORCH_CHECK_VALUE(assembly.has_value(), "Initialize the solver before solving the model");
+        const at::NoGradGuard no_grad;
         auto potential = assembly->get().analysis_copy();
         potential.initialize_placed_mesh();
         TORCH_CHECK_VALUE(GC0.dim() == 1 && GC0.numel() == potential.size() &&
@@ -221,38 +213,29 @@ namespace torchfea
                               p_velocity.scalar_type() == at::kDouble && GC0.device().is_cpu() &&
                               p_velocity.device().is_cpu(),
                           "Invalid initial dynamic state");
-        auto coordinate = GC0.contiguous(), speed = p_velocity.contiguous();
-        Vector previous = Eigen::Map<const Vector>(coordinate.const_data_ptr<double>(), coordinate.numel());
-        Vector velocity = Eigen::Map<const Vector>(speed.const_data_ptr<double>(), speed.numel());
+        auto previous = GC0;
+        auto velocity = p_velocity;
         const auto mass = mass_matrix(p_mass_indices, p_mass_values, potential.size());
         SparseSolver solver;
         solver.factorize(mass);
-        Vector acceleration;
-        double potential_energy, report_error;
-        {
-            const auto initial_state = potential.evaluate(previous, true);
-            acceleration = solver.solve(initial_state.m_residual);
-            potential_energy = initial_state.m_energy;
-            report_error = initial_state.m_residual.lpNorm<Eigen::Infinity>();
-        }
+        const auto initial_residual = potential.assemble_force(previous);
+        auto acceleration = solver.solve(initial_residual);
+        auto potential_energy = potential.potential_energy(previous).item<double>();
+        auto report_error = initial_residual.abs().max().item<double>();
         // The final residual in the original report refers to the coordinates stored on the assembly.
-        std::optional<Vector> report_coordinates;
-        if (p_assembly_gc)
+        auto report_coordinates = p_assembly_gc;
+        if (report_coordinates)
         {
-            const auto gc = p_assembly_gc->contiguous();
-            TORCH_CHECK_VALUE(gc.device().is_cpu() && gc.scalar_type() == at::kDouble &&
-                                  gc.sizes() == GC0.sizes(),
+            TORCH_CHECK_VALUE(report_coordinates->device().is_cpu() &&
+                                  report_coordinates->scalar_type() == at::kDouble &&
+                                  report_coordinates->sizes() == GC0.sizes(),
                               "Invalid assembly coordinates");
-            report_coordinates = Eigen::Map<const Vector>(gc.const_data_ptr<double>(), gc.numel());
         }
-        const Sparse inertia = mass / (_beta * _deltaT * _deltaT);
-        auto tensor = [](const Vector &x) {
-            return at::tensor(at::ArrayRef<double>(x.data(), x.size()), at::kDouble);
-        };
-        std::vector<Tensor> coordinates{coordinate}, velocities{speed}, accelerations{tensor(acceleration)};
+        const auto inertia = mass * (1 / (_beta * _deltaT * _deltaT));
+        std::vector<Tensor> coordinates{previous}, velocities{velocity}, accelerations{acceleration};
         std::vector<double> times{0.};
         const auto initial_velocity = std::get<0>(velocity_acceleration(
-            coordinate, coordinate, speed, accelerations.front(), _deltaT, _beta, _gamma));
+            previous, previous, velocity, accelerations.front(), _deltaT, _beta, _gamma));
         double last_energy =
             potential_energy + kinetic_energy(initial_velocity, p_mass_indices, p_mass_values).item<double>();
         SolverClock::time_point step_start;
@@ -262,14 +245,14 @@ namespace torchfea
                       << " ------------------------\ntime:" << fixed_decimal(times.back(), 8)
                       << ", deltaT:" << fixed_decimal(_deltaT, 8) << std::endl;
             step_start = SolverClock::now();
-            const Vector predictor =
+            const Tensor predictor =
                 previous + _deltaT * velocity + (_deltaT * _deltaT * (1 - 2 * _beta) / 2) * acceleration;
             auto current = _solve_iteration(potential, previous, predictor, inertia, potential_energy,
                                              report_coordinates);
             std::cout << "total_iter:" << times.size() - 1
                       << ", total_time:" << fixed_decimal(elapsed(step_start, SolverClock::now()))
                       << std::endl;
-            coordinates.push_back(tensor(current));
+            coordinates.push_back(current);
             auto [v, a] =
                 velocity_acceleration(coordinates.back(), coordinates[coordinates.size() - 2],
                                       velocities.back(), accelerations.back(), _deltaT, _beta, _gamma);
@@ -281,14 +264,14 @@ namespace torchfea
             last_energy = energy;
             velocities.push_back(v);
             accelerations.push_back(a);
-            velocity = Eigen::Map<const Vector>(v.const_data_ptr<double>(), v.numel());
-            acceleration = Eigen::Map<const Vector>(a.const_data_ptr<double>(), a.numel());
+            velocity = v;
+            acceleration = a;
             previous = std::move(current);
             times.push_back(times.back() + _deltaT);
         } while (times.back() < _time_end);
         std::cout << "total_time:" << fixed_decimal(elapsed(step_start, SolverClock::now())) << std::endl;
         if (report_coordinates)
-            report_error = potential.evaluate(*report_coordinates, true).m_residual.lpNorm<Eigen::Infinity>();
+            report_error = potential.assemble_force(*report_coordinates).abs().max().item<double>();
         std::cout << "max_error:" << scientific_decimal(report_error)
                   << "\n------------------------ FEA Finished ------------------------ \n"
                   << std::endl;

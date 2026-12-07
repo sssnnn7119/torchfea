@@ -34,7 +34,10 @@ namespace torchfea
             check_generalized_coordinates(p_gc);
             auto assembly = copy_assembly(*get_tensor_assembly(p_id), p_nodes, p_loads);
             if (!p_force)
-                return ReducedCoordinates(assembly).displacement(p_gc);
+            {
+                assembly.define_required_DoFs();
+                return assembly.displacement(p_gc);
+            }
 
             const bool record = at::GradMode::is_enabled() &&
                                 (p_gc.requires_grad() || (p_rgc && p_rgc->requires_grad()) ||
@@ -73,7 +76,14 @@ namespace torchfea
                                                   const std::optional<Tensor> &p_nodes)
         {
             check_generalized_coordinates(p_gc);
-            return ReducedCoordinates(copy_assembly(*get_tensor_assembly(p_id), p_nodes)).redundant(p_gc);
+            auto assembly = copy_assembly(*get_tensor_assembly(p_id), p_nodes);
+            assembly.define_required_DoFs();
+            auto fields = assembly._GC2RGC(p_gc);
+            const auto instances = assembly.reference_point_RGC_index(0);
+            std::vector<Tensor> result{
+                instances ? at::cat(at::TensorList(fields).slice(0, instances)) : p_gc.new_empty({0, 3})};
+            result.insert(result.end(), fields.begin() + instances, fields.end());
+            return result;
         }
 
         /// Packs redundant fields into a reduced coordinate vector.
@@ -83,7 +93,20 @@ namespace torchfea
         /// @return Redundant fields into a reduced coordinate vector.
         Tensor reduced_coordinates(int64_t p_id, at::TensorList p_fields)
         {
-            return ReducedCoordinates(*get_tensor_assembly(p_id)).reduced(p_fields);
+            auto assembly = get_tensor_assembly(p_id)->analysis_copy();
+            assembly.define_required_DoFs();
+            TORCH_CHECK_VALUE(p_fields.size() == 1 + assembly.reference_points().size(),
+                              "Invalid RGC field count");
+            std::vector<Tensor> flat;
+            flat.reserve(p_fields.size());
+            for (size_t index = 0; index < p_fields.size(); ++index)
+            {
+                const auto size = index ? 6 : 3 * assembly.placed_mesh().m_nodes.size();
+                TORCH_CHECK_VALUE(p_fields[index].numel() == size, "Invalid RGC field size");
+                flat.push_back(p_fields[index].reshape({-1}));
+            }
+            const auto retained = at::nonzero(assembly.full_to_reduced().ge(0)).flatten();
+            return at::cat(flat).index_select(0, retained.to(p_fields.front().device()));
         }
 
         using RegionData =
@@ -330,7 +353,9 @@ namespace torchfea
         /// @return Reduced index for each full component, with negative entries for eliminated components.
         Tensor coordinate_map(int64_t p_id)
         {
-            return ReducedCoordinates(*get_tensor_assembly(p_id)).full_to_reduced();
+            auto assembly = get_tensor_assembly(p_id)->analysis_copy();
+            assembly.define_required_DoFs();
+            return assembly.full_to_reduced();
         }
 
         /// Assembles the sparse mass in reduced coordinates.
@@ -420,8 +445,8 @@ namespace torchfea
             std::ranges::any_of(p_assembly.reference_points(), [](const ReferencePoint &point) {
                 return point.node.requires_grad();
             }) ||
-            std::ranges::any_of(p_assembly.m_loads, [](const RegisteredLoad &load) {
-                return load.object().parameters().requires_grad();
+            std::ranges::any_of(p_assembly.m_loads, [](const auto &p_entry) {
+                return p_entry.second->parameters().requires_grad();
             }))
             return true;
         for (const auto &[block, regions] : p_assembly.m_material_overrides)

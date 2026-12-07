@@ -171,6 +171,35 @@ def test_equilibrium_load_jacobian() -> None:
     torch.testing.assert_close(stiffness @ result.jacobian["p"][:, 0], -derivative)
 
 
+def test_assembled_tangent_values_retain_shape_derivatives() -> None:
+    """Checks a JVP through the assembled COO values against a geometry perturbation."""
+    model = torchfea.FEAController.from_inp(Path(__file__).with_name("pressure_tetra.inp"))
+    model.fix_nodes("Tet", "Fixed")
+    part = model.assembly.get_part("Tet")
+    reference = part.nodes
+    state = reference.new_tensor([0.01, 0.02, -0.03])
+
+    def tangent_values(height_scale: torch.Tensor) -> torch.Tensor:
+        """Returns tangent values with the mesh scaled along the third coordinate.
+
+        Args:
+            height_scale: Multiplicative change in reference height.
+
+        Returns:
+            Assembled COO values in their original entry order.
+        """
+        scale = torch.cat([height_scale.new_ones(2), height_scale.reshape(1)])
+        part.nodes = reference * scale
+        return model.assembly.assemble_Stiffness_Matrix(GC=state)[2]
+
+    height = reference.new_tensor(1.05)
+    _, derivative = torch.autograd.functional.jvp(tangent_values, height, torch.ones_like(height))
+    step = 1e-5
+    expected = (tangent_values(height + step) - tangent_values(height - step)) / (2 * step)
+    assert expected.abs().max() > 0
+    torch.testing.assert_close(derivative, expected, rtol=1e-6, atol=1e-8)
+
+
 def test_jacobian_reuses_the_solved_tangent_after_geometry_changes() -> None:
     """Rebuild and reuse the saved equilibrium's factors after editing the live mesh."""
     model: FEAController = torchfea.FEAController.from_inp(

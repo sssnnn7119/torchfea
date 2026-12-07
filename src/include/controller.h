@@ -19,7 +19,7 @@ namespace torchfea
         /// @return Converged result.
         /// @throws std::runtime_error If equilibrium or factorization fails.
         StaticResult solve(std::optional<std::reference_wrapper<std::ostream>> p_log = std::nullopt,
-                           const Vector &p_initial = Vector{}, bool if_initialize = true);
+                           const Tensor &p_initial = Tensor{}, bool if_initialize = true);
         /// Saves the reproducible model definition.
         /// @param[in] p_path Destination model archive.
         /// @param[in] p_include_source Includes the source snapshot used to build the library.

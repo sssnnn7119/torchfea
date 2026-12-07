@@ -14,6 +14,9 @@ namespace torchfea
         /// Identifies this load for the assembly and its archive.
         /// @return Load kind of this object.
         LoadKind kind() const override { return LoadKind::moment; }
+        /// Copies this load for an independent analysis.
+        /// @return Load with the same targets and parameter tensors.
+        std::shared_ptr<BaseLoad> clone() const override { return std::make_shared<Moment>(*this); }
         /// Checks that the reference point belongs to the assembly.
         /// @param[in] p_part Placed mesh.
         /// @param[in] p_reference_count Number of registered reference points.

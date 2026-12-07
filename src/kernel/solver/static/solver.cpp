@@ -4,6 +4,7 @@
 #include "model/assembly.h"
 #include "solver/sparse_solver.h"
 #include "utils/logger.h"
+#include <ATen/core/grad_mode.h>
 #include <torch/csrc/autograd/autograd.h>
 #include <cmath>
 #include <cstring>
@@ -25,22 +26,21 @@ namespace torchfea
     {
         constexpr auto log_name = "torchfea.solver.static.solver";
 
-        /// Evaluates the potential and its requested derivatives.
+        /// Assembles the reduced residual and COO tangent at the given state.
         ///
         /// @param[in] p_assembly Geometry, constraints and loads of the analysis.
         /// @param[in] p_gc Independent generalized coordinates.
         /// @param[in] RGC Optional full state used for the assembled response.
-        /// @return Energy and the requested derivative fields.
-        Evaluation evaluate_tangent(const Assembly &p_assembly, const Tensor &p_gc, const Tensor &RGC = {})
+        /// @return Reduced residual, COO indices and tangent values.
+        std::tuple<Tensor, Tensor, Tensor> evaluate_tangent(const Assembly &p_assembly, const Tensor &p_gc,
+                                                          const Tensor &RGC = {})
         {
             auto potential = p_assembly.analysis_copy();
             potential.initialize_placed_mesh();
             TORCH_CHECK_VALUE(p_gc.device().is_cpu() && p_gc.scalar_type() == at::kDouble &&
                                   p_gc.dim() == 1 && p_gc.numel() == potential.size(),
                               "Invalid equilibrium coordinates");
-            const auto gc = p_gc.contiguous();
-            return potential.evaluate(Eigen::Map<const Vector>(gc.const_data_ptr<double>(), gc.numel()),
-                                      true, RGC);
+            return potential.assemble_Stiffness_Matrix(p_gc, RGC);
         }
 
         using Tensors = torch::autograd::variable_list;
@@ -66,7 +66,7 @@ namespace torchfea
         }
     } // namespace
 
-    StaticResult StaticImplicitSolver::solve(Assembly &analysis, const Vector &GC0,
+    StaticResult StaticImplicitSolver::solve(Assembly &analysis, const Tensor &GC0,
                                              std::optional<std::reference_wrapper<std::ostream>> log) const
     {
         auto &logger = Logger::instance();
@@ -75,20 +75,24 @@ namespace torchfea
         if (!std::isfinite(tol_error) || tol_error <= 0 || maximum_iteration < 1)
             throw std::invalid_argument("Invalid static solve configuration");
         const auto started = SolverClock::now();
+        const at::NoGradGuard no_grad;
         const int count = analysis.size();
-        if (count == 0 || (GC0.size() && GC0.size() != count))
-            throw std::invalid_argument("Invalid initial equilibrium coordinate count");
-        Vector accepted = GC0.size() ? GC0 : Vector::Zero(count);
+        if (count == 0 || (GC0.defined() && (GC0.dim() != 1 || GC0.numel() != count ||
+                                             GC0.scalar_type() != at::kDouble)))
+            throw std::invalid_argument("Invalid initial equilibrium coordinates");
+        const auto options = at::TensorOptions().dtype(at::kDouble).device(analysis.m_device);
+        auto accepted = GC0.defined() ? GC0.to(analysis.m_device) : at::zeros({count}, options);
         StaticResult result{};
         const double factor = _solve_with_cutback(analysis, accepted, result, log);
         analysis.set_load_factor(factor);
         logger.write(TORCHFEA_LOG_INFO, log_name, "total_iter:", result.m_iterations,
                      ", total_time:", fixed_decimal(elapsed(started, SolverClock::now())));
-        auto state = analysis.evaluate(accepted, true);
-        result.m_energy = state.m_energy;
-        result.m_residual = state.m_residual.lpNorm<Eigen::Infinity>();
-        result.GC.assign(accepted.begin(), accepted.end());
-        const auto displacement = analysis.displacement(accepted).contiguous();
+        result.m_energy = analysis.potential_energy(accepted).item<double>();
+        result.m_residual = analysis.assemble_force(accepted).abs().max().item<double>();
+        const auto coordinates = accepted.cpu().contiguous();
+        const std::span values(coordinates.const_data_ptr<double>(), coordinates.numel());
+        result.GC.assign(values.begin(), values.end());
+        const auto displacement = analysis.displacement(accepted).cpu().contiguous();
         result.m_displacement.resize(displacement.size(0));
         std::memcpy(result.m_displacement.data(), displacement.const_data_ptr<double>(),
                     displacement.nbytes());
@@ -105,28 +109,15 @@ namespace torchfea
                                                                                   const Tensor &p_gc,
                                                                                   const Tensor &RGC) const
     {
-        const auto state = evaluate_tangent(p_assembly, p_gc, RGC);
-        const auto &matrix = state.m_tangent;
-        auto indices = at::empty({2, matrix.nonZeros()}, at::kLong);
-        auto rows = indices.accessor<int64_t, 2>();
-        int64_t entry = 0;
-        for (int col = 0; col < matrix.outerSize(); ++col)
-            for (Sparse::InnerIterator value(matrix, col); value; ++value, ++entry)
-            {
-                rows[0][entry] = value.row();
-                rows[1][entry] = value.col();
-            }
-        return {
-            at::tensor(at::ArrayRef<double>(state.m_residual.data(), state.m_residual.size()), at::kDouble),
-            indices, at::tensor(at::ArrayRef<double>(matrix.valuePtr(), matrix.nonZeros()), at::kDouble)};
+        const auto [residual, indices, values] = evaluate_tangent(p_assembly, p_gc, RGC);
+        return {residual.cpu(), indices.cpu(), values.cpu()};
     }
 
     Tensor StaticImplicitSolver::get_jacobian(const Assembly &p_assembly, const Tensor &p_gc,
                                               at::IntArrayRef p_columns,
                                               const std::function<Tensor(const Tensor &)> &p_solve) const
     {
-        TORCH_CHECK_VALUE(p_gc.device().is_cpu() && p_gc.scalar_type() == at::kDouble && p_gc.dim() == 1 &&
-                              p_gc.numel() == reduced_size(p_assembly),
+        TORCH_CHECK_VALUE(p_gc.device().is_cpu() && p_gc.scalar_type() == at::kDouble && p_gc.dim() == 1,
                           "Invalid equilibrium coordinates");
         at::AutoGradMode grad(true);
         auto result = at::empty({p_gc.numel(), static_cast<int64_t>(p_columns.size())}, p_gc.options());
@@ -139,15 +130,13 @@ namespace torchfea
         // BodyForce integrates its nodal values during initialize(). The reference JVP
         // replaces the live load parameters after initialization, leaving that integral fixed.
         std::vector<uint8_t> cached;
-        for (const auto &entry : p_assembly.m_loads)
-        {
-            const auto &load = entry.object();
-            cached.insert(cached.end(), load.values().size(), load.kind() == LoadKind::body_force);
-        }
+        for (const auto &[name, load] : p_assembly.m_loads)
+            cached.insert(cached.end(), load->parameters().numel(), load->kind() == LoadKind::body_force);
         const auto effective = at::where(at::tensor(cached, at::kByte).to(at::kBool), loads.detach(), loads);
         auto assembly = p_assembly.analysis_copy();
         assembly.set_load_parameters(effective);
         assembly.initialize_placed_mesh(false);
+        TORCH_CHECK_VALUE(p_gc.numel() == assembly.size(), "Invalid equilibrium coordinate count");
         const auto residual = assembly.assemble_force(gc);
         const auto seed = at::zeros_like(gc).set_requires_grad(true);
         // Reverse-over-reverse JVP, as in torch.autograd.functional.jvp in the reference solver.
@@ -162,16 +151,13 @@ namespace torchfea
         if (p_solve)
             return -p_solve(result);
 
+        const at::NoGradGuard no_grad;
         SparseSolver solver;
-        solver.factorize(evaluate_tangent(p_assembly, p_gc).m_tangent);
+        const auto [force, indices, values_at_equilibrium] = evaluate_tangent(p_assembly, p_gc);
+        solver.factorize(at::sparse_coo_tensor(indices, values_at_equilibrium, {p_gc.numel(), p_gc.numel()},
+                                               values_at_equilibrium.options().layout(at::kSparse)));
         for (int64_t col = 0; col < result.size(1); ++col)
-        {
-            auto rhs = result.select(1, col).contiguous();
-            const Vector solution =
-                solver.solve(-Eigen::Map<const Vector>(rhs.const_data_ptr<double>(), gc.numel()));
-            result.select(1, col).copy_(
-                at::tensor(at::ArrayRef<double>(solution.data(), solution.size()), at::kDouble));
-        }
+            result.select(1, col).copy_(solver.solve(-result.select(1, col)));
         return result;
     }
 
@@ -180,12 +166,11 @@ namespace torchfea
     {
         if (p_objective_gc.numel() != p_gc.numel())
             throw std::invalid_argument("Invalid objective coordinate gradient");
-        const auto seed = p_objective_gc.contiguous();
+        const at::NoGradGuard no_grad;
         SparseSolver factor;
-        factor.factorize(evaluate_tangent(p_assembly, p_gc).m_tangent);
-        const Eigen::Map<const Vector> objective_gc(seed.const_data_ptr<double>(), seed.numel());
-        const Vector adjoint = factor.solve_transposed(-objective_gc);
-        return at::tensor(at::ArrayRef<double>(adjoint.data(), adjoint.size()), at::kDouble);
+        const auto [force, indices, values] = evaluate_tangent(p_assembly, p_gc);
+        factor.factorize(at::sparse_coo_tensor(indices, values, {p_gc.numel(), p_gc.numel()}, values.options().layout(at::kSparse)));
+        return factor.solve_transposed(-p_objective_gc);
     }
 
     Tensor StaticImplicitSolver::get_sensitivity(
@@ -283,7 +268,7 @@ namespace torchfea
     }
 
     double StaticImplicitSolver::_solve_with_cutback(
-        Assembly &analysis, Vector &GC, StaticResult &result,
+        Assembly &analysis, Tensor &GC, StaticResult &result,
         std::optional<std::reference_wrapper<std::ostream>> log) const
     {
         auto &logger = Logger::instance();
@@ -296,7 +281,7 @@ namespace torchfea
             const double trial_increment = std::min(increment, 1 - factor);
             const double target = factor + trial_increment;
             analysis.set_load_factor(target);
-            Vector trial = GC;
+            Tensor trial = GC;
             StaticResult step{};
             bool success = false;
             try
@@ -330,7 +315,7 @@ namespace torchfea
         return factor;
     }
 
-    bool StaticImplicitSolver::_solve_iteration(Assembly &p_potential, Vector &p_gc, StaticResult &p_trial,
+    bool StaticImplicitSolver::_solve_iteration(Assembly &p_potential, Tensor &p_gc, StaticResult &p_trial,
                                                     std::optional<std::reference_wrapper<std::ostream>> p_log) const
     {
         auto &logger = Logger::instance();
@@ -341,24 +326,26 @@ namespace torchfea
         for (int iteration = 0; iteration <= maximum_iteration; ++iteration)
         {
             const auto step_start = SolverClock::now();
-            auto state = p_potential.evaluate(p_gc, true);
+            const auto [residual, indices, values] = p_potential.assemble_Stiffness_Matrix(p_gc);
+            const auto initial_energy = p_potential.potential_energy(p_gc).item<double>();
             const auto assembled = SolverClock::now();
-            const double error = state.m_residual.lpNorm<Eigen::Infinity>();
+            const double error = residual.abs().max().item<double>();
             p_trial.m_iterations = iteration + 1;
             if (p_log)
                 p_log->get() << std::setprecision(12) << "iteration " << iteration << "  energy "
-                             << state.m_energy << "  max|R| " << error << std::endl;
-            if (!state.m_residual.allFinite() || !std::isfinite(state.m_energy))
+                             << initial_energy << "  max|R| " << error << std::endl;
+            if (!residual.isfinite().all().item<bool>() || !std::isfinite(initial_energy))
                 throw std::runtime_error("Nonfinite equilibrium state");
 
             if (m_strict_tolerance && error <= tol_error)
                 return true;
 
-            Vector direction = linear_solver.newton_step(state.m_tangent, state.m_residual,
-                                                          p_potential.m_device, previous_alpha);
+            const auto tangent = at::sparse_coo_tensor(indices, values, {p_gc.numel(), p_gc.numel()},
+                                                       values.options().layout(at::kSparse));
+            auto direction = linear_solver.newton_step(tangent, residual, previous_alpha);
             const auto solved = SolverClock::now();
-            const double step_length = direction.lpNorm<Eigen::Infinity>();
-            double slope = direction.dot(state.m_residual);
+            const double step_length = direction.abs().max().item<double>();
+            double slope = direction.dot(residual).item<double>();
             if (slope > 0)
             {
                 logger.write(TORCHFEA_LOG_WARNING, log_name,
@@ -366,7 +353,7 @@ namespace torchfea
                 direction = -direction;
                 slope = -slope;
             }
-            auto [alpha, energy, trial] = _line_search(p_potential, p_gc, direction, state.m_energy, slope);
+            auto [alpha, energy, trial] = _line_search(p_potential, p_gc, direction, initial_energy, slope);
             if (alpha < 1e-12)
                 return error <= tol_error;
             previous_alpha = alpha;
@@ -380,7 +367,7 @@ namespace torchfea
             for (size_t i = 0; i < times.size(); ++i)
                 p_trial.time_items[i].push_back(times[i]);
             print_iteration(iteration + 1, alpha, elapsed(started, finished), energy,
-                            energy - state.m_energy, error, times);
+                            energy - initial_energy, error, times);
             if (!m_strict_tolerance &&
                 ((step_length < tol_error && error < tol_error) || error < 1e-6))
                 return true;
@@ -389,11 +376,12 @@ namespace torchfea
         return false;
     }
 
-    std::tuple<double, double, Vector> StaticImplicitSolver::_line_search(
-        Assembly &analysis, const Vector &GC, const Vector &direction, double initial_energy, double slope) const
+    std::tuple<double, double, Tensor> StaticImplicitSolver::_line_search(
+        Assembly &analysis, const Tensor &GC, const Tensor &direction, double initial_energy, double slope) const
     {
         double alpha = 1, energy = initial_energy;
-        Vector trial;
+        Tensor trial;
+        const auto step_length = direction.abs().max().item<double>();
         const double roundoff =
             m_strict_tolerance
                 ? 32 * std::numeric_limits<double>::epsilon() * (1 + std::abs(initial_energy))
@@ -401,9 +389,9 @@ namespace torchfea
         for (; alpha >= 1e-12; alpha *= 0.5)
         {
             trial = GC + alpha * direction;
-            energy = analysis.evaluate(trial, false).m_energy;
+            energy = analysis.potential_energy(trial).item<double>();
             if (std::isfinite(energy) && energy <= initial_energy + 0.3 * slope * alpha + roundoff &&
-                alpha * direction.lpNorm<Eigen::Infinity>() <= 1e10)
+                alpha * step_length <= 1e10)
                 break;
         }
         return {alpha, energy, std::move(trial)};

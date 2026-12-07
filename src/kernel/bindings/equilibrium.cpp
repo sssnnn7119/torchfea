@@ -185,12 +185,11 @@ namespace torchfea
             std::map<std::string, std::pair<int64_t, int64_t>> ranges;
             std::vector<std::string> ordered;
             int64_t offset = 0;
-            for (const auto &load : assembly->m_loads)
+            for (const auto &[name, load] : assembly->m_loads)
             {
-                auto name = load.m_name.empty() ? "Pressure-" + std::to_string(ordered.size()) : load.m_name;
-                const auto count = load.object().parameters().numel();
+                const auto count = load->parameters().numel();
                 ordered.push_back(name);
-                ranges.emplace(std::move(name), std::pair{offset, count});
+                ranges.emplace(name, std::pair{offset, count});
                 offset += count;
             }
             const auto &names = p_requested ? *p_requested : ordered;

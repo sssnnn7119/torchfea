@@ -4,7 +4,6 @@
 #include <functional>
 #include "model/assembly.h"
 #include "solver/static/result.h"
-#include "types/sparse.h"
 #include "utils/tensor.h"
 #include <iosfwd>
 namespace torchfea
@@ -44,7 +43,7 @@ namespace torchfea
         /// @param[in] log Optional stream borrowed for the duration of the solve.
         /// @return Nodal displacement, reduced coordinates and convergence statistics.
         /// @throws std::runtime_error If equilibrium or factorization fails.
-        StaticResult solve(Assembly &analysis, const Vector &GC0 = Vector{},
+        StaticResult solve(Assembly &analysis, const Tensor &GC0 = Tensor{},
                            std::optional<std::reference_wrapper<std::ostream>> log = std::nullopt) const;
 
         /// Returns the reduced residual and the COO indices and values of its analytic tangent.
@@ -141,7 +140,7 @@ namespace torchfea
         /// @param[in,out] result Iteration count and timings of the accepted state.
         /// @param[in] log Optional stream for iteration diagnostics.
         /// @return Last accepted continuation factor.
-        double _solve_with_cutback(Assembly &analysis, Vector &GC, StaticResult &result,
+        double _solve_with_cutback(Assembly &analysis, Tensor &GC, StaticResult &result,
                                    std::optional<std::reference_wrapper<std::ostream>> log) const;
         /// Attempts a Newton solve at the current load factor.
         /// @param[in,out] p_potential Assembly supplying energy, residual and tangent.
@@ -149,7 +148,7 @@ namespace torchfea
         /// @param[in,out] p_trial State and diagnostics for this trial increment.
         /// @param[in] p_log Optional stream for iteration diagnostics.
         /// @return Whether the increment converged.
-        bool _solve_iteration(Assembly &p_potential, Vector &p_gc, StaticResult &p_trial,
+        bool _solve_iteration(Assembly &p_potential, Tensor &p_gc, StaticResult &p_trial,
                              std::optional<std::reference_wrapper<std::ostream>> p_log) const;
         /// Searches for a step satisfying the decrease condition on the total potential.
         /// @param[in,out] analysis Analysis for the current load increment.
@@ -158,8 +157,8 @@ namespace torchfea
         /// @param[in] initial_energy Total potential at GC.
         /// @param[in] slope Directional derivative at GC.
         /// @return Step scale, trial energy and trial coordinates.
-        std::tuple<double, double, Vector> _line_search(Assembly &analysis, const Vector &GC,
-                                                      const Vector &direction, double initial_energy, double slope) const;
+        std::tuple<double, double, Tensor> _line_search(Assembly &analysis, const Tensor &GC,
+                                                      const Tensor &direction, double initial_energy, double slope) const;
 
         /// Prints the static iteration table and writes its DEBUG record.
         /// @param[in] p_iteration One-based nonlinear iteration number.

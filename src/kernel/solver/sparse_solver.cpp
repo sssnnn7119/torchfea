@@ -2,6 +2,7 @@
 #include "utils/tensor.h"
 #include <ATen/core/grad_mode.h>
 #include <torch/library.h>
+#include <limits>
 #include <stdexcept>
 
 namespace torchfea
@@ -95,9 +96,25 @@ namespace torchfea
         }
     } // namespace
 
-    void SparseSolver::factorize(const Sparse &p_tangent)
+    void SparseSolver::factorize(const Tensor &p_tangent)
     {
-        factorize_direct(p_tangent, is_symmetric(p_tangent));
+        TORCH_CHECK_VALUE(p_tangent.is_sparse() && p_tangent.dim() == 2 && p_tangent.size(0) == p_tangent.size(1),
+                          "Expected a square COO tangent");
+        const auto matrix = p_tangent.detach().cpu().coalesce();
+        constexpr auto capacity = std::numeric_limits<int>::max();
+        TORCH_CHECK_VALUE(matrix.size(0) <= capacity && matrix._nnz() <= capacity,
+                          "Direct sparse solve exceeds 32-bit capacity");
+        const auto coordinate_data = matrix.indices();
+        const auto value_data = matrix.values();
+        const auto indices = coordinate_data.accessor<int64_t, 2>();
+        const auto values = value_data.accessor<double, 1>();
+        std::vector<Triplet> entries;
+        entries.reserve(matrix._nnz());
+        for (int64_t entry = 0; entry < matrix._nnz(); ++entry)
+            entries.emplace_back(indices[0][entry], indices[1][entry], values[entry]);
+        Sparse tangent(matrix.size(0), matrix.size(1));
+        tangent.setFromTriplets(entries.begin(), entries.end());
+        factorize_direct(tangent, is_symmetric(tangent));
     }
 
     void SparseSolver::factorize_direct(const Sparse &p_tangent, bool p_symmetric)
@@ -117,83 +134,69 @@ namespace torchfea
             throw std::runtime_error("Failed to factorize the stiffness matrix");
     }
 
-    Vector SparseSolver::solve(const Vector &p_rhs) const
+    Tensor SparseSolver::solve(const Tensor &p_rhs) const
     {
         return solve_system(p_rhs, false);
     }
 
-    Vector SparseSolver::solve_transposed(const Vector &p_rhs) const
+    Tensor SparseSolver::solve_transposed(const Tensor &p_rhs) const
     {
         return solve_system(p_rhs, true);
     }
 
-    Vector SparseSolver::solve_system(const Vector &p_rhs, bool p_transpose) const
+    Tensor SparseSolver::solve_system(const Tensor &p_rhs, bool p_transpose) const
     {
+        const auto host = p_rhs.cpu().contiguous();
+        const Eigen::Map<const Vector> rhs(host.const_data_ptr<double>(), host.numel());
         const std::lock_guard lock(m_solve_mutex);
         Vector solution;
         if (!m_use_lu)
-            solution = m_factor.solve(p_rhs);
+            solution = m_factor.solve(rhs);
         else if (p_transpose)
-            solution = m_lu.transpose().solve(p_rhs);
+            solution = m_lu.transpose().solve(rhs);
         else
-            solution = m_lu.solve(p_rhs);
+            solution = m_lu.solve(rhs);
         if ((m_use_lu ? m_lu.info() : m_factor.info()) != Eigen::Success || !solution.allFinite())
-        {
             throw std::runtime_error("Failed to solve the reduced linear system");
-        }
-        return solution;
+        return at::tensor(at::ArrayRef<double>(solution.data(), solution.size()), at::kDouble).to(p_rhs.device());
     }
 
-    // The reference solver selects CG or direct factorization after symmetric diagonal scaling.
-    Vector SparseSolver::newton_step(Sparse &p_matrix, const Vector &p_residual, c10::Device p_device,
-                                     double p_previous_alpha)
+    Tensor SparseSolver::newton_step(const Tensor &p_matrix, const Tensor &p_residual, double p_previous_alpha)
     {
-        Vector scale = p_matrix.diagonal().cwiseAbs().cwiseSqrt();
-        for (auto &value : scale)
-            if (value == 0)
-                value = 1;
-        for (int col = 0; col < p_matrix.outerSize(); ++col)
-            for (Sparse::InnerIterator entry(p_matrix, col); entry; ++entry)
-                entry.valueRef() /= scale[entry.row()] * scale[col];
-        const Vector rhs = -p_residual.cwiseQuotient(scale);
-        const bool symmetric = is_symmetric(p_matrix);
-        if (!p_device.is_cuda() || !symmetric)
+        const auto matrix = p_matrix.coalesce();
+        const auto indices = matrix.indices();
+        const auto values = matrix.values();
+        const auto rows = indices[0], columns = indices[1];
+        const auto diagonal = at::nonzero(rows.eq(columns)).flatten();
+        auto scale = at::zeros_like(p_residual).index_add(0, rows.index_select(0, diagonal),
+                                                        values.index_select(0, diagonal)).abs().sqrt();
+        scale = at::where(scale.eq(0), 1., scale);
+        const auto scaled = at::sparse_coo_tensor(indices, values / scale.index_select(0, rows) /
+                                                               scale.index_select(0, columns),
+                                                  matrix.sizes(), values.options().layout(at::kSparse), true);
+        const auto rhs = -p_residual / scale;
+        if (!matrix.is_cuda())
         {
-            factorize_direct(p_matrix, symmetric);
-            return solve(rhs).cwiseQuotient(scale);
+            factorize(scaled);
+            return solve(rhs) / scale;
         }
+
         m_low_alpha_count = p_previous_alpha < 0.1 ? m_low_alpha_count + 1 : 0;
-        if (m_low_alpha_count > 5 || rhs.lpNorm<Eigen::Infinity>() < 1e-2)
+        const auto difference = (scaled - scaled.t()).coalesce();
+        const bool symmetric = (difference.values().norm() <= 1e-12 * scaled.values().norm()).item<bool>();
+        if (!symmetric || m_low_alpha_count > 5 || rhs.abs().max().item<double>() < 1e-2)
         {
-            factorize_direct(p_matrix, symmetric);
-            m_previous_direction = solve(rhs).cwiseQuotient(scale);
+            factorize(scaled);
+            m_previous_direction = solve(rhs) / scale;
             m_low_alpha_count = 0;
         }
         else
         {
-            const Eigen::SparseMatrix<double, Eigen::RowMajor> csr = p_matrix;
-            const auto starts =
-                at::tensor(at::ArrayRef<int>(csr.outerIndexPtr(), csr.rows() + 1), at::kInt).to(p_device);
-            const auto columns =
-                at::tensor(at::ArrayRef<int>(csr.innerIndexPtr(), csr.nonZeros()), at::kInt).to(p_device);
-            const auto values =
-                at::tensor(at::ArrayRef<double>(csr.valuePtr(), csr.nonZeros()), at::kDouble).to(p_device);
-            const auto matrix = at::sparse_csr_tensor(starts, columns, values, {csr.rows(), csr.cols()},
-                                                      values.options().layout(at::kSparseCsr));
-            const auto device_rhs =
-                at::tensor(at::ArrayRef<double>(rhs.data(), rhs.size()), at::kDouble).to(p_device);
-            Vector initial = Vector::Zero(rhs.size());
-            if (m_previous_direction.size())
-                initial = m_previous_direction.cwiseProduct(scale);
-            const auto guess =
-                at::tensor(at::ArrayRef<double>(initial.data(), initial.size()), at::kDouble).to(p_device);
-            const auto step = conjugate_gradient(matrix, device_rhs, guess, m_low_alpha_count ? 1e-5 : 1e-3,
-                                                 m_low_alpha_count ? 3000 : 1200)
-                                  .cpu()
-                                  .contiguous();
-            m_previous_direction =
-                Eigen::Map<const Vector>(step.const_data_ptr<double>(), rhs.size()).cwiseQuotient(scale);
-            if (!m_previous_direction.allFinite())
+            const auto initial = m_previous_direction.defined() ? m_previous_direction * scale : at::zeros_like(rhs);
+            m_previous_direction = conjugate_gradient(scaled.to_sparse_csr(), rhs, initial,
+                                                      m_low_alpha_count ? 1e-5 : 1e-3,
+                                                      m_low_alpha_count ? 3000 : 1200) / scale;
+            if (!m_previous_direction.isfinite().all().item<bool>())
                 throw std::runtime_error("dGC has nan or inf");
         }
         return m_previous_direction;
