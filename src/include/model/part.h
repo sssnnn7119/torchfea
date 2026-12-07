@@ -5,7 +5,6 @@
 namespace torchfea
 {
     class Assembly;
-    class AssemblyAnalysis;
 
     /// Owns local solid elements and initializes the integration data shared by instances.
     class Part
@@ -57,7 +56,6 @@ namespace torchfea
     class Instance : public BaseObj
     {
         friend class Assembly;
-        friend class AssemblyAnalysis;
 
       public:
         /// Stores the part name and the instance's rigid placement.

@@ -26,7 +26,7 @@ namespace torchfea
         void mark_dofs(const PlacedMesh &p_part, std::vector<bool> &p_active) const override;
         /// Resolves the redundant indices and undeformed length.
         /// @param[in] assembly Analysis supplying reference-point geometry and coordinates.
-        void initialize(const AssemblyAnalysis &assembly) override;
+        void initialize(const Assembly &assembly) override;
 
       private:
         /// Collects the persistent fields of this load.
@@ -80,7 +80,7 @@ namespace torchfea
         void mark_dofs(const PlacedMesh &p_part, std::vector<bool> &p_active) const override;
         /// Resolves the redundant indices and undeformed length.
         /// @param[in] assembly Analysis supplying reference-point geometry and coordinates.
-        void initialize(const AssemblyAnalysis &assembly) override;
+        void initialize(const Assembly &assembly) override;
 
       private:
         /// Collects the persistent fields of this load.

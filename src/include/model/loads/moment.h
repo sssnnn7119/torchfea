@@ -24,7 +24,7 @@ namespace torchfea
         void mark_dofs(const PlacedMesh &p_part, std::vector<bool> &p_active) const override;
         /// Resolves the point's redundant coordinate indices.
         /// @param[in] assembly Analysis owning the RGC layout.
-        void initialize(const AssemblyAnalysis &assembly) override;
+        void initialize(const Assembly &assembly) override;
 
       private:
         /// Collects the persistent fields of this load.

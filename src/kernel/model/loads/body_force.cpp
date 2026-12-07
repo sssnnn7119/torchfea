@@ -33,7 +33,7 @@ namespace torchfea
             std::fill_n(p_active.begin() + 3 * node, 3, true);
     }
 
-    void BodyForce::initialize(const AssemblyAnalysis &p_assembly)
+    void BodyForce::initialize(const Assembly &p_assembly)
     {
         const auto &part = p_assembly.placed_mesh();
         const auto &reference = p_assembly.reference_nodes();

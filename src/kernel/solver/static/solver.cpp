@@ -29,10 +29,11 @@ namespace torchfea
         ///
         /// @param[in] p_assembly Geometry, constraints and loads of the analysis.
         /// @param[in] p_gc Independent generalized coordinates.
-        /// @return AssemblyAnalysis energy and the requested derivative fields.
+        /// @return Energy and the requested derivative fields.
         Evaluation evaluate_tangent(const Assembly &p_assembly, const Tensor &p_gc)
         {
-            auto potential = p_assembly.initialize_analysis();
+            auto potential = p_assembly.analysis_copy();
+            potential.initialize_evaluation();
             TORCH_CHECK_VALUE(p_gc.device().is_cpu() && p_gc.scalar_type() == at::kDouble &&
                                   p_gc.dim() == 1 && p_gc.numel() == potential.size(),
                               "Invalid equilibrium coordinates");
@@ -261,7 +262,7 @@ namespace torchfea
             ", Ktime:", assemble, ", linear:", linear, ", search:", search, ", step:", step);
     }
 
-    bool StaticImplicitSolver::_solve_iteration(AssemblyAnalysis &p_potential, Vector &p_gc, StaticResult &p_trial,
+    bool StaticImplicitSolver::_solve_iteration(Assembly &p_potential, Vector &p_gc, StaticResult &p_trial,
                                                     std::optional<std::reference_wrapper<std::ostream>> p_log) const
     {
         auto &logger = Logger::instance();
@@ -286,7 +287,7 @@ namespace torchfea
                 return true;
 
             Vector direction = linear_solver.newton_step(state.m_tangent, state.m_residual,
-                                                          p_potential.device(), previous_alpha);
+                                                          p_potential.m_device, previous_alpha);
             const auto solved = SolverClock::now();
             const double step_length = direction.lpNorm<Eigen::Infinity>();
             double slope = direction.dot(state.m_residual);
@@ -321,7 +322,7 @@ namespace torchfea
     }
 
     std::tuple<double, double, Vector> StaticImplicitSolver::_line_search(
-        AssemblyAnalysis &analysis, const Vector &GC, const Vector &direction, double initial_energy, double slope) const
+        Assembly &analysis, const Vector &GC, const Vector &direction, double initial_energy, double slope) const
     {
         double alpha = 1, energy = initial_energy;
         Vector trial;
@@ -341,7 +342,7 @@ namespace torchfea
     }
 
     double StaticImplicitSolver::_solve_with_cutback(
-        AssemblyAnalysis &analysis, Vector &GC, StaticResult &result,
+        Assembly &analysis, Vector &GC, StaticResult &result,
         std::optional<std::reference_wrapper<std::ostream>> log) const
     {
         auto &logger = Logger::instance();
@@ -386,35 +387,33 @@ namespace torchfea
         return factor;
     }
 
-    StaticResult StaticImplicitSolver::solve(const Vector &GC0,
+    StaticResult StaticImplicitSolver::solve(Assembly &analysis, const Vector &GC0,
                                              std::optional<std::reference_wrapper<std::ostream>> log) const
     {
-        TORCH_CHECK_VALUE(assembly.has_value(), "Initialize the solver before solving the model");
-        auto p_potential = assembly->get().initialize_analysis();
         auto &logger = Logger::instance();
         logger.write(TORCHFEA_LOG_INFO, log_name, "------------------------ FEA Start ------------------------");
         m_continuation.validate();
         if (!std::isfinite(tol_error) || tol_error <= 0 || maximum_iteration < 1)
             throw std::invalid_argument("Invalid static solve configuration");
         const auto started = SolverClock::now();
-        const int count = p_potential.size();
+        const int count = analysis.size();
         if (count == 0 || (GC0.size() && GC0.size() != count))
             throw std::invalid_argument("Invalid initial equilibrium coordinate count");
         Vector accepted = GC0.size() ? GC0 : Vector::Zero(count);
         StaticResult result{};
-        const double factor = _solve_with_cutback(p_potential, accepted, result, log);
-        p_potential.set_load_factor(factor);
+        const double factor = _solve_with_cutback(analysis, accepted, result, log);
+        analysis.set_load_factor(factor);
         logger.write(TORCHFEA_LOG_INFO, log_name, "total_iter:", result.m_iterations,
                      ", total_time:", fixed_decimal(elapsed(started, SolverClock::now())));
-        auto state = p_potential.evaluate(accepted, true);
+        auto state = analysis.evaluate(accepted, true);
         result.m_energy = state.m_energy;
         result.m_residual = state.m_residual.lpNorm<Eigen::Infinity>();
         result.GC.assign(accepted.begin(), accepted.end());
-        const auto displacement = p_potential.displacement(accepted).contiguous();
+        const auto displacement = analysis.displacement(accepted).contiguous();
         result.m_displacement.resize(displacement.size(0));
         std::memcpy(result.m_displacement.data(), displacement.const_data_ptr<double>(),
                     displacement.nbytes());
-        result.work_conditions = p_potential.work_conditions();
+        result.work_conditions = analysis.work_conditions();
         result.total_time = elapsed(started, SolverClock::now());
         result.converged = factor >= 1 - 1e-14;
         result.m_load_factor = factor;

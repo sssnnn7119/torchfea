@@ -32,7 +32,7 @@ namespace torchfea
         void mark_dofs(const PlacedMesh &p_part, std::vector<bool> &p_active) const override;
         /// Initializes this load using the placed assembly.
         /// @param[in] p_assembly Analysis supplying the mesh and reference coordinates.
-        void initialize(const AssemblyAnalysis &p_assembly) override;
+        void initialize(const Assembly &p_assembly) override;
         /// Assembles the penalty residual and its scalar tangent.
         /// @param[in] RGC Current displacements and rotations in full RGC order.
         /// @param[in] if_onlyforce Omits the tangent when true.

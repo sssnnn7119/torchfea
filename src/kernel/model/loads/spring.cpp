@@ -53,7 +53,7 @@ namespace torchfea
         std::fill_n(p_active.begin() + prefix + 6LL * m_second_reference, 3, true);
     }
 
-    void Spring_RP_RP::initialize(const AssemblyAnalysis &assembly)
+    void Spring_RP_RP::initialize(const Assembly &assembly)
     {
         const auto &reference = assembly.reference_nodes();
         const auto points = assembly.reference_points();
@@ -129,7 +129,7 @@ namespace torchfea
         std::fill_n(p_active.begin() + prefix + 6LL * m_reference, 3, true);
     }
 
-    void Spring_RP_Point::initialize(const AssemblyAnalysis &assembly)
+    void Spring_RP_Point::initialize(const Assembly &assembly)
     {
         const auto &reference = assembly.reference_nodes();
         const auto points = assembly.reference_points();

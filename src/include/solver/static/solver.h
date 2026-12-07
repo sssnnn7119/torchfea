@@ -124,11 +124,12 @@ namespace torchfea
                                    const std::function<at::Tensor(const at::Tensor &)> &p_work_derivative) const;
         /// Solves reduced equilibrium by Newton iteration with an energy line search.
         ///
+        /// @param[in,out] analysis Initialized assembly with per-solve load factors.
         /// @param[in] GC0 Starting coordinates in reduced degree-of-freedom order.
         /// @param[in] log Optional stream borrowed for the duration of the solve.
         /// @return Nodal displacement, reduced coordinates and convergence statistics.
         /// @throws std::runtime_error If equilibrium or factorization fails.
-        StaticResult solve(const Vector &GC0 = Vector{},
+        StaticResult solve(Assembly &analysis, const Vector &GC0 = Vector{},
                            std::optional<std::reference_wrapper<std::ostream>> log = std::nullopt) const;
 
       private:
@@ -139,7 +140,7 @@ namespace torchfea
         /// @param[in] initial_energy Total potential at GC.
         /// @param[in] slope Directional derivative at GC.
         /// @return Step scale, trial energy and trial coordinates.
-        std::tuple<double, double, Vector> _line_search(AssemblyAnalysis &analysis, const Vector &GC,
+        std::tuple<double, double, Vector> _line_search(Assembly &analysis, const Vector &GC,
                                                       const Vector &direction, double initial_energy, double slope) const;
         /// Advances the load factor and cuts back unsuccessful increments.
         /// @param[in,out] analysis Analysis supplying the current load factors and residuals.
@@ -147,7 +148,7 @@ namespace torchfea
         /// @param[in,out] result Iteration count and timings of the accepted state.
         /// @param[in] log Optional stream for iteration diagnostics.
         /// @return Last accepted continuation factor.
-        double _solve_with_cutback(AssemblyAnalysis &analysis, Vector &GC, StaticResult &result,
+        double _solve_with_cutback(Assembly &analysis, Vector &GC, StaticResult &result,
                                    std::optional<std::reference_wrapper<std::ostream>> log) const;
         /// Prints the static iteration table and writes its DEBUG record.
         /// @param[in] p_iteration One-based nonlinear iteration number.
@@ -166,7 +167,7 @@ namespace torchfea
         /// @param[in,out] p_trial State and diagnostics for this trial increment.
         /// @param[in] p_log Optional stream for iteration diagnostics.
         /// @return Whether the increment converged.
-        bool _solve_iteration(AssemblyAnalysis &p_potential, Vector &p_gc, StaticResult &p_trial,
+        bool _solve_iteration(Assembly &p_potential, Vector &p_gc, StaticResult &p_trial,
                              std::optional<std::reference_wrapper<std::ostream>> p_log) const;
     };
 } // namespace torchfea

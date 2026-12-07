@@ -65,7 +65,7 @@ namespace torchfea
         p_active.at(target_dof(p_part)) = true;
     }
 
-    void Penalty_DoF::initialize(const AssemblyAnalysis &p_assembly)
+    void Penalty_DoF::initialize(const Assembly &p_assembly)
     {
         const auto &part = p_assembly.placed_mesh();
         const auto &reference = p_assembly.reference_nodes();

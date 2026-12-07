@@ -46,16 +46,16 @@ namespace torchfea
         }
     } // namespace
 
-    AssemblyAnalysis FEAController::initialize() const
+    void FEAController::initialize()
     {
-        return assembly.initialize_analysis();
+        assembly.initialize();
+        assembly.initialize_evaluation();
     }
     StaticResult FEAController::solve(std::optional<std::reference_wrapper<std::ostream>> p_log,
-                                      const Vector &p_initial) const
+                                      const Vector &p_initial)
     {
-        auto initialized_solver = solver;
-        initialized_solver.initialize(assembly);
-        return initialized_solver.solve(p_initial, p_log);
+        initialize();
+        return solver.solve(assembly, p_initial, p_log);
     }
 
     void FEAController::save_model(const std::filesystem::path &p_path, bool p_include_source,

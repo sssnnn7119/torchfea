@@ -131,7 +131,7 @@ namespace torchfea
             {"step", fixed_decimal(p_times[3]), 15}});
     }
 
-    Vector DynamicImplicitSolver::_solve_iteration(AssemblyAnalysis &p_potential, const Vector &p_previous,
+    Vector DynamicImplicitSolver::_solve_iteration(Assembly &p_potential, const Vector &p_previous,
                                                      const Vector &p_predictor, const Sparse &p_inertia,
                                                      double &p_potential_energy,
                                                      std::optional<Vector> &p_report_coordinates) const
@@ -214,7 +214,8 @@ namespace torchfea
                           "Invalid implicit time controls");
         const auto started = SolverClock::now();
         TORCH_CHECK_VALUE(assembly.has_value(), "Initialize the solver before solving the model");
-        auto potential = assembly->get().initialize_analysis();
+        auto potential = assembly->get().analysis_copy();
+        potential.initialize_evaluation();
         TORCH_CHECK_VALUE(GC0.dim() == 1 && GC0.numel() == potential.size() &&
                               p_velocity.sizes() == GC0.sizes() && GC0.scalar_type() == at::kDouble &&
                               p_velocity.scalar_type() == at::kDouble && GC0.device().is_cpu() &&

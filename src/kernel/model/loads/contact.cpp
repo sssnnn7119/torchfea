@@ -184,7 +184,7 @@ namespace torchfea
                 std::fill_n(p_active.begin() + 3 * node, 3, true);
     }
 
-    void ContactBase::initialize(const AssemblyAnalysis &assembly)
+    void ContactBase::initialize(const Assembly &assembly)
     {
         const auto &part = assembly.placed_mesh();
         const auto &nodes = assembly.reference_nodes();

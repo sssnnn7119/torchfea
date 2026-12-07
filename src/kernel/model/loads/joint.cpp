@@ -161,7 +161,7 @@ namespace torchfea
         std::fill_n(p_active.begin() + start + 6LL * m_second_reference, 6, true);
     }
 
-    void _PenaltyJoint::initialize(const AssemblyAnalysis &assembly)
+    void _PenaltyJoint::initialize(const Assembly &assembly)
     {
         const auto points = assembly.reference_points();
         const auto &reference = assembly.reference_nodes();

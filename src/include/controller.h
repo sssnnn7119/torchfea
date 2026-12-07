@@ -10,16 +10,15 @@ namespace torchfea
       public:
         Assembly assembly;
         StaticImplicitSolver solver;
-        /// Initializes the assembly's numerical objects and independent coordinate layout.
-        /// @return Prepared assembly for the solver.
-        AssemblyAnalysis initialize() const;
+        /// Initializes the assembly's objects, independent coordinates and integration data.
+        void initialize();
         /// Solves static equilibrium using the configured assembly and solver.
         /// @param[in] p_log Optional stream borrowed for the duration of the solve.
         /// @param[in] p_initial Starting coordinates in reduced degree-of-freedom order.
         /// @return Converged result.
         /// @throws std::runtime_error If equilibrium or factorization fails.
         StaticResult solve(std::optional<std::reference_wrapper<std::ostream>> p_log = std::nullopt,
-                           const Vector &p_initial = Vector{}) const;
+                           const Vector &p_initial = Vector{});
         /// Saves the reproducible model definition.
         /// @param[in] p_path Destination model archive.
         /// @param[in] p_include_source Includes the source snapshot used to build the library.

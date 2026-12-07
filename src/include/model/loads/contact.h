@@ -18,7 +18,7 @@ namespace torchfea
         void mark_dofs(const PlacedMesh &p_part, std::vector<bool> &p_active) const override;
         /// Prepares reference geometry and RGC indices for both surfaces.
         /// @param[in] assembly Analysis providing the placed shapes and coordinate layout.
-        void initialize(const AssemblyAnalysis &assembly) override;
+        void initialize(const Assembly &assembly) override;
         /// Collects the contact parameters and persistent selection fields.
         /// @return Named attributes used to restore the interaction.
         Fields _serialize() const override;

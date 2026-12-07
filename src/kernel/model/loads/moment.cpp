@@ -29,7 +29,7 @@ namespace torchfea
         std::fill_n(p_active.begin() + start, 3, true);
     }
 
-    void Moment::initialize(const AssemblyAnalysis &assembly)
+    void Moment::initialize(const Assembly &assembly)
     {
         rp_index = assembly.reference_point_RGC_index(m_reference);
         const auto start = assembly.index_start(rp_index) + 3;

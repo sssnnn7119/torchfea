@@ -28,7 +28,8 @@ namespace torchfea
                               std::isfinite(_time_per_storage),
                           "Invalid explicit time controls");
         TORCH_CHECK_VALUE(assembly.has_value(), "Initialize the solver before solving the model");
-        const auto potential = assembly->get().initialize_analysis(false);
+        auto potential = assembly->get().analysis_copy();
+        potential.initialize_evaluation(false);
         TORCH_CHECK_VALUE(GC0.sizes() == p_velocity.sizes() && GC0.sizes() == p_inverse_mass.sizes() &&
                               GC0.dim() == 1 && GC0.numel() == potential.size(),
                           "Invalid initial dynamic state");

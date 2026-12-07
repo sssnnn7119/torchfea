@@ -27,7 +27,7 @@ namespace torchfea
 
         /// Initializes this load using the placed assembly.
         /// @param[in] p_assembly Analysis supplying the mesh and reference coordinates.
-        void initialize(const AssemblyAnalysis &p_assembly) override;
+        void initialize(const Assembly &p_assembly) override;
 
         /// Returns the constant body-force residual.
         /// @param[in] RGC Current redundant displacements and rotations, unused for this load.

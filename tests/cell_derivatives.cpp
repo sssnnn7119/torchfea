@@ -1,3 +1,6 @@
+#include "bindings/coordinate_fields.h"
+#include "bindings/definition_initialization.h"
+#include "controller.h"
 #include "model/elements/dimension3/tetrahedral.h"
 #include "model/elements/base.h"
 #include "model/elements/materials/hyperelastic.h"
@@ -16,6 +19,52 @@ namespace
     static_assert(std::derived_from<C3D4, Element_3D> && std::derived_from<Element_3D, BaseElement>);
     static_assert(std::derived_from<NeoHookeanLnJ, NeoHookean>);
     static_assert(std::derived_from<MooneyRivlin, _InvariantHyperelastic>);
+
+    /// Checks assembly initialization, load scaling and repeated solves on an editable tetrahedron.
+    void check_controller_initializes_assembly()
+    {
+        FEAController controller;
+        auto &assembly = controller.assembly;
+        const auto part = c10::make_intrusive<DefinitionFields>("Part");
+        initialize_part(*part, points(std::vector<Point>{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}}));
+        part->set_index_set(&MeshSetsMembers::m_set_nodes, "base", at::tensor({0, 1, 2}, at::kLong));
+        const auto tetrahedron = c10::make_intrusive<DefinitionFields>("C3D4");
+        initialize_base_element(*tetrahedron, at::tensor({0}, at::kLong),
+                                at::tensor({0, 1, 2, 3}, at::kLong).reshape({1, 4}));
+        const auto material = c10::make_intrusive<DefinitionFields>("LinearElastic");
+        initialize_linear_elastic(*material, 1000., 0.3);
+        tetrahedron->get_field(&ElementMembers::m_materials).value()->add("elastic", "", material);
+        part->get_field(&PartMembers::m_elems).value()->add("solid", "", tetrahedron);
+        assembly.registry("part")->add("tet", "", part);
+
+        const auto instance = c10::make_intrusive<DefinitionFields>("Instance");
+        initialize_base_members(*instance);
+        initialize_instance(*instance, "tet", {}, {});
+        assembly.registry("instance")->add("tet", "", instance);
+        const auto boundary = c10::make_intrusive<DefinitionFields>("Boundary_Condition");
+        initialize_base_members(*boundary);
+        initialize_boundary_condition(*boundary, "tet", "base", {});
+        assembly.registry("boundary")->add("fixed", "", boundary);
+        const auto load = c10::make_intrusive<DefinitionFields>("BodyForce");
+        initialize_base_members(*load);
+        load->write(&BodyForceMembers::m_instance_name, "tet");
+        load->write(&BodyForceMembers::m_element_name, "solid");
+        load->set_load_parameters(at::tensor({0., 0., 1.}, at::kDouble));
+        assembly.registry("load")->add("body", "", load);
+
+        const auto first = controller.solve();
+        const Vector zero = Vector::Zero(assembly.size());
+        const auto full_residual = assembly.evaluate(zero, true).m_residual;
+        assembly.set_load_factor(0.5);
+        if (!assembly.evaluate(zero, true).m_residual.isApprox(0.5 * full_residual) ||
+            assembly.load_parameters().back() != 1.)
+            throw std::runtime_error("Load continuation changed the assembly's prescribed load");
+        load->set_load_parameters(at::tensor({0., 0., 2.}, at::kDouble));
+        const auto second = controller.solve();
+        if (!first.converged || !second.converged || assembly.offsets().back() != 12 ||
+            first.GC.size() != 3 || second.GC.size() != 3 || first.GC[2] <= 0 || second.GC[2] <= first.GC[2])
+            throw std::runtime_error("Controller solve did not initialize the editable assembly and current loads");
+    }
 
     /// Checks that direct and adjoint solves retain both triangles of a general tangent.
     void check_nonsymmetric_tangent()
@@ -140,6 +189,7 @@ int main()
         const auto quadrilaterals = connectivity(std::vector<std::array<int32_t, 4>>{{0, 1, 3, 2}, {0, 1, 4, 2}});
         check_derivatives(evaluate_pressure, deformed.index({quadrilaterals}));
         check_nonsymmetric_tangent();
+        check_controller_initializes_assembly();
     }
     catch (const std::exception &error)
     {

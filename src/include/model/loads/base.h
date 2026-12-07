@@ -7,7 +7,7 @@
 
 namespace torchfea
 {
-    class AssemblyAnalysis;
+    class Assembly;
     struct PlacedMesh;
 
     /// Identifies the built-in load at the archive and C interfaces.
@@ -51,7 +51,7 @@ namespace torchfea
         virtual void mark_dofs(const PlacedMesh &p_part, std::vector<bool> &p_active) const = 0;
         /// Prepares the load's indices and integration data.
         /// @param[in] p_assembly Assembly supplying the placed mesh and reference coordinates.
-        virtual void initialize(const AssemblyAnalysis &p_assembly) = 0;
+        void initialize(const Assembly &p_assembly) override = 0;
         /// Returns the applied force and its derivative in the full RGC layout.
         /// @param[in] RGC Redundant coordinate fields in assembly order.
         /// @param[in] if_onlyforce Omits the tangent when true.

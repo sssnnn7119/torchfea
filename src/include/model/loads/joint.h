@@ -17,7 +17,7 @@ namespace torchfea
         void mark_dofs(const PlacedMesh &p_part, std::vector<bool> &p_active) const override;
         /// Captures the endpoint positions and redundant coordinate indices.
         /// @param[in] assembly Analysis providing the reference points and the RGC layout.
-        void initialize(const AssemblyAnalysis &assembly) override;
+        void initialize(const Assembly &assembly) override;
         /// Collects the persistent geometry and parameters of this joint.
         /// @return Joint fields keyed by name.
         Fields _serialize() const override;
