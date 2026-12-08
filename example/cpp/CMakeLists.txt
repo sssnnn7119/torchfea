@@ -1,0 +1,2 @@
+add_executable(pressure_test pressure_test.cpp)
+target_link_libraries(pressure_test PRIVATE torchfea_kernel)

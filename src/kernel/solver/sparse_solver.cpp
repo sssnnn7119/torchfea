@@ -1,14 +1,20 @@
 #include "solver/sparse_solver.h"
+#include "logging.h"
 
 #include <Eigen/SparseLU>
 
+#include <algorithm>
 #include <array>
 #include <cstdlib>
 #include <complex>
+#include <filesystem>
 #include <limits>
+#include <memory>
+#include <numeric>
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 #if !defined(_M_ARM64EC) && (defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86))
 #define TORCHFEA_X86_PARDISO
@@ -27,6 +33,71 @@ namespace torchfea
 {
     namespace
     {
+        /// Builds canonical CSR for validated real CPU entries, retaining explicit zeros.
+        template <typename Scalar>
+        torch::Tensor cpu_csr_from_coo(const torch::Tensor &p_indices, const torch::Tensor &p_values,
+                                       const int64_t p_size)
+        {
+            const auto indices = p_indices.resolve_neg().contiguous();
+            const auto values = p_values.resolve_neg().contiguous();
+            const auto nnz = values.numel();
+            const auto rows = indices.const_data_ptr<int64_t>();
+            const auto cols = rows + nnz;
+            const auto data = values.const_data_ptr<Scalar>();
+
+            // Group input positions by row, preserving the addition order of duplicate entries.
+            std::vector<int> offsets(p_size + 1, 0);
+            for (int i = 0; i < nnz; ++i)
+            {
+                ++offsets[rows[i] + 1];
+            }
+            std::partial_sum(offsets.begin(), offsets.end(), offsets.begin());
+            auto next = offsets;
+            const auto positions = std::make_unique_for_overwrite<int[]>(nnz);
+            for (int i = 0; i < nnz; ++i)
+            {
+                positions[next[rows[i]]++] = i;
+            }
+
+            const auto crow = torch::empty({p_size + 1}, indices.options());
+            const auto col = torch::empty({nnz}, indices.options());
+            const auto coefficients = torch::empty_like(values);
+            const auto row_ptr = crow.mutable_data_ptr<int64_t>();
+            const auto col_ptr = col.mutable_data_ptr<int64_t>();
+            const auto value_ptr = coefficients.mutable_data_ptr<Scalar>();
+            std::vector<int> last_row(p_size, -1);
+            std::vector<Scalar> sums(p_size);
+            int count = 0;
+            row_ptr[0] = 0;
+            for (int row = 0; row < p_size; ++row)
+            {
+                const int start = count;
+                for (int j = offsets[row]; j < offsets[row + 1]; ++j)
+                {
+                    const int i = positions[j];
+                    const auto column = cols[i];
+                    if (last_row[column] != row)
+                    {
+                        last_row[column] = row;
+                        col_ptr[count++] = column;
+                        sums[column] = data[i];
+                    }
+                    else
+                    {
+                        sums[column] += data[i];
+                    }
+                }
+                std::sort(col_ptr + start, col_ptr + count);
+                for (int j = start; j < count; ++j)
+                {
+                    value_ptr[j] = sums[col_ptr[j]];
+                }
+                row_ptr[row + 1] = count;
+            }
+            return torch::sparse_csr_tensor(crow, col.narrow(0, 0, count), coefficients.narrow(0, 0, count),
+                                            {p_size, p_size}, values.options().layout(at::kSparseCsr));
+        }
+
         /// Selects the factorization precision using the Python backend's dtype promotion rules.
         at::ScalarType sparse_lu_dtype(at::ScalarType p_dtype)
         {
@@ -67,16 +138,16 @@ namespace torchfea
         class PardisoRuntime
         {
         public:
-            explicit PardisoRuntime(const char *p_path)
+            explicit PardisoRuntime(const std::filesystem::path &p_path)
             {
 #ifdef _WIN32
-                this->m_library = LoadLibraryA(p_path);
+                this->m_library = LoadLibraryW(p_path.c_str());
                 if (this->m_library)
                 {
                     this->m_call = reinterpret_cast<PardisoCall>(GetProcAddress(this->m_library, "pardiso"));
                 }
 #else
-                this->m_library = dlopen(p_path, RTLD_NOW | RTLD_LOCAL);
+                this->m_library = dlopen(p_path.c_str(), RTLD_NOW | RTLD_LOCAL);
                 if (this->m_library)
                 {
                     this->m_call = reinterpret_cast<PardisoCall>(dlsym(this->m_library, "pardiso"));
@@ -129,6 +200,22 @@ namespace torchfea
                     if (library->m_call)
                     {
                         return library;
+                    }
+                }
+                if (const auto prefix = std::getenv("CONDA_PREFIX"); prefix && std::filesystem::path(prefix).is_absolute())
+                {
+#ifdef _WIN32
+                    const auto directory = std::filesystem::path(prefix) / "Library" / "bin";
+#else
+                    const auto directory = std::filesystem::path(prefix) / "lib";
+#endif
+                    for (const auto name : names)
+                    {
+                        auto library = std::make_shared<PardisoRuntime>(directory / name);
+                        if (library->m_call)
+                        {
+                            return library;
+                        }
                     }
                 }
                 return {};
@@ -334,16 +421,29 @@ namespace torchfea
         }
         else
         {
-            const auto rows = p_indices.detach().cpu().select(0, 0);
-            const auto cols = p_indices.detach().cpu().select(0, 1);
             if (p_indices.dim() != 2 || p_indices.size(0) != 2)
             {
                 throw std::invalid_argument("Expected two rows of COO indices");
             }
-            const auto indices = torch::stack({rows, cols});
+            const auto indices = p_indices.detach().cpu();
             const auto values = p_values.detach().cpu();
+            TORCH_CHECK(p_size >= 0, "Sparse matrix size must be nonnegative");
+            TORCH_CHECK(values.dim() != 1 || indices.size(1) == values.numel(),
+                        "Expected one coefficient per COO coordinate");
             at::_validate_sparse_coo_tensor_args(indices, values, {p_size, p_size});
-            matrix = torch::sparse_coo_tensor(indices, values, {p_size, p_size}, values.options().layout(at::kSparse)).to_sparse_csr();
+            constexpr auto max_index = std::numeric_limits<int>::max();
+            if (indices.scalar_type() == at::kLong && values.dim() == 1 && values.numel() > 0 &&
+                values.numel() < max_index && p_size < max_index &&
+                (values.scalar_type() == at::kFloat || values.scalar_type() == at::kDouble))
+            {
+                matrix = values.scalar_type() == at::kDouble ? cpu_csr_from_coo<double>(indices, values, p_size)
+                                                             : cpu_csr_from_coo<float>(indices, values, p_size);
+            }
+            else
+            {
+                matrix = torch::sparse_coo_tensor(indices, values, {p_size, p_size},
+                                                  values.options().layout(at::kSparse)).to_sparse_csr();
+            }
         }
         return SparseSolver(matrix, p_backend);
     }
@@ -407,7 +507,8 @@ namespace torchfea
         {
             throw;
         }
-        TORCH_WARN("PARDISO failed, retrying this matrix with SparseLU: ", p_error.what());
+        log_message(LogLevel::warning, c10::str("PARDISO failed, retrying this matrix with Eigen::SparseLU: ",
+                                              p_error.what()));
         this->m_backend = Backend::scipy;
     }
 

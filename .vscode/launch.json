@@ -11,6 +11,7 @@
             "program": "${command:cmake.launchTargetPath}",
             "cwd": "${workspaceFolder}",
             "MIMode": "gdb",
+            "externalConsole": false,
             "osx": {
                 "MIMode": "lldb"
             }
@@ -19,6 +20,7 @@
             "name": "C++: CMake target (MSVC)",
             "type": "cppvsdbg",
             "request": "launch",
+            "console": "integratedTerminal",
             "program": "${command:cmake.launchTargetPath}",
             "cwd": "${workspaceFolder}"
         },

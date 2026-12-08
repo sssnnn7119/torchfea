@@ -11,6 +11,7 @@ add_library(torchfea_kernel STATIC
     src/kernel/inp/parse.cpp
     src/kernel/inp/inp.cpp
     src/kernel/controller.cpp
+    src/kernel/logging.cpp
     src/kernel/interfaces.cpp
     src/kernel/model_hash.cpp
     src/kernel/detail/numpy_archive.cpp
@@ -92,6 +93,11 @@ if(MSVC)
 endif()
 target_include_directories(torchfea_kernel SYSTEM PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/eigen")
 target_link_libraries(torchfea_kernel PUBLIC torch PRIVATE zip torchfea_zlib ${CMAKE_DL_LIBS})
+
+option(TORCHFEA_BUILD_EXAMPLES "Build the C++ pressure examples" ON)
+if(TORCHFEA_BUILD_EXAMPLES)
+    add_subdirectory(example/cpp)
+endif()
 
 include(CTest)
 if(BUILD_TESTING)

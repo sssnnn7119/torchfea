@@ -94,13 +94,37 @@ CMake builds libzip and zlib from `thirdparty/` and uses the Eigen and cKDTree
 sources in the same directory. For x86 targets, all compilers build support for
 the optional Intel MKL runtime. The native direct solver prefers PARDISO for
 float64 matrices and falls back to `Eigen::SparseLU` if PARDISO is unavailable
-or fails. Other target architectures use `Eigen::SparseLU` directly. [Vendored sources and versions](thirdparty/README.md)
+or fails. On x86, a process started in an activated Conda environment also
+searches that environment for the MKL runtime. Other target architectures use
+`Eigen::SparseLU` directly. [Vendored sources and versions](thirdparty/README.md)
 
 ```sh
 cmake -S . -B build/native
 cmake --build build/native --config Release
 ctest --test-dir build/native -C Release --output-on-failure
 ```
+
+### Debugging the C++ pressure example
+
+The `pressure_test` target runs the Python pressure benchmark. Select the
+C3D4 or C3D10 mesh by editing the `input` path in `example/cpp/pressure_test.cpp`
+and rebuilding the target. The example uses CPU float64, applies a
+pressure of 0.06 to `surface_1_All`, fixes `surface_0_Bottom`, and couples
+`surface_0_Head` to the reference point at (0, 0, 80).
+
+```sh
+cmake -S . -B build/debug -DCMAKE_BUILD_TYPE=Debug
+cmake --build build/debug --config Debug --target pressure_test
+```
+
+In VS Code, select the **Debug** build configuration and choose `pressure_test`
+as the CMake launch target. Set a breakpoint on `fe->solve()`, then use
+**CMake: Debug** to step into the kernel. The working directory is the repository
+root. Each run writes the model and result NPZ files beside the input mesh in
+`example/cpp/models/`. As in the Python benchmark, the terminal displays the
+Newton iteration table and INFO-level solver messages. The mesh's `.log` file
+also receives one DEBUG record per iteration with energy, residual and timings.
+[Example source](example/cpp/pressure_test.cpp)
 
 ## Quick start: INP model and static solve
 

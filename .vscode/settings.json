@@ -1,6 +1,13 @@
 {
     "cmake.buildDirectory": "${workspaceFolder}/build/vscode",
     "cmake.configureOnOpen": true,
+    "cmake.debugConfig": {
+        "cwd": "${workspaceFolder}",
+        "externalConsole": false,
+        "windows": {
+            "console": "integratedTerminal"
+        }
+    },
     "cmake.configureArgs": [
         "-DPython3_EXECUTABLE:FILEPATH=${command:python.interpreterPath}"
     ],

@@ -2,12 +2,15 @@
 
 #include "model/loads/continuous_load.h"
 #include "detail/serialization.h"
+#include "logging.h"
 
 #include <torch/autograd.h>
 
 #include <chrono>
+#include <iomanip>
 #include <iostream>
 #include <limits>
+#include <sstream>
 
 #include <ranges>
 
@@ -88,6 +91,7 @@ namespace torchfea
         const auto t0 = seconds();
         TORCH_CHECK(this->m_assembly, "Solver must be initialized before solve.");
         const auto GC0 = p_GC0.defined() ? p_GC0 : this->m_assembly->m_GC;
+        log_message(LogLevel::info, "------------------------ FEA Start ------------------------");
         auto solve_output = [&] {
             torch::NoGradGuard guard;
             return this->_solve_with_cutback(GC0, this->m_tol_error);
@@ -97,9 +101,12 @@ namespace torchfea
         this->m_assembly->m_GC = GC_final;
         this->m_assembly->m_RGC = this->m_assembly->refine_RGC(this->m_assembly->_GC2RGC(GC_final));
         const auto t2 = seconds();
-        std::clog << "total_iter: " << this->m_iter_now << ", total_time: " << t2 - t0 << '\n';
+        log_message(LogLevel::info, c10::str("total_iter:", this->m_iter_now, ", total_time:",
+                                            std::fixed, std::setprecision(2), t2 - t0));
         const auto R = this->get_stiffness_matrix(GC_final)[0];
-        std::clog << "max_error: " << R.abs().max().item<double>() << '\n';
+        log_message(LogLevel::info, c10::str("max_error:", std::scientific, std::setprecision(4),
+                                            R.abs().max().item<double>()));
+        log_message(LogLevel::info, "------------------------ FEA Finished ------------------------");
         auto fe_result = std::make_shared<StaticResult>(GC_final, this->m_assembly->get_work_conditions(),
                                                         std::map<std::string, torch::Tensor>{},
                                                         total_time_iter, time_items, converged);
@@ -166,7 +173,7 @@ namespace torchfea
                 {
                     throw;
                 }
-                std::clog << "load increment " << trial_factor << " failed: " << exc.what() << '\n';
+                log_message(LogLevel::warning, c10::str("load increment ", trial_factor, " failed: ", exc.what()));
                 GC_trial = GC_accepted;
                 for (const auto &[key, _] : last_accepted_time_items)
                 {
@@ -187,6 +194,8 @@ namespace torchfea
             if (cutback_count >= this->m_maximum_cutbacks ||
                 trial_increment <= this->m_minimum_increment * (1. + 1e-12))
             {
+                log_message(LogLevel::warning, c10::str("Static solve stopped at load factor ", accepted_factor,
+                                                        " after ", cutback_count, " cutbacks"));
                 return {GC_accepted, seconds() - t00, last_accepted_time_items, false, accepted_factor};
             }
             increment = std::max(this->m_minimum_increment, trial_increment * this->m_cutback_factor);
@@ -208,7 +217,7 @@ namespace torchfea
         {
             p_dGC = -p_dGC;
             deltaE = -deltaE;
-            std::clog << "Newton direction is not a descent direction\n";
+            log_message(LogLevel::warning, "Newton direction is not a descent direction");
         }
         if (torch::isnan(p_dGC).sum().item<int64_t>() > 0 || torch::isinf(p_dGC).sum().item<int64_t>() > 0)
         {
@@ -259,6 +268,7 @@ namespace torchfea
         {
             if (this->m_iter_now > this->m_maximum_iteration)
             {
+                log_message(LogLevel::warning, "Maximum Newton iteration count reached");
                 return {p_GC, seconds() - t00, time_items, false};
             }
             const auto t1 = seconds();
@@ -297,12 +307,31 @@ namespace torchfea
             energynew = this->get_total_energy(p_GC);
             energy.push_back(energynew);
             const auto t4 = seconds();
-            std::clog << "iter " << this->m_iter_now << " alpha " << alpha << " energy "
-                      << energy.back().item<double>() << " error " << R.abs().max().item<double>() << '\n';
+            const auto current_energy = energy.back().item<double>();
+            const auto delta_energy = current_energy - energy[energy.size() - 2].item<double>();
+            const auto error = R.abs().max().item<double>();
+            if (this->m_iter_now > 1)
+            {
+                std::cout << "\033[1A\033[1A\033[K";
+            }
+            std::ostringstream row;
+            row << std::setw(8) << this->m_iter_now << std::fixed << std::setprecision(2)
+                << std::setw(8) << alpha << std::setw(8) << t4 - t00 << std::scientific << std::setprecision(4)
+                << std::setw(15) << current_energy << std::setw(15) << delta_energy << std::setw(15) << error
+                << std::fixed << std::setprecision(2) << std::setw(10) << t2 - t1 << std::setw(10) << t3 - t2
+                << std::setw(10) << t4 - t3 << std::setw(10) << t4 - t1;
+            std::cout << "    iter   alpha   total         energy   delta_energy          error"
+                         "     Ktime    linear    search      step\n"
+                      << row.str() << '\n' << std::flush;
             time_items["assemble"].push_back(t2 - t1);
             time_items["linear"].push_back(t3 - t2);
             time_items["line_search"].push_back(t4 - t3);
             time_items["step"].push_back(t4 - t1);
+            log_message(LogLevel::debug, c10::str("iter:", this->m_iter_now, std::fixed, std::setprecision(2),
+                ", alpha:", alpha, ", total_time:", t4 - t00, std::scientific, std::setprecision(4),
+                ", energy:", current_energy, ", delta_energy:", delta_energy, ", error:", error,
+                std::fixed, std::setprecision(2), ", Ktime:", t2 - t1, ", linear:", t3 - t2,
+                ", search:", t4 - t3, ", step:", t4 - t1));
             if ((dGC.abs().max().item<double>() < p_tol_error &&
                  R.abs().max().item<double>() < p_tol_error) ||
                 R.abs().max().item<double>() < 1e-6)

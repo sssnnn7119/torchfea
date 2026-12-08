@@ -4,6 +4,37 @@
 
 namespace
 {
+    /// Checks row order, empty rows and duplicates that cancel to an explicit zero.
+    void test_csr_from_coo()
+    {
+        const auto indices = torch::tensor({{3, 2}, {1, 4}, {3, 0}, {1, 4}, {3, 2}}, torch::kLong).t();
+        for (const auto dtype : {at::kFloat, at::kDouble})
+        {
+            const auto values = torch::tensor({2., 0., 7., 0., 5., 0., -7., 0., 3., 0.}).to(dtype)
+                                    .slice(0, 0, 10, 2);
+            const auto matrix = torchfea::SparseSolver::from_coo(indices, values, 5).m_matrix;
+            TORCH_CHECK(torch::equal(matrix.crow_indices(), torch::tensor({0, 0, 1, 1, 3, 3}, torch::kLong)));
+            TORCH_CHECK(torch::equal(matrix.col_indices(), torch::tensor({4, 0, 2}, torch::kLong)));
+            TORCH_CHECK(matrix.scalar_type() == dtype);
+            TORCH_CHECK(torch::equal(matrix.values(), torch::tensor({0., 5., 5.}).to(dtype)));
+        }
+        const auto empty = torchfea::SparseSolver::from_coo(torch::empty({2, 0}, torch::kLong),
+                                                            torch::empty({0}, torch::kDouble), 0).m_matrix;
+        TORCH_CHECK(empty._nnz() == 0 && empty.crow_indices().numel() == 1);
+        for (const int count : {4, 6})
+        {
+            try
+            {
+                torchfea::SparseSolver::from_coo(indices, torch::ones({count}, torch::kDouble), 5);
+            }
+            catch (const c10::Error &)
+            {
+                continue;
+            }
+            throw std::runtime_error("Accepted mismatched COO index and coefficient counts");
+        }
+    }
+
     /// Checks a vector and a block solve with one reusable factorization.
     void test_direct(const std::string &p_backend)
     {
@@ -104,6 +135,7 @@ int main(int p_argc, char **p_argv)
         test_direct(p_argv[1]);
         return 0;
     }
+    test_csr_from_coo();
     test_direct("auto");
     test_direct("scipy");
     test_sparse_lu_types();
