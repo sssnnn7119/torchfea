@@ -1,0 +1,130 @@
+#include "model/elements/elements.h"
+#include "model/part.h"
+#include "model/elements/materials/linear_elastic.h"
+
+#include <torch/autograd.h>
+
+namespace
+{
+    /// Checks energy, force and tangent for two contributions sharing nodal degrees of freedom.
+    void check_block(const std::string &p_type, const torch::Tensor &p_nodes)
+    {
+        const auto connectivity = torch::arange(p_nodes.size(0), torch::kLong).repeat({2, 1});
+        const auto block = std::dynamic_pointer_cast<torchfea::Element_3D>(
+            torchfea::initialize_element(p_type, torch::tensor({17, 29}), connectivity));
+        block->initialize(p_nodes);
+        const auto x = torch::tensor(1.2).requires_grad_(true);
+        const auto material = std::make_shared<torchfea::LinearElastic>(x.square(), 0.3);
+        block->set_materials(material, "first", torch::tensor({0, 0}));
+        block->set_materials(material, "second", torch::tensor({1}));
+
+        const auto U = (p_nodes * 0.03).detach().requires_grad_(true);
+        const auto Ea = block->potential_Energy(U);
+        const auto grad = torch::autograd::grad({Ea}, {U, x}, {}, true, true);
+        const auto result = block->structural_Force(U);
+        const auto force = torch::zeros_like(U.flatten()).index_add(0, result[0], result[1]);
+        TORCH_CHECK(torch::allclose(grad[0].flatten(), force, 1e-9, 1e-10));
+        TORCH_CHECK(torch::allclose(grad[1], 2 * Ea / x, 1e-9, 1e-10));
+        const auto d = torch::cos(torch::arange(U.numel(), U.options())).reshape_as(U);
+        const auto hv = torch::autograd::grad({(grad[0] * d).sum()}, {U})[0];
+        const auto K = torch::sparse_coo_tensor(result[2], result[3], {U.numel(), U.numel()}).to_dense();
+        TORCH_CHECK(torch::allclose(hv.flatten(), K.mv(d.flatten()), 1e-8, 1e-9));
+        const auto only = block->structural_Force(U, {}, true);
+        TORCH_CHECK(only.size() == 2 && torch::equal(only[0], result[0]) && torch::equal(only[1], result[1]));
+        TORCH_CHECK(torch::allclose(block->get_deformation_gradient(U), 1.03 * torch::eye(3), 1e-10, 1e-12));
+        TORCH_CHECK(torch::allclose(block->get_volumn(U), block->get_volumn() * std::pow(1.03, 3)));
+        TORCH_CHECK(block->extract_boundary_surface_set().empty());
+        block->delete_material();
+        block->set_materials(material);
+        TORCH_CHECK(torch::allclose(block->potential_Energy(U), Ea));
+        torchfea::Part part(p_nodes);
+        TORCH_CHECK(part.add_element(block) == "element-0");
+        part.add_surface_set("faces", {{torch::tensor({17}), 0}, {torch::tensor({29}), 1}});
+        part.initialize();
+        TORCH_CHECK(torch::allclose(part.potential_energy(U), Ea));
+        const auto stiffness = part.structural_stiffness(U);
+        const auto residual = part.structural_force(U);
+        for (size_t i = 0; i < stiffness.size(); ++i)
+        {
+            TORCH_CHECK(torch::equal(stiffness[i], result[i]));
+        }
+        TORCH_CHECK(torch::equal(residual[0], stiffness[0]) && torch::equal(residual[1], stiffness[1]));
+        TORCH_CHECK(part.m_surfaces.get_trimesh("faces").size(1) == 3);
+        for (const auto &surf : part.m_surfaces.get_elements("faces"))
+        {
+            const auto normal = surf->get_gaussian_normal(p_nodes);
+            TORCH_CHECK(torch::allclose(normal.square().sum(-1).sqrt(), surf->m_det_Jacobian));
+            const auto gp = surf->gaussian_points_position(p_nodes);
+            TORCH_CHECK(torch::allclose(surf->gaussian_points_position(p_nodes + 1.), gp + 1.));
+            const auto local = torch::tensor({{0.2, 0.3}}).requires_grad_(true);
+            const auto [N, dN, d2N] = surf->evaluate_shape_functions(local);
+            TORCH_CHECK(torch::allclose(N.sum(-1), torch::ones({1})));
+            for (int64_t a = 0; a < N.size(-1); ++a)
+            {
+                const auto gradN = torch::autograd::grad({N.select(-1, a).sum()}, {local}, {}, true)[0];
+                TORCH_CHECK(torch::allclose(dN.select(-1, a), gradN));
+                for (int64_t i = 0; i < 2; ++i)
+                {
+                    const auto grad_dN =
+                        torch::autograd::grad({dN.select(-1, a).select(-1, i).sum()}, {local}, {}, true)[0];
+                    TORCH_CHECK(torch::allclose(d2N.select(-1, a).select(-2, i), grad_dN));
+                }
+            }
+        }
+        const auto required = torch::zeros({p_nodes.size(0) + 1, 3}, torch::kBool);
+        block->set_required_DoFs(required);
+        TORCH_CHECK(required.sum().item<int64_t>() == U.numel());
+    }
+
+    /// Appends mid-edge nodes in the concrete element's connectivity order.
+    torch::Tensor with_midpoints(const torch::Tensor &p_nodes, const torch::Tensor &p_edges)
+    {
+        return torch::cat(
+            {p_nodes, (p_nodes.index({p_edges.select(1, 0)}) + p_nodes.index({p_edges.select(1, 1)})) * 0.5});
+    }
+} // namespace
+
+/// Exercises the six directly ported volume-element classes.
+int main()
+{
+    c10::set_default_dtype(c10::scalarTypeToTypeMeta(at::kDouble));
+    const auto tet = torch::tensor({{0., 0., 0.}, {1., 0., 0.}, {0., 1., 0.}, {0., 0., 1.}});
+    const auto wedge = torch::tensor(
+        {{0., 0., -1.}, {1., 0., -1.}, {0., 1., -1.}, {0., 0., 1.}, {1., 0., 1.}, {0., 1., 1.}});
+    const auto brick = torch::tensor({{-1., -1., -1.},
+                                      {1., -1., -1.},
+                                      {1., 1., -1.},
+                                      {-1., 1., -1.},
+                                      {-1., -1., 1.},
+                                      {1., -1., 1.},
+                                      {1., 1., 1.},
+                                      {-1., 1., 1.}});
+    const auto retained = torchfea::initialize_surfaces(torch::tensor({{0, 1, 2}}, torch::kLong));
+    {
+        torchfea::Part part(tet);
+        retained->initialize(part);
+        part.m_nodes = part.m_nodes.to(torch::kFloat);
+    }
+    TORCH_CHECK(retained->gaussian_points_position(tet).scalar_type() == torch::kFloat);
+    check_block("C3D4", tet);
+    check_block("C3D10",
+                with_midpoints(tet, torch::tensor({{0, 1}, {1, 2}, {0, 2}, {0, 3}, {1, 3}, {2, 3}})));
+    check_block("C3D6", wedge);
+    check_block(
+        "C3D15",
+        with_midpoints(
+            wedge, torch::tensor({{0, 1}, {1, 2}, {2, 0}, {3, 4}, {4, 5}, {5, 3}, {0, 3}, {1, 4}, {2, 5}})));
+    check_block("C3D8", brick);
+    check_block("C3D20", with_midpoints(brick, torch::tensor({{0, 1},
+                                                              {1, 2},
+                                                              {2, 3},
+                                                              {3, 0},
+                                                              {4, 5},
+                                                              {5, 6},
+                                                              {6, 7},
+                                                              {7, 4},
+                                                              {0, 4},
+                                                              {1, 5},
+                                                              {2, 6},
+                                                              {3, 7}})));
+}

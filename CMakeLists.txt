@@ -1,0 +1,80 @@
+cmake_minimum_required(VERSION 3.20)
+project(TorchFEA LANGUAGES CXX)
+
+find_package(Torch CONFIG REQUIRED)
+find_package(Eigen3 CONFIG REQUIRED)
+find_package(superlu CONFIG REQUIRED)
+
+add_library(torchfea_kernel STATIC
+    src/kernel/model/part.cpp
+    src/kernel/model/surfaces.cpp
+    src/kernel/model/elements/base.cpp
+    src/kernel/model/elements/elements.cpp
+    src/kernel/model/elements/dimension3/c3d10.cpp
+    src/kernel/model/elements/dimension3/c3d15.cpp
+    src/kernel/model/elements/dimension3/c3d20.cpp
+    src/kernel/model/elements/dimension3/c3d4.cpp
+    src/kernel/model/elements/dimension3/c3d6.cpp
+    src/kernel/model/elements/dimension3/c3d8.cpp
+    src/kernel/model/elements/dimension3/element_3d.cpp
+    src/kernel/model/elements/dimension3/surfaces/base_surface.cpp
+    src/kernel/model/elements/dimension3/surfaces/q4.cpp
+    src/kernel/model/elements/dimension3/surfaces/q8.cpp
+    src/kernel/model/elements/dimension3/surfaces/surfaces.cpp
+    src/kernel/model/elements/dimension3/surfaces/t3.cpp
+    src/kernel/model/elements/dimension3/surfaces/t6.cpp
+    src/kernel/model/elements/materials/arruda_boyce.cpp
+    src/kernel/model/elements/materials/gent.cpp
+    src/kernel/model/elements/materials/invariant_hyperelastic.cpp
+    src/kernel/model/elements/materials/linear_elastic.cpp
+    src/kernel/model/elements/materials/materials.cpp
+    src/kernel/model/elements/materials/mooney_rivlin.cpp
+    src/kernel/model/elements/materials/neo_hookean.cpp
+    src/kernel/model/elements/materials/neo_hookean_lnj.cpp
+    src/kernel/model/elements/materials/ogden.cpp
+    src/kernel/model/elements/materials/yeoh.cpp
+    src/kernel/solver/sparse_solver.cpp
+    src/kernel/utils/rotation.cpp
+)
+target_compile_features(torchfea_kernel PUBLIC cxx_std_20)
+target_include_directories(torchfea_kernel PUBLIC
+    "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/include>"
+)
+target_link_libraries(torchfea_kernel PUBLIC torch PRIVATE Eigen3::Eigen superlu::superlu)
+option(TORCHFEA_ENABLE_PARDISO "Try the native PARDISO runtime on x86 before SuperLU" ON)
+if(TORCHFEA_ENABLE_PARDISO)
+    target_compile_definitions(torchfea_kernel PRIVATE TORCHFEA_ENABLE_PARDISO)
+    target_link_libraries(torchfea_kernel PRIVATE ${CMAKE_DL_LIBS})
+endif()
+
+include(CTest)
+if(BUILD_TESTING)
+    option(TORCHFEA_TEST_PYTHON_REFERENCE "Compare solid and surface outputs with the pinned Python source" OFF)
+    if(TORCHFEA_TEST_PYTHON_REFERENCE)
+        find_package(Python3 3.12 REQUIRED COMPONENTS Interpreter)
+        add_executable(test_solid_reference tests/cpp/test_solid_reference.cpp)
+        target_link_libraries(test_solid_reference PRIVATE torchfea_kernel)
+        add_test(NAME solid_python_reference
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/reference/solid_elements.py"
+                    "$<TARGET_FILE:test_solid_reference>")
+        set_tests_properties(solid_python_reference PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1")
+    endif()
+
+    add_executable(test_solid_elements tests/cpp/test_solid_elements.cpp)
+    target_link_libraries(test_solid_elements PRIVATE torchfea_kernel)
+    add_test(NAME solid_elements COMMAND test_solid_elements)
+    set_tests_properties(solid_elements PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1")
+    add_executable(test_materials tests/cpp/test_materials.cpp)
+    target_link_libraries(test_materials PRIVATE torchfea_kernel)
+    add_test(NAME materials COMMAND test_materials)
+    add_executable(test_rotation tests/cpp/test_rotation.cpp)
+    target_link_libraries(test_rotation PRIVATE torchfea_kernel)
+    add_test(NAME rotation COMMAND test_rotation)
+    add_executable(test_sparse_solver tests/cpp/test_sparse_solver.cpp)
+    target_link_libraries(test_sparse_solver PRIVATE torchfea_kernel)
+    add_test(NAME sparse_solver COMMAND test_sparse_solver)
+    add_test(NAME sparse_solver_missing_pardiso COMMAND test_sparse_solver missing-pardiso)
+    set_tests_properties(sparse_solver_missing_pardiso PROPERTIES
+        ENVIRONMENT "PYPARDISO_MKL_RT=${CMAKE_CURRENT_BINARY_DIR}/missing-mkl-runtime")
+    set_tests_properties(sparse_solver PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1")
+endif()

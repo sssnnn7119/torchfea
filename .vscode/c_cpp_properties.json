@@ -1,0 +1,13 @@
+{
+    "configurations": [
+        {
+            "name": "Linux",
+            "includePath": [
+                "${default}",
+                "src/include"
+            ],
+            "defines": []
+        }
+    ],
+    "version": 4
+}

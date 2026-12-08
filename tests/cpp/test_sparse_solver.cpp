@@ -1,0 +1,95 @@
+#include "solver/sparse_solver.h"
+
+#include <stdexcept>
+
+namespace
+{
+    /// Checks a vector and a block solve with one reusable factorization.
+    void test_direct(const std::string &p_backend)
+    {
+        const auto opts = torch::TensorOptions().dtype(torch::kFloat64);
+        const auto indices = torch::tensor({{0, 0, 0, 1, 1}, {0, 0, 1, 0, 1}}, torch::kLong);
+        const auto values = torch::tensor({2., 2., 2., 1., 3.}, opts);
+        auto factors = torchfea::SparseSolver::from_coo(indices, values, 2, p_backend);
+        const auto rhs = torch::tensor({{4., 6.}, {1., 4.}}, opts);
+        const auto expected = torch::tensor({{1., 1.}, {0., 1.}}, opts);
+        TORCH_CHECK(factors.solve(torch::empty({2, 0}, opts)).size(1) == 0);
+        factors.factorize();
+        TORCH_CHECK(torch::allclose(factors.solve(rhs), expected));
+        TORCH_CHECK(torch::allclose(factors.solve(rhs.select(1, 0).to(torch::kFloat)),
+                                    expected.select(1, 0).to(torch::kFloat)));
+    }
+
+    /// Checks that an unavailable explicitly requested PARDISO backend reports failure.
+    void test_missing_pardiso()
+    {
+        try
+        {
+            test_direct("pardiso");
+        }
+        catch (const std::runtime_error &error)
+        {
+            TORCH_CHECK(std::string(error.what()).find("PARDISO requires") != std::string::npos);
+            return;
+        }
+        throw std::runtime_error("Explicit PARDISO unexpectedly succeeded");
+    }
+
+    /// Checks SuperLU precision selection on real and complex systems.
+    void test_superlu_types()
+    {
+        for (const auto dtype : {at::kFloat, at::kDouble, at::kComplexFloat, at::kComplexDouble})
+        {
+            auto matrix = torch::tensor({{4., 2.}, {1., 3.}}).to(dtype);
+            if (at::isComplexType(dtype))
+            {
+                matrix = torch::complex(torch::real(matrix), torch::eye(2, torch::real(matrix).options()));
+            }
+            const auto expected = torch::ones({2, 3}, matrix.options());
+            const auto rhs = matrix.matmul(expected);
+            torchfea::SparseSolver factors(matrix.to_sparse(), "scipy");
+            TORCH_CHECK(torch::allclose(factors.solve(rhs), expected));
+        }
+    }
+
+    /// Exercises the Python squared residual threshold, zero RHS and multi-column initial guess.
+    void test_cg()
+    {
+        const auto opts = torch::TensorOptions().dtype(torch::kFloat64);
+        auto solver = torchfea::SparseSolver::from_coo(
+            torch::tensor({{0, 0, 0, 1, 1}, {0, 0, 1, 0, 1}}, torch::kLong),
+            torch::tensor({2., 2., 1., 1., 3.}, opts), 2, "cg");
+        const auto expected = torch::tensor({{2., 1., 0.}, {3., 0., 0.}}, opts);
+        const auto rhs = torch::tensor({{11., 4., 0.}, {11., 1., 0.}}, opts);
+        auto guess = expected.clone();
+        guess.select(1, 0).zero_();
+        solver.factorize();
+        TORCH_CHECK(torch::allclose(solver.solve(rhs, guess, 1e-20, 2), expected));
+        TORCH_CHECK(torch::allclose(solver.solve(rhs, guess, 0., 0), guess));
+        TORCH_CHECK(solver.solve(rhs.slice(1, 0, 0)).size(1) == 0);
+        const auto b = torch::tensor({1., 2.}, opts);
+        const auto first = b * b.dot(b) / b.dot(torch::tensor({6., 7.}, opts));
+        TORCH_CHECK(torch::allclose(solver.solve(b, {}, 0.1), first));
+    }
+}
+
+/// Runs the native direct and iterative sparse solver regression cases.
+int main(int p_argc, char **p_argv)
+{
+    if (p_argc == 2)
+    {
+        if (std::string(p_argv[1]) == "missing-pardiso")
+        {
+            test_missing_pardiso();
+            test_direct("auto");
+            return 0;
+        }
+        test_direct(p_argv[1]);
+        return 0;
+    }
+    test_direct("auto");
+    test_direct("scipy");
+    test_superlu_types();
+    test_cg();
+    return 0;
+}
