@@ -108,6 +108,8 @@ namespace torchfea
         torch::Tensor m_rotation_matrix;
 
       private:
+        friend class ControllerToInp;
+        friend class Serializable;
         /// Global translation [3]. When omitted, the translation is zero.
         torch::Tensor m_translation;
         /// Rotation vector [3] in radians. When omitted, the rotation is zero.

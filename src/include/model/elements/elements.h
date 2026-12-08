@@ -4,6 +4,12 @@
 
 namespace torchfea
 {
+    /// Returns the registered Python class name of a concrete solid block.
+    ///
+    /// @param[in] p_element Solid block whose runtime type is requested.
+    /// @return Original element class name.
+    std::string element_class_name(const BaseElement &p_element);
+
     /// Constructs a block from its Python element class name, element tags and connectivity.
     ///
     /// @param[in] p_element_type Original Python solid element class name.

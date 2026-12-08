@@ -13,7 +13,7 @@ from solid_elements import Fixture, REVISION
 def load_baseline(directory):
     archive = directory / "static.tar"
     paths = [
-        "src/torchfea/model", "src/torchfea/interfaces.py", "src/torchfea/utils",
+        "src/torchfea/model", "src/torchfea/interfaces.py", "src/torchfea/model_hash.py", "src/torchfea/utils",
         "src/torchfea/solver/basesolver.py", "src/torchfea/solver/baseresult.py",
         "src/torchfea/solver/sparse_solver.py", "src/torchfea/solver/static",
     ]

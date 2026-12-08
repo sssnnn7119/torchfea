@@ -61,6 +61,7 @@ namespace torchfea
         std::shared_ptr<BaseSurface> m_surface_element;
 
     private:
+        friend class Serializable;
         /// Lower initial normal-exclusion threshold.
         double m_ignore_min_normal;
         /// Upper initial normal-exclusion threshold.

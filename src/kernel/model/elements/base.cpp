@@ -151,7 +151,7 @@ namespace torchfea
         p_graph.detach(this->m_elems_index);
         p_graph.detach(this->m_elems);
         p_graph.detach(this->m_materials);
-        p_graph.detach(this->m_material_element_indices);
+        p_graph.detach_numpy(this->m_material_element_indices);
         p_graph.detach(this->m_density);
     }
 } // namespace torchfea

@@ -152,6 +152,6 @@ namespace torchfea
         this->BaseConstraint::detach_tensor_attributes(p_graph);
         p_graph.detach(this->m_node_lookup);
         p_graph.detach(this->m_ref_location);
-        p_graph.detach(this->m_indexNodes);
+        p_graph.detach_numpy(this->m_indexNodes);
     }
 } // namespace torchfea

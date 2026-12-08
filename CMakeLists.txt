@@ -1,10 +1,21 @@
 cmake_minimum_required(VERSION 3.20)
-project(TorchFEA LANGUAGES CXX)
+project(TorchFEA LANGUAGES C CXX)
 
 find_package(Torch CONFIG REQUIRED)
-find_package(superlu CONFIG REQUIRED)
+add_subdirectory(thirdparty EXCLUDE_FROM_ALL)
+
+include(cmake/model_sources.cmake)
 
 add_library(torchfea_kernel STATIC
+    src/kernel/inp/records.cpp
+    src/kernel/inp/parse.cpp
+    src/kernel/inp/inp.cpp
+    src/kernel/controller.cpp
+    src/kernel/interfaces.cpp
+    src/kernel/model_hash.cpp
+    src/kernel/detail/numpy_archive.cpp
+    src/kernel/converters/inp.cpp
+    src/kernel/converters/export.cpp
     src/kernel/model/assembly.cpp
     src/kernel/model/boundarys/base.cpp
     src/kernel/model/boundarys/boundary_condition.cpp
@@ -55,6 +66,7 @@ add_library(torchfea_kernel STATIC
     src/kernel/model/loads/spring_rp_rp.cpp
     src/kernel/model/obj_base.cpp
     src/kernel/model/part.cpp
+    src/kernel/model/part_mesh.cpp
     src/kernel/model/reference_point.cpp
     src/kernel/model/surfaces.cpp
     src/kernel/model/work_condition.cpp
@@ -74,8 +86,12 @@ target_compile_features(torchfea_kernel PUBLIC cxx_std_20)
 target_include_directories(torchfea_kernel PUBLIC
     "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/include>"
 )
+target_include_directories(torchfea_kernel PRIVATE "${model_source_dir}")
+if(MSVC)
+    target_compile_options(torchfea_kernel PRIVATE /utf-8 /bigobj)
+endif()
 target_include_directories(torchfea_kernel SYSTEM PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/eigen")
-target_link_libraries(torchfea_kernel PUBLIC torch PRIVATE superlu::superlu)
+target_link_libraries(torchfea_kernel PUBLIC torch PRIVATE superlu zip torchfea_zlib)
 option(TORCHFEA_ENABLE_PARDISO "Try the native PARDISO runtime on x86 before SuperLU" ON)
 if(TORCHFEA_ENABLE_PARDISO)
     target_compile_definitions(torchfea_kernel PRIVATE TORCHFEA_ENABLE_PARDISO)
@@ -84,6 +100,11 @@ endif()
 
 include(CTest)
 if(BUILD_TESTING)
+    add_executable(test_inp tests/cpp/test_inp.cpp)
+    target_link_libraries(test_inp PRIVATE torchfea_kernel)
+    add_test(NAME inp COMMAND test_inp)
+    set_tests_properties(inp PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1")
+
     add_executable(test_static_assembly tests/cpp/test_static_assembly.cpp)
     target_link_libraries(test_static_assembly PRIVATE torchfea_kernel)
     add_test(NAME static_assembly COMMAND test_static_assembly)
@@ -102,6 +123,34 @@ if(BUILD_TESTING)
     option(TORCHFEA_TEST_PYTHON_REFERENCE "Compare static solver, solid and surface outputs with the pinned Python source" OFF)
     if(TORCHFEA_TEST_PYTHON_REFERENCE)
         find_package(Python3 3.12 REQUIRED COMPONENTS Interpreter)
+        add_executable(test_persistence tests/cpp/test_persistence.cpp)
+        target_link_libraries(test_persistence PRIVATE torchfea_kernel)
+        add_test(NAME persistence_python_reference
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/reference/persistence.py"
+                    "$<TARGET_FILE:test_persistence>")
+        set_tests_properties(persistence_python_reference PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1")
+        add_executable(test_joint_chain tests/cpp/test_joint_chain.cpp)
+        target_link_libraries(test_joint_chain PRIVATE torchfea_kernel)
+        add_test(NAME joint_chain_python_reference
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/reference/joint_chain.py"
+                    "$<TARGET_FILE:test_joint_chain>")
+        set_tests_properties(joint_chain_python_reference PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1")
+        add_executable(test_export tests/cpp/test_export.cpp)
+        target_link_libraries(test_export PRIVATE torchfea_kernel)
+        add_test(NAME abaqus_export_reference
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/reference/abaqus_export.py"
+                    "$<TARGET_FILE:test_export>")
+        set_tests_properties(abaqus_export_reference PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1")
+        add_test(NAME inp_roundtrip_reference
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/reference/inp.py"
+                    "$<TARGET_FILE:test_inp>")
+        set_tests_properties(inp_roundtrip_reference PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1")
+        add_executable(test_part_mesh tests/cpp/test_part_mesh.cpp)
+        target_link_libraries(test_part_mesh PRIVATE torchfea_kernel)
+        add_test(NAME part_mesh_python_reference
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/reference/part_mesh.py"
+                    "$<TARGET_FILE:test_part_mesh>")
+        set_tests_properties(part_mesh_python_reference PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1")
         add_test(NAME contact_python_reference
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/reference/contact.py"
                     "$<TARGET_FILE:test_contact>")

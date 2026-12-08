@@ -1,0 +1,1341 @@
+#pragma once
+
+#include <torch/types.h>
+
+#include <array>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace torchfea::inp
+{
+    /// Base of editable Abaqus keyword records, retaining the original spelling until an edit.
+    class InpRecord
+    {
+      public:
+        /// Releases this record through its polymorphic interface.
+        virtual ~InpRecord() = default;
+        /// Returns the uppercase Abaqus keyword.
+        ///
+        /// @return Keyword without a leading asterisk.
+        virtual std::string_view keyword() const
+        {
+            return {};
+        }
+        /// Returns parameter names rendered from typed fields.
+        ///
+        /// @return Recognized option names with static storage duration.
+        virtual std::span<const std::string_view> known_parameters() const
+        {
+            return {};
+        }
+        /// Returns typed header parameters in output order, including valueless flags.
+        ///
+        /// @return Option names and optional values in declaration order.
+        virtual std::vector<std::pair<std::string, std::optional<std::string>>> header_values() const
+        {
+            return {};
+        }
+        /// Returns formatted data lines without line terminators.
+        ///
+        /// @return Formatted rows belonging to this keyword.
+        virtual std::vector<std::string> data_lines() const
+        {
+            return {};
+        }
+        /// Captures input bytes and the original canonical rendering.
+        ///
+        /// @param[in] p_header Source header including continuation lines.
+        /// @param[in] p_data Source data and comment lines including terminators.
+        void bind_source(const std::string &p_header, const std::vector<std::string> &p_data);
+        /// Returns the original bytes for an unchanged record or renders edited fields.
+        ///
+        /// @return Complete header and data lines.
+        virtual std::string to_text() const;
+
+      private:
+        /// Original header including line endings.
+        std::string m_source_header;
+        /// Original data and comment lines.
+        std::vector<std::string> m_source_data;
+        /// Canonical text captured when parsing the record.
+        std::string m_original_render;
+
+        /// Formats typed fields with the source newline convention and unknown options.
+        ///
+        /// @return Canonical header and data lines for the current field values.
+        std::string _render() const;
+    };
+
+    /// RawRecord keyword record.
+    class RawRecord : public InpRecord
+    {
+      public:
+        /// Constructs the record from its typed Abaqus fields.
+        ///
+        /// @param[in] p_keyword_name Uppercase keyword name.
+        /// @param[in] p_text Original keyword and data lines including terminators.
+        explicit RawRecord(std::string p_keyword_name = "", std::string p_text = "")
+            : m_keyword_name(std::move(p_keyword_name)), m_text(std::move(p_text))
+        {
+        }
+        /// Returns the keyword used in this record header.
+        ///
+        /// @return Abaqus keyword without a leading asterisk.
+        std::string_view keyword() const override
+        {
+            return this->m_keyword_name;
+        }
+        /// Returns the source bytes verbatim.
+        ///
+        /// @return Original text including line endings.
+        std::string to_text() const override;
+
+        /// Uppercase keyword name.
+        std::string m_keyword_name;
+        /// Original keyword and data lines including terminators.
+        std::string m_text;
+    };
+
+    /// Nodes keyword record.
+    class Nodes : public InpRecord
+    {
+      public:
+        /// Constructs the record from its typed Abaqus fields.
+        ///
+        /// @param[in] p_labels Original Abaqus labels in record order.
+        /// @param[in] p_coordinates Cartesian node coordinates in record order.
+        /// @param[in] p_node_set Node set for this record.
+        explicit Nodes(torch::Tensor p_labels = torch::empty({0}, torch::kLong),
+                       torch::Tensor p_coordinates = torch::empty({0, 3}, torch::kDouble),
+                       std::optional<std::string> p_node_set = {})
+            : m_labels(std::move(p_labels)), m_coordinates(std::move(p_coordinates)),
+              m_node_set(std::move(p_node_set))
+        {
+        }
+        /// Returns the keyword used in this record header.
+        ///
+        /// @return Abaqus keyword without a leading asterisk.
+        std::string_view keyword() const override
+        {
+            return "NODE";
+        }
+        /// Returns the header options represented by typed fields.
+        ///
+        /// @return Recognized parameter names used when merging source options.
+        std::span<const std::string_view> known_parameters() const override
+        {
+            static constexpr std::string_view names[]{"nset"};
+            return names;
+        }
+        /// Returns keyword options in Abaqus output order.
+        ///
+        /// @return Parameter names and optional values. A missing value denotes a flag.
+        std::vector<std::pair<std::string, std::optional<std::string>>> header_values() const override;
+        /// Formats data entries in Abaqus output order.
+        ///
+        /// @return One string per data line, without line terminators.
+        std::vector<std::string> data_lines() const override;
+
+        /// Original Abaqus labels in record order.
+        torch::Tensor m_labels;
+        /// Cartesian node coordinates in record order.
+        torch::Tensor m_coordinates;
+        /// Node set for this record.
+        std::optional<std::string> m_node_set;
+    };
+
+    /// Elements keyword record.
+    class Elements : public InpRecord
+    {
+      public:
+        /// Constructs the record from its typed Abaqus fields.
+        ///
+        /// @param[in] p_element_type Element type for this record.
+        /// @param[in] p_labels Original Abaqus labels in record order.
+        /// @param[in] p_connectivity Original Abaqus node labels for each element.
+        /// @param[in] p_element_set Element set for this record.
+        explicit Elements(std::string p_element_type = "C3D4",
+                          torch::Tensor p_labels = torch::empty({0}, torch::kLong),
+                          torch::Tensor p_connectivity = torch::empty({0, 4}, torch::kLong),
+                          std::optional<std::string> p_element_set = {})
+            : m_element_type(std::move(p_element_type)), m_labels(std::move(p_labels)),
+              m_connectivity(std::move(p_connectivity)), m_element_set(std::move(p_element_set))
+        {
+        }
+        /// Returns the keyword used in this record header.
+        ///
+        /// @return Abaqus keyword without a leading asterisk.
+        std::string_view keyword() const override
+        {
+            return "ELEMENT";
+        }
+        /// Returns the header options represented by typed fields.
+        ///
+        /// @return Recognized parameter names used when merging source options.
+        std::span<const std::string_view> known_parameters() const override
+        {
+            static constexpr std::string_view names[]{"type", "elset"};
+            return names;
+        }
+        /// Returns keyword options in Abaqus output order.
+        ///
+        /// @return Parameter names and optional values. A missing value denotes a flag.
+        std::vector<std::pair<std::string, std::optional<std::string>>> header_values() const override;
+        /// Formats data entries in Abaqus output order.
+        ///
+        /// @return One string per data line, without line terminators.
+        std::vector<std::string> data_lines() const override;
+
+        /// Element type for this record.
+        std::string m_element_type;
+        /// Original Abaqus labels in record order.
+        torch::Tensor m_labels;
+        /// Original Abaqus node labels for each element.
+        torch::Tensor m_connectivity;
+        /// Element set for this record.
+        std::optional<std::string> m_element_set;
+    };
+
+    /// NodeSet keyword record.
+    class NodeSet : public InpRecord
+    {
+      public:
+        /// Constructs the record from its typed Abaqus fields.
+        ///
+        /// @param[in] p_name Name in the Abaqus keyword header.
+        /// @param[in] p_members Set members as labels or nested set names.
+        /// @param[in] p_generate Interpret members as start, end and stride triples.
+        /// @param[in] p_instance Instance for this record.
+        explicit NodeSet(std::string p_name = "", std::vector<std::string> p_members = {},
+                         bool p_generate = false, std::optional<std::string> p_instance = {})
+            : m_name(std::move(p_name)), m_members(std::move(p_members)), m_generate(p_generate),
+              m_instance(std::move(p_instance))
+        {
+        }
+        /// Returns the keyword used in this record header.
+        ///
+        /// @return Abaqus keyword without a leading asterisk.
+        std::string_view keyword() const override
+        {
+            return "NSET";
+        }
+        /// Returns the header options represented by typed fields.
+        ///
+        /// @return Recognized parameter names used when merging source options.
+        std::span<const std::string_view> known_parameters() const override
+        {
+            static constexpr std::string_view names[]{"nset", "generate", "instance"};
+            return names;
+        }
+        /// Returns keyword options in Abaqus output order.
+        ///
+        /// @return Parameter names and optional values. A missing value denotes a flag.
+        std::vector<std::pair<std::string, std::optional<std::string>>> header_values() const override;
+        /// Formats data entries in Abaqus output order.
+        ///
+        /// @return One string per data line, without line terminators.
+        std::vector<std::string> data_lines() const override;
+        /// Returns unique sorted set labels, expanding generated ranges.
+        ///
+        /// @return Sorted integer tensor of set members.
+        torch::Tensor numeric_labels() const;
+
+        /// Name in the Abaqus keyword header.
+        std::string m_name;
+        /// Set members as labels or nested set names.
+        std::vector<std::string> m_members;
+        /// Interpret members as start, end and stride triples.
+        bool m_generate;
+        /// Instance for this record.
+        std::optional<std::string> m_instance;
+    };
+
+    /// ElementSet keyword record.
+    class ElementSet : public NodeSet
+    {
+      public:
+        /// Constructs the record with the inherited data fields.
+        using NodeSet::NodeSet;
+        /// Returns the keyword used in this record header.
+        ///
+        /// @return Abaqus keyword without a leading asterisk.
+        std::string_view keyword() const override
+        {
+            return "ELSET";
+        }
+        /// Returns the header options represented by typed fields.
+        ///
+        /// @return Recognized parameter names used when merging source options.
+        std::span<const std::string_view> known_parameters() const override
+        {
+            static constexpr std::string_view names[]{"elset", "generate", "instance"};
+            return names;
+        }
+    };
+
+    /// SurfaceEntry entry in an Abaqus data row.
+    struct SurfaceEntry
+    {
+
+        /// Label or set name targeted by the entry.
+        std::string m_target{};
+        /// Face for this record.
+        std::string m_face = "";
+        /// Weight for this record.
+        std::optional<double> m_weight = {};
+    };
+
+    /// Surface keyword record.
+    class Surface : public InpRecord
+    {
+      public:
+        /// Constructs the record from its typed Abaqus fields.
+        ///
+        /// @param[in] p_name Name in the Abaqus keyword header.
+        /// @param[in] p_surface_type Surface type for this record.
+        /// @param[in] p_entries Surface targets in source order.
+        explicit Surface(std::string p_name = "", std::string p_surface_type = "ELEMENT",
+                         std::vector<SurfaceEntry> p_entries = {})
+            : m_name(std::move(p_name)), m_surface_type(std::move(p_surface_type)),
+              m_entries(std::move(p_entries))
+        {
+        }
+        /// Returns the keyword used in this record header.
+        ///
+        /// @return Abaqus keyword without a leading asterisk.
+        std::string_view keyword() const override
+        {
+            return "SURFACE";
+        }
+        /// Returns the header options represented by typed fields.
+        ///
+        /// @return Recognized parameter names used when merging source options.
+        std::span<const std::string_view> known_parameters() const override
+        {
+            static constexpr std::string_view names[]{"name", "type"};
+            return names;
+        }
+        /// Returns keyword options in Abaqus output order.
+        ///
+        /// @return Parameter names and optional values. A missing value denotes a flag.
+        std::vector<std::pair<std::string, std::optional<std::string>>> header_values() const override;
+        /// Formats data entries in Abaqus output order.
+        ///
+        /// @return One string per data line, without line terminators.
+        std::vector<std::string> data_lines() const override;
+
+        /// Name in the Abaqus keyword header.
+        std::string m_name;
+        /// Surface type for this record.
+        std::string m_surface_type;
+        /// Surface targets in source order.
+        std::vector<SurfaceEntry> m_entries;
+    };
+
+    /// SolidSection keyword record.
+    class SolidSection : public InpRecord
+    {
+      public:
+        /// Constructs the record from its typed Abaqus fields.
+        ///
+        /// @param[in] p_element_set Element set for this record.
+        /// @param[in] p_material Material for this record.
+        /// @param[in] p_thickness Thickness for this record.
+        explicit SolidSection(std::string p_element_set = "", std::string p_material = "",
+                              std::optional<double> p_thickness = {})
+            : m_element_set(std::move(p_element_set)), m_material(std::move(p_material)),
+              m_thickness(std::move(p_thickness))
+        {
+        }
+        /// Returns the keyword used in this record header.
+        ///
+        /// @return Abaqus keyword without a leading asterisk.
+        std::string_view keyword() const override
+        {
+            return "SOLID SECTION";
+        }
+        /// Returns the header options represented by typed fields.
+        ///
+        /// @return Recognized parameter names used when merging source options.
+        std::span<const std::string_view> known_parameters() const override
+        {
+            static constexpr std::string_view names[]{"elset", "material"};
+            return names;
+        }
+        /// Returns keyword options in Abaqus output order.
+        ///
+        /// @return Parameter names and optional values. A missing value denotes a flag.
+        std::vector<std::pair<std::string, std::optional<std::string>>> header_values() const override;
+        /// Formats data entries in Abaqus output order.
+        ///
+        /// @return One string per data line, without line terminators.
+        std::vector<std::string> data_lines() const override;
+
+        /// Element set for this record.
+        std::string m_element_set;
+        /// Material for this record.
+        std::string m_material;
+        /// Thickness for this record.
+        std::optional<double> m_thickness;
+    };
+
+    /// NamedRecord keyword record.
+    class NamedRecord : public InpRecord
+    {
+      public:
+        /// Constructs the record from its typed Abaqus fields.
+        ///
+        /// @param[in] p_name Name in the Abaqus keyword header.
+        explicit NamedRecord(std::string p_name = "") : m_name(std::move(p_name)) {}
+        /// Returns the header options represented by typed fields.
+        ///
+        /// @return Recognized parameter names used when merging source options.
+        std::span<const std::string_view> known_parameters() const override
+        {
+            static constexpr std::string_view names[]{"name"};
+            return names;
+        }
+        /// Returns keyword options in Abaqus output order.
+        ///
+        /// @return Parameter names and optional values. A missing value denotes a flag.
+        std::vector<std::pair<std::string, std::optional<std::string>>> header_values() const override;
+
+        /// Name in the Abaqus keyword header.
+        std::string m_name;
+    };
+
+    /// PartDefinition keyword record.
+    class PartDefinition : public NamedRecord
+    {
+      public:
+        /// Constructs the record with the inherited data fields.
+        using NamedRecord::NamedRecord;
+        /// Returns the keyword used in this record header.
+        ///
+        /// @return Abaqus keyword without a leading asterisk.
+        std::string_view keyword() const override
+        {
+            return "PART";
+        }
+    };
+
+    /// MaterialDefinition keyword record.
+    class MaterialDefinition : public NamedRecord
+    {
+      public:
+        /// Constructs the record with the inherited data fields.
+        using NamedRecord::NamedRecord;
+        /// Returns the keyword used in this record header.
+        ///
+        /// @return Abaqus keyword without a leading asterisk.
+        std::string_view keyword() const override
+        {
+            return "MATERIAL";
+        }
+    };
+
+    /// AssemblyDefinition keyword record.
+    class AssemblyDefinition : public NamedRecord
+    {
+      public:
+        /// Constructs the record with the inherited data fields.
+        using NamedRecord::NamedRecord;
+        /// Returns the keyword used in this record header.
+        ///
+        /// @return Abaqus keyword without a leading asterisk.
+        std::string_view keyword() const override
+        {
+            return "ASSEMBLY";
+        }
+    };
+
+    /// StepDefinition keyword record.
+    class StepDefinition : public NamedRecord
+    {
+      public:
+        /// Constructs the record from its typed Abaqus fields.
+        ///
+        /// @param[in] p_name Name in the Abaqus keyword header.
+        /// @param[in] p_nlgeom Enable geometric nonlinearity.
+        /// @param[in] p_maximum_increments Maximum number of increments for the step.
+        explicit StepDefinition(std::string p_name = "", bool p_nlgeom = false,
+                                int64_t p_maximum_increments = 100)
+            : NamedRecord(std::move(p_name)), m_nlgeom(p_nlgeom), m_maximum_increments(p_maximum_increments)
+        {
+        }
+        /// Returns the keyword used in this record header.
+        ///
+        /// @return Abaqus keyword without a leading asterisk.
+        std::string_view keyword() const override
+        {
+            return "STEP";
+        }
+        /// Returns the header options represented by typed fields.
+        ///
+        /// @return Recognized parameter names used when merging source options.
+        std::span<const std::string_view> known_parameters() const override
+        {
+            static constexpr std::string_view names[]{"name", "nlgeom", "inc"};
+            return names;
+        }
+        /// Returns keyword options in Abaqus output order.
+        ///
+        /// @return Parameter names and optional values. A missing value denotes a flag.
+        std::vector<std::pair<std::string, std::optional<std::string>>> header_values() const override;
+
+        /// Enable geometric nonlinearity.
+        bool m_nlgeom;
+        /// Maximum number of increments for the step.
+        int64_t m_maximum_increments;
+    };
+
+    /// Elastic keyword record.
+    class Elastic : public InpRecord
+    {
+      public:
+        /// Constructs the record from its typed Abaqus fields.
+        ///
+        /// @param[in] p_young_modulus Young modulus for this record.
+        /// @param[in] p_poisson_ratio Poisson ratio for this record.
+        explicit Elastic(double p_young_modulus = 1.0, double p_poisson_ratio = 0.3)
+            : m_young_modulus(p_young_modulus), m_poisson_ratio(p_poisson_ratio)
+        {
+        }
+        /// Returns the keyword used in this record header.
+        ///
+        /// @return Abaqus keyword without a leading asterisk.
+        std::string_view keyword() const override
+        {
+            return "ELASTIC";
+        }
+        /// Formats data entries in Abaqus output order.
+        ///
+        /// @return One string per data line, without line terminators.
+        std::vector<std::string> data_lines() const override;
+
+        /// Young modulus for this record.
+        double m_young_modulus;
+        /// Poisson ratio for this record.
+        double m_poisson_ratio;
+    };
+
+    /// Hyperelastic keyword record.
+    class Hyperelastic : public InpRecord
+    {
+      public:
+        /// Constructs the record from its typed Abaqus fields.
+        ///
+        /// @param[in] p_model Model for this record.
+        /// @param[in] p_order Order for this record.
+        /// @param[in] p_constants Material constants in Abaqus order.
+        explicit Hyperelastic(std::string p_model = "NEO HOOKE", int64_t p_order = 1,
+                              std::vector<double> p_constants = {})
+            : m_model(std::move(p_model)), m_order(p_order), m_constants(std::move(p_constants))
+        {
+        }
+        /// Returns the keyword used in this record header.
+        ///
+        /// @return Abaqus keyword without a leading asterisk.
+        std::string_view keyword() const override
+        {
+            return "HYPERELASTIC";
+        }
+        /// Returns the header options represented by typed fields.
+        ///
+        /// @return Recognized parameter names used when merging source options.
+        std::span<const std::string_view> known_parameters() const override
+        {
+            static constexpr std::string_view names[]{
+                "neo hooke",  "mooney-rivlin",      "yeoh", "ogden", "arruda-boyce",
+                "polynomial", "reduced polynomial", "n"};
+            return names;
+        }
+        /// Returns keyword options in Abaqus output order.
+        ///
+        /// @return Parameter names and optional values. A missing value denotes a flag.
+        std::vector<std::pair<std::string, std::optional<std::string>>> header_values() const override;
+        /// Formats data entries in Abaqus output order.
+        ///
+        /// @return One string per data line, without line terminators.
+        std::vector<std::string> data_lines() const override;
+
+        /// Model for this record.
+        std::string m_model;
+        /// Order for this record.
+        int64_t m_order;
+        /// Material constants in Abaqus order.
+        std::vector<double> m_constants;
+    };
+
+    /// Density keyword record.
+    class Density : public InpRecord
+    {
+      public:
+        /// Constructs the record from its typed Abaqus fields.
+        ///
+        /// @param[in] p_value Value for this record.
+        explicit Density(double p_value = 0.0) : m_value(p_value) {}
+        /// Returns the keyword used in this record header.
+        ///
+        /// @return Abaqus keyword without a leading asterisk.
+        std::string_view keyword() const override
+        {
+            return "DENSITY";
+        }
+        /// Formats data entries in Abaqus output order.
+        ///
+        /// @return One string per data line, without line terminators.
+        std::vector<std::string> data_lines() const override;
+
+        /// Value for this record.
+        double m_value;
+    };
+
+    /// Instance keyword record.
+    class Instance : public InpRecord
+    {
+      public:
+        /// Constructs the record from its typed Abaqus fields.
+        ///
+        /// @param[in] p_name Name in the Abaqus keyword header.
+        /// @param[in] p_part_name Part name for this record.
+        /// @param[in] p_translation Instance translation before axis rotation.
+        /// @param[in] p_rotation Two points on the rotation axis followed by the angle in degrees.
+        explicit Instance(std::string p_name = "", std::string p_part_name = "",
+                          std::optional<std::array<double, 3>> p_translation = {},
+                          std::optional<std::array<double, 7>> p_rotation = {})
+            : m_name(std::move(p_name)), m_part_name(std::move(p_part_name)),
+              m_translation(std::move(p_translation)), m_rotation(std::move(p_rotation))
+        {
+        }
+        /// Returns the keyword used in this record header.
+        ///
+        /// @return Abaqus keyword without a leading asterisk.
+        std::string_view keyword() const override
+        {
+            return "INSTANCE";
+        }
+        /// Returns the header options represented by typed fields.
+        ///
+        /// @return Recognized parameter names used when merging source options.
+        std::span<const std::string_view> known_parameters() const override
+        {
+            static constexpr std::string_view names[]{"name", "part"};
+            return names;
+        }
+        /// Returns keyword options in Abaqus output order.
+        ///
+        /// @return Parameter names and optional values. A missing value denotes a flag.
+        std::vector<std::pair<std::string, std::optional<std::string>>> header_values() const override;
+        /// Formats data entries in Abaqus output order.
+        ///
+        /// @return One string per data line, without line terminators.
+        std::vector<std::string> data_lines() const override;
+        /// Returns the homogeneous translation and rotation matrix.
+        torch::Tensor transform_matrix() const;
+
+        /// Name in the Abaqus keyword header.
+        std::string m_name;
+        /// Part name for this record.
+        std::string m_part_name;
+        /// Instance translation before axis rotation.
+        std::optional<std::array<double, 3>> m_translation;
+        /// Two points on the rotation axis followed by the angle in degrees.
+        std::optional<std::array<double, 7>> m_rotation;
+    };
+
+    /// Static keyword record.
+    class Static : public InpRecord
+    {
+      public:
+        /// Constructs the record from its typed Abaqus fields.
+        ///
+        /// @param[in] p_initial_increment Initial increment for this record.
+        /// @param[in] p_time_period Time period for this record.
+        /// @param[in] p_minimum_increment Minimum increment for this record.
+        /// @param[in] p_maximum_increment Maximum increment for this record.
+        explicit Static(double p_initial_increment = 0.1, double p_time_period = 1.0,
+                        std::optional<double> p_minimum_increment = {},
+                        std::optional<double> p_maximum_increment = {})
+            : m_initial_increment(p_initial_increment), m_time_period(p_time_period),
+              m_minimum_increment(std::move(p_minimum_increment)),
+              m_maximum_increment(std::move(p_maximum_increment))
+        {
+        }
+        /// Returns the keyword used in this record header.
+        ///
+        /// @return Abaqus keyword without a leading asterisk.
+        std::string_view keyword() const override
+        {
+            return "STATIC";
+        }
+        /// Formats data entries in Abaqus output order.
+        ///
+        /// @return One string per data line, without line terminators.
+        std::vector<std::string> data_lines() const override;
+
+        /// Initial increment for this record.
+        double m_initial_increment;
+        /// Time period for this record.
+        double m_time_period;
+        /// Minimum increment for this record.
+        std::optional<double> m_minimum_increment;
+        /// Maximum increment for this record.
+        std::optional<double> m_maximum_increment;
+    };
+
+    /// BoundaryValue entry in an Abaqus data row.
+    struct BoundaryValue
+    {
+
+        /// Label or set name targeted by the entry.
+        std::string m_target{};
+        /// First dof for this record.
+        int64_t m_first_dof{};
+        /// Last dof for this record.
+        int64_t m_last_dof{};
+        /// Value for this record.
+        double m_value = 0.0;
+    };
+
+    /// Boundary keyword record.
+    class Boundary : public InpRecord
+    {
+      public:
+        /// Constructs the record from its typed Abaqus fields.
+        ///
+        /// @param[in] p_values Data entries in source order.
+        explicit Boundary(std::vector<BoundaryValue> p_values = {}) : m_values(std::move(p_values)) {}
+        /// Returns the keyword used in this record header.
+        ///
+        /// @return Abaqus keyword without a leading asterisk.
+        std::string_view keyword() const override
+        {
+            return "BOUNDARY";
+        }
+        /// Formats data entries in Abaqus output order.
+        ///
+        /// @return One string per data line, without line terminators.
+        std::vector<std::string> data_lines() const override;
+
+        /// Data entries in source order.
+        std::vector<BoundaryValue> m_values;
+    };
+
+    /// NodalForce entry in an Abaqus data row.
+    struct NodalForce
+    {
+
+        /// Label or set name targeted by the entry.
+        std::string m_target{};
+        /// Dof for this record.
+        int64_t m_dof{};
+        /// Magnitude for this record.
+        double m_magnitude{};
+    };
+
+    /// ConcentratedLoad keyword record.
+    class ConcentratedLoad : public InpRecord
+    {
+      public:
+        /// Constructs the record from its typed Abaqus fields.
+        ///
+        /// @param[in] p_values Data entries in source order.
+        explicit ConcentratedLoad(std::vector<NodalForce> p_values = {}) : m_values(std::move(p_values)) {}
+        /// Returns the keyword used in this record header.
+        ///
+        /// @return Abaqus keyword without a leading asterisk.
+        std::string_view keyword() const override
+        {
+            return "CLOAD";
+        }
+        /// Formats data entries in Abaqus output order.
+        ///
+        /// @return One string per data line, without line terminators.
+        std::vector<std::string> data_lines() const override;
+
+        /// Data entries in source order.
+        std::vector<NodalForce> m_values;
+    };
+
+    /// DistributedForce entry in an Abaqus data row.
+    struct DistributedForce
+    {
+
+        /// Label or set name targeted by the entry.
+        std::string m_target{};
+        /// Load type for this record.
+        std::string m_load_type{};
+        /// Magnitude for this record.
+        double m_magnitude{};
+    };
+
+    /// DistributedLoad keyword record.
+    class DistributedLoad : public InpRecord
+    {
+      public:
+        /// Constructs the record from its typed Abaqus fields.
+        ///
+        /// @param[in] p_values Data entries in source order.
+        explicit DistributedLoad(std::vector<DistributedForce> p_values = {}) : m_values(std::move(p_values))
+        {
+        }
+        /// Returns the keyword used in this record header.
+        ///
+        /// @return Abaqus keyword without a leading asterisk.
+        std::string_view keyword() const override
+        {
+            return "DLOAD";
+        }
+        /// Formats data entries in Abaqus output order.
+        ///
+        /// @return One string per data line, without line terminators.
+        std::vector<std::string> data_lines() const override;
+
+        /// Data entries in source order.
+        std::vector<DistributedForce> m_values;
+    };
+
+    /// SurfaceLoad keyword record.
+    class SurfaceLoad : public DistributedLoad
+    {
+      public:
+        /// Constructs the record with the inherited data fields.
+        using DistributedLoad::DistributedLoad;
+        /// Returns the keyword used in this record header.
+        ///
+        /// @return Abaqus keyword without a leading asterisk.
+        std::string_view keyword() const override
+        {
+            return "DSLOAD";
+        }
+    };
+
+    /// Coupling keyword record.
+    class Coupling : public InpRecord
+    {
+      public:
+        /// Constructs the record from its typed Abaqus fields.
+        ///
+        /// @param[in] p_name Name in the Abaqus keyword header.
+        /// @param[in] p_reference_node Reference node for this record.
+        /// @param[in] p_surface Surface for this record.
+        explicit Coupling(std::string p_name = "", std::string p_reference_node = "",
+                          std::string p_surface = "")
+            : m_name(std::move(p_name)), m_reference_node(std::move(p_reference_node)),
+              m_surface(std::move(p_surface))
+        {
+        }
+        /// Returns the keyword used in this record header.
+        ///
+        /// @return Abaqus keyword without a leading asterisk.
+        std::string_view keyword() const override
+        {
+            return "COUPLING";
+        }
+        /// Returns the header options represented by typed fields.
+        ///
+        /// @return Recognized parameter names used when merging source options.
+        std::span<const std::string_view> known_parameters() const override
+        {
+            static constexpr std::string_view names[]{"constraint name", "ref node", "surface"};
+            return names;
+        }
+        /// Returns keyword options in Abaqus output order.
+        ///
+        /// @return Parameter names and optional values. A missing value denotes a flag.
+        std::vector<std::pair<std::string, std::optional<std::string>>> header_values() const override;
+
+        /// Name in the Abaqus keyword header.
+        std::string m_name;
+        /// Reference node for this record.
+        std::string m_reference_node;
+        /// Surface for this record.
+        std::string m_surface;
+    };
+
+    /// Kinematic keyword record.
+    class Kinematic : public InpRecord
+    {
+      public:
+        /// Constructs the record from its typed Abaqus fields.
+        ///
+        /// @param[in] p_first_dof First dof for this record.
+        /// @param[in] p_last_dof Last dof for this record.
+        explicit Kinematic(int64_t p_first_dof = 1, int64_t p_last_dof = 3)
+            : m_first_dof(p_first_dof), m_last_dof(p_last_dof)
+        {
+        }
+        /// Returns the keyword used in this record header.
+        ///
+        /// @return Abaqus keyword without a leading asterisk.
+        std::string_view keyword() const override
+        {
+            return "KINEMATIC";
+        }
+        /// Formats data entries in Abaqus output order.
+        ///
+        /// @return One string per data line, without line terminators.
+        std::vector<std::string> data_lines() const override;
+
+        /// First dof for this record.
+        int64_t m_first_dof;
+        /// Last dof for this record.
+        int64_t m_last_dof;
+    };
+
+    /// Spring keyword record.
+    class Spring : public InpRecord
+    {
+      public:
+        /// Constructs the record from its typed Abaqus fields.
+        ///
+        /// @param[in] p_element_set Element set for this record.
+        /// @param[in] p_stiffness Stiffness for this record.
+        /// @param[in] p_first_dof First dof for this record.
+        /// @param[in] p_second_dof Second dof for this record.
+        explicit Spring(std::string p_element_set = "", double p_stiffness = 1.0,
+                        std::optional<int64_t> p_first_dof = {}, std::optional<int64_t> p_second_dof = {})
+            : m_element_set(std::move(p_element_set)), m_stiffness(p_stiffness),
+              m_first_dof(std::move(p_first_dof)), m_second_dof(std::move(p_second_dof))
+        {
+        }
+        /// Returns the keyword used in this record header.
+        ///
+        /// @return Abaqus keyword without a leading asterisk.
+        std::string_view keyword() const override
+        {
+            return "SPRING";
+        }
+        /// Returns the header options represented by typed fields.
+        ///
+        /// @return Recognized parameter names used when merging source options.
+        std::span<const std::string_view> known_parameters() const override
+        {
+            static constexpr std::string_view names[]{"elset"};
+            return names;
+        }
+        /// Returns keyword options in Abaqus output order.
+        ///
+        /// @return Parameter names and optional values. A missing value denotes a flag.
+        std::vector<std::pair<std::string, std::optional<std::string>>> header_values() const override;
+        /// Formats data entries in Abaqus output order.
+        ///
+        /// @return One string per data line, without line terminators.
+        std::vector<std::string> data_lines() const override;
+
+        /// Element set for this record.
+        std::string m_element_set;
+        /// Stiffness for this record.
+        double m_stiffness;
+        /// First dof for this record.
+        std::optional<int64_t> m_first_dof;
+        /// Second dof for this record.
+        std::optional<int64_t> m_second_dof;
+    };
+
+    /// ConnectorSection keyword record.
+    class ConnectorSection : public InpRecord
+    {
+      public:
+        /// Constructs the record from its typed Abaqus fields.
+        ///
+        /// @param[in] p_element_set Element set for this record.
+        /// @param[in] p_connection_type Connection type for this record.
+        /// @param[in] p_first_orientation First orientation for this record.
+        /// @param[in] p_second_orientation Second orientation for this record.
+        explicit ConnectorSection(std::string p_element_set = "", std::string p_connection_type = "JOIN",
+                                  std::optional<std::string> p_first_orientation = {},
+                                  std::optional<std::string> p_second_orientation = {})
+            : m_element_set(std::move(p_element_set)), m_connection_type(std::move(p_connection_type)),
+              m_first_orientation(std::move(p_first_orientation)),
+              m_second_orientation(std::move(p_second_orientation))
+        {
+        }
+        /// Returns the keyword used in this record header.
+        ///
+        /// @return Abaqus keyword without a leading asterisk.
+        std::string_view keyword() const override
+        {
+            return "CONNECTOR SECTION";
+        }
+        /// Returns the header options represented by typed fields.
+        ///
+        /// @return Recognized parameter names used when merging source options.
+        std::span<const std::string_view> known_parameters() const override
+        {
+            static constexpr std::string_view names[]{"elset"};
+            return names;
+        }
+        /// Returns keyword options in Abaqus output order.
+        ///
+        /// @return Parameter names and optional values. A missing value denotes a flag.
+        std::vector<std::pair<std::string, std::optional<std::string>>> header_values() const override;
+        /// Formats data entries in Abaqus output order.
+        ///
+        /// @return One string per data line, without line terminators.
+        std::vector<std::string> data_lines() const override;
+
+        /// Element set for this record.
+        std::string m_element_set;
+        /// Connection type for this record.
+        std::string m_connection_type;
+        /// First orientation for this record.
+        std::optional<std::string> m_first_orientation;
+        /// Second orientation for this record.
+        std::optional<std::string> m_second_orientation;
+    };
+
+    /// Orientation keyword record.
+    class Orientation : public InpRecord
+    {
+      public:
+        /// Constructs the record from its typed Abaqus fields.
+        ///
+        /// @param[in] p_name Name in the Abaqus keyword header.
+        /// @param[in] p_first_axis First axis for this record.
+        /// @param[in] p_second_axis Second axis for this record.
+        /// @param[in] p_rotation_axis Rotation axis for this record.
+        /// @param[in] p_additional_angle Additional angle for this record.
+        explicit Orientation(std::string p_name = "", std::array<double, 3> p_first_axis = {1.0, 0.0, 0.0},
+                             std::array<double, 3> p_second_axis = {0.0, 1.0, 0.0},
+                             int64_t p_rotation_axis = 1, double p_additional_angle = 0.0)
+            : m_name(std::move(p_name)), m_first_axis(std::move(p_first_axis)),
+              m_second_axis(std::move(p_second_axis)), m_rotation_axis(p_rotation_axis),
+              m_additional_angle(p_additional_angle)
+        {
+        }
+        /// Returns the keyword used in this record header.
+        ///
+        /// @return Abaqus keyword without a leading asterisk.
+        std::string_view keyword() const override
+        {
+            return "ORIENTATION";
+        }
+        /// Returns the header options represented by typed fields.
+        ///
+        /// @return Recognized parameter names used when merging source options.
+        std::span<const std::string_view> known_parameters() const override
+        {
+            static constexpr std::string_view names[]{"name", "system"};
+            return names;
+        }
+        /// Returns keyword options in Abaqus output order.
+        ///
+        /// @return Parameter names and optional values. A missing value denotes a flag.
+        std::vector<std::pair<std::string, std::optional<std::string>>> header_values() const override;
+        /// Formats data entries in Abaqus output order.
+        ///
+        /// @return One string per data line, without line terminators.
+        std::vector<std::string> data_lines() const override;
+
+        /// Name in the Abaqus keyword header.
+        std::string m_name;
+        /// First axis for this record.
+        std::array<double, 3> m_first_axis;
+        /// Second axis for this record.
+        std::array<double, 3> m_second_axis;
+        /// Rotation axis for this record.
+        int64_t m_rotation_axis;
+        /// Additional angle for this record.
+        double m_additional_angle;
+    };
+
+    /// MpcValue entry in an Abaqus data row.
+    struct MpcValue
+    {
+
+        /// Constraint type for this record.
+        std::string m_constraint_type{};
+        /// Nodes for this record.
+        std::vector<std::string> m_nodes{};
+    };
+
+    /// MultiPointConstraint keyword record.
+    class MultiPointConstraint : public InpRecord
+    {
+      public:
+        /// Constructs the record from its typed Abaqus fields.
+        ///
+        /// @param[in] p_values Data entries in source order.
+        explicit MultiPointConstraint(std::vector<MpcValue> p_values = {}) : m_values(std::move(p_values)) {}
+        /// Returns the keyword used in this record header.
+        ///
+        /// @return Abaqus keyword without a leading asterisk.
+        std::string_view keyword() const override
+        {
+            return "MPC";
+        }
+        /// Formats data entries in Abaqus output order.
+        ///
+        /// @return One string per data line, without line terminators.
+        std::vector<std::string> data_lines() const override;
+
+        /// Data entries in source order.
+        std::vector<MpcValue> m_values;
+    };
+
+    /// Output keyword record.
+    class Output : public InpRecord
+    {
+      public:
+        /// Constructs the record from its typed Abaqus fields.
+        ///
+        /// @param[in] p_output_type Output type for this record.
+        /// @param[in] p_frequency Frequency for this record.
+        explicit Output(std::string p_output_type = "FIELD", std::optional<int64_t> p_frequency = {})
+            : m_output_type(std::move(p_output_type)), m_frequency(std::move(p_frequency))
+        {
+        }
+        /// Returns the keyword used in this record header.
+        ///
+        /// @return Abaqus keyword without a leading asterisk.
+        std::string_view keyword() const override
+        {
+            return "OUTPUT";
+        }
+        /// Returns the header options represented by typed fields.
+        ///
+        /// @return Recognized parameter names used when merging source options.
+        std::span<const std::string_view> known_parameters() const override
+        {
+            static constexpr std::string_view names[]{"field", "history", "frequency"};
+            return names;
+        }
+        /// Returns keyword options in Abaqus output order.
+        ///
+        /// @return Parameter names and optional values. A missing value denotes a flag.
+        std::vector<std::pair<std::string, std::optional<std::string>>> header_values() const override;
+
+        /// Output type for this record.
+        std::string m_output_type;
+        /// Frequency for this record.
+        std::optional<int64_t> m_frequency;
+    };
+
+    /// NodeOutput keyword record.
+    class NodeOutput : public InpRecord
+    {
+      public:
+        /// Constructs the record from its typed Abaqus fields.
+        ///
+        /// @param[in] p_variables Requested output variables in file order.
+        /// @param[in] p_node_set Node set for this record.
+        explicit NodeOutput(std::vector<std::string> p_variables = {"U", "RF"},
+                            std::optional<std::string> p_node_set = {})
+            : m_variables(std::move(p_variables)), m_node_set(std::move(p_node_set))
+        {
+        }
+        /// Returns the keyword used in this record header.
+        ///
+        /// @return Abaqus keyword without a leading asterisk.
+        std::string_view keyword() const override
+        {
+            return "NODE OUTPUT";
+        }
+        /// Returns the header options represented by typed fields.
+        ///
+        /// @return Recognized parameter names used when merging source options.
+        std::span<const std::string_view> known_parameters() const override
+        {
+            static constexpr std::string_view names[]{"nset"};
+            return names;
+        }
+        /// Returns keyword options in Abaqus output order.
+        ///
+        /// @return Parameter names and optional values. A missing value denotes a flag.
+        std::vector<std::pair<std::string, std::optional<std::string>>> header_values() const override;
+        /// Formats data entries in Abaqus output order.
+        ///
+        /// @return One string per data line, without line terminators.
+        std::vector<std::string> data_lines() const override;
+
+        /// Requested output variables in file order.
+        std::vector<std::string> m_variables;
+        /// Node set for this record.
+        std::optional<std::string> m_node_set;
+    };
+
+    /// ElementOutput keyword record.
+    class ElementOutput : public InpRecord
+    {
+      public:
+        /// Constructs the record from its typed Abaqus fields.
+        ///
+        /// @param[in] p_variables Requested output variables in file order.
+        /// @param[in] p_element_set Element set for this record.
+        explicit ElementOutput(std::vector<std::string> p_variables = {"S", "E"},
+                               std::optional<std::string> p_element_set = {})
+            : m_variables(std::move(p_variables)), m_element_set(std::move(p_element_set))
+        {
+        }
+        /// Returns the keyword used in this record header.
+        ///
+        /// @return Abaqus keyword without a leading asterisk.
+        std::string_view keyword() const override
+        {
+            return "ELEMENT OUTPUT";
+        }
+        /// Returns the header options represented by typed fields.
+        ///
+        /// @return Recognized parameter names used when merging source options.
+        std::span<const std::string_view> known_parameters() const override
+        {
+            static constexpr std::string_view names[]{"elset"};
+            return names;
+        }
+        /// Returns keyword options in Abaqus output order.
+        ///
+        /// @return Parameter names and optional values. A missing value denotes a flag.
+        std::vector<std::pair<std::string, std::optional<std::string>>> header_values() const override;
+        /// Formats data entries in Abaqus output order.
+        ///
+        /// @return One string per data line, without line terminators.
+        std::vector<std::string> data_lines() const override;
+
+        /// Requested output variables in file order.
+        std::vector<std::string> m_variables;
+        /// Element set for this record.
+        std::optional<std::string> m_element_set;
+    };
+
+    /// SurfaceInteraction keyword record.
+    class SurfaceInteraction : public NamedRecord
+    {
+      public:
+        /// Constructs the record with the inherited data fields.
+        using NamedRecord::NamedRecord;
+        /// Returns the keyword used in this record header.
+        ///
+        /// @return Abaqus keyword without a leading asterisk.
+        std::string_view keyword() const override
+        {
+            return "SURFACE INTERACTION";
+        }
+    };
+
+    /// SurfaceBehavior keyword record.
+    class SurfaceBehavior : public InpRecord
+    {
+      public:
+        /// Constructs the record from its typed Abaqus fields.
+        ///
+        /// @param[in] p_pressure_overclosure Pressure overclosure for this record.
+        explicit SurfaceBehavior(std::string p_pressure_overclosure = "HARD")
+            : m_pressure_overclosure(std::move(p_pressure_overclosure))
+        {
+        }
+        /// Returns the keyword used in this record header.
+        ///
+        /// @return Abaqus keyword without a leading asterisk.
+        std::string_view keyword() const override
+        {
+            return "SURFACE BEHAVIOR";
+        }
+        /// Returns the header options represented by typed fields.
+        ///
+        /// @return Recognized parameter names used when merging source options.
+        std::span<const std::string_view> known_parameters() const override
+        {
+            static constexpr std::string_view names[]{"pressure-overclosure"};
+            return names;
+        }
+        /// Returns keyword options in Abaqus output order.
+        ///
+        /// @return Parameter names and optional values. A missing value denotes a flag.
+        std::vector<std::pair<std::string, std::optional<std::string>>> header_values() const override;
+
+        /// Pressure overclosure for this record.
+        std::string m_pressure_overclosure;
+    };
+
+    /// GeneralContact keyword record.
+    class GeneralContact : public InpRecord
+    {
+      public:
+        /// Returns the keyword used in this record header.
+        ///
+        /// @return Abaqus keyword without a leading asterisk.
+        std::string_view keyword() const override
+        {
+            return "CONTACT";
+        }
+    };
+
+    /// ContactPair entry in an Abaqus data row.
+    struct ContactPair
+    {
+
+        /// First surface for this record.
+        std::string m_first_surface{};
+        /// Second surface for this record.
+        std::string m_second_surface{};
+    };
+
+    /// ContactInclusions keyword record.
+    class ContactInclusions : public InpRecord
+    {
+      public:
+        /// Constructs the record from its typed Abaqus fields.
+        ///
+        /// @param[in] p_pairs Included contact surface pairs.
+        explicit ContactInclusions(std::vector<ContactPair> p_pairs = {}) : m_pairs(std::move(p_pairs)) {}
+        /// Returns the keyword used in this record header.
+        ///
+        /// @return Abaqus keyword without a leading asterisk.
+        std::string_view keyword() const override
+        {
+            return "CONTACT INCLUSIONS";
+        }
+        /// Formats data entries in Abaqus output order.
+        ///
+        /// @return One string per data line, without line terminators.
+        std::vector<std::string> data_lines() const override;
+
+        /// Included contact surface pairs.
+        std::vector<ContactPair> m_pairs;
+    };
+
+    /// ContactProperty entry in an Abaqus data row.
+    struct ContactProperty
+    {
+
+        /// First surface for this record.
+        std::string m_first_surface{};
+        /// Second surface for this record.
+        std::string m_second_surface{};
+        /// Interaction for this record.
+        std::string m_interaction{};
+    };
+
+    /// ContactPropertyAssignment keyword record.
+    class ContactPropertyAssignment : public InpRecord
+    {
+      public:
+        /// Constructs the record from its typed Abaqus fields.
+        ///
+        /// @param[in] p_assignments Interaction property assignments in source order.
+        explicit ContactPropertyAssignment(std::vector<ContactProperty> p_assignments = {})
+            : m_assignments(std::move(p_assignments))
+        {
+        }
+        /// Returns the keyword used in this record header.
+        ///
+        /// @return Abaqus keyword without a leading asterisk.
+        std::string_view keyword() const override
+        {
+            return "CONTACT PROPERTY ASSIGNMENT";
+        }
+        /// Formats data entries in Abaqus output order.
+        ///
+        /// @return One string per data line, without line terminators.
+        std::vector<std::string> data_lines() const override;
+
+        /// Interaction property assignments in source order.
+        std::vector<ContactProperty> m_assignments;
+    };
+
+} // namespace torchfea::inp

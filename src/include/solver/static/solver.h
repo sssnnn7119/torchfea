@@ -31,6 +31,10 @@ namespace torchfea
                                       double p_initial_increment = 1., double p_maximum_increment = 1.,
                                       double p_minimum_increment = 1e-4, double p_cutback_factor = .5,
                                       double p_growth_factor = 1.5, int64_t p_maximum_cutbacks = 12);
+        /// Restores solver settings, including defaults for older archives.
+        /// @param[in] p_data Tagged solver attributes.
+        /// @return The static solver with its archived iteration and continuation settings.
+        static std::shared_ptr<StaticImplicitSolver> _deserialize(const c10::IValue &p_data);
         /// Advances the static load and stores the last accepted equilibrium state.
         ///
         /// @param[in] p_GC0 Initial reduced coordinates [n_free]. An undefined tensor selects the
@@ -117,6 +121,7 @@ namespace torchfea
         int64_t m_maximum_cutbacks;
 
       private:
+        friend class Serializable;
         /// Current Newton iteration number in the trial increment.
         int64_t m_iter_now = 0;
         /// Largest permitted component of a line-search displacement step.

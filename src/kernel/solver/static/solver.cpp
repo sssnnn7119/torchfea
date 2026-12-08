@@ -1,6 +1,7 @@
 #include "solver/static/solver.h"
 
 #include "model/loads/continuous_load.h"
+#include "detail/serialization.h"
 
 #include <torch/autograd.h>
 
@@ -55,6 +56,31 @@ namespace torchfea
         this->m_cutback_factor = p_cutback_factor;
         this->m_growth_factor = p_growth_factor;
         this->m_maximum_cutbacks = p_maximum_cutbacks;
+    }
+    std::shared_ptr<StaticImplicitSolver> StaticImplicitSolver::_deserialize(const c10::IValue &p_data)
+    {
+        const auto fields = detail::payload(p_data).toGenericDict();
+        auto solver = std::make_shared<StaticImplicitSolver>();
+        if (detail::tag(p_data) != solver->_get_obj_name())
+        {
+            throw std::invalid_argument("Expected a serialized static implicit solver.");
+        }
+        const auto restore = [&fields]<typename T>(const char *p_key, T &p_setting) {
+            if (fields.contains(p_key))
+            {
+                p_setting = Serializable::_deserialize_obj(fields.at(p_key)).toScalar().to<T>();
+            }
+        };
+        restore("maximum_iteration", solver->m_maximum_iteration);
+        restore("tol_error", solver->m_tol_error);
+        restore("_maximum_step_length", solver->m_maximum_step_length);
+        restore("initial_increment", solver->m_initial_increment);
+        restore("maximum_increment", solver->m_maximum_increment);
+        restore("minimum_increment", solver->m_minimum_increment);
+        restore("cutback_factor", solver->m_cutback_factor);
+        restore("growth_factor", solver->m_growth_factor);
+        restore("maximum_cutbacks", solver->m_maximum_cutbacks);
+        return solver;
     }
     std::shared_ptr<BaseResult> StaticImplicitSolver::solve(const torch::Tensor &p_GC0,
                                                             const bool p_need_jacobian)

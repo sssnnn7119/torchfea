@@ -124,6 +124,9 @@ namespace torchfea
 
       protected:
         friend class BodyForce;
+        friend class Part;
+        friend class Serializable;
+        friend class ControllerToInp;
         /// Initializes connectivity and converts the shared reference tensors to the active tensor options.
         ///
         /// @param[in] p_elems_index Element tags in connectivity row order.

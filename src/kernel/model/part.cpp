@@ -77,7 +77,11 @@ namespace torchfea
     std::string Part::add_node_set(const std::string &p_name, torch::Tensor p_node_indices)
     {
         p_node_indices = p_node_indices.cpu();
-        this->m_set_nodes.insert_or_assign(p_name, p_node_indices);
+        if (this->m_set_nodes.insert_or_assign(p_name, p_node_indices).second)
+        {
+            std::erase(this->m_node_set_order, p_name);
+            this->m_node_set_order.push_back(p_name);
+        }
         return p_name;
     }
     void Part::delete_node_set(const std::string &p_name)
@@ -85,6 +89,7 @@ namespace torchfea
         if (this->m_set_nodes.contains(p_name))
         {
             this->m_set_nodes.erase(p_name);
+            std::erase(this->m_node_set_order, p_name);
         }
         else
         {
@@ -94,7 +99,11 @@ namespace torchfea
     std::string Part::add_element_set(const std::string &p_name, const torch::Tensor &p_element_indices)
     {
         const auto element_indices = p_element_indices.detach().cpu();
-        this->m_set_elements.insert_or_assign(p_name, element_indices.to(torch::kLong).ravel());
+        if (this->m_set_elements.insert_or_assign(p_name, element_indices.to(torch::kLong).ravel()).second)
+        {
+            std::erase(this->m_element_set_order, p_name);
+            this->m_element_set_order.push_back(p_name);
+        }
         return p_name;
     }
     void Part::delete_element_set(const std::string &p_name)
@@ -104,6 +113,7 @@ namespace torchfea
             throw std::invalid_argument("Element set '" + p_name + "' not found in the model.");
         }
         this->m_set_elements.erase(p_name);
+        std::erase(this->m_element_set_order, p_name);
     }
     std::string Part::add_surface_set(const std::string &p_name,
                                       std::vector<std::pair<torch::Tensor, int64_t>> p_elements)
@@ -231,8 +241,8 @@ namespace torchfea
         this->Serializable::detach_tensor_attributes(p_graph);
         p_graph.detach(this->m_nodes);
         p_graph.detach(this->m_elems);
-        p_graph.detach(this->m_set_nodes);
-        p_graph.detach(this->m_set_elements);
+        p_graph.detach_numpy(this->m_set_nodes);
+        p_graph.detach_numpy(this->m_set_elements);
         p_graph.detach(this->m_surfaces);
         p_graph.detach(this->m_mid_pt_idxmap_torch);
     }

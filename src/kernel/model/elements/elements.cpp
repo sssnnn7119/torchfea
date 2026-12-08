@@ -23,17 +23,30 @@ namespace torchfea
         {
             return std::make_shared<T>(p_elems_index, p_elems);
         }
+        constexpr std::array<std::string_view, 6> class_names{"C3D4", "C3D10", "C3D6", "C3D15", "C3D8", "C3D20"};
+        constexpr std::array classes{&construct_element<C3D4>, &construct_element<C3D10>,
+                                     &construct_element<C3D6>, &construct_element<C3D15>,
+                                     &construct_element<C3D8>, &construct_element<C3D20>};
+        const std::array types{&typeid(C3D4), &typeid(C3D10), &typeid(C3D6), &typeid(C3D15),
+                               &typeid(C3D8), &typeid(C3D20)};
     } // namespace
+
+    std::string element_class_name(const BaseElement &p_element)
+    {
+        for (size_t i = 0; i < types.size(); ++i)
+        {
+            if (*types[i] == typeid(p_element))
+            {
+                return std::string(class_names[i]);
+            }
+        }
+        throw std::invalid_argument("Unregistered solid element type.");
+    }
 
     std::shared_ptr<BaseElement> initialize_element(const std::string &p_element_type,
                                                     const torch::Tensor &p_elems_index,
                                                     const torch::Tensor &p_elems)
     {
-        static constexpr std::array<std::string_view, 6> class_names{"C3D4",  "C3D10", "C3D6",
-                                                                     "C3D15", "C3D8",  "C3D20"};
-        static constexpr std::array classes{&construct_element<C3D4>, &construct_element<C3D10>,
-                                            &construct_element<C3D6>, &construct_element<C3D15>,
-                                            &construct_element<C3D8>, &construct_element<C3D20>};
         const auto index = std::find(class_names.begin(), class_names.end(), p_element_type);
         const auto element_class =
             index != class_names.end() ? classes[index - class_names.begin()] : nullptr;

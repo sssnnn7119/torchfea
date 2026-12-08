@@ -20,6 +20,7 @@ downloads/
 eggs/
 .eggs/
 lib/
+!/thirdparty/libzip/lib/
 lib64/
 parts/
 sdist/

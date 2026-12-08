@@ -84,7 +84,7 @@ namespace
                 return p_state.m_GC.sum() + p_state.m_jacobian.at("contact").square().sum();
             });
         TORCH_CHECK(torch::allclose(sensitivity, .4 * jacobian[0][0], 1e-8, 1e-11));
-        const auto first_parameters = result->m_work_conditions.m_load_info.at("contact").clone();
+        const auto first_parameters = result->m_work_conditions.value().m_load_info.at("contact").clone();
         load->m_parameters = load->m_parameters.detach().clone();
         load->penalty_factor_f(5.5);
         load->penalty_distance_f(.2 * .2 * 5.5 / 4.);
@@ -92,7 +92,7 @@ namespace
         solver.initialize(a);
         const auto second = std::dynamic_pointer_cast<StaticResult>(solver.solve({}, true));
         TORCH_CHECK(second->m_converged);
-        const auto second_parameters = second->m_work_conditions.m_load_info.at("contact").clone();
+        const auto second_parameters = second->m_work_conditions.value().m_load_info.at("contact").clone();
         const auto multistep = solver.get_jacobian_sensitivity_multistep(
             {*result, *second}, torch::tensor(.2), {"contact"}, apply,
             [](const std::vector<std::reference_wrapper<StaticResult>> &p_states, Assembly &) {
@@ -101,8 +101,8 @@ namespace
                 return first.m_GC.sum() + .3 * last.m_GC.sum() +
                        (first.m_jacobian.at("contact") - .4 * last.m_jacobian.at("contact")).square().sum();
             });
-        TORCH_CHECK(torch::equal(first_parameters, result->m_work_conditions.m_load_info.at("contact")));
-        TORCH_CHECK(torch::equal(second_parameters, second->m_work_conditions.m_load_info.at("contact")));
+        TORCH_CHECK(torch::equal(first_parameters, result->m_work_conditions.value().m_load_info.at("contact")));
+        TORCH_CHECK(torch::equal(second_parameters, second->m_work_conditions.value().m_load_info.at("contact")));
         if (p_fixture)
         {
             TORCH_CHECK(torch::allclose(result->m_GC, p_fixture->attr("solution").toTensor(), 1e-8, 1e-11));

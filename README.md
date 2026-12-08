@@ -80,6 +80,20 @@ When running directly from the source tree, use:
 python -m torchfea.ui
 ```
 
+## Building the C++ static kernel
+
+Build with a C99 compiler, a C++20 compiler, CMake 3.20 or later and a LibTorch
+SDK for the target platform. Set `CMAKE_PREFIX_PATH` to the LibTorch installation.
+CMake builds SuperLU and its bundled CBLAS, libzip and zlib from `thirdparty/`
+and uses the Eigen and cKDTree sources in the same directory. On x86, an optional
+Intel MKL runtime provides PARDISO. [Vendored sources and versions](thirdparty/README.md)
+
+```sh
+cmake -S . -B build/native -DCMAKE_PREFIX_PATH=/path/to/libtorch
+cmake --build build/native --config Release
+ctest --test-dir build/native -C Release --output-on-failure
+```
+
 ## Quick start: INP model and static solve
 
 The following is the same construction pattern used by the pressure examples:

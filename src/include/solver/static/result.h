@@ -27,11 +27,26 @@ namespace torchfea
         /// @param[in] p_model_hash Optional model identity associated with the result.
         /// @param[in] p_compatibility_hash Optional identity for checking result compatibility.
         StaticResult(
-            const torch::Tensor &p_GC, WorkCondition p_work_conditions,
+            const torch::Tensor &p_GC, std::optional<WorkCondition> p_work_conditions,
             const std::map<std::string, torch::Tensor> &p_jacobian = {},
             double p_total_time = 0., std::map<std::string, std::vector<double>> p_time_items = {},
             bool p_converged = true, std::optional<std::string> p_model_hash = {},
             std::optional<std::string> p_compatibility_hash = {});
+        /// Writes the converged state, work condition, timings and identity as a compressed NPZ.
+        ///
+        /// @param[in] p_path Destination path. A model hash must be present.
+        void save(const std::filesystem::path &p_path) const override;
+        /// Restores an archived equilibrium and clears transient factorization data.
+        ///
+        /// @param[in] p_path Source NPZ file.
+        /// @return Restored static result.
+        static std::shared_ptr<StaticResult> load(const std::filesystem::path &p_path);
+        /// Takes a shallow copy of the persistent Python result state.
+        /// @return Result state with tensor handles shared and sparse factor handles cleared.
+        StaticResult getstate() const;
+        /// Applies a saved result state and invalidates the sparse factorization.
+        /// @param[in] p_state Snapshot produced by getstate().
+        void setstate(const StaticResult &p_state);
         /// Restores the result work condition and factorizes its reduced tangent.
         ///
         /// @param[in,out] p_assembly Assembly that owns the model registries and coordinate layout.
@@ -43,18 +58,10 @@ namespace torchfea
         /// @param[in,out] p_graph Traversal retaining object identities and shared storage.
         void detach_tensor_attributes(detail::TensorGraph &p_graph);
 
-        /// Reduced coordinate vector [n_free] in the order of the active masks.
-        torch::Tensor m_GC;
-        /// Whether the requested final load factor was reached.
-        bool m_converged;
-        /// Optional model identity associated with the result.
-        std::optional<std::string> m_model_hash;
-        /// Optional identity for checking result compatibility.
-        std::optional<std::string> m_compatibility_hash;
         /// Load name to detached displacement Jacobian [n_free, n_parameters].
         std::map<std::string, torch::Tensor> m_jacobian;
-        /// Load parameters and enabled flags for the computation.
-        WorkCondition m_work_conditions;
+        /// Load parameters and enabled flags, empty for archives storing a Python None.
+        std::optional<WorkCondition> m_work_conditions;
         /// Sparse solver holding the cached factors at the result coordinates.
         std::shared_ptr<SparseSolver> m_K_solver;
         /// Sparse stiffness matrix of the cached solver.

@@ -42,6 +42,6 @@ namespace torchfea
     void Boundary_Condition::detach_tensor_attributes(detail::TensorGraph &p_graph)
     {
         this->BaseBoundary::detach_tensor_attributes(p_graph);
-        p_graph.detach(this->m_index_nodes);
+        p_graph.detach_numpy(this->m_index_nodes);
     }
 } // namespace torchfea

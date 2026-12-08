@@ -62,7 +62,7 @@ LibTorch 是主要计算库，负责单元、材料、装配和自动微分等�
 
 ## 多平台编译与后端选择
 
-各平台统一使用仓库 `thirdparty/eigen/` 中的 Eigen 头文件。更新 Eigen 时，同步更新该目录中的上游源码、许可证和版本记录。
+LibTorch 由外部提供，按目标平台和设备选择 SDK。其余原生开源依赖的源码直接放入仓库的 `thirdparty/`，各平台从同一份源码构建。更新依赖时同步更新上游版本、源码包校验值和许可证。当前内核使用其中的 Eigen、cKDTree、SuperLU 及其 CBLAS、libzip 和 zlib。[依赖来源与版本](../thirdparty/README.md)
 
 同一份源码须能在 Linux、Windows 和 macOS 上编译、链接 C++ 内核并运行原生调用程序。构建时按**目标处理器架构**选择依赖。所有目标均须支持 SuperLU，x86 目标可另外启用 PARDISO。只有 SuperLU 的配置也须能编译并运行。Python 基准的默认依赖配置为 Linux x86_64 和 Windows AMD64 安装 PyPardiso，C++ 版本直接使用原生库。
 

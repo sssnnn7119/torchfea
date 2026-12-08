@@ -4,7 +4,10 @@
 #include "model/elements/dimension3/element_3d.h"
 #include "model/surfaces.h"
 
+#include <array>
+#include <filesystem>
 #include <map>
+#include <span>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -67,6 +70,21 @@ namespace torchfea
         ///
         /// @param[in] p_name Name of the requested registry entry.
         void delete_element(const std::string &p_name);
+        /// Combines blocks of the same concrete type in the supplied order.
+        ///
+        /// @param[in] p_element_name_list Names of existing blocks to merge.
+        /// @param[in] p_element_name_new Name of the resulting block.
+        void merge_elements(const std::vector<std::string> &p_element_name_list,
+                            const std::string &p_element_name_new);
+        /// Replaces selected linear solids with quadratic blocks sharing edge midpoint nodes.
+        ///
+        /// @param[in] p_element_name_list Names of the source linear blocks.
+        /// @param[in] p_new_element_name_list Replacement names in corresponding order.
+        /// @param[in] p_if_update_setnodes Include a midpoint in sets containing both endpoints.
+        void convert_linear_to_quadratic_elements(const std::vector<std::string> &p_element_name_list,
+                                                  const std::vector<std::string> &p_new_element_name_list,
+                                                  bool p_if_update_setnodes = true);
+
         /// Records a named node set.
         ///
         /// @param[in] p_name Name of the requested registry entry.
@@ -113,6 +131,12 @@ namespace torchfea
         /// @param[in] p_name Name of the requested registry entry.
         /// @return Merged surface blocks for the named selection.
         std::vector<std::shared_ptr<BaseSurface>> extract_surfaces(const std::string &p_name) const;
+        /// Writes nodes, element blocks, sets and surfaces as an Abaqus part.
+        ///
+        /// @param[in] p_file_path Destination INP file.
+        /// @param[in] p_part_name Abaqus part name in the output header.
+        void export_inp(const std::filesystem::path &p_file_path, const std::string &p_part_name = "Part-1") const;
+
         /// Sums block energies in insertion order.
         ///
         /// @param[in] p_RGC Instance nodal displacement coordinates, with xyz components in the last
@@ -162,9 +186,30 @@ namespace torchfea
 
       private:
         friend class BaseSurface;
+        friend class Serializable;
         /// Registration order used to concatenate block forces and stiffness entries.
         std::vector<std::string> m_element_order;
+        /// Registration order of node sets in Abaqus output.
+        std::vector<std::string> m_node_set_order;
+        /// Registration order of element sets in Abaqus output.
+        std::vector<std::string> m_element_set_order;
         /// Lifetime-managed node access shared by this part's surface elements.
         std::shared_ptr<SurfacePartReference> m_surface_reference;
+
+        /// Returns local endpoint pairs in quadratic connectivity order.
+        ///
+        /// @param[in] p_element_type Python linear element class name.
+        /// @return Local edge indices for this element type.
+        static std::span<const std::array<int64_t, 2>> _get_linear_edges_for_element_type(
+            const std::string &p_element_type);
+        /// Appends edge midpoint columns to linear connectivity.
+        ///
+        /// @param[in] p_element_type Python linear element class name.
+        /// @param[in] p_elems Original connectivity [element, local node].
+        /// @param[in] p_edge_to_mid_index Directed global edge to midpoint node mapping.
+        /// @return Quadratic connectivity on the input device.
+        static torch::Tensor _build_quadratic_connectivity(
+            const std::string &p_element_type, const torch::Tensor &p_elems,
+            const std::map<std::pair<int64_t, int64_t>, int64_t> &p_edge_to_mid_index);
     };
 } // namespace torchfea

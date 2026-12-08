@@ -4,6 +4,7 @@
 
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_set>
 #include <variant>
@@ -11,10 +12,30 @@
 
 namespace torchfea::detail
 {
-    /// Traverses native object attributes for the solver's Python-style recursive graph cleanup.
+    /// Traverses native object attributes for the solver's Python-style recursive graph cleanup and device
+    /// transfer.
     class TensorGraph
     {
       public:
+        /// Constructs a traversal for solver graph cleanup.
+        TensorGraph() = default;
+        /// Constructs a traversal for the controller's recursive device transfer.
+        ///
+        /// @param[in] p_device Destination for Python tensor attributes.
+        explicit TensorGraph(torch::Device p_device) : m_device(p_device) {}
+
+        /// Traverses an attribute represented by a NumPy array in the Python model.
+        ///
+        /// @tparam T Native tensor container representing a CPU NumPy attribute.
+        /// @param[in,out] p_value Attribute visited during graph cleanup.
+        template <class T> void detach_numpy(T &p_value)
+        {
+            if (!this->m_device)
+            {
+                this->detach(p_value);
+            }
+        }
+
         /// Replaces a tensor attribute with a detached handle sharing its storage.
         ///
         /// @param[in,out] p_value Attribute to detach; an undefined tensor is left undefined.
@@ -22,7 +43,7 @@ namespace torchfea::detail
         {
             if (p_value.defined())
             {
-                p_value = p_value.detach();
+                p_value = this->m_device ? p_value.to(*this->m_device) : p_value.detach();
             }
         }
 
@@ -88,6 +109,8 @@ namespace torchfea::detail
         }
 
       private:
+        /// Target of a device transfer, empty during solver graph cleanup.
+        std::optional<torch::Device> m_device;
         /// Object addresses already visited in this traversal.
         std::unordered_set<const void *> m_visited;
     };

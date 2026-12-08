@@ -937,7 +937,7 @@ namespace torchfea
         p_graph.detach(this->m_constraints_backward);
         p_graph.detach(this->m_boundarys_enabled);
         p_graph.detach(this->m_RGC);
-        p_graph.detach(this->m_RGC_remain_index);
+        p_graph.detach_numpy(this->m_RGC_remain_index);
         p_graph.detach(this->m_RGC_remain_index_flatten);
         p_graph.detach(this->m_GC);
     }

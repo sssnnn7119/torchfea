@@ -47,6 +47,8 @@ namespace torchfea
         void detach_tensor_attributes(detail::TensorGraph &p_graph) override;
 
     private:
+        friend class ControllerToInp;
+        friend class Serializable;
         /// Name of the element block receiving the distributed load.
         std::string m_element_name;
         /// Name of the instance containing the selected geometry.

@@ -35,7 +35,7 @@ namespace torchfea
     std::map<std::string, torch::Tensor> StaticImplicitSolver::get_jacobian(
         StaticResult &p_result, std::optional<std::vector<std::string>> p_load_names)
     {
-        this->m_assembly->set_work_conditions(p_result.m_work_conditions);
+        this->m_assembly->set_work_conditions(p_result.m_work_conditions.value());
         if (!p_load_names)
         {
             p_load_names.emplace();
@@ -123,7 +123,7 @@ namespace torchfea
         };
         try
         {
-            this->m_assembly->set_work_conditions(p_fe_result.m_work_conditions);
+            this->m_assembly->set_work_conditions(p_fe_result.m_work_conditions.value());
             if (!p_fe_result.m_if_factorized)
             {
                 p_fe_result.factorize_stiffness_matrix(*this->m_assembly);
@@ -186,7 +186,7 @@ namespace torchfea
         std::vector<WorkCondition> saved_conditions;
         for (const auto &state : p_fe_results)
         {
-            saved_conditions.push_back(state.get().m_work_conditions);
+            saved_conditions.push_back(state.get().m_work_conditions.value());
         }
         // Rebind the original tensor handles on every exit. Factorization and load-Jacobian
         // evaluation use the result's work condition, so the differentiable bindings are local to this call.
@@ -194,9 +194,9 @@ namespace torchfea
         const auto restore_conditions = c10::make_scope_exit([&] {
             for (size_t i = 0; i < p_fe_results.size(); ++i)
             {
-                std::swap(p_fe_results[i].get().m_work_conditions, saved_conditions[i]);
+                std::swap(p_fe_results[i].get().m_work_conditions.value(), saved_conditions[i]);
             }
-            for (const auto &[name, parameters] : p_fe_results[active_state].get().m_work_conditions.m_load_info)
+            for (const auto &[name, parameters] : p_fe_results[active_state].get().m_work_conditions.value().m_load_info)
             {
                 const auto load = this->m_assembly->m_loads.find(name);
                 if (load != this->m_assembly->m_loads.end())
@@ -232,7 +232,7 @@ namespace torchfea
                     {
                         // Geometry- and material-only design mappings still run once. A load
                         // mapping must see each state's own parameter values before differentiation.
-                        for (const auto &[name, parameters] : fe_result.m_work_conditions.m_load_info)
+                        for (const auto &[name, parameters] : fe_result.m_work_conditions.value().m_load_info)
                         {
                             const auto original = condition.m_load_info.find(name);
                             if (original == condition.m_load_info.end() ||
@@ -246,7 +246,7 @@ namespace torchfea
                     }
                     this->m_assembly->initialize();
                 }
-                this->m_assembly->set_work_conditions(fe_result.m_work_conditions);
+                this->m_assembly->set_work_conditions(fe_result.m_work_conditions.value());
                 if (!fe_result.m_if_factorized)
                 {
                     fe_result.factorize_stiffness_matrix(*this->m_assembly);
@@ -267,14 +267,14 @@ namespace torchfea
             }
             // A missing Jacobian is computed with temporary load parameters. The objective
             // must see the design-bound parameters of the last state as well as its Jacobian.
-            this->m_assembly->set_work_conditions(p_fe_results.back().get().m_work_conditions);
+            this->m_assembly->set_work_conditions(p_fe_results.back().get().m_work_conditions.value());
             const auto objective = p_compute_objective_funcs(p_fe_results, *this->m_assembly);
             objective.backward({}, true);
             for (size_t idx = 0; idx < p_fe_results.size(); ++idx)
             {
                 active_state = idx;
                 auto &fe_result = p_fe_results[idx].get();
-                this->m_assembly->set_work_conditions(fe_result.m_work_conditions);
+                this->m_assembly->set_work_conditions(fe_result.m_work_conditions.value());
                 const auto R_grad = this->m_assembly->assemble_force({}, fe_result.m_GC);
                 torch::Tensor jacobian;
                 if (!p_load_names.empty())
