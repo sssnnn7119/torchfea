@@ -1,4 +1,9 @@
 {
+    "cmake.buildDirectory": "${workspaceFolder}/build/vscode",
+    "cmake.configureOnOpen": true,
+    "files.associations": {
+        "**/src/include/**/*.h": "cpp"
+    },
     "python-envs.defaultEnvManager": "ms-python.python:conda",
     "python-envs.defaultPackageManager": "ms-python.python:conda",
     "[python]": {

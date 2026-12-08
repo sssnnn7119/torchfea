@@ -1,12 +1,13 @@
 {
     "configurations": [
         {
-            "name": "Linux",
+            "name": "TorchFEA",
+            "configurationProvider": "ms-vscode.cmake-tools",
+            "compileCommands": "${workspaceFolder}/build/vscode/compile_commands.json",
+            "cppStandard": "c++20",
             "includePath": [
-                "${default}",
-                "src/include"
-            ],
-            "defines": []
+                "${workspaceFolder}/src/include"
+            ]
         }
     ],
     "version": 4

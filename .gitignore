@@ -13,6 +13,7 @@ latex/*.*
 # Distribution / packaging
 .Python
 build/
+/CMakeUserPresets.json
 develop-eggs/
 dist/
 downloads/
