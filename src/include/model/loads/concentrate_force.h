@@ -7,7 +7,7 @@ namespace torchfea
     /// Applies a three-component global force to a reference point.
     class Concentrate_Force : public ContinuousLoad
     {
-      public:
+    public:
         /// Constructs the Concentrate_Force from the supplied model data.
         ///
         /// @param[in] p_rp_name Name of the reference point in the assembly.
@@ -44,7 +44,7 @@ namespace torchfea
         /// Index of the reference point's six-coordinate block.
         int64_t m_rp_index = -1;
 
-      private:
+    private:
         /// Evaluates this load's unscaled force and tangent in global coordinates.
         ///
         /// @param[in] p_RGC Full coordinate blocks in assembly order, with nodal blocks [n, 3] and

@@ -40,9 +40,19 @@ add_library(torchfea_kernel STATIC
     src/kernel/model/loads/base.cpp
     src/kernel/model/loads/body_force.cpp
     src/kernel/model/loads/concentrate_force.cpp
+    src/kernel/model/loads/contact.cpp
+    src/kernel/model/loads/contact_base.cpp
+    src/kernel/model/loads/contact_self.cpp
     src/kernel/model/loads/continuous_load.cpp
     src/kernel/model/loads/moment.cpp
     src/kernel/model/loads/penalty_dof.cpp
+    src/kernel/model/loads/penalty_joint.cpp
+    src/kernel/model/loads/pressure.cpp
+    src/kernel/model/loads/single_dof_joint.cpp
+    src/kernel/model/loads/spherical_joint.cpp
+    src/kernel/model/loads/spring.cpp
+    src/kernel/model/loads/spring_rp_point.cpp
+    src/kernel/model/loads/spring_rp_rp.cpp
     src/kernel/model/obj_base.cpp
     src/kernel/model/part.cpp
     src/kernel/model/reference_point.cpp
@@ -53,8 +63,13 @@ add_library(torchfea_kernel STATIC
     src/kernel/solver/static/result.cpp
     src/kernel/solver/static/sensitivity.cpp
     src/kernel/solver/static/solver.cpp
+    thirdparty/ckdtree/build.cxx
+    thirdparty/ckdtree/query_pairs.cxx
+    thirdparty/ckdtree/sparse_distances.cxx
     src/kernel/utils/rotation.cpp
 )
+set_source_files_properties(src/kernel/model/loads/contact_base.cpp PROPERTIES
+    INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/ckdtree")
 target_compile_features(torchfea_kernel PUBLIC cxx_std_20)
 target_include_directories(torchfea_kernel PUBLIC
     "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/include>"
@@ -74,9 +89,27 @@ if(BUILD_TESTING)
     add_test(NAME static_assembly COMMAND test_static_assembly)
     set_tests_properties(static_assembly PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1")
 
+    add_executable(test_contact tests/cpp/test_contact.cpp)
+    target_link_libraries(test_contact PRIVATE torchfea_kernel)
+    add_test(NAME contact COMMAND test_contact)
+    set_tests_properties(contact PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1")
+
+    add_executable(test_loads tests/cpp/test_loads.cpp)
+    target_link_libraries(test_loads PRIVATE torchfea_kernel)
+    add_test(NAME loads COMMAND test_loads)
+    set_tests_properties(loads PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1")
+
     option(TORCHFEA_TEST_PYTHON_REFERENCE "Compare static solver, solid and surface outputs with the pinned Python source" OFF)
     if(TORCHFEA_TEST_PYTHON_REFERENCE)
         find_package(Python3 3.12 REQUIRED COMPONENTS Interpreter)
+        add_test(NAME contact_python_reference
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/reference/contact.py"
+                    "$<TARGET_FILE:test_contact>")
+        set_tests_properties(contact_python_reference PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1")
+        add_test(NAME loads_python_reference
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/reference/loads.py"
+                    "$<TARGET_FILE:test_loads>")
+        set_tests_properties(loads_python_reference PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1")
         add_test(NAME static_python_reference
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/reference/static_assembly.py"
                     "$<TARGET_FILE:test_static_assembly>")

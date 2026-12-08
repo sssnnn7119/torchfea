@@ -7,7 +7,7 @@ namespace torchfea
     /// Integrates a uniform force per unit reference volume over an element block.
     class BodyForce : public ContinuousLoad
     {
-      public:
+    public:
         /// Constructs the BodyForce from the supplied model data.
         ///
         /// @param[in] p_instance_name Name of the instance containing the selected geometry.
@@ -46,7 +46,7 @@ namespace torchfea
         /// @param[in,out] p_graph Traversal retaining object identities and shared storage.
         void detach_tensor_attributes(detail::TensorGraph &p_graph) override;
 
-      private:
+    private:
         /// Name of the element block receiving the distributed load.
         std::string m_element_name;
         /// Name of the instance containing the selected geometry.

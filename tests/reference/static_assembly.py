@@ -10,7 +10,7 @@ import torch
 from solid_elements import Fixture, REVISION
 
 
-def reference(directory):
+def load_baseline(directory):
     archive = directory / "static.tar"
     paths = [
         "src/torchfea/model", "src/torchfea/interfaces.py", "src/torchfea/utils",
@@ -25,6 +25,10 @@ def reference(directory):
         (directory / "src" / package / "__init__.py").touch()
     sys.path.insert(0, str(directory / "src"))
     torch.set_default_dtype(torch.float64)
+
+
+def reference(directory):
+    load_baseline(directory)
     from torchfea.model import Assembly, Part, Instance, ReferencePoint
     from torchfea.model.boundarys import Boundary_Condition, Boundary_Condition_RP
     from torchfea.model.constraints import Couple

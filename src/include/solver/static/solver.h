@@ -90,6 +90,7 @@ namespace torchfea
         /// @param[in] p_design_vars Design values used for differentiation.
         /// @param[in] p_load_names Ordered load names selecting columns at each step.
         /// @param[in] p_apply_func Applies the differentiable design tensor to the assembly.
+        ///     A mapping that updates load parameters is reapplied against each equilibrium work condition.
         /// @param[in] p_compute_objective_funcs Computes one scalar objective across all results.
         /// @return Detached total objective gradient in the input design shape.
         torch::Tensor get_jacobian_sensitivity_multistep(
