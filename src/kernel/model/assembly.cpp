@@ -8,6 +8,7 @@
 #include <numeric>
 #include <ranges>
 #include <set>
+#include <vector>
 
 namespace torchfea
 {
@@ -386,15 +387,15 @@ namespace torchfea
             }
             p_RGC = this->_GC2RGC(p_GC);
         }
-        c10::IValue R_values(c10::List<torch::Tensor>{});
-        c10::IValue R_indices(c10::List<torch::Tensor>{});
+        std::vector<torch::Tensor> R_values_list;
+        std::vector<torch::Tensor> R_indices_list;
         for (const auto &ins : this->m_instances_enabled)
         {
             const auto response = ins->structural_stiffness(*p_RGC, true);
             const auto &Ra_indice = response.at(0);
             const auto &Ra_values = response.at(1);
-            R_values.toTensorList().push_back(Ra_values);
-            R_indices.toTensorList().push_back(Ra_indice);
+            R_values_list.push_back(Ra_values);
+            R_indices_list.push_back(Ra_indice);
         }
         std::vector<torch::Tensor> ff;
         for (const auto &f : this->m_loads_enabled)
@@ -402,15 +403,15 @@ namespace torchfea
             const auto response = f->get_stiffness(*p_RGC, true);
             const auto &Rf_indice = response.at(0);
             const auto &Rf_values = response.at(1);
-            R_values.toTensorList().push_back(-Rf_values);
-            R_indices.toTensorList().push_back(Rf_indice);
+            R_values_list.push_back(-Rf_values);
+            R_indices_list.push_back(Rf_indice);
             ff.push_back(torch::zeros({this->m_RGC_list_indexStart.back()}, this->m_device)
                              .scatter_add_(0, Rf_indice.to(torch::kLong), Rf_values));
         }
-        R_indices = torch::cat(R_indices.toTensorVector(), 0);
-        R_values = torch::cat(R_values.toTensorVector(), 0);
+        const auto R_indices = torch::cat(R_indices_list, 0);
+        const auto R_values = torch::cat(R_values_list, 0);
         auto R0 = torch::zeros({this->m_RGC_list_indexStart.back()}, this->m_device);
-        R0.scatter_add_(0, R_indices.toTensor().to(torch::kLong), R_values.toTensor());
+        R0.scatter_add_(0, R_indices.to(torch::kLong), R_values);
         auto R = R0;
         for (const auto &c : this->m_constraints_backward)
         {
@@ -431,10 +432,10 @@ namespace torchfea
             }
             p_RGC = this->_GC2RGC(p_GC);
         }
-        c10::IValue K_values(c10::List<torch::Tensor>{});
-        c10::IValue K_indices(c10::List<torch::Tensor>{});
-        c10::IValue R_values(c10::List<torch::Tensor>{});
-        c10::IValue R_indices(c10::List<torch::Tensor>{});
+        std::vector<torch::Tensor> K_values_list;
+        std::vector<torch::Tensor> K_indices_list;
+        std::vector<torch::Tensor> R_values_list;
+        std::vector<torch::Tensor> R_indices_list;
         for (const auto &ins : this->m_instances_enabled)
         {
             const auto response = ins->structural_stiffness(*p_RGC);
@@ -442,10 +443,10 @@ namespace torchfea
             const auto &Ra_values = response.at(1);
             const auto &Ka_indice = response.at(2);
             const auto &Ka_value = response.at(3);
-            K_values.toTensorList().push_back(Ka_value);
-            K_indices.toTensorList().push_back(Ka_indice);
-            R_values.toTensorList().push_back(Ra_values);
-            R_indices.toTensorList().push_back(Ra_indice);
+            K_values_list.push_back(Ka_value);
+            K_indices_list.push_back(Ka_indice);
+            R_values_list.push_back(Ra_values);
+            R_indices_list.push_back(Ra_indice);
         }
         std::vector<torch::Tensor> ff;
         for (const auto &f : this->m_loads_enabled)
@@ -455,20 +456,20 @@ namespace torchfea
             const auto &Rf_values = response.at(1);
             const auto &Kf_indice = response.at(2);
             const auto &Kf_value = response.at(3);
-            K_values.toTensorList().push_back(-Kf_value);
-            K_indices.toTensorList().push_back(Kf_indice);
-            R_values.toTensorList().push_back(-Rf_values);
-            R_indices.toTensorList().push_back(Rf_indice);
+            K_values_list.push_back(-Kf_value);
+            K_indices_list.push_back(Kf_indice);
+            R_values_list.push_back(-Rf_values);
+            R_indices_list.push_back(Rf_indice);
             ff.push_back(torch::zeros({this->m_RGC_list_indexStart.back()}, this->m_device)
                              .scatter_add_(0, Rf_indice.to(torch::kLong), Rf_values));
         }
-        K_indices = torch::cat(K_indices.toTensorVector(), 1);
-        K_values = torch::cat(K_values.toTensorVector(), 0);
-        R_indices = torch::cat(R_indices.toTensorVector(), 0);
-        R_values = torch::cat(R_values.toTensorVector(), 0);
+        const auto K_indices = torch::cat(K_indices_list, 1);
+        const auto K_values = torch::cat(K_values_list, 0);
+        const auto R_indices = torch::cat(R_indices_list, 0);
+        const auto R_values = torch::cat(R_values_list, 0);
         auto R0 = torch::zeros({this->m_RGC_list_indexStart.back()}, this->m_device);
-        R0.scatter_add_(0, R_indices.toTensor().to(torch::kLong), R_values.toTensor());
-        return {R0, K_indices.toTensor(), K_values.toTensor()};
+        R0.scatter_add_(0, R_indices.to(torch::kLong), R_values);
+        return {R0, K_indices, K_values};
     }
     std::array<torch::Tensor, 3> Assembly::assemble_Stiffness_Matrix(
         std::optional<std::vector<torch::Tensor>> p_RGC, const torch::Tensor &p_GC) const

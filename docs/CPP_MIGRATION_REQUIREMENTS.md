@@ -10,6 +10,8 @@
 
 成员和形参按项目约定分别加 `m_`、`p_`，访问当前对象的非静态成员显式写 `this->`。例如，类型 `Element_3D`、方法 `potential_Energy` 和局部量 `R` 保留原拼写，形参 `GC_now` 写为 `p_GC_now`，`self.assembly` 写为 `this->m_assembly`。对原有私有字段以前缀替换前导私有标记，如 `self._RGC` 写为 `this->m_RGC`。序列化键和基于名称的查找仍使用基准中的原名。
 
+Python 同一局部变量在不同阶段保存不同类型时，C++ 按阶段拆成静态类型的局部变量，保留原有操作顺序。例如列表拼接成张量时，收集用的容器加 `_list` 后缀，拼接后的张量沿用原变量名。
+
 Python 特殊方法映射为对应的 C++ 语法，例如 `__init__` 映射为构造函数。遇到 C++ 关键字、保留标识符或加前缀后的重名，只作必要的拼写适配，并在对应声明旁标明 Python 原名。具体张量运算和线性求解调用采用已约定的 LibTorch 与 Eigen 后端。
 
 已确认的基准缺陷修复：`Spring_RP_RP` 省略原长时，首次装配初始化即按两个参考点的初始距离设置原长。自由度索引由 `initialize` 建立，之后修改 `rest_length` 即可直接计算新的力、切线和势能。
@@ -56,24 +58,24 @@ Python 特殊方法映射为对应的 C++ 语法，例如 `__init__` 映射为�
 | `solver/static/solver.py`、`solver/sparse_solver.py` | Newton 迭代、线搜索、载荷增量接受与切回、线性求解后端选择与回退、收敛及失败条件，以及现有 Jacobian、单步和多步灵敏度路径。 |
 | `controller.py`、`solver/static/result.py`、`model_hash.py` | 初始化与复用行为、静力结果字段、模型持久化标识与结果兼容性判断。 |
 
-LibTorch 是主要计算库，负责单元、材料、装配和自动微分等张量计算；Eigen 是稀疏线性方程组的求解接口，连接原生 PARDISO 和 SuperLU。Tensor 与 Eigen 稀疏矩阵的转换集中在求解器边界。直接法在 CPU 上求解，合并 COO 重复项，支持向量和多列右端项，并复用同一矩阵的分解。浮点 Tensor 右端项的解返回到原 device 和 dtype。
+LibTorch 是主要计算库，负责单元、材料、装配和自动微分等张量计算；Eigen 是稀疏线性方程组的求解接口，提供内置直接求解器 `Eigen::SparseLU`。x86 目标还支持通过 MKL 运行库调用原生 PARDISO。Tensor 与 Eigen 稀疏矩阵的转换集中在求解器边界。直接法在 CPU 上求解，合并 COO 重复项，支持向量和多列右端项，并复用同一矩阵的分解。浮点 Tensor 右端项的解返回到原 device 和 dtype。
 
 迁移须保留基准中的形状、dtype、device、广播、可微路径和原地更新语义。第一版直接通过 C++ 接口调用内核，保留基准中建立、使用和释放计算图的位置，以及灵敏度回调和伴随方程的执行顺序。
 
 ## 多平台编译与后端选择
 
-LibTorch 由外部提供，按目标平台和设备选择 SDK。其余原生开源依赖的源码直接放入仓库的 `thirdparty/`，各平台从同一份源码构建。更新依赖时同步更新上游版本、源码包校验值和许可证。当前内核使用其中的 Eigen、cKDTree、SuperLU 及其 CBLAS、libzip 和 zlib。[依赖来源与版本](../thirdparty/README.md)
+LibTorch 由外部提供，按目标平台和设备选择 SDK。其余原生开源依赖的源码直接放入仓库的 `thirdparty/`，各平台从同一份源码构建。更新依赖时同步更新上游版本、源码包校验值和许可证。当前内核使用其中的 Eigen、cKDTree、libzip 和 zlib。[依赖来源与版本](../thirdparty/README.md)
 
-同一份源码须能在 Linux、Windows 和 macOS 上编译、链接 C++ 内核并运行原生调用程序。构建时按**目标处理器架构**选择依赖。所有目标均须支持 SuperLU，x86 目标可另外启用 PARDISO。只有 SuperLU 的配置也须能编译并运行。Python 基准的默认依赖配置为 Linux x86_64 和 Windows AMD64 安装 PyPardiso，C++ 版本直接使用原生库。
+同一份源码须能在 Linux、Windows 和 macOS 上编译、链接 C++ 内核并运行原生调用程序。按**目标处理器架构**编译直接求解后端。所有目标均支持 `Eigen::SparseLU`。x86 目标用 GCC、Clang 或 MSVC 构建时均启用 PARDISO 运行时加载。
 
 | 稀疏求解模式 | 行为 |
 | --- | --- |
-| 自动直接法，x86 | 对 `float64` 矩阵优先使用可用的 PARDISO。其他 dtype、运行库不可用、初始化或分解失败、求解报错，或求解结果含 NaN / Inf 时，使用 SuperLU 求解同一矩阵。已分配的 PARDISO 资源须释放，该矩阵后续右端项复用 SuperLU 分解。 |
-| 自动直接法，其他架构 | 直接使用 SuperLU，包括 macOS arm64。 |
-| 显式选择直接后端 | 指定 PARDISO 时，平台、运行库或 dtype 不满足条件，或求解过程失败，均向调用方报告错误。指定 SuperLU 时直接使用 SuperLU，对应 Python 的 `backend="scipy"`。 |
-| CG 迭代法 | 使用 LibTorch 在原设备上对 CSR 矩阵执行 CG，沿用 Python 的初始猜测和相对残差平方停止准则。PARDISO / SuperLU 的架构选择仅在进入直接法后生效。 |
+| 自动直接法，x86 | 对 `float64` 矩阵优先使用可用的 PARDISO。其他 dtype、运行库不可用、初始化或分解失败、求解报错，或求解结果含 NaN / Inf 时，使用 `Eigen::SparseLU` 求解同一矩阵。已分配的 PARDISO 资源须释放，该矩阵后续右端项复用 `Eigen::SparseLU` 分解。 |
+| 自动直接法，其他架构 | 直接使用 `Eigen::SparseLU`，包括 macOS arm64。 |
+| 显式选择直接后端 | 指定 PARDISO 时，平台、运行库或 dtype 不满足条件，或求解过程失败，均向调用方报告错误。为兼容 Python 接口，显式指定 `backend="scipy"` 时直接调用 `Eigen::SparseLU`。 |
+| CG 迭代法 | 使用 LibTorch 在原设备上对 CSR 矩阵执行 CG，沿用 Python 的初始猜测和相对残差平方停止准则。 |
 
-静力求解器先按基准实施对角缩放。在 CPU 上、连续超过五次步长系数小于 `0.1`，或缩放残差的最大绝对值小于 `0.01` 时选直接法，其余情况走 CG。切换判断、CG 容差与迭代上限以 `StaticImplicitSolver._solve_linear_equation` 为准。
+`Eigen::SparseLU` 自身不做矩阵均衡，尺度差异大的系统可能与 Python 的 SciPy SuperLU 产生不同的数值误差。静力求解器先按基准实施对角缩放。在 CPU 上、连续超过五次步长系数小于 `0.1`，或缩放残差的最大绝对值小于 `0.01` 时选直接法，其余情况走 CG。切换判断、CG 容差与迭代上限以 `StaticImplicitSolver._solve_linear_equation` 为准。
 
 ## 对照验收
 
@@ -81,7 +83,7 @@ LibTorch 由外部提供，按目标平台和设备选择 SDK。其余原生开�
 
 静力对照优先复用基准提交的 `tests/model/`、`tests/examples/test_joint_chain_gravity.py`、`tests/test_inp_roundtrip.py`、`tests/test_abaqus_export.py` 和 `tests/test_model_hash.py`。单元、材料与梯度可从 `examples/element_test/`、`examples/material_test/`、`examples/gradient_test/` 补充输入。
 
-构建验收覆盖 Linux x86_64、Windows AMD64 和 macOS arm64。在每个平台用原生 C++ 入口对同一稀疏系统验证解与残差。在 x86 上分别验证 PARDISO 正常求解、自动回退、显式指定时报告失败和仅含 SuperLU 的构建。在 arm64 上验证仅依赖 SuperLU 的直接求解路径。行为对照见基准提交的 `tests/model/test_sparse_direct_solver.py` 和 `tests/model/test_sparse_cg.py`。
+构建验收覆盖 Linux x86_64、Windows AMD64 和 macOS arm64。在每个平台用原生 C++ 入口对同一稀疏系统验证解与残差。在 x86 上分别验证 PARDISO 正常求解、运行库不可用时自动回退到 `Eigen::SparseLU`、显式指定 PARDISO 时报告失败。在 arm64 上验证 `Eigen::SparseLU` 的直接求解路径。行为对照见基准提交的 `tests/model/test_sparse_direct_solver.py` 和 `tests/model/test_sparse_cg.py`。
 
 ## 后续阶段：C API 与跨语言计算图
 

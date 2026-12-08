@@ -3,7 +3,6 @@ set(BUILD_SHARED_LIBS OFF)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 set(CMAKE_C_VISIBILITY_PRESET hidden)
 add_subdirectory(zlib)
-add_subdirectory(superlu)
 
 # NPZ files use the ZIP store and deflate methods.
 set(CMAKE_POLICY_DEFAULT_CMP0077 NEW)

@@ -35,8 +35,8 @@ namespace
         throw std::runtime_error("Explicit PARDISO unexpectedly succeeded");
     }
 
-    /// Checks SuperLU precision selection on real and complex systems.
-    void test_superlu_types()
+    /// Checks Eigen::SparseLU precision selection on real and complex systems.
+    void test_sparse_lu_types()
     {
         for (const auto dtype : {at::kFloat, at::kDouble, at::kComplexFloat, at::kComplexDouble})
         {
@@ -50,6 +50,23 @@ namespace
             torchfea::SparseSolver factors(matrix.to_sparse(), "scipy");
             TORCH_CHECK(torch::allclose(factors.solve(rhs), expected));
         }
+    }
+
+    /// Checks the solution and residual in each row of a stiffness matrix with disparate scales.
+    void test_sparse_lu_scaled_stiffness()
+    {
+        const auto opts = torch::TensorOptions().dtype(torch::kFloat64);
+        const auto scale = torch::tensor({1e-4, 1., 1e4}, opts);
+        const auto stiffness = torch::tensor({{4., -1., 0.}, {-1., 4., -1.}, {0., -1., 4.}}, opts);
+        const auto matrix = scale.unsqueeze(1) * stiffness * scale;
+        const auto expected = torch::tensor({1., -2., 3.}, opts);
+        const auto rhs = matrix.mv(expected);
+        torchfea::SparseSolver solver(matrix.to_sparse(), "scipy");
+        const auto solution = solver.solve(rhs);
+        // The diagonal spans 16 orders of magnitude. Check each row against its own RHS.
+        TORCH_CHECK(torch::allclose(solution, expected, 1e-5, 0.), "Solution: ", solution);
+        const auto relative_residual = ((matrix.mv(solution) - rhs) / rhs).abs();
+        TORCH_CHECK(relative_residual.max().item<double>() < 1e-8, "Relative residuals: ", relative_residual);
     }
 
     /// Exercises the Python squared residual threshold, zero RHS and multi-column initial guess.
@@ -89,7 +106,8 @@ int main(int p_argc, char **p_argv)
     }
     test_direct("auto");
     test_direct("scipy");
-    test_superlu_types();
+    test_sparse_lu_types();
+    test_sparse_lu_scaled_stiffness();
     test_cg();
     return 0;
 }

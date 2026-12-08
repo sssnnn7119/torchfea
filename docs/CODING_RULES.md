@@ -25,6 +25,7 @@
 ## STL 容器与类型拼写
 
 - 普通集合优先使用 STL。按名称查找对象时直接写出键和值的类型，如 `std::map<std::string, std::shared_ptr<Materials_Base>>`。函数签名、成员声明和实现中直接使用标准类型，省去仅为缩短拼写而引入的 `using` 或 `typedef`。名称与用途由变量名和接口注释表达。
+- 编译期已知类型的中间值使用各自的静态类型。例如先用 `std::vector<torch::Tensor> R_values_list` 收集张量，再用 `const auto R_values = torch::cat(R_values_list, 0);` 接收拼接结果。`c10::IValue` 适用于需要在运行时识别类型的异构数据。
 - `std::map` 按键排序。Python 基准依赖注册顺序或调用方指定顺序时，用 `std::vector` 记录该顺序，再按名称从 map 取值。读取已有键使用 `at()` 或 `find()`，允许新增或替换键值时使用 `insert_or_assign()`。
 
 ## 文件与依赖

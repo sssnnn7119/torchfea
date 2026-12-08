@@ -4,6 +4,7 @@
 #include "detail/tensor_graph.h"
 
 #include <stdexcept>
+#include <vector>
 
 namespace torchfea
 {
@@ -195,10 +196,10 @@ namespace torchfea
     std::array<torch::Tensor, 4> Part::structural_stiffness(const torch::Tensor &p_RGC,
                                                             const torch::Tensor &p_rotation_matrix) const
     {
-        c10::IValue K_values(c10::List<torch::Tensor>{});
-        c10::IValue K_indices(c10::List<torch::Tensor>{});
-        c10::IValue R_values(c10::List<torch::Tensor>{});
-        c10::IValue R_indices(c10::List<torch::Tensor>{});
+        std::vector<torch::Tensor> K_values_list;
+        std::vector<torch::Tensor> K_indices_list;
+        std::vector<torch::Tensor> R_values_list;
+        std::vector<torch::Tensor> R_indices_list;
         for (const auto &name : this->element_names())
         {
             const auto &e = this->m_elems.at(name);
@@ -207,34 +208,34 @@ namespace torchfea
             const auto &Ra_values = result[1];
             const auto &Ka_indice = result[2];
             const auto &Ka_value = result[3];
-            K_values.toTensorList().push_back(Ka_value);
-            K_indices.toTensorList().push_back(Ka_indice);
-            R_values.toTensorList().push_back(Ra_values);
-            R_indices.toTensorList().push_back(Ra_indice);
+            K_values_list.push_back(Ka_value);
+            K_indices_list.push_back(Ka_indice);
+            R_values_list.push_back(Ra_values);
+            R_indices_list.push_back(Ra_indice);
         }
-        K_indices = torch::cat(K_indices.toTensorVector(), 1);
-        K_values = torch::cat(K_values.toTensorVector(), 0);
-        R_indices = torch::cat(R_indices.toTensorVector(), 0);
-        R_values = torch::cat(R_values.toTensorVector(), 0);
-        return {R_indices.toTensor(), R_values.toTensor(), K_indices.toTensor(), K_values.toTensor()};
+        const auto K_indices = torch::cat(K_indices_list, 1);
+        const auto K_values = torch::cat(K_values_list, 0);
+        const auto R_indices = torch::cat(R_indices_list, 0);
+        const auto R_values = torch::cat(R_values_list, 0);
+        return {R_indices, R_values, K_indices, K_values};
     }
     std::array<torch::Tensor, 2> Part::structural_force(const torch::Tensor &p_RGC,
                                                         const torch::Tensor &p_rotation_matrix) const
     {
-        c10::IValue R_values(c10::List<torch::Tensor>{});
-        c10::IValue R_indices(c10::List<torch::Tensor>{});
+        std::vector<torch::Tensor> R_values_list;
+        std::vector<torch::Tensor> R_indices_list;
         for (const auto &name : this->element_names())
         {
             const auto &e = this->m_elems.at(name);
             const auto result = e->structural_Force(p_RGC, p_rotation_matrix, true);
             const auto &Ra_indice = result[0];
             const auto &Ra_values = result[1];
-            R_values.toTensorList().push_back(Ra_values);
-            R_indices.toTensorList().push_back(Ra_indice);
+            R_values_list.push_back(Ra_values);
+            R_indices_list.push_back(Ra_indice);
         }
-        R_indices = torch::cat(R_indices.toTensorVector(), 0);
-        R_values = torch::cat(R_values.toTensorVector(), 0);
-        return {R_indices.toTensor(), R_values.toTensor()};
+        const auto R_indices = torch::cat(R_indices_list, 0);
+        const auto R_values = torch::cat(R_values_list, 0);
+        return {R_indices, R_values};
     }
     void Part::detach_tensor_attributes(detail::TensorGraph &p_graph)
     {

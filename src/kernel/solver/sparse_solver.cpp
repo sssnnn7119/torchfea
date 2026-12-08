@@ -1,6 +1,6 @@
 #include "solver/sparse_solver.h"
 
-#include <Eigen/SuperLUSupport>
+#include <Eigen/SparseLU>
 
 #include <array>
 #include <cstdlib>
@@ -10,7 +10,7 @@
 #include <type_traits>
 #include <utility>
 
-#if defined(TORCHFEA_ENABLE_PARDISO) && (defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86))
+#if !defined(_M_ARM64EC) && (defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86))
 #define TORCHFEA_X86_PARDISO
 #endif
 
@@ -27,8 +27,8 @@ namespace torchfea
 {
     namespace
     {
-        /// Returns the real or complex precision SuperLU uses for a SciPy sparse input.
-        at::ScalarType superlu_dtype(at::ScalarType p_dtype)
+        /// Selects the factorization precision using the Python backend's dtype promotion rules.
+        at::ScalarType sparse_lu_dtype(at::ScalarType p_dtype)
         {
             switch (p_dtype)
             {
@@ -43,7 +43,7 @@ namespace torchfea
                 case at::kDouble: return at::kDouble;
                 case at::kComplexFloat:
                 case at::kComplexDouble: return p_dtype;
-                default: throw std::invalid_argument("Unsupported SuperLU matrix dtype");
+                default: throw std::invalid_argument("Unsupported SparseLU matrix dtype");
             }
         }
 
@@ -63,7 +63,7 @@ namespace torchfea
                                      const int *, const void *, const int *, const int *, int *,
                                      const int *, int *, const int *, void *, void *, int *);
 
-        /// Loads MKL on demand, so a SuperLU-only installation can run the same kernel.
+        /// Loads MKL on demand, so a SparseLU-only installation can run the same kernel.
         class PardisoRuntime
         {
         public:
@@ -147,7 +147,7 @@ namespace torchfea
     };
 
     template <class Scalar>
-    class SparseSolver::SuperLU final : public DirectFactors
+    class SparseSolver::SparseLU final : public DirectFactors
     {
     public:
         void factorize(const torch::Tensor &p_matrix) override
@@ -155,7 +155,7 @@ namespace torchfea
             check_index_range(p_matrix);
             const auto rows = p_matrix.crow_indices().to(at::kInt).contiguous();
             const auto cols = p_matrix.col_indices().to(at::kInt).contiguous();
-            const auto values = p_matrix.values().to(superlu_dtype(p_matrix.scalar_type())).contiguous();
+            const auto values = p_matrix.values().to(sparse_lu_dtype(p_matrix.scalar_type())).contiguous();
             using RowMatrix = Eigen::SparseMatrix<Scalar, Eigen::RowMajor>;
             const Eigen::Map<const RowMatrix> csr(p_matrix.size(0), p_matrix.size(1), values.numel(),
                 rows.data_ptr<int>(), cols.data_ptr<int>(), static_cast<const Scalar *>(values.const_data_ptr()));
@@ -165,12 +165,12 @@ namespace torchfea
             }
             if (csr.nonZeros() == 0)
             {
-                throw std::runtime_error("SuperLU factorization failed: singular matrix");
+                throw std::runtime_error("SparseLU factorization failed: singular matrix");
             }
             this->m_factors.compute(Eigen::SparseMatrix<Scalar>(csr));
             if (this->m_factors.info() != Eigen::Success)
             {
-                throw std::runtime_error("SuperLU factorization failed");
+                throw std::runtime_error("SparseLU factorization failed: " + this->m_factors.lastErrorMessage());
             }
         }
 
@@ -195,13 +195,13 @@ namespace torchfea
             result = this->m_factors.solve(rhs);
             if (this->m_factors.info() != Eigen::Success)
             {
-                throw std::runtime_error("SuperLU solve failed");
+                throw std::runtime_error("SparseLU solve failed");
             }
             return solution.t().reshape(p_rhs.sizes()).contiguous();
         }
 
     private:
-        Eigen::SuperLU<Eigen::SparseMatrix<Scalar>> m_factors;
+        Eigen::SparseLU<Eigen::SparseMatrix<Scalar>> m_factors;
     };
 
 #ifdef TORCHFEA_X86_PARDISO
@@ -359,7 +359,7 @@ namespace torchfea
 
     void SparseSolver::_factorize()
     {
-        if (this->m_pardiso || this->m_superlu)
+        if (this->m_pardiso || this->m_sparse_lu)
         {
             return;
         }
@@ -388,16 +388,16 @@ namespace torchfea
             }
         }
         std::unique_ptr<DirectFactors> factors;
-        switch (superlu_dtype(this->m_matrix.scalar_type()))
+        switch (sparse_lu_dtype(this->m_matrix.scalar_type()))
         {
-            case at::kFloat: factors = std::make_unique<SuperLU<float>>(); break;
-            case at::kDouble: factors = std::make_unique<SuperLU<double>>(); break;
-            case at::kComplexFloat: factors = std::make_unique<SuperLU<std::complex<float>>>(); break;
-            case at::kComplexDouble: factors = std::make_unique<SuperLU<std::complex<double>>>(); break;
-            default: throw std::invalid_argument("Unsupported SuperLU matrix dtype");
+            case at::kFloat: factors = std::make_unique<SparseLU<float>>(); break;
+            case at::kDouble: factors = std::make_unique<SparseLU<double>>(); break;
+            case at::kComplexFloat: factors = std::make_unique<SparseLU<std::complex<float>>>(); break;
+            case at::kComplexDouble: factors = std::make_unique<SparseLU<std::complex<double>>>(); break;
+            default: throw std::invalid_argument("Unsupported SparseLU matrix dtype");
         }
         factors->factorize(this->m_matrix);
-        this->m_superlu = std::move(factors);
+        this->m_sparse_lu = std::move(factors);
     }
 
     void SparseSolver::_handle_pardiso_failure(const std::exception &p_error)
@@ -407,7 +407,7 @@ namespace torchfea
         {
             throw;
         }
-        TORCH_WARN("PARDISO failed, retrying this matrix with SuperLU: ", p_error.what());
+        TORCH_WARN("PARDISO failed, retrying this matrix with SparseLU: ", p_error.what());
         this->m_backend = Backend::scipy;
     }
 
@@ -531,6 +531,6 @@ namespace torchfea
                 this->_factorize();
             }
         }
-        return this->m_superlu->solve(p_rhs);
+        return this->m_sparse_lu->solve(p_rhs);
     }
 } // namespace torchfea

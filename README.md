@@ -56,8 +56,8 @@ pip install -e .
 ```
 
 TorchFEA installs PyPardiso automatically on x86-64 Linux and Windows.
-Sparse direct solves prefer PARDISO whenever its runtime is available. If it
-cannot load, factorize, or solve a matrix, TorchFEA uses SciPy SuperLU.
+The Python solver prefers PARDISO whenever its runtime is available. If it
+cannot load, factorize, or solve a matrix, the Python solver uses SciPy SuperLU.
 
 On an Apple Silicon Mac, install this checkout with native arm64 Python 3.12.
 To reproduce the macOS 15 test environment with uv, run these commands from
@@ -84,9 +84,11 @@ python -m torchfea.ui
 
 Build with a C99 compiler, a C++20 compiler, CMake 3.20 or later and a LibTorch
 SDK for the target platform. Set `CMAKE_PREFIX_PATH` to the LibTorch installation.
-CMake builds SuperLU and its bundled CBLAS, libzip and zlib from `thirdparty/`
-and uses the Eigen and cKDTree sources in the same directory. On x86, an optional
-Intel MKL runtime provides PARDISO. [Vendored sources and versions](thirdparty/README.md)
+CMake builds libzip and zlib from `thirdparty/` and uses the Eigen and cKDTree
+sources in the same directory. For x86 targets, all compilers build support for
+the optional Intel MKL runtime. The native direct solver prefers PARDISO for
+float64 matrices and falls back to `Eigen::SparseLU` if PARDISO is unavailable
+or fails. Other target architectures use `Eigen::SparseLU` directly. [Vendored sources and versions](thirdparty/README.md)
 
 ```sh
 cmake -S . -B build/native -DCMAKE_PREFIX_PATH=/path/to/libtorch

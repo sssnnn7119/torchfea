@@ -54,14 +54,14 @@ namespace torchfea
             automatic,
             /// Use the PARDISO runtime for a double-precision system.
             pardiso,
-            /// Use SuperLU, corresponding to the Python scipy backend.
+            /// Use Eigen::SparseLU for the Python-compatible scipy selector.
             scipy,
             /// Solve iteratively with conjugate gradients.
             cg
         };
         class DirectFactors;
         class Pardiso;
-        template <class Scalar> class SuperLU;
+        template <class Scalar> class SparseLU;
 
         /// Active backend, including any automatic fallback.
         std::atomic<Backend> m_backend;
@@ -69,8 +69,8 @@ namespace torchfea
         std::mutex m_lock;
         /// Reusable PARDISO direct factors.
         std::unique_ptr<DirectFactors> m_pardiso;
-        /// Reusable SuperLU direct factors.
-        std::unique_ptr<DirectFactors> m_superlu;
+        /// Reusable SparseLU direct factors.
+        std::unique_ptr<DirectFactors> m_sparse_lu;
 
         /// Factorizes under the caller's lock.
         void _factorize();

@@ -6,6 +6,7 @@
 #include "model/elements/dimension3/surfaces/q8.h"
 
 #include <stdexcept>
+#include <vector>
 
 namespace torchfea
 {
@@ -44,62 +45,62 @@ namespace torchfea
         {
             return p_surfaces;
         }
-        c10::IValue merged_elems_T3(c10::List<torch::Tensor>{});
-        c10::IValue merged_elems_T6(c10::List<torch::Tensor>{});
-        c10::IValue merged_elems_Q4(c10::List<torch::Tensor>{});
-        c10::IValue merged_elems_Q8(c10::List<torch::Tensor>{});
+        std::vector<torch::Tensor> merged_elems_T3_list;
+        std::vector<torch::Tensor> merged_elems_T6_list;
+        std::vector<torch::Tensor> merged_elems_Q4_list;
+        std::vector<torch::Tensor> merged_elems_Q8_list;
         for (size_t i = 0; i < p_surfaces.size(); ++i)
         {
             const auto &surface = *p_surfaces[i];
             if (typeid(surface) == typeid(T3))
             {
-                merged_elems_T3.toTensorList().push_back(surface.m_elems);
+                merged_elems_T3_list.push_back(surface.m_elems);
             }
             else if (typeid(surface) == typeid(T6))
             {
-                merged_elems_T6.toTensorList().push_back(surface.m_elems);
+                merged_elems_T6_list.push_back(surface.m_elems);
             }
             else if (typeid(surface) == typeid(Q4))
             {
-                merged_elems_Q4.toTensorList().push_back(surface.m_elems);
+                merged_elems_Q4_list.push_back(surface.m_elems);
             }
             else if (typeid(surface) == typeid(Q8))
             {
-                merged_elems_Q8.toTensorList().push_back(surface.m_elems);
+                merged_elems_Q8_list.push_back(surface.m_elems);
             }
             else
             {
                 throw std::invalid_argument("Unsupported surface element type.");
             }
         }
-        merged_elems_T3 = merged_elems_T3.toTensorList().empty()
-                              ? torch::empty({0, 3}, torch::kLong)
-                              : torch::cat(merged_elems_T3.toTensorVector(), 0);
-        merged_elems_T6 = merged_elems_T6.toTensorList().empty()
-                              ? torch::empty({0, 6}, torch::kLong)
-                              : torch::cat(merged_elems_T6.toTensorVector(), 0);
-        merged_elems_Q4 = merged_elems_Q4.toTensorList().empty()
-                              ? torch::empty({0, 4}, torch::kLong)
-                              : torch::cat(merged_elems_Q4.toTensorVector(), 0);
-        merged_elems_Q8 = merged_elems_Q8.toTensorList().empty()
-                              ? torch::empty({0, 8}, torch::kLong)
-                              : torch::cat(merged_elems_Q8.toTensorVector(), 0);
+        const auto merged_elems_T3 = merged_elems_T3_list.empty()
+                                      ? torch::empty({0, 3}, torch::kLong)
+                                      : torch::cat(merged_elems_T3_list, 0);
+        const auto merged_elems_T6 = merged_elems_T6_list.empty()
+                                      ? torch::empty({0, 6}, torch::kLong)
+                                      : torch::cat(merged_elems_T6_list, 0);
+        const auto merged_elems_Q4 = merged_elems_Q4_list.empty()
+                                      ? torch::empty({0, 4}, torch::kLong)
+                                      : torch::cat(merged_elems_Q4_list, 0);
+        const auto merged_elems_Q8 = merged_elems_Q8_list.empty()
+                                      ? torch::empty({0, 8}, torch::kLong)
+                                      : torch::cat(merged_elems_Q8_list, 0);
         std::vector<std::shared_ptr<BaseSurface>> surfaces;
-        if (merged_elems_T3.toTensor().numel() > 0)
+        if (merged_elems_T3.numel() > 0)
         {
-            surfaces.push_back(std::make_shared<T3>(merged_elems_T3.toTensor()));
+            surfaces.push_back(std::make_shared<T3>(merged_elems_T3));
         }
-        if (merged_elems_T6.toTensor().numel() > 0)
+        if (merged_elems_T6.numel() > 0)
         {
-            surfaces.push_back(std::make_shared<T6>(merged_elems_T6.toTensor()));
+            surfaces.push_back(std::make_shared<T6>(merged_elems_T6));
         }
-        if (merged_elems_Q4.toTensor().numel() > 0)
+        if (merged_elems_Q4.numel() > 0)
         {
-            surfaces.push_back(std::make_shared<Q4>(merged_elems_Q4.toTensor()));
+            surfaces.push_back(std::make_shared<Q4>(merged_elems_Q4));
         }
-        if (merged_elems_Q8.toTensor().numel() > 0)
+        if (merged_elems_Q8.numel() > 0)
         {
-            surfaces.push_back(std::make_shared<Q8>(merged_elems_Q8.toTensor()));
+            surfaces.push_back(std::make_shared<Q8>(merged_elems_Q8));
         }
         return surfaces;
     }
