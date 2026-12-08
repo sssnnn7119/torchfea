@@ -21,6 +21,7 @@ int main()
         c10::set_default_dtype(c10::scalarTypeToTypeMeta(at::kDouble));
 
         const std::filesystem::path input("example/cpp/models/C3D4.inp");
+        const torch::Device device("cuda:0"); // Use "cuda:0" for the first GPU.
         const auto name = input.stem().string();
         const auto log_file = input.parent_path() / (name + ".log");
         enable_logging(LogLevel::info, log_file, LogLevel::debug);
@@ -37,7 +38,12 @@ int main()
         fe->m_assembly->add_constraint(std::make_shared<Couple>("final_model", "surface_0_Head", rp));
 
         fe->save_model(input.parent_path() / (name + "_model.npz"));
-        const auto result = fe->solve();
+        if (device.is_cuda())
+        {
+            fe->initialize();
+            fe->change_device(device);
+        }
+        const auto result = fe->solve({}, /*p_if_initialize=*/!device.is_cuda());
         result->save(input.parent_path() / (name + "_results.npz"));
         return result->m_converged ? EXIT_SUCCESS : EXIT_FAILURE;
     }

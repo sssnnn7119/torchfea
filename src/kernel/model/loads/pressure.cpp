@@ -94,7 +94,7 @@ namespace torchfea
                                                      surf_elem->m_shape_function_gaussian[1]},
                                                     1);
             auto r_added_gaussian =
-                torch::zeros({surf_elem->m_num_gaussian, surf_elem->m_elems.size(0), 3, 3});
+                torch::zeros({surf_elem->m_num_gaussian, surf_elem->m_elems.size(0), 3, 3}, node_pos.options());
             for (int64_t a = 0; a < surf_elem->m_num_nodes_per_elem; ++a)
             {
                 r_added_gaussian +=
@@ -130,7 +130,7 @@ namespace torchfea
     {
         const auto node_pos =
             this->assembly()->get_instance(this->m_instance_name)->nodes() + p_RGC.at(this->m_load_index);
-        auto V = torch::scalar_tensor(0);
+        auto V = torch::scalar_tensor(0, node_pos.options());
         for (size_t surf_ind = 0; surf_ind < this->m_surface_element.size(); ++surf_ind)
         {
             const auto &surf_elem = this->m_surface_element[surf_ind];
@@ -143,7 +143,7 @@ namespace torchfea
                                                      surf_elem->m_shape_function_gaussian[1]},
                                                     1);
             auto r_added_gaussian =
-                torch::zeros({surf_elem->m_num_gaussian, surf_elem->m_elems.size(0), 3, 3});
+                torch::zeros({surf_elem->m_num_gaussian, surf_elem->m_elems.size(0), 3, 3}, node_pos.options());
             for (int64_t a = 0; a < surf_elem->m_num_nodes_per_elem; ++a)
             {
                 r_added_gaussian +=

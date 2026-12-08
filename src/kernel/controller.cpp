@@ -104,10 +104,15 @@ namespace torchfea
     {
         detail::TensorGraph visited(p_device);
         visited.detach(this->m_assembly);
+        if (this->m_assembly)
+        {
+            this->m_assembly->m_device = p_device;
+        }
         visited.detach(this->m_solver);
-        if (this->m_solver)
+        if (this->m_solver && this->m_solver->m_assembly)
         {
             visited.detach(this->m_solver->m_assembly);
+            this->m_solver->m_assembly->m_device = p_device;
         }
     }
     void FEAController::save_model(const std::filesystem::path &p_path,
