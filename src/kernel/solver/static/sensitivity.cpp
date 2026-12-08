@@ -1,0 +1,348 @@
+#include "solver/static/solver.h"
+
+#include "detail/tensor_graph.h"
+
+#include <torch/autograd.h>
+
+namespace torchfea
+{
+    namespace
+    {
+        /// Matches torch.autograd.functional.jvp with create_graph=False (two VJPs).
+        torch::Tensor jvp(const std::function<torch::Tensor(const torch::Tensor &)> &p_func,
+                          const torch::Tensor &p_input, const torch::Tensor &p_v)
+        {
+            torch::AutoGradMode enable_grad(true);
+            const auto input = p_input.detach().requires_grad_(true);
+            const auto output = p_func(input);
+            if (!output.requires_grad())
+            {
+                return torch::zeros_like(output);
+            }
+            const auto cotangent = torch::zeros_like(output).requires_grad_(true);
+            const auto grad = torch::autograd::grad({output}, {input}, {cotangent}, true, true, true).at(0);
+            if (!grad.defined() || !grad.requires_grad())
+            {
+                return torch::zeros_like(output);
+            }
+            const auto col = torch::autograd::grad({grad}, {cotangent}, {p_v}, false, false, true).at(0);
+            return col.defined() ? col.detach() : torch::zeros_like(output);
+        }
+    } // namespace
+    LoadJacobian StaticImplicitSolver::get_jacobian(StaticResult &p_result,
+                                                    std::optional<std::vector<std::string>> p_load_names)
+    {
+        this->m_assembly->set_work_conditions(p_result.m_work_conditions);
+        if (!p_load_names)
+        {
+            p_load_names = this->m_assembly->m_loads.keys();
+        }
+        std::vector<torch::Tensor> total_params_list;
+        for (const auto &load_name : *p_load_names)
+        {
+            const auto load = this->m_assembly->m_loads[load_name];
+            total_params_list.push_back(load->m_parameters.flatten());
+        }
+        const auto total_params = torch::cat(total_params_list, 0);
+        const auto closure_R = [&](const torch::Tensor &p_total_params) {
+            int64_t index_now = 0;
+            for (const auto &load_name : *p_load_names)
+            {
+                const auto load = this->m_assembly->m_loads[load_name];
+                const auto param_len = load->m_parameters.numel();
+                load->m_parameters = p_total_params.slice(0, index_now, index_now + param_len)
+                                         .reshape(load->m_parameters.sizes());
+                index_now += param_len;
+            }
+            const auto R = this->m_assembly->assemble_force({}, p_result.m_GC.to(this->m_assembly->m_device));
+            for (const auto &load_name : *p_load_names)
+            {
+                const auto load = this->m_assembly->m_loads[load_name];
+                load->m_parameters = load->m_parameters.detach();
+            }
+            return R;
+        };
+        const auto num_params = total_params.numel();
+        torch::Tensor Rdp;
+        if (num_params > 0)
+        {
+            std::vector<torch::Tensor> Rdp_cols;
+            for (int64_t i = 0; i < num_params; ++i)
+            {
+                auto basis_vector_now = torch::zeros_like(total_params);
+                basis_vector_now[i] = 1.;
+                const auto col = jvp(closure_R, total_params, basis_vector_now);
+                Rdp_cols.push_back(col);
+            }
+            Rdp = torch::stack(Rdp_cols, 1);
+        }
+        else
+        {
+            const auto R_dummy = closure_R(total_params);
+            Rdp = torch::zeros({R_dummy.size(0), 0}, total_params.options());
+        }
+        if (!p_result.m_if_factorized)
+        {
+            p_result.factorize_stiffness_matrix(*this->m_assembly);
+        }
+        const auto jacobian = -p_result.m_K_solver->solve(Rdp);
+        LoadJacobian jacobian_output;
+        int64_t index_now = 0;
+        for (const auto &load_name : *p_load_names)
+        {
+            const auto load = this->m_assembly->m_loads[load_name];
+            const auto param_len = load->m_parameters.numel();
+            jacobian_output.insert(load_name,
+                                   jacobian.slice(1, index_now, index_now + param_len).to(p_result.m_GC));
+            index_now += param_len;
+        }
+        return jacobian_output;
+    }
+    template <class T> void StaticImplicitSolver::_detach_recursive(T &p_obj)
+    {
+        detail::TensorGraph visited;
+        visited.detach(p_obj);
+    }
+    torch::Tensor StaticImplicitSolver::get_sensitivity(
+        StaticResult &p_fe_result, const torch::Tensor &p_design_vars,
+        const std::function<void(Assembly &, const torch::Tensor &)> &p_apply_func,
+        const std::function<torch::Tensor(StaticResult &, Assembly &)> &p_compute_objective_func)
+    {
+        torch::Tensor design_vars_grad;
+        const auto cleanup = [&] {
+            this->_detach_recursive(*this->m_assembly);
+            this->_detach_recursive(p_fe_result);
+            p_fe_result.remove_stored_factorization();
+        };
+        try
+        {
+            this->m_assembly->set_work_conditions(p_fe_result.m_work_conditions);
+            if (!p_fe_result.m_if_factorized)
+            {
+                p_fe_result.factorize_stiffness_matrix(*this->m_assembly);
+            }
+            design_vars_grad = p_design_vars.clone().detach().requires_grad_(true);
+            const auto GC_grad = p_fe_result.m_GC.clone().detach().requires_grad_(true);
+            p_fe_result.m_GC = GC_grad;
+            p_apply_func(*this->m_assembly, design_vars_grad);
+            this->m_assembly->initialize();
+            const auto objective = p_compute_objective_func(p_fe_result, *this->m_assembly);
+            objective.backward({}, true);
+            if (!GC_grad.grad().defined())
+            {
+                throw std::runtime_error("Objective function must depend on the displacement GC.");
+            }
+            const auto LdU = GC_grad.grad().clone().detach();
+            const auto W_tensor = p_fe_result.m_K_solver->solve(-LdU);
+            const auto R = this->m_assembly->assemble_force({}, p_fe_result.m_GC);
+            const auto work = torch::dot(W_tensor, R);
+            work.backward();
+            if (!design_vars_grad.grad().defined())
+            {
+                const auto result = torch::zeros_like(p_design_vars);
+                cleanup();
+                return result;
+            }
+        }
+        catch (...)
+        {
+            cleanup();
+            throw;
+        }
+        cleanup();
+        return design_vars_grad.grad().clone().detach();
+    }
+    torch::Tensor StaticImplicitSolver::get_jacobian_sensitivity(
+        StaticResult &p_fe_result, const torch::Tensor &p_design_vars,
+        const std::vector<std::string> &p_load_names,
+        const std::function<void(Assembly &, const torch::Tensor &)> &p_apply_func,
+        const std::function<torch::Tensor(StaticResult &, Assembly &)> &p_compute_objective_func)
+    {
+        const auto objfuncs = [&](const std::vector<std::reference_wrapper<StaticResult>> &p_fe_results,
+                                  Assembly &p_assembly) {
+            return p_compute_objective_func(p_fe_results.at(0), p_assembly);
+        };
+        return this->get_jacobian_sensitivity_multistep({p_fe_result}, p_design_vars, p_load_names,
+                                                        p_apply_func, objfuncs);
+    }
+    torch::Tensor StaticImplicitSolver::get_jacobian_sensitivity_multistep(
+        const std::vector<std::reference_wrapper<StaticResult>> &p_fe_results,
+        const torch::Tensor &p_design_vars, const std::vector<std::string> &p_load_names,
+        const std::function<void(Assembly &, const torch::Tensor &)> &p_apply_func,
+        const std::function<torch::Tensor(const std::vector<std::reference_wrapper<StaticResult>> &,
+                                          Assembly &)> &p_compute_objective_funcs)
+    {
+        torch::Tensor sensitivity;
+        try
+        {
+            const auto design_vars_grad = p_design_vars.clone().detach().requires_grad_(true);
+            p_apply_func(*this->m_assembly, design_vars_grad);
+            this->m_assembly->initialize();
+            for (size_t idx = 0; idx < p_fe_results.size(); ++idx)
+            {
+                auto &fe_result = p_fe_results[idx].get();
+                this->m_assembly->set_work_conditions(fe_result.m_work_conditions);
+                if (!fe_result.m_if_factorized)
+                {
+                    fe_result.factorize_stiffness_matrix(*this->m_assembly);
+                }
+                const auto jacobian_dict =
+                    std::all_of(p_load_names.begin(), p_load_names.end(),
+                                [&](const auto &p_name) { return fe_result.m_jacobian.contains(p_name); })
+                        ? fe_result.m_jacobian
+                        : this->get_jacobian(fe_result, p_load_names);
+                const auto GC_grad = fe_result.m_GC.clone().detach().requires_grad_(true);
+                LoadJacobian jacobian_grad;
+                for (const auto &item : jacobian_dict)
+                {
+                    jacobian_grad.insert(item.key(), item.value().detach().clone().requires_grad_(true));
+                }
+                fe_result.m_GC = GC_grad;
+                fe_result.m_jacobian = jacobian_grad;
+            }
+            const auto objective = p_compute_objective_funcs(p_fe_results, *this->m_assembly);
+            objective.backward({}, true);
+            for (size_t idx = 0; idx < p_fe_results.size(); ++idx)
+            {
+                auto &fe_result = p_fe_results[idx].get();
+                this->m_assembly->set_work_conditions(fe_result.m_work_conditions);
+                const auto R_grad = this->m_assembly->assemble_force({}, fe_result.m_GC);
+                torch::Tensor jacobian;
+                if (!p_load_names.empty())
+                {
+                    std::vector<torch::Tensor> columns;
+                    for (const auto &load_name : p_load_names)
+                    {
+                        columns.push_back(fe_result.m_jacobian[load_name]);
+                    }
+                    jacobian = torch::cat(columns, 1).detach();
+                }
+                else
+                {
+                    jacobian = torch::zeros({fe_result.m_GC.numel(), 0}, fe_result.m_GC.options());
+                }
+                const auto Ldx = fe_result.m_GC.grad().defined() ? fe_result.m_GC.grad().clone().detach()
+                                                                 : torch::zeros_like(fe_result.m_GC);
+                torch::Tensor Ldy;
+                if (!p_load_names.empty())
+                {
+                    LoadJacobian Ldy_dict;
+                    for (const auto &item : fe_result.m_jacobian)
+                    {
+                        const auto &v = item.value();
+                        Ldy_dict.insert(item.key(), v.grad().defined() ? v.grad().clone().detach()
+                                                                       : torch::zeros_like(v));
+                    }
+                    std::vector<torch::Tensor> columns;
+                    for (const auto &load_name : p_load_names)
+                    {
+                        columns.push_back(Ldy_dict[load_name]);
+                    }
+                    Ldy = torch::cat(columns, 1).detach();
+                }
+                else
+                {
+                    Ldy = torch::zeros({fe_result.m_GC.numel(), 0}, fe_result.m_GC.options());
+                }
+                const auto W0_tensor = -fe_result.m_K_solver->solve(Ldx);
+                std::vector<torch::Tensor> total_load_params_list;
+                for (const auto &load_name : p_load_names)
+                {
+                    const auto load = this->m_assembly->m_loads[load_name];
+                    total_load_params_list.push_back(load->m_parameters.flatten());
+                }
+                const auto total_load_params = total_load_params_list.empty()
+                                                   ? torch::zeros({0}, fe_result.m_GC.options())
+                                                   : torch::cat(total_load_params_list, 0);
+                const auto num_load_params = total_load_params.numel();
+                auto obj_part_y = torch::zeros({1}, fe_result.m_GC.options());
+                const auto K_indices = this->m_assembly->assemble_Stiffness_Matrix({}, fe_result.m_GC)[1];
+                auto wKdp = torch::zeros_like(fe_result.m_GC);
+                for (int64_t para_idx = 0; para_idx < num_load_params; ++para_idx)
+                {
+                    const auto Ldy_now = Ldy.select(1, para_idx);
+                    if (!Ldy_now.any().item<bool>())
+                    {
+                        continue;
+                    }
+                    const auto W1_tensor = fe_result.m_K_solver->solve(Ldy_now).to(fe_result.m_GC);
+                    const auto get_Kdp = [&](const torch::Tensor &p_load_now) {
+                        const auto GC_now = fe_result.m_GC + jacobian.select(1, para_idx).detach() *
+                                                                 (p_load_now - p_load_now.detach());
+                        int64_t index_now = 0;
+                        for (const auto &load_name : p_load_names)
+                        {
+                            const auto load = this->m_assembly->m_loads[load_name];
+                            const auto param_len = load->m_parameters.numel();
+                            const auto idx_now = para_idx - index_now;
+                            if (0 <= idx_now && idx_now < param_len)
+                            {
+                                load->m_parameters.index_put_({idx_now}, p_load_now);
+                                break;
+                            }
+                            index_now += param_len;
+                        }
+                        const auto K_values = this->m_assembly->assemble_Stiffness_Matrix({}, GC_now)[2];
+                        return K_values;
+                    };
+                    const auto Kdp_values = jvp(get_Kdp, total_load_params.slice(0, para_idx, para_idx + 1),
+                                                torch::ones({1}, total_load_params.device()));
+                    const auto Kdp =
+                        torch::sparse_coo_tensor(K_indices, Kdp_values, fe_result.m_K_sp.sizes());
+                    wKdp += torch::mv(Kdp, W1_tensor);
+                    const auto get_Rdp = [&](const torch::Tensor &p_load_now) {
+                        const auto GC_now = fe_result.m_GC + jacobian.select(1, para_idx).detach() *
+                                                                 (p_load_now - p_load_now.detach());
+                        int64_t index_now = 0;
+                        for (const auto &load_name : p_load_names)
+                        {
+                            const auto load = this->m_assembly->m_loads[load_name];
+                            const auto param_len = load->m_parameters.numel();
+                            const auto idx_now = para_idx - index_now;
+                            if (0 <= idx_now && idx_now < param_len)
+                            {
+                                load->m_parameters.index_put_({idx_now}, p_load_now);
+                                break;
+                            }
+                            index_now += param_len;
+                        }
+                        const auto R = this->m_assembly->assemble_force({}, GC_now);
+                        return (R * W1_tensor).sum();
+                    };
+                    const auto input = total_load_params.slice(0, para_idx, para_idx + 1);
+                    const auto load_now =
+                        input.requires_grad() ? input.view_as(input) : input.detach().requires_grad_(true);
+                    const auto output = get_Rdp(load_now);
+                    torch::Tensor derivative;
+                    if (output.requires_grad())
+                    {
+                        derivative = torch::autograd::grad({output}, {load_now}, {}, true, true, true)[0];
+                    }
+                    obj_part_y -= derivative.defined() ? derivative : torch::zeros_like(load_now);
+                }
+                const auto wKdpKinv =
+                    wKdp.any().item<bool>() ? fe_result.m_K_solver->solve(wKdp) : torch::zeros_like(wKdp);
+                const auto obj_part_x = ((W0_tensor + wKdpKinv) * R_grad).sum();
+                const auto obj_total = obj_part_x + obj_part_y;
+                if (idx < p_fe_results.size() - 1)
+                {
+                    obj_total.backward({}, true);
+                }
+                else
+                {
+                    obj_total.backward();
+                }
+                fe_result.remove_stored_factorization();
+                this->_detach_recursive(fe_result);
+            }
+            sensitivity = design_vars_grad.grad().clone().detach();
+        }
+        catch (...)
+        {
+            this->_detach_recursive(*this->m_assembly);
+            throw;
+        }
+        this->_detach_recursive(*this->m_assembly);
+        return sensitivity;
+    }
+} // namespace torchfea

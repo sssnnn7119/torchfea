@@ -1,5 +1,7 @@
 #include "model/elements/materials/linear_elastic.h"
 
+#include "detail/tensor_graph.h"
+
 #include <stdexcept>
 
 namespace torchfea
@@ -136,5 +138,13 @@ namespace torchfea
         // returned tangent[A,i,k,L] = d(P[i,A])/dF[k,L].
         const auto tangent = tangent_P.permute({0, 1, 3, 2, 4, 5}).contiguous();
         return {stress, tangent};
+    }
+    void LinearElastic::detach_tensor_attributes(detail::TensorGraph &p_graph)
+    {
+        this->Materials_Base::detach_tensor_attributes(p_graph);
+        p_graph.detach(this->m_E);
+        p_graph.detach(this->m_nu);
+        p_graph.detach(this->m_lambda_);
+        p_graph.detach(this->m_mu);
     }
 } // namespace torchfea

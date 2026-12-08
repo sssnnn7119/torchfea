@@ -70,11 +70,37 @@
 
 复制 Tensor 句柄会共享底层存储。`const` 引用表达本次调用的只读承诺，其他别名仍可修改数据。接口承诺独立副本时应显式复制数据，例如使用 `clone()`。
 
-## C 接口与注释
+## 头文件注释
+
+采用 Google C++ 风格，从调用方的角度用英文说明接口契约。排版沿用 cpgeo 的 `src/include/utils/conjugate_gradient.h` 和 `src/include/cpgeo/cpgeo.h`：函数声明上方使用连续的 `///`，首句说明函数做什么，随后空一行 `///`，再列参数和返回值。该规则适用于所有访问区、构造函数、重载、覆写和仅在头文件中定义的函数。
+
+- **逐个标明形参名。** 按声明顺序，为每个具名形参写一条 `@param[in] p_name`、`@param[out] p_name` 或 `@param[in,out] p_name`。名称须与签名逐字一致，保留 `p_`。说明变量代表什么，以及调用方需要知道的取值范围、单位、默认值或空值的含义。模板参数用 `@tparam T` 逐个说明。
+- **说明结果和副作用。** 非 `void` 函数使用 `@return`。返回多个值时，按实际顺序写出每项的名称与含义。构造函数、析构函数和 `void` 函数省略 `@return`。会修改实参、保存借用引用或在特定条件下抛异常的接口，写明影响、寿命或异常条件。
+- **说明类型和成员变量。** 类及结构体声明前说明其职责。每个数据成员（含私有、静态成员）和具名常量均在声明旁用英文说明含义。变量名由紧邻的声明给出，说明中另行引用时使用完整的 `m_` 名称。枚举项说明其所代表的状态。Tensor 的参数、返回值及成员按实际约定注明各轴含义、dtype、device、索引基准、共享存储或计算图关系。
+- 修改签名、变量名、返回顺序或所有权时，同步修改对应声明的注释。仅在源文件中出现的函数将接口注释放在定义处。
+
+```cpp
+/// Maps local node indices to global degrees of freedom.
+class DofMap
+{
+public:
+    /// Writes the global index for each requested node and component.
+    ///
+    /// @param[in] p_nodes Zero-based local node indices, shape [N], int64.
+    /// @param[out] p_indices Receives global indices in node order, shape [N, 3].
+    void global_indices(const torch::Tensor &p_nodes, torch::Tensor &p_indices) const;
+
+private:
+    /// Global index of the first translational degree of freedom in this block.
+    int64_t m_index_start = 0;
+};
+```
+
+## C 接口
 
 - 公开声明使用 C99 可表达的类型，导出函数标记 `TORCHFEA_API`，在 `#ifdef __cplusplus` 保护下使用 `extern "C"`。LibTorch 类型、STL 类型和 C++ 引用留在私有代码中。
 - 通过不透明句柄表示内核对象。创建和销毁函数成对命名，如 `torchfea_Model_create` 和 `torchfea_Model_destroy`。可能失败的操作返回 `torchfea_status`，结果通过 `p_out_*` 交付。适配层捕获异常并转换为状态码。
-- 具名函数使用英文 `///` 注释，紧贴声明；只在源文件出现的函数写在定义处。按签名顺序用 `@param[in]`、`@param[out]`、`@param[in,out]` 标明方向，以 `@return` 说明返回值。Tensor 按需说明形状、dtype、device 和共享存储关系。C 指针说明可空条件、所有权、有效期以及失败时的输出状态。
+- C 接口沿用头文件注释格式。指针形参须说明可空条件、所有权、有效期以及失败时的输出状态。
 
 以下声明片段展示同一套命名和注释在两个边界的写法。
 
@@ -82,6 +108,7 @@
 namespace torchfea
 {
     /// Returns an independent copy of the supplied values.
+    ///
     /// @param[in] p_values Source tensor of any shape.
     /// @return Tensor with the same values, dtype and device, in separate storage.
     [[nodiscard]] torch::Tensor copy_values(const torch::Tensor &p_values);
@@ -92,6 +119,7 @@ namespace torchfea
 typedef struct torchfea_model torchfea_model;
 
 /// Creates an empty model.
+///
 /// @param[out] p_out_model Required output slot. On success, release the model
 ///     with torchfea_Model_destroy. On failure, a supplied slot contains NULL.
 /// @return TORCHFEA_OK on success, otherwise an error status.

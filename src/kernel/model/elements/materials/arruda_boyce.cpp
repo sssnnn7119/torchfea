@@ -1,5 +1,7 @@
 #include "model/elements/materials/arruda_boyce.h"
 
+#include "detail/tensor_graph.h"
+
 #include <cmath>
 #include <tuple>
 
@@ -46,5 +48,12 @@ namespace torchfea
                 zero,
                 zero,
                 kappa};
+    }
+    void ArrudaBoyce::detach_tensor_attributes(detail::TensorGraph &p_graph)
+    {
+        this->InvariantHyperelastic::detach_tensor_attributes(p_graph);
+        p_graph.detach(this->m_mu);
+        p_graph.detach(this->m_N);
+        p_graph.detach(this->m_kappa);
     }
 } // namespace torchfea

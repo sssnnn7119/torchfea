@@ -1,5 +1,7 @@
 #include "model/part.h"
 
+#include "detail/tensor_graph.h"
+
 #include <stdexcept>
 
 namespace torchfea
@@ -223,5 +225,15 @@ namespace torchfea
         R_indices = torch::cat(R_indices.toTensorVector(), 0);
         R_values = torch::cat(R_values.toTensorVector(), 0);
         return {R_indices.toTensor(), R_values.toTensor()};
+    }
+    void Part::detach_tensor_attributes(detail::TensorGraph &p_graph)
+    {
+        this->Serializable::detach_tensor_attributes(p_graph);
+        p_graph.detach(this->m_nodes);
+        p_graph.detach(this->m_elems);
+        p_graph.detach(this->m_set_nodes);
+        p_graph.detach(this->m_set_elements);
+        p_graph.detach(this->m_surfaces);
+        p_graph.detach(this->m_mid_pt_idxmap_torch);
     }
 } // namespace torchfea

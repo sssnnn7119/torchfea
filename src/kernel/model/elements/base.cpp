@@ -1,5 +1,7 @@
 #include "model/elements/base.h"
 
+#include "detail/tensor_graph.h"
+
 #include <stdexcept>
 
 namespace torchfea
@@ -131,5 +133,16 @@ namespace torchfea
         {
             this->m_material_element_indices.erase(*p_name);
         }
+    }
+    void BaseElement::detach_tensor_attributes(detail::TensorGraph &p_graph)
+    {
+        this->Serializable::detach_tensor_attributes(p_graph);
+        p_graph.detach(this->m_shape_function_gaussian);
+        p_graph.detach(this->m_gaussian_weight);
+        p_graph.detach(this->m_elems_index);
+        p_graph.detach(this->m_elems);
+        p_graph.detach(this->m_materials);
+        p_graph.detach(this->m_material_element_indices);
+        p_graph.detach(this->m_density);
     }
 } // namespace torchfea

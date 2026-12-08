@@ -1,5 +1,7 @@
 #include "model/elements/materials/mooney_rivlin.h"
 
+#include "detail/tensor_graph.h"
+
 namespace torchfea
 {
     using torch::indexing::Ellipsis;
@@ -33,5 +35,12 @@ namespace torchfea
                 zero,
                 zero,
                 kappa};
+    }
+    void MooneyRivlin::detach_tensor_attributes(detail::TensorGraph &p_graph)
+    {
+        this->InvariantHyperelastic::detach_tensor_attributes(p_graph);
+        p_graph.detach(this->m_c10);
+        p_graph.detach(this->m_c01);
+        p_graph.detach(this->m_kappa);
     }
 } // namespace torchfea

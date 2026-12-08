@@ -1,4 +1,6 @@
 #include "model/elements/dimension3/surfaces/base_surface.h"
+
+#include "detail/tensor_graph.h"
 #include "model/part.h"
 #include <stdexcept>
 namespace torchfea
@@ -162,5 +164,13 @@ namespace torchfea
         return {torch::einsum("am,...m->...a", {coefficients, basis}),
                 torch::einsum("iam,...m->...ia", {first, basis}),
                 torch::einsum("ijam,...m->...ija", {second, basis})};
+    }
+    void BaseSurface::detach_tensor_attributes(detail::TensorGraph &p_graph)
+    {
+        p_graph.detach(this->m_elems);
+        p_graph.detach(this->m_shape_function_gaussian);
+        p_graph.detach(this->m_shape_function);
+        p_graph.detach(this->m_gaussian_weight);
+        p_graph.detach(this->m_det_Jacobian);
     }
 } // namespace torchfea

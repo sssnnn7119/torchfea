@@ -1,5 +1,7 @@
 #include "model/elements/materials/gent.h"
 
+#include "detail/tensor_graph.h"
+
 namespace torchfea
 {
     using torch::indexing::Ellipsis;
@@ -35,5 +37,12 @@ namespace torchfea
                 zero,
                 zero,
                 kappa};
+    }
+    void Gent::detach_tensor_attributes(detail::TensorGraph &p_graph)
+    {
+        this->InvariantHyperelastic::detach_tensor_attributes(p_graph);
+        p_graph.detach(this->m_mu);
+        p_graph.detach(this->m_Jm);
+        p_graph.detach(this->m_kappa);
     }
 } // namespace torchfea

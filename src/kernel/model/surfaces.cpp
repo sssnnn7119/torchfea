@@ -1,5 +1,7 @@
 #include "model/surfaces.h"
 
+#include "detail/tensor_graph.h"
+
 #include "model/part.h"
 
 #include <stdexcept>
@@ -67,4 +69,9 @@ namespace torchfea
         return this->m_surface_dict.keys();
     }
 
+    void Surfaces::detach_tensor_attributes(detail::TensorGraph &p_graph)
+    {
+        this->Serializable::detach_tensor_attributes(p_graph);
+        p_graph.detach(this->m_surface_elements);
+    }
 } // namespace torchfea

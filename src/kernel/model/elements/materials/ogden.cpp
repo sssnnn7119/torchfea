@@ -1,5 +1,7 @@
 #include "model/elements/materials/ogden.h"
 
+#include "detail/tensor_graph.h"
+
 #include <stdexcept>
 #include <limits>
 #include <numbers>
@@ -309,5 +311,12 @@ namespace torchfea
         const auto direct = torch::einsum("geab,bl,ik->geaikl", {A, eye, eye});
         const auto C_tangent = 2.0 * (dA_Ft + direct);
         return {s, C_tangent};
+    }
+    void Ogden::detach_tensor_attributes(detail::TensorGraph &p_graph)
+    {
+        this->InvariantHyperelastic::detach_tensor_attributes(p_graph);
+        p_graph.detach(this->m_mu);
+        p_graph.detach(this->m_alpha);
+        p_graph.detach(this->m_kappa);
     }
 } // namespace torchfea

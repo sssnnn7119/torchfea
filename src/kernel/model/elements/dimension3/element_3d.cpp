@@ -1,5 +1,7 @@
 #include "model/elements/dimension3/element_3d.h"
 
+#include "detail/tensor_graph.h"
+
 #include <algorithm>
 #include <map>
 
@@ -520,5 +522,17 @@ namespace torchfea
             throw std::invalid_argument("Surface index " + std::to_string(p_surface_ind) +
                                         " not found in surfaceid_map.");
         }
+    }
+    void Element_3D::detach_tensor_attributes(detail::TensorGraph &p_graph)
+    {
+        this->BaseElement::detach_tensor_attributes(p_graph);
+        p_graph.detach(this->m_shape_function_d2_gaussian);
+        p_graph.detach(this->m_shape_function_d1_gaussian);
+        p_graph.detach(this->m_shape_function_d0_gaussian);
+        p_graph.detach(this->m_indices_matrix);
+        p_graph.detach(this->m_indices_force);
+        p_graph.detach(this->m_index_matrix_coalesce);
+        p_graph.detach(this->m_dNW);
+        p_graph.detach(this->m_dNdNW);
     }
 } // namespace torchfea

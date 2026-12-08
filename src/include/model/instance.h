@@ -1,0 +1,118 @@
+#pragma once
+
+#include "model/obj_base.h"
+#include "model/part.h"
+
+namespace torchfea
+{
+    /// Places a shared part in the assembly and offsets its local degrees of freedom.
+    class Instance : public BaseObj
+    {
+      public:
+        /// Constructs the Instance from the supplied model data.
+        ///
+        /// @param[in] p_part_name Name of the shared part referenced by the instance.
+        /// @param[in] p_translation Global translation [3]. When omitted, the translation is zero.
+        /// @param[in] p_rotation Rotation vector [3] in radians. When omitted, the rotation is zero.
+        explicit Instance(std::string p_part_name, const torch::Tensor &p_translation = {},
+                          const torch::Tensor &p_rotation = {});
+        /// Reports the Python class name used for automatic registry keys.
+        ///
+        /// @return Original class name, with static storage duration.
+        std::string_view class_name() const noexcept override
+        {
+            return "Instance";
+        }
+        /// Accesses the name of the part's exterior surface.
+        ///
+        /// @return Name of the linked part's exterior surface.
+        const std::string &exterior_surface() const;
+        /// Accesses the name of the part's exterior surface.
+        ///
+        /// @param[in] p_name Registry key identifying the selected object.
+        void exterior_surface(const std::string &p_name);
+        /// Accesses the element blocks of the shared part.
+        ///
+        /// @return The part's element registry, borrowed from the shared part.
+        const decltype(Part::m_elems) &elems() const;
+        /// Evaluates the translated and rotated nodal coordinates.
+        ///
+        /// @return Global nodal positions [n, 3] in the instance frame transformed to assembly
+        ///     coordinates.
+        torch::Tensor nodes() const;
+        /// Accesses the named surfaces of the shared part.
+        ///
+        /// @return The surface sets of the linked part.
+        const Surfaces &surfaces() const;
+        /// Accesses the node sets of the shared part.
+        ///
+        /// @return The part's node-set registry with zero-based local node indices.
+        const decltype(Part::m_set_nodes) &set_nodes() const;
+        /// Records the full-coordinate block allocated to this object.
+        ///
+        /// @param[in] p_index Zero-based index allocated to this object's coordinate block.
+        void set_RGC_index(int64_t p_index) override;
+        /// Binds the object to its model and initializes its coordinate indices.
+        ///
+        /// @param[in] p_assembly Assembly that owns the model registries and coordinate layout.
+        void initialize(Assembly &p_assembly) override;
+        /// Updates the per-block masks for this object's coordinate requirements.
+        ///
+        /// @param[in,out] p_RGC_remain_index Per-block Boolean masks marking retained degrees of
+        ///     freedom.
+        /// @return The supplied masks, after applying this object's requirements.
+        std::vector<torch::Tensor> &set_required_DoFs(
+            std::vector<torch::Tensor> &p_RGC_remain_index) const override;
+        /// Applies part-level coordinate refinement in instance order.
+        ///
+        /// @param[in,out] p_RGC Full coordinate blocks in assembly order, with nodal blocks [n, 3] and
+        ///     reference blocks [6].
+        /// @return Full coordinate blocks after refinement.
+        std::vector<torch::Tensor> &refine_RGC(std::vector<torch::Tensor> &p_RGC) const;
+        /// Integrates the part energy at the instance displacement.
+        ///
+        /// @param[in] p_RGC Full coordinate blocks in assembly order, with nodal blocks [n, 3] and
+        ///     reference blocks [6].
+        /// @return Scalar strain energy.
+        torch::Tensor potential_energy(const std::vector<torch::Tensor> &p_RGC) const;
+        /// Offsets the part response into global assembly coordinates.
+        ///
+        /// @param[in] p_RGC Full coordinate blocks in assembly order, with nodal blocks [n, 3] and
+        ///     reference blocks [6].
+        /// @param[in] p_if_onlyforce Return only the force response when true; otherwise include the
+        ///     tangent.
+        /// @return Force indices and force values, followed by COO stiffness indices and values when
+        ///     requested.
+        std::vector<torch::Tensor> structural_stiffness(const std::vector<torch::Tensor> &p_RGC,
+                                                        bool p_if_onlyforce = false) const;
+        /// Resolves a named surface set into element groups.
+        ///
+        /// @param[in] p_name Registry key identifying the selected object.
+        /// @return Surface element groups in the named selection.
+        SurfaceList extract_surfaces(const std::string &p_name) const;
+        /// Detaches this object's tensor attributes for the solver cleanup traversal.
+        ///
+        /// @param[in,out] p_graph Traversal retaining object identities and shared storage.
+        void detach_tensor_attributes(detail::TensorGraph &p_graph) override;
+
+        /// Name of the shared part referenced by the instance.
+        std::string m_part_name;
+        /// Shared part containing the reference mesh and element blocks.
+        std::shared_ptr<Part> m_part;
+        /// Active rotation matrix [3, 3], undefined for the identity placement.
+        torch::Tensor m_rotation_matrix;
+
+      private:
+        /// Global translation [3]. When omitted, the translation is zero.
+        torch::Tensor m_translation;
+        /// Rotation vector [3] in radians. When omitted, the rotation is zero.
+        torch::Tensor m_rotation;
+        /// Applies a rotation vector to rows of Cartesian vectors.
+        ///
+        /// @param[in] p_vector0 Input vectors with three Cartesian components per row.
+        /// @param[in] p_rotation_vector Rotation vector [3] in radians. An undefined tensor leaves
+        ///     vectors unchanged.
+        /// @return Rotated Cartesian vectors [n, 3].
+        static torch::Tensor _transform(torch::Tensor p_vector0, const torch::Tensor &p_rotation_vector = {});
+    };
+} // namespace torchfea

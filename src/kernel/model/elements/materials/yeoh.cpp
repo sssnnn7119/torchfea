@@ -1,5 +1,7 @@
 #include "model/elements/materials/yeoh.h"
 
+#include "detail/tensor_graph.h"
+
 namespace torchfea
 {
     using torch::indexing::Ellipsis;
@@ -38,5 +40,13 @@ namespace torchfea
                 zero,
                 zero,
                 kappa};
+    }
+    void Yeoh::detach_tensor_attributes(detail::TensorGraph &p_graph)
+    {
+        this->InvariantHyperelastic::detach_tensor_attributes(p_graph);
+        p_graph.detach(this->m_c1);
+        p_graph.detach(this->m_c2);
+        p_graph.detach(this->m_c3);
+        p_graph.detach(this->m_kappa);
     }
 } // namespace torchfea

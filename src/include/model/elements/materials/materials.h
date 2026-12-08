@@ -13,6 +13,11 @@
 namespace torchfea
 {
     /// Constructs a material from the original type code and parameter row.
+    ///
+    /// @param[in] p_materials_type Material type code in the Python registry.
+    /// @param[in] p_materials_params Material parameters in the order required by the selected
+    ///     constitutive law.
+    /// @return Shared instance of the selected material model.
     [[nodiscard]] std::shared_ptr<Materials_Base> initialize_materials(int p_materials_type,
                                                                        const torch::Tensor &p_materials_params);
 } // namespace torchfea

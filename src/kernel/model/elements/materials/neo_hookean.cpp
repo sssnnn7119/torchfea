@@ -1,5 +1,7 @@
 #include "model/elements/materials/neo_hookean.h"
 
+#include "detail/tensor_graph.h"
+
 namespace torchfea
 {
     using torch::indexing::Slice;
@@ -111,5 +113,11 @@ namespace torchfea
         }
 
         return {s, C};
+    }
+    void NeoHookean::detach_tensor_attributes(detail::TensorGraph &p_graph)
+    {
+        this->Materials_Base::detach_tensor_attributes(p_graph);
+        p_graph.detach(this->m_mu);
+        p_graph.detach(this->m_kappa);
     }
 } // namespace torchfea

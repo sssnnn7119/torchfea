@@ -6,10 +6,13 @@ find_package(Eigen3 CONFIG REQUIRED)
 find_package(superlu CONFIG REQUIRED)
 
 add_library(torchfea_kernel STATIC
-    src/kernel/model/part.cpp
-    src/kernel/model/surfaces.cpp
+    src/kernel/model/assembly.cpp
+    src/kernel/model/boundarys/base.cpp
+    src/kernel/model/boundarys/boundary_condition.cpp
+    src/kernel/model/boundarys/boundary_condition_rp.cpp
+    src/kernel/model/constraints/base.cpp
+    src/kernel/model/constraints/couple.cpp
     src/kernel/model/elements/base.cpp
-    src/kernel/model/elements/elements.cpp
     src/kernel/model/elements/dimension3/c3d10.cpp
     src/kernel/model/elements/dimension3/c3d15.cpp
     src/kernel/model/elements/dimension3/c3d20.cpp
@@ -23,6 +26,7 @@ add_library(torchfea_kernel STATIC
     src/kernel/model/elements/dimension3/surfaces/surfaces.cpp
     src/kernel/model/elements/dimension3/surfaces/t3.cpp
     src/kernel/model/elements/dimension3/surfaces/t6.cpp
+    src/kernel/model/elements/elements.cpp
     src/kernel/model/elements/materials/arruda_boyce.cpp
     src/kernel/model/elements/materials/gent.cpp
     src/kernel/model/elements/materials/invariant_hyperelastic.cpp
@@ -33,7 +37,23 @@ add_library(torchfea_kernel STATIC
     src/kernel/model/elements/materials/neo_hookean_lnj.cpp
     src/kernel/model/elements/materials/ogden.cpp
     src/kernel/model/elements/materials/yeoh.cpp
+    src/kernel/model/instance.cpp
+    src/kernel/model/loads/base.cpp
+    src/kernel/model/loads/body_force.cpp
+    src/kernel/model/loads/concentrate_force.cpp
+    src/kernel/model/loads/continuous_load.cpp
+    src/kernel/model/loads/moment.cpp
+    src/kernel/model/loads/penalty_dof.cpp
+    src/kernel/model/obj_base.cpp
+    src/kernel/model/part.cpp
+    src/kernel/model/reference_point.cpp
+    src/kernel/model/surfaces.cpp
+    src/kernel/model/work_condition.cpp
+    src/kernel/solver/base_solver.cpp
     src/kernel/solver/sparse_solver.cpp
+    src/kernel/solver/static/result.cpp
+    src/kernel/solver/static/sensitivity.cpp
+    src/kernel/solver/static/solver.cpp
     src/kernel/utils/rotation.cpp
 )
 target_compile_features(torchfea_kernel PUBLIC cxx_std_20)
@@ -49,9 +69,18 @@ endif()
 
 include(CTest)
 if(BUILD_TESTING)
-    option(TORCHFEA_TEST_PYTHON_REFERENCE "Compare solid and surface outputs with the pinned Python source" OFF)
+    add_executable(test_static_assembly tests/cpp/test_static_assembly.cpp)
+    target_link_libraries(test_static_assembly PRIVATE torchfea_kernel)
+    add_test(NAME static_assembly COMMAND test_static_assembly)
+    set_tests_properties(static_assembly PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1")
+
+    option(TORCHFEA_TEST_PYTHON_REFERENCE "Compare static solver, solid and surface outputs with the pinned Python source" OFF)
     if(TORCHFEA_TEST_PYTHON_REFERENCE)
         find_package(Python3 3.12 REQUIRED COMPONENTS Interpreter)
+        add_test(NAME static_python_reference
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/reference/static_assembly.py"
+                    "$<TARGET_FILE:test_static_assembly>")
+        set_tests_properties(static_python_reference PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1")
         add_executable(test_solid_reference tests/cpp/test_solid_reference.cpp)
         target_link_libraries(test_solid_reference PRIVATE torchfea_kernel)
         add_test(NAME solid_python_reference
