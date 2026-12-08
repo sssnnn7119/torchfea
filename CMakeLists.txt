@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 project(TorchFEA LANGUAGES C CXX)
 
-find_package(Torch CONFIG REQUIRED)
+include(cmake/find_libtorch.cmake)
 add_subdirectory(thirdparty EXCLUDE_FROM_ALL)
 
 include(cmake/model_sources.cmake)

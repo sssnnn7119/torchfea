@@ -1,6 +1,9 @@
 {
     "cmake.buildDirectory": "${workspaceFolder}/build/vscode",
     "cmake.configureOnOpen": true,
+    "cmake.configureArgs": [
+        "-DPython3_EXECUTABLE:FILEPATH=${command:python.interpreterPath}"
+    ],
     "files.associations": {
         "**/src/include/**/*.h": "cpp"
     },

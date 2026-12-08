@@ -82,8 +82,14 @@ python -m torchfea.ui
 
 ## Building the C++ static kernel
 
-Build with a C99 compiler, a C++20 compiler, CMake 3.20 or later and a LibTorch
-SDK for the target platform. Set `CMAKE_PREFIX_PATH` to the LibTorch installation.
+Build with a C99 compiler, a C++20 compiler and CMake 3.20 or later. Activate
+the Conda environment or virtualenv containing PyTorch before configuring.
+CMake uses that interpreter's LibTorch headers and libraries. In VS Code,
+select the environment with **Python: Select Interpreter**. For a standalone
+LibTorch SDK, pass `-DCMAKE_PREFIX_PATH=/path/to/libtorch` instead. Use a fresh
+build directory when switching between SDKs or Python environments. On Linux
+the C++ kernel can link a CUDA-enabled PyTorch package using its prebuilt
+shared libraries, including on a build machine without `nvcc`.
 CMake builds libzip and zlib from `thirdparty/` and uses the Eigen and cKDTree
 sources in the same directory. For x86 targets, all compilers build support for
 the optional Intel MKL runtime. The native direct solver prefers PARDISO for
@@ -91,7 +97,7 @@ float64 matrices and falls back to `Eigen::SparseLU` if PARDISO is unavailable
 or fails. Other target architectures use `Eigen::SparseLU` directly. [Vendored sources and versions](thirdparty/README.md)
 
 ```sh
-cmake -S . -B build/native -DCMAKE_PREFIX_PATH=/path/to/libtorch
+cmake -S . -B build/native
 cmake --build build/native --config Release
 ctest --test-dir build/native -C Release --output-on-failure
 ```
