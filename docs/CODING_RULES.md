@@ -1,0 +1,93 @@
+# TorchFEA C++ 编码规范
+
+本规范适用于 TorchFEA 的 LibTorch 内核、对外 C 接口及其 C++ 适配代码。命名和文件布局沿用 cpgeo 的习惯。下文的路径和签名用于示范新代码的写法。
+
+## 第一版的适用范围
+
+第一版直接移植已有 Python 静力内核时，原名和调用关系优先。形参使用 `p_`，数据成员使用 `m_`，当前对象的非静态成员使用 `this->`。下表的通用大小写与语义命名规则用于新增标识符。头文件的声明分组和 `private` 数据成员在前的规则同样适用于移植代码。辅助函数归属规则用于新增辅助函数，已有 Python 方法保留在原类中。C API 相关目录、命名和示例供后续封装阶段使用。详见[第一版迁移要求](CPP_MIGRATION_REQUIREMENTS.md)。
+
+## 命名
+
+| 对象 | 规则 | 示例 |
+| --- | --- | --- |
+| C++ 类、结构体、枚举类型、类型别名 | `PascalCase`，缩写按一个单词处理 | `TensorView`、`DofIndex` |
+| 命名空间、文件基本名 | `snake_case`，配对的头文件和源文件同名 | `torchfea::detail`、`tensor_view.h`、`tensor_view.cpp` |
+| 函数、方法 | `snake_case`，动作写明动词，简单查询可直接用名词 | `replace_values`、`node_count`、`is_empty` |
+| 具名形参 | `p_` 加语义名称，适用于声明、定义、构造函数、lambda 和 C 接口 | `p_values`、`p_node_index` |
+| 数据成员 | `m_` 加语义名称，适用于公有、私有、静态成员和 C 结构体字段 | `m_values`、`m_node_count` |
+| 局部变量、命名空间常量、C++ 枚举值 | `snake_case`，C++ 枚举使用 `enum class` | `node_index`、`default_rank`、`AccessMode::read_only` |
+| C API 导出函数 | 必须使用 `torchfea_类名_方法名`，类名逐字沿用实际 C++ 内核类名，方法名使用 `snake_case` | `NodeSet::node_count()` 对应 `torchfea_NodeSet_node_count` |
+| C 类型 | `torchfea_` 加类型名，类型名写成 `snake_case` | `torchfea_model`、`torchfea_status` |
+| 宏、C 枚举常量 | `TORCHFEA_` 加大写下划线名称 | `TORCHFEA_API`、`TORCHFEA_OK` |
+
+计数用 `_count`，索引用 `_index`。同一接口中存在多种单位时，把单位写进名称，如 `angle_rad`。循环索引和结构化绑定也使用能辨认对象的名称。声明、定义与参数注释中的名称保持一致。
+
+## 文件与依赖
+
+| 路径 | 职责 |
+| --- | --- |
+| `include/torchfea.h` | 对外发布的 C 头文件，可由 C 和 C++ 调用方独立包含 |
+| `src/torchfea.cpp` | 实现 C 入口，负责参数转换、句柄生命周期和异常转换 |
+| `src/include/<模块>/` | 私有 C++ 声明。跨模块共享的数据类型放在 `src/include/types/` 下 |
+| `src/kernel/<模块>/` | C++ 实现，按私有头文件的相对路径组织 |
+| `tests/cpp/` | C++ 测试文件，命名为 `test_<主题>.cpp` |
+
+- 每个可独立使用的类或共享类型有自己的头文件。例如，`src/include/model/node_set.h` 的非内联实现放在 `src/kernel/model/node_set.cpp`。只服务于一个类的辅助类型可放在该类的 `private` 区。
+- 每个实现文件首先包含自身对应的头文件。随后依次包含项目内头文件、LibTorch 等第三方头文件和标准库头文件，各组之间留一空行。私有头文件从 `src/include/` 根目录引用，如 `#include "model/node_set.h"`。
+- 头文件直接包含其声明所需的依赖。仅在实现中使用的依赖放进 `.cpp`。私有头文件使用 `#pragma once`，公开 C 头文件使用 `TORCHFEA_H` 宏保护。
+- 内核代码位于 `torchfea` 命名空间，跨文件复用的实现细节放在 `torchfea::detail`。仅在单个 `.cpp` 使用的自由函数和类型放在匿名命名空间。头文件使用限定名称，避免 `using namespace` 影响包含方。
+
+## 声明与排版
+
+- 每级缩进 4 个空格。命名空间、类型、函数和控制语句的左花括号独占一行。控制语句即使只有一条语句也保留花括号。长参数列表在逗号后换行，续行缩进一级。
+- 每条声明只引入一个变量。指针和引用符号紧邻声明名，如 `const torch::Tensor &p_values`。只读借用使用 `const T &`，只读成员函数加 `const`。单参数转换构造函数默认写 `explicit`，覆写虚函数写 `override`。
+- 纯数据及其简单查询使用 `struct`。需要维护不变量或管理资源时使用 `class`。成员默认值优先在声明处给出。
+- **访问当前对象的非静态成员时，必须显式写 `this->`。** 读取或写入数据成员写作 `this->m_values`，调用成员函数写作 `this->node_count()`。构造函数初始化列表中，被初始化的成员按 C++ 语法直接写成员名，如 `m_values(std::move(p_values))`。
+- 内核用 RAII 对象管理资源。函数产生单项结果时按值返回，多项相关结果使用有名字段的结构体。调用方必须检查的结果可标记 `[[nodiscard]]`。
+
+## 类头文件的声明顺序
+
+- 所有类按 `public`、`protected`、`private` 排列访问区，省略空区。每个区内的函数依次按生命周期（构造、拷贝、移动、赋值、析构）、属性访问（查询、设置）、业务操作分组，组间留一空行。同一职责的函数连续声明，同名重载相邻，同一属性的读写接口相邻。
+- **`private` 区先声明数据成员，再声明私有成员函数。** 如果数据成员依赖类内定义的类型，先给出所需的嵌套类型或类型别名。数据成员之间保留初始化所需的声明顺序。
+- 仅供本类实现使用的辅助函数，凡需读取或修改对象状态，均声明为私有成员函数，通过 `this->` 访问成员。只读状态的辅助函数加 `const`。仅依赖显式参数的辅助函数直接定义在对应 `.cpp` 的匿名命名空间中，作为自由函数使用。
+
+## Tensor 签名
+
+内核接口统一拼写 `torch::Tensor`。根据函数对输入和结果的使用方式选择签名。
+
+| 意图 | 签名写法 | 调用约定 |
+| --- | --- | --- |
+| 本次调用只读 | `const torch::Tensor &p_values` | 实现及其创建的视图均须遵守只读约定 |
+| 原地修改调用方数据 | `torch::Tensor &p_values` | 名称体现修改动作，注释标明被修改的参数 |
+| 对象需要保留 Tensor | `torch::Tensor p_values` | 按值接收句柄，可用 `std::move(p_values)` 存入成员 |
+| 交付 Tensor 结果 | 返回 `torch::Tensor` | 注明结果是独立存储还是与输入或成员共享存储 |
+
+复制 Tensor 句柄会共享底层存储。`const` 引用表达本次调用的只读承诺，其他别名仍可修改数据。接口承诺独立副本时应显式复制数据，例如使用 `clone()`。
+
+## C 接口与注释
+
+- 公开声明使用 C99 可表达的类型，导出函数标记 `TORCHFEA_API`，在 `#ifdef __cplusplus` 保护下使用 `extern "C"`。LibTorch 类型、STL 类型和 C++ 引用留在私有代码中。
+- 通过不透明句柄表示内核对象。创建和销毁函数成对命名，如 `torchfea_Model_create` 和 `torchfea_Model_destroy`。可能失败的操作返回 `torchfea_status`，结果通过 `p_out_*` 交付。适配层捕获异常并转换为状态码。
+- 具名函数使用英文 `///` 注释，紧贴声明；只在源文件出现的函数写在定义处。按签名顺序用 `@param[in]`、`@param[out]`、`@param[in,out]` 标明方向，以 `@return` 说明返回值。Tensor 按需说明形状、dtype、device 和共享存储关系。C 指针说明可空条件、所有权、有效期以及失败时的输出状态。
+
+以下声明片段展示同一套命名和注释在两个边界的写法。
+
+```cpp
+namespace torchfea
+{
+    /// Returns an independent copy of the supplied values.
+    /// @param[in] p_values Source tensor of any shape.
+    /// @return Tensor with the same values, dtype and device, in separate storage.
+    [[nodiscard]] torch::Tensor copy_values(const torch::Tensor &p_values);
+} // namespace torchfea
+```
+
+```c
+typedef struct torchfea_model torchfea_model;
+
+/// Creates an empty model.
+/// @param[out] p_out_model Required output slot. On success, release the model
+///     with torchfea_Model_destroy. On failure, a supplied slot contains NULL.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_Model_create(torchfea_model **p_out_model);
+```
