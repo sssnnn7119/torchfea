@@ -9,9 +9,9 @@
 
 namespace torchfea
 {
-    void BaseSolver::initialize(const Assembly &assembly)
+    void BaseSolver::initialize(const Assembly &p_assembly)
     {
-        this->assembly = std::cref(assembly);
+        this->m_assembly = std::cref(p_assembly);
     }
 
     Serializable::Fields BaseSolver::_serialize() const

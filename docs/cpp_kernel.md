@@ -7,7 +7,7 @@
 - `BaseElement` 持有连接表和材料，`Element3D` 负责参考几何、变形梯度、质量以及能量、残差和切线的积分。具体实体单元按 `tetrahedral`、`wedge`、`brick` 分组，各自定义形函数、Gauss 规则和面编号。`BaseSurface` 及其三角形和四边形子类提供对应的面规则和几何运算。[三维基类](../src/include/model/elements/dimension3/base.h) · [四面体规则](../src/kernel/model/elements/dimension3/tetrahedral.cpp)
 - `BaseMaterial` 对单元批次选择材料参数，具体模型负责本构响应。`NeoHookeanLnJ` 继承 `NeoHookean`，Mooney–Rivlin、Yeoh、Gent 和 Arruda–Boyce 在 `InvariantHyperelastic` 中共享从不变量导数到应力和切线的计算，Ogden 在同一 `IsotropicMaterial` 接口下实现主伸长谱响应。`MaterialRegion` 用于描述分配范围和参数，构建单元时据此创建材料对象。[材料基类](../src/include/model/elements/materials/base.h) · [各向同性材料](../src/include/model/elements/materials/isotropic.h)
 - `BaseObj` 保存 `enabled`、`_RGC_requirements`、`_RGC_index`、`_index_start` 和 `_assembly`。载荷解析施加目标并计算势能贡献，边界类固定节点和参考点分量，约束类确定从属坐标。`Assembly` 管理模型对象和 RGC 布局，求解器持有独立的 `Assembly` 副本并创建 `AssemblyAnalysis` 以组装和约化残差、切线。[装配](../src/include/model/assembly.h) · [载荷](../src/include/model/loads/base.h) · [边界](../src/include/model/boundarys/base.h) · [约束](../src/include/model/constraints/base.h)
-- `BaseSolver` 提供约化坐标布局的共同入口，静力、显式动力学和隐式动力学类各自管理求解过程，静力和动力学返回各自的结果类型。原生模型描述、归档和 LibTorch 操作由 C ABI 适配，动态历史在绑定边界按 Python 现有顺序传出。[求解器基类](../src/include/solver/basesolver.h) · [动力学结果](../src/include/solver/dynamic/result.h)
+- `BaseSolver` 提供装配引用和求解入口，`StaticImplicitSolver` 管理静力求解，返回 `StaticResult`。原生模型描述、归档和 LibTorch 操作由 C ABI 适配。[求解器基类](../src/include/solver/basesolver.h) · [静力结果](../src/include/solver/static/result.h)
 
 | 旧 Python 模块 | C++ 模块入口 | 职责 |
 | --- | --- | --- |
@@ -27,7 +27,6 @@
 | `model.assembly`、`utils.rotation` | [装配分析](../src/kernel/model/assembly.cpp)、[坐标约化](../src/kernel/model/assembly.cpp)、[旋转](../src/kernel/utils/rotation.cpp) | 按全局 RGC 索引累加实例和载荷的残差力与切线刚度。刚性耦合使用旋转向量的一阶和二阶解析导数。 |
 | `solver.sparse_solver` | [solver/sparse_solver](../src/kernel/solver/sparse_solver.cpp) | 分解约化刚度矩阵，使用已分解的矩阵求解右端项。Linux / Windows x86-64 默认使用 oneMKL PARDISO。 |
 | `solver.static.solver`、`solver.static.result` | [static/solver](../src/kernel/solver/static/solver.cpp)、[静力结果](../src/kernel/solver/static/result.cpp) | Newton 迭代和能量线搜索，生成静力结果，在收敛坐标处分解刚度，静力求解器计算载荷雅可比、平衡伴随和单步或多步雅可比灵敏度。Python 的 StaticResult 持有可复用的刚度分解。 |
-| `solver.dynamic.explicit`、`solver.dynamic.implicit` | [显式中心差分](../src/kernel/solver/dynamic/explicit.cpp)、[隐式 Newmark](../src/kernel/solver/dynamic/implicit.cpp) | 按旧版时间步和采样规则生成位移、速度、加速度历史。 |
 
 Python 装配入口调用 C++ 的 `Assembly::initialize()`。`_Initializer` 按注册名排序、链接实例和部件、分配 RGC、初始化对象、解析启用条件。装配构造 `_RGC_remain_index`、`_RGC_remain_index_flatten` 和 `_GC_list_indexStart`。`_GC2RGC` 依次应用约束与边界，`_RGC2GC` 按保留自由度提取独立坐标。[BaseObj](../src/include/model/obj_base.h) · [装配](../src/kernel/model/assembly.cpp)
 
@@ -44,4 +43,4 @@ Python 装配入口调用 C++ 的 `Assembly::initialize()`。`_Initializer` 按�
 
 模型类的持久化字段、继承规则和瞬态字段由 C++ 统一声明。对象记录的读写、张量精度转换和哈希使用同一套字段规则。Python 回调负责访问自定义类属性、构造对象和借用 NumPy 缓冲区。[模型记录实现](../src/kernel/io/definition_record.cpp)
 
-模型的可编辑定义、静力结果的工况和哈希、动力结果的时间历史共用原生 NPZ 归档接口。`torchfea_archive_write_record` 在一次写入中提交求解器数据、JSON 描述和数组。每个归档含 `torchfea/record.npy`（UTF-8 JSON 字节）及按编号排列的 `torchfea/buffer_<i>.npy`（原始字节）。描述中的 `{"array":[i,dtype,shape]}` 给出元素类型和行主序形状。C 调用方通过 `torchfea_archive_read_record` 打开记录，使用 `torchfea_archive_record_view` 读取描述和数组，通过 `torchfea_archive_free_record` 释放。旧版 NumPy 对象记录的读取位于 Python 兼容层。[归档实现](../src/kernel/io/archive.cpp) · [C 接口](../include/torchfea.h)
+模型的可编辑定义、静力结果的工况和哈希共用原生 NPZ 归档接口。`torchfea_archive_write_record` 在一次写入中提交求解器数据、JSON 描述和数组。每个归档含 `torchfea/record.npy`（UTF-8 JSON 字节）及按编号排列的 `torchfea/buffer_<i>.npy`（原始字节）。描述中的 `{"array":[i,dtype,shape]}` 给出元素类型和行主序形状。C 调用方通过 `torchfea_archive_read_record` 打开记录，使用 `torchfea_archive_record_view` 读取描述和数组，通过 `torchfea_archive_free_record` 释放。旧版 NumPy 对象记录的读取位于 Python 兼容层。[归档实现](../src/kernel/io/archive.cpp) · [C 接口](../include/torchfea.h)

@@ -74,10 +74,10 @@ namespace torchfea
             for (size_t i = 0; i < p_record.m_arrays.size(); ++i)
             {
                 const auto &array = p_record.m_arrays[i];
-                if (!array.data && array.count)
+                if (!array.m_data && array.m_count)
                     throw std::invalid_argument("Null archive array buffer");
                 const auto bytes =
-                    array.count ? std::string_view(reinterpret_cast<const char *>(array.data), array.count)
+                    array.m_count ? std::string_view(reinterpret_cast<const char *>(array.m_data), array.m_count)
                                 : std::string_view{};
                 p_fields.emplace("torchfea/buffer_" + std::to_string(i), Archive::encode_bytes(bytes));
             }
@@ -87,18 +87,18 @@ namespace torchfea
     Archive::Archive(const std::filesystem::path &p_path)
         : m_archive(zip_open(p_path.string().c_str(), ZIP_RDONLY, nullptr), zip_discard)
     {
-        if (!m_archive)
+        if (!this->m_archive)
             throw std::runtime_error("Cannot open " + p_path.string());
     }
 
     bool Archive::contains(const std::string &p_name) const
     {
-        return zip_name_locate(m_archive.get(), (p_name + ".npy").c_str(), 0) >= 0;
+        return zip_name_locate(this->m_archive.get(), (p_name + ".npy").c_str(), 0) >= 0;
     }
 
     std::string Archive::read_bytes(const std::string &p_name) const
     {
-        return read_entry(p_name).m_bytes;
+        return this->read_entry(p_name).m_bytes;
     }
 
     template <class Value> std::vector<Value> Archive::read_array(const std::string &p_name) const
@@ -113,26 +113,26 @@ namespace torchfea
 
     std::vector<std::string> Archive::read_record() const
     {
-        if (!contains("torchfea/record"))
+        if (!this->contains("torchfea/record"))
             return {};
-        const auto manifest = nlohmann::json::parse(read_bytes("torchfea/record"));
+        const auto manifest = nlohmann::json::parse(this->read_bytes("torchfea/record"));
         if (manifest.at("version") != 1)
             throw std::invalid_argument("Unsupported TorchFEA archive record version");
         const auto count = manifest.at("buffer_count").get<size_t>();
-        if (count >= static_cast<size_t>(zip_get_num_entries(m_archive.get(), 0)))
+        if (count >= static_cast<size_t>(zip_get_num_entries(this->m_archive.get(), 0)))
             throw std::invalid_argument("Incomplete TorchFEA archive record");
         std::vector<std::string> fields{manifest.at("root").dump()};
         fields.reserve(count + 1);
         for (size_t i = 0; i < count; ++i)
-            fields.push_back(read_bytes("torchfea/buffer_" + std::to_string(i)));
+            fields.push_back(this->read_bytes("torchfea/buffer_" + std::to_string(i)));
         return fields;
     }
 
     std::optional<std::string> Archive::read_source() const
     {
-        if (!contains("source_code"))
+        if (!this->contains("source_code"))
             return {};
-        auto [header, bytes] = read_entry("source_code");
+        auto [header, bytes] = this->read_entry("source_code");
         if (header.find("'descr': '|u1'") == std::string::npos)
             return {};
         return bytes;
@@ -188,15 +188,15 @@ namespace torchfea
     {
         const auto filename = p_name + ".npy";
         zip_stat_t stat;
-        if (zip_stat(m_archive.get(), filename.c_str(), 0, &stat) < 0)
+        if (zip_stat(this->m_archive.get(), filename.c_str(), 0, &stat) < 0)
         {
             throw std::runtime_error(std::string("Missing ") + filename);
         }
-        std::unique_ptr<zip_file_t, decltype(&zip_fclose)> file(zip_fopen(m_archive.get(), filename.c_str(), 0),
+        std::unique_ptr<zip_file_t, decltype(&zip_fclose)> file(zip_fopen(this->m_archive.get(), filename.c_str(), 0),
                                                                 zip_fclose);
         if (!file)
         {
-            throw std::runtime_error(zip_strerror(m_archive.get()));
+            throw std::runtime_error(zip_strerror(this->m_archive.get()));
         }
         const auto read = [&](char *p_destination, size_t p_length)
         {
@@ -233,7 +233,7 @@ namespace torchfea
     template <class Value>
     std::vector<Value> Archive::read_values(const std::string &p_name, bool p_scalar) const
     {
-        const auto [header, bytes] = read_entry(p_name);
+        const auto [header, bytes] = this->read_entry(p_name);
         const size_t count = bytes.size() / sizeof(Value);
         const auto shape = p_scalar ? std::string{} : numeric_shape<Value>(count);
         if (bytes.size() % sizeof(Value) || (p_scalar && count != 1) ||

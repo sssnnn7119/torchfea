@@ -48,7 +48,7 @@ namespace torchfea
 
     std::unique_ptr<BaseBoundary> DefinitionFields::boundary(bool p_initialized) const
     {
-        const auto selection = read(&BoundaryMembers::m_dof_indices);
+        const auto selection = this->read(&BoundaryMembers::m_dof_indices);
         std::vector<int64_t> axes;
         if (selection.isTuple())
         {
@@ -59,64 +59,64 @@ namespace torchfea
             axes = selection.toIntVector();
 
         std::unique_ptr<BaseBoundary> object;
-        if (m_type == "Boundary_Condition_RP")
-            object = std::make_unique<Boundary_Condition_RP>(read(&SelectionMembers::m_rp_name).toStringRef(),
+        if (this->m_type == "Boundary_Condition_RP")
+            object = std::make_unique<Boundary_Condition_RP>(this->read(&SelectionMembers::m_rp_name).toStringRef(),
                                                              std::move(axes));
         else
-            object = std::make_unique<Boundary_Condition>(read(&SelectionMembers::m_instance_name).toStringRef(),
-                                                           read(&SelectionMembers::m_set_nodes_name).toStringRef(),
+            object = std::make_unique<Boundary_Condition>(this->read(&SelectionMembers::m_instance_name).toStringRef(),
+                                                           this->read(&SelectionMembers::m_set_nodes_name).toStringRef(),
                                                            std::move(axes));
         if (p_initialized)
         {
-            object->_constraint_index = read(&BoundaryMembers::m_constraint_index).toInt();
-            if (m_type != "Boundary_Condition_RP")
-                object->index_nodes = read(&BoundaryMembers::m_index_nodes).toTensor();
+            object->m_constraint_index = this->read(&BoundaryMembers::m_constraint_index).toInt();
+            if (this->m_type != "Boundary_Condition_RP")
+                object->m_index_nodes = this->read(&BoundaryMembers::m_index_nodes).toTensor();
         }
         return object;
     }
 
-    void DefinitionFields::initialize_boundary(const Assembly &assembly)
+    void DefinitionFields::initialize_boundary(const Assembly &p_assembly)
     {
-        auto object = boundary(false);
-        object->set_RGC_index(get_object_field(ObjectMembers::_RGC_index).value());
-        object->initialize(assembly);
-        write(&BoundaryMembers::m_constraint_index, object->_constraint_index);
-        if (object->index_nodes)
-            write(&BoundaryMembers::m_index_nodes, *object->index_nodes);
+        auto object = this->boundary(false);
+        object->set_RGC_index(this->get_object_field(ObjectMembers::m_RGC_index).value());
+        object->initialize(p_assembly);
+        this->write(&BoundaryMembers::m_constraint_index, object->m_constraint_index);
+        if (object->m_index_nodes)
+            this->write(&BoundaryMembers::m_index_nodes, *object->m_index_nodes);
     }
 
     Couple DefinitionFields::couple(at::IntArrayRef p_offsets) const
     {
-        Couple object(read(&SelectionMembers::m_instance_name).toStringRef(),
-                      read(&SelectionMembers::m_set_nodes_name).toStringRef(),
-                      read(&SelectionMembers::m_rp_name).toStringRef());
-        object._couple_index = read(&CoupleMembers::m_couple_index).toInt();
-        object._instance_RGC_index = read(&SelectionMembers::m_instance_rgc_index).toInt();
-        object._rp_index = read(&CoupleMembers::m_reference_index).toInt();
-        object._indexNodes = read(&CoupleMembers::m_node_indices).toTensor();
-        object._ref_location = read(&CoupleMembers::m_ref_location).toTensor();
+        Couple object(this->read(&SelectionMembers::m_instance_name).toStringRef(),
+                      this->read(&SelectionMembers::m_set_nodes_name).toStringRef(),
+                      this->read(&SelectionMembers::m_rp_name).toStringRef());
+        object.m_couple_index = this->read(&CoupleMembers::m_couple_index).toInt();
+        object.m_instance_RGC_index = this->read(&SelectionMembers::m_instance_rgc_index).toInt();
+        object.m_rp_index = this->read(&CoupleMembers::m_reference_index).toInt();
+        object.m_indexNodes = this->read(&CoupleMembers::m_node_indices).toTensor();
+        object.m_ref_location = this->read(&CoupleMembers::m_ref_location).toTensor();
         if (!p_offsets.empty())
         {
-            object.m_node_start = p_offsets.at(object._instance_RGC_index);
-            object.m_rp_start = p_offsets.at(object._rp_index);
-            object.m_node_count = (p_offsets.at(object._instance_RGC_index + 1) - object.m_node_start) / 3;
+            object.m_node_start = p_offsets.at(object.m_instance_RGC_index);
+            object.m_rp_start = p_offsets.at(object.m_rp_index);
+            object.m_node_count = (p_offsets.at(object.m_instance_RGC_index + 1) - object.m_node_start) / 3;
         }
         return object;
     }
 
-    void DefinitionFields::initialize_couple(const Assembly &assembly)
+    void DefinitionFields::initialize_couple(const Assembly &p_assembly)
     {
-        Couple object(read(&SelectionMembers::m_instance_name).toStringRef(),
-                      read(&SelectionMembers::m_set_nodes_name).toStringRef(),
-                      read(&SelectionMembers::m_rp_name).toStringRef());
-        object.set_RGC_index(get_object_field(ObjectMembers::_RGC_index).value());
-        object.initialize(assembly);
-        write(&CoupleMembers::m_reference_index, object._rp_index);
-        write(&CoupleMembers::m_node_indices, object._indexNodes);
-        write(&CoupleMembers::m_couple_index, object._couple_index);
-        write(&SelectionMembers::m_instance_rgc_index, object._instance_RGC_index);
-        write(&CoupleMembers::m_ref_location, object._ref_location);
-        write(&CoupleMembers::m_node_lookup, {});
+        Couple object(this->read(&SelectionMembers::m_instance_name).toStringRef(),
+                      this->read(&SelectionMembers::m_set_nodes_name).toStringRef(),
+                      this->read(&SelectionMembers::m_rp_name).toStringRef());
+        object.set_RGC_index(this->get_object_field(ObjectMembers::m_RGC_index).value());
+        object.initialize(p_assembly);
+        this->write(&CoupleMembers::m_reference_index, object.m_rp_index);
+        this->write(&CoupleMembers::m_node_indices, object.m_indexNodes);
+        this->write(&CoupleMembers::m_couple_index, object.m_couple_index);
+        this->write(&SelectionMembers::m_instance_rgc_index, object.m_instance_RGC_index);
+        this->write(&CoupleMembers::m_ref_location, object.m_ref_location);
+        this->write(&CoupleMembers::m_node_lookup, {});
     }
 
     void initialize_condition(DefinitionFields &p_object, const Assembly &p_assembly)

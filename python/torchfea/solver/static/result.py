@@ -106,13 +106,13 @@ class StaticResult(BaseResult):
             compatibility_hash: Fingerprint used to check result and model
                 compatibility.
         """
-        self.GC = GC.detach().to(device="cpu", copy=True)
+        self.GC = GC.detach().clone()
         self.work_conditions = work_conditions
         self.jacobian = (
             {}
             if jacobian is None
             else {
-                name: value.detach().to(device="cpu", copy=True)
+                name: value.detach().clone()
                 for name, value in jacobian.items()
             }
         )

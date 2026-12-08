@@ -1,0 +1,5 @@
+SciPy cKDTree sources from v1.18.0 (BSD-3-Clause).
+https://github.com/scipy/scipy/tree/v1.18.0/scipy/spatial/ckdtree/src
+Only the tree builder, pair queries and sparse distances are included.
+The only source change replaces the NumPy npy_intp typedef with standard intptr_t
+in ckdtree_decl.h and includes <cassert>, removing the Python/NumPy header dependency.

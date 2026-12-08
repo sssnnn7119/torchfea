@@ -185,7 +185,7 @@ namespace torchfea
             std::map<std::string, std::pair<int64_t, int64_t>> ranges;
             std::vector<std::string> ordered;
             int64_t offset = 0;
-            for (const auto &[name, load] : assembly->m_loads)
+            for (const auto &[name, load] : assembly->m_placed_loads)
             {
                 const auto count = load->parameters().numel();
                 ordered.push_back(name);
@@ -248,9 +248,9 @@ namespace torchfea
             const StaticImplicitSolver solver;
             if (p_steps == 1)
                 return solver.get_jacobian_sensitivity(p_objective, p_design, next_jacobian_step(),
-                                                       solve_result_transposed_tangent);
+                                                       solve_result_tangent);
             return solver.get_jacobian_sensitivity_multistep(p_objective, p_design, p_steps,
-                                                             next_jacobian_step, solve_result_transposed_tangent);
+                                                             next_jacobian_step, solve_result_tangent);
         }
 
         TORCH_LIBRARY_FRAGMENT(torchfea, m)

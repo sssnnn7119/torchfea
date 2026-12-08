@@ -226,41 +226,9 @@ class Part(BindingOwner):
         """
         _native.part_set_exterior_surface(self._definition_fields, value)
 
-    @property
-    def mass_matrix_indices(self) -> torch.Tensor | None:
-        """Return the native mass_matrix_indices value.
 
-        Returns:
-            Mass matrix indices.
-        """
-        return _native.part_get_mass_matrix_indices(self._definition_fields)
 
-    @mass_matrix_indices.setter
-    def mass_matrix_indices(self, value: torch.Tensor | None) -> None:
-        """Update the native mass_matrix_indices value.
 
-        Args:
-            value: Mass matrix indices.
-        """
-        _native.part_set_mass_matrix_indices(self._definition_fields, value)
-
-    @property
-    def mass_matrix_values(self) -> torch.Tensor | None:
-        """Return the native mass_matrix_values value.
-
-        Returns:
-            Mass matrix values.
-        """
-        return _native.part_get_mass_matrix_values(self._definition_fields)
-
-    @mass_matrix_values.setter
-    def mass_matrix_values(self, value: torch.Tensor | None) -> None:
-        """Update the native mass_matrix_values value.
-
-        Args:
-            value: Mass matrix values.
-        """
-        _native.part_set_mass_matrix_values(self._definition_fields, value)
 
     @property
     def mid_pt_idxmap_torch(self) -> torch.Tensor | None:
@@ -690,22 +658,7 @@ class Part(BindingOwner):
 
     # endregion
 
-    # region dynamic
 
-    def get_mass_matrix(
-        self, rotation_matrix: torch.Tensor | None = None
-    ) -> tuple[torch.Tensor, torch.Tensor]:
-        """
-        Assemble the sparse mass entries for this object.
-
-        Args:
-            rotation_matrix: Rotation mapping local vector components into the
-                global frame.
-
-        Returns:
-            Sparse mass indices and their corresponding values.
-        """
-        return _part_response(self, None, rotation_matrix, "mass")
 
     # endregion
 
@@ -923,14 +876,6 @@ class Instance(_CoordinateObject, BindingOwner):
         """
         return _instance_fields(self, RGC_remain_index, True)
 
-    def get_mass_matrix(self) -> tuple[torch.Tensor, torch.Tensor]:
-        """
-        Assemble the sparse mass entries for this object.
-
-        Returns:
-            Sparse mass indices and their corresponding values.
-        """
-        return _instance_response(self, None, "mass")
 
     def refine_RGC(self, RGC: list[torch.Tensor]) -> list[torch.Tensor]:
         """
@@ -1086,8 +1031,6 @@ def _part_response(
     for b in part.elems.values():
         if mode == "energy":
             entry = b.potential_Energy(rgc, rotation_matrix=rotation)
-        elif mode == "mass":
-            entry = b.get_mass_matrix(rotation_matrix=rotation)
         else:
             entry = (
                 b.structural_Force(rgc, rotation_matrix=rotation, if_onlyforce=True)
@@ -1117,17 +1060,14 @@ def _instance_response(
     """
     part = instance.part
     kw = {"rotation_matrix": instance.rotation_matrix}
-    if mode == "mass":
-        result = part.get_mass_matrix(**kw)
-    else:
-        local = rgc[instance._RGC_index]
-        if mode == "energy":
-            return part.potential_energy(local, **kw)
-        result = (
-            part.structural_force(local, **kw)
-            if mode == "force"
-            else part.structural_stiffness(local, **kw)
-        )
+    local = rgc[instance._RGC_index]
+    if mode == "energy":
+        return part.potential_energy(local, **kw)
+    result = (
+        part.structural_force(local, **kw)
+        if mode == "force"
+        else part.structural_stiffness(local, **kw)
+    )
     return tuple(
         v if i % 2 else v + instance._index_start for i, v in enumerate(result)
     )

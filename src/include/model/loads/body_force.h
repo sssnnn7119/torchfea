@@ -7,10 +7,10 @@ namespace torchfea
     {
       public:
         /// Stores the instance, element and prescribed force density.
-        /// @param[in] instance_name Registered instance name.
-        /// @param[in] element_name Element block name on the instance's part.
-        /// @param[in] force_density Three prescribed Cartesian density components.
-        BodyForce(std::string instance_name, std::string element_name, Tensor force_density);
+        /// @param[in] p_instance_name Registered instance name.
+        /// @param[in] p_element_name Element block name on the instance's part.
+        /// @param[in] p_force_density Three prescribed Cartesian density components.
+        BodyForce(std::string p_instance_name, std::string p_element_name, Tensor p_force_density);
 
         /// Identifies this load when exported or queried through the C interface.
         /// @return Body force load kind.
@@ -33,22 +33,22 @@ namespace torchfea
         void initialize(const Assembly &p_assembly) override;
 
         /// Returns the constant body-force residual.
-        /// @param[in] RGC Current redundant displacements and rotations, unused for this load.
-        /// @param[in] if_onlyforce Omits the tangent when true.
+        /// @param[in] p_RGC Current redundant displacements and rotations, unused for this load.
+        /// @param[in] p_if_onlyforce Omits the tangent when true.
         /// @return Signed residual entries indexed in the full RGC layout.
-        std::vector<Tensor> _get_stiffness(at::TensorList RGC, bool if_onlyforce) const override;
+        std::vector<Tensor> _get_stiffness(at::TensorList p_RGC, bool p_if_onlyforce) const override;
         /// Evaluates the body-force potential at the displaced solid nodes.
-        /// @param[in] RGC Current redundant displacements and rotations.
+        /// @param[in] p_RGC Current redundant displacements and rotations.
         /// @return Scalar potential of the loaded block.
-        Tensor _get_potential_energy(at::TensorList RGC) const override;
+        Tensor _get_potential_energy(at::TensorList p_RGC) const override;
 
       private:
-        std::string _instance_name; ///< Registered instance name.
-        std::string _element_name; ///< Loaded element block name.
+        std::string m_instance_name; ///< Registered instance name.
+        std::string m_element_name; ///< Loaded element block name.
         /// Stores signed volume integrals of the shape functions in cell and local node order.
         Tensor m_nodal_weights;
-        int64_t _instance_RGC_index = -1; ///< Coordinate block of the loaded instance.
-        Tensor _pdU_indices; ///< Assembly indices of the integrated force components.
+        int64_t m_instance_RGC_index = -1; ///< Coordinate block of the loaded instance.
+        Tensor m_pdU_indices; ///< Assembly indices of the integrated force components.
         Tensor m_local_dofs; ///< Local indices in the loaded instance's coordinate field.
         Tensor m_reference_positions; ///< Loaded reference coordinates in the same flat order.
 

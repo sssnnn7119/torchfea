@@ -41,24 +41,6 @@ namespace torchfea
             return {force, at::einsum("geijkl,gelb,geia->ajbke", {p_elasticity, p_gradients, p_weighted})};
         }
 
-        /// Assembles the consistent vector mass matrix using the element scatter map.
-        /// @param[in] p_values Shape function values at quadrature points.
-        /// @param[in] p_weights Physical quadrature weights.
-        /// @param[in] p_density Mass per unit reference volume.
-        /// @param[in] p_scatter Sparse destination of each local mass entry.
-        /// @param[in] p_size Number of entries in the assembled result.
-        /// @param[in] p_rotation Optional rotation of the element coordinates.
-        /// @return Mass values in the assembly's sparse storage order.
-        Tensor solid_mass(const Tensor &p_values, const Tensor &p_weights, const Tensor &p_density,
-                          const Tensor &p_scatter, int64_t p_size, const OptionalTensor &p_rotation)
-        {
-            const auto entries = at::einsum("gea,geb,ge->abe", {p_values, p_values, p_weights * p_density});
-            const auto eye = at::eye(3, entries.options());
-            const auto metric = p_rotation ? p_rotation->matmul(p_rotation->transpose(0, 1)) : eye;
-            const auto full = at::einsum("abe,jk->ajbke", {entries, metric});
-            return at::zeros({p_size}, entries.options()).scatter_add(0, p_scatter, full.flatten());
-        }
-
         /// Computes reference or current volume over the element block.
         /// @param[in] p_weights Physical quadrature weights in the reference geometry.
         /// @param[in] p_gradient Optional deformation gradient at the quadrature points.
@@ -295,7 +277,6 @@ namespace torchfea
             TORCHFEA_ELEMENT_OP("cell_interpolate", interpolate_shapes);
             TORCHFEA_ELEMENT_OP("deformation_gradient", solid_deformation_gradient);
             TORCHFEA_ELEMENT_OP("solid_response", solid_response);
-            TORCHFEA_ELEMENT_OP("solid_mass", solid_mass);
             TORCHFEA_ELEMENT_OP("surface_normal", BaseSurface::area_normals);
             TORCHFEA_ELEMENT_OP("surface_pressure", Pressure::surface_response);
 #undef TORCHFEA_ELEMENT_OP

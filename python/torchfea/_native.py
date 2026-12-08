@@ -911,6 +911,16 @@ class PardisoLU(Object):
     _create = staticmethod(_method("pardiso_lu_create"))
 
     solve = _method("pardiso_lu_solve")
+    solve_transposed = _method("pardiso_lu_solve_transposed")
+
+
+class EigenSparseLU(Object):
+    """Retain portable Eigen SparseLU factors through the C ABI."""
+
+    __slots__ = ()
+    _create = staticmethod(_method("eigen_sparse_lu_create"))
+    solve = _method("eigen_sparse_lu_solve")
+    solve_transposed = _method("eigen_sparse_lu_solve_transposed")
 
 
 _classes = {
@@ -918,6 +928,7 @@ _classes = {
     "DefinitionRegistry": DefinitionRegistry,
     "Assembly": Assembly,
     "PardisoLU": PardisoLU,
+    "EigenSparseLU": EigenSparseLU,
 }
 # Named C entry points for editable model properties and tensor operations.
 arruda_boyce_get_mu = _getter("arruda_boyce_get_mu")
@@ -996,42 +1007,6 @@ couple_get_node_lookup = _getter("couple_get_node_lookup")
 couple_set_node_lookup = _method("couple_set_node_lookup")
 couple_get_ref_location = _getter("couple_get_ref_location")
 couple_set_ref_location = _method("couple_set_ref_location")
-dynamic_explicit_solver_get_time_end = _getter("dynamic_explicit_solver_get_time_end")
-dynamic_explicit_solver_set_time_end = _method("dynamic_explicit_solver_set_time_end")
-dynamic_explicit_solver_get_time_per_storage = _getter(
-    "dynamic_explicit_solver_get_time_per_storage"
-)
-dynamic_explicit_solver_set_time_per_storage = _method(
-    "dynamic_explicit_solver_set_time_per_storage"
-)
-dynamic_explicit_solver_get_next_storage_time = _getter(
-    "dynamic_explicit_solver_get_next_storage_time"
-)
-dynamic_explicit_solver_set_next_storage_time = _method(
-    "dynamic_explicit_solver_set_next_storage_time"
-)
-dynamic_explicit_solver_get_delta_t = _getter("dynamic_explicit_solver_get_delta_t")
-dynamic_explicit_solver_set_delta_t = _method("dynamic_explicit_solver_set_delta_t")
-dynamic_explicit_solver_get_gc = _getter("dynamic_explicit_solver_get_gc")
-dynamic_explicit_solver_set_gc = _method("dynamic_explicit_solver_set_gc")
-dynamic_implicit_solver_get_time_end = _getter("dynamic_implicit_solver_get_time_end")
-dynamic_implicit_solver_set_time_end = _method("dynamic_implicit_solver_set_time_end")
-dynamic_implicit_solver_get_delta_t = _getter("dynamic_implicit_solver_get_delta_t")
-dynamic_implicit_solver_set_delta_t = _method("dynamic_implicit_solver_set_delta_t")
-dynamic_implicit_solver_get_beta = _getter("dynamic_implicit_solver_get_beta")
-dynamic_implicit_solver_set_beta = _method("dynamic_implicit_solver_set_beta")
-dynamic_implicit_solver_get_gamma = _getter("dynamic_implicit_solver_get_gamma")
-dynamic_implicit_solver_set_gamma = _method("dynamic_implicit_solver_set_gamma")
-dynamic_implicit_solver_get_maximum_iteration = _getter(
-    "dynamic_implicit_solver_get_maximum_iteration"
-)
-dynamic_implicit_solver_set_maximum_iteration = _method(
-    "dynamic_implicit_solver_set_maximum_iteration"
-)
-dynamic_implicit_solver_get_tol_error = _getter("dynamic_implicit_solver_get_tol_error")
-dynamic_implicit_solver_set_tol_error = _method("dynamic_implicit_solver_set_tol_error")
-dynamic_implicit_solver_get_gc = _getter("dynamic_implicit_solver_get_gc")
-dynamic_implicit_solver_set_gc = _method("dynamic_implicit_solver_set_gc")
 element_3_d_get_d_nw = _getter("element_3_d_get_d_nw")
 element_3_d_set_d_nw = _method("element_3_d_set_d_nw")
 element_3_d_get_shape_function_d0_gaussian = _getter(
@@ -1098,10 +1073,6 @@ part_get_nodes = _getter("part_get_nodes")
 part_set_nodes = _method("part_set_nodes")
 part_get_exterior_surface = _getter("part_get_exterior_surface")
 part_set_exterior_surface = _method("part_set_exterior_surface")
-part_get_mass_matrix_indices = _getter("part_get_mass_matrix_indices")
-part_set_mass_matrix_indices = _method("part_set_mass_matrix_indices")
-part_get_mass_matrix_values = _getter("part_get_mass_matrix_values")
-part_set_mass_matrix_values = _method("part_set_mass_matrix_values")
 part_get_mid_pt_idxmap_torch = _getter("part_get_mid_pt_idxmap_torch")
 part_set_mid_pt_idxmap_torch = _method("part_set_mid_pt_idxmap_torch")
 part_get_surfaces = _getter("part_get_surfaces")
@@ -1230,8 +1201,6 @@ yeoh_init = _method("yeoh_init")
 gent_init = _method("gent_init")
 arruda_boyce_init = _method("arruda_boyce_init")
 ogden_init = _method("ogden_init")
-dynamic_explicit_solver_init = _method("dynamic_explicit_solver_init")
-dynamic_implicit_solver_init = _method("dynamic_implicit_solver_init")
 static_implicit_solver_init = _method("static_implicit_solver_init")
 
 neo_hookean_set_shear_modulus = _method("neo_hookean_set_shear_modulus")
@@ -1248,13 +1217,11 @@ condition_masks = _method("condition_modify_masks")
 conjugate_gradient = _method("sparse_solver_conjugate_gradient")
 couple_dofs = _method("couple_get_dofs")
 couple_response = _method("couple_modify_response")
-critical_timestep = _method("dynamic_solver_critical_timestep")
 deformation_gradient = _method("element_deformation_gradient")
 disabled_instances = _method("assembly_disabled_instances")
 display_faces = _method("element_display_faces")
 element_data = _method("assembly_element_data")
 equilibrium = _method("static_solver_equilibrium")
-explicit_dynamics = _method("dynamic_solver_explicit_dynamics")
 exterior_faces = _method("element_exterior_faces")
 get_jacobian = _method("static_solver_get_jacobian")
 get_jacobian_factorized = _method("static_solver_get_jacobian_factorized")
@@ -1264,15 +1231,10 @@ get_jacobian_sensitivity_multistep = _method(
 get_sensitivity = _method("static_solver_tensor_sensitivity")
 get_stiffness_matrix = _method("static_solver_get_stiffness_matrix")
 global_response = _method("element_global_response")
-implicit_dynamics = _method("dynamic_solver_implicit_dynamics")
-incremental_energy = _method("dynamic_solver_incremental_energy")
-incremental_stiffness = _method("dynamic_solver_incremental_stiffness")
 integrate_field = _method("element_integrate_field")
-inverse_lumped_mass = _method("dynamic_solver_inverse_lumped_mass")
 inverse_quaternion = _method("rotation_inverse_quaternion")
 isotropic_constitutive = _method("material_isotropic_constitutive")
 isotropic_energy = _method("material_isotropic_energy")
-kinetic_energy = _method("dynamic_solver_kinetic_energy")
 lame_parameters = _method("material_lame_parameters")
 linear_elastic_constitutive = _method("material_linear_elastic_constitutive")
 linear_elastic_energy = _method("material_linear_elastic_energy")
@@ -1284,7 +1246,6 @@ merge_surface_cells = _method("element_merge_surface_cells")
 named_load_jacobian = _method("static_solver_named_load_jacobian")
 neo_constitutive = _method("material_neo_constitutive")
 neo_energy = _method("material_neo_energy")
-newmark_update = _method("dynamic_solver_newmark_update")
 node_sets = _method("assembly_node_sets")
 normalize_quaternion = _method("rotation_normalize_quaternion")
 part_energy = _method("part_energy")
@@ -1300,12 +1261,10 @@ quaternion_from_euler = _method("rotation_quaternion_from_euler")
 quaternion_from_matrix = _method("rotation_quaternion_from_matrix")
 quaternion_from_rotvec = _method("rotation_quaternion_from_rotvec")
 quaternion_product = _method("rotation_quaternion_product")
-reduced_mass = _method("assembly_reduced_mass")
 rotate_vectors = _method("rotation_rotate_vectors")
 rotation_derivatives = _method("rotation_rotation_derivatives")
 select_faces = _method("element_select_faces")
 skew_symmetric = _method("rotation_skew_symmetric")
-solid_mass = _method("element_solid_mass")
 solid_positions = _method("element_solid_positions")
 solid_response = _method("element_solid_response")
 solid_volume = _method("element_solid_volume")

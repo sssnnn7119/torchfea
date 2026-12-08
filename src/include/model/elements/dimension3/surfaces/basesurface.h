@@ -13,17 +13,17 @@ namespace torchfea
 
       public:
         /// Prepares connectivity and reference area weights for the placed surface.
-        /// @param[in] elems Local node indices in surface element order.
-        /// @param[in] nodes Undeformed coordinates of the parent mesh.
-        void initialize(Tensor elems, const Tensor &nodes);
+        /// @param[in] p_elems Local node indices in surface element order.
+        /// @param[in] p_nodes Undeformed coordinates of the parent mesh.
+        void initialize(Tensor p_elems, const Tensor &p_nodes);
         /// Evaluates Cartesian positions at the surface's quadrature points.
-        /// @param[in] nodes Current parent-mesh coordinates.
+        /// @param[in] p_nodes Current parent-mesh coordinates.
         /// @return Cartesian positions in quadrature and element order.
-        Tensor gaussian_points_position(const Tensor &nodes) const;
+        Tensor gaussian_points_position(const Tensor &p_nodes) const;
         /// Evaluates oriented area-weighted normals at the quadrature points.
-        /// @param[in] nodes Current parent-mesh coordinates.
+        /// @param[in] p_nodes Current parent-mesh coordinates.
         /// @return Normal vectors in quadrature and element order.
-        Tensor get_gaussian_normal(const Tensor &nodes) const;
+        Tensor get_gaussian_normal(const Tensor &p_nodes) const;
         /// Returns the reference interpolation and integration rule of this surface.
         /// @return Immutable rule in local node order.
         const ReferenceCell &reference() const;
@@ -49,10 +49,10 @@ namespace torchfea
         explicit BaseSurface(const ReferenceCell &p_rule);
 
       private:
-        Tensor _elems; ///< Local node indices of the integration faces.
-        std::pair<Tensor, Tensor> shape_function_gaussian; ///< Shape values and first derivatives.
-        Tensor gaussian_weight; ///< Quadrature weights in reference order.
-        Tensor det_Jacobian; ///< Reference area Jacobian in quadrature and element order.
+        Tensor m_elems; ///< Local node indices of the integration faces.
+        std::pair<Tensor, Tensor> m_shape_function_gaussian; ///< Shape values and first derivatives.
+        Tensor m_gaussian_weight; ///< Quadrature weights in reference order.
+        Tensor m_det_Jacobian; ///< Reference area Jacobian in quadrature and element order.
         std::reference_wrapper<const ReferenceCell> m_rule;
     };
 

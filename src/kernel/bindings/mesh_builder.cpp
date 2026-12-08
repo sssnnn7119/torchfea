@@ -10,27 +10,27 @@ namespace torchfea
     void MeshBuilder::add_instance(const std::string &p_name, std::span<const double> p_coordinates)
     {
         const size_t count = p_coordinates.size() / 3;
-        if (p_name.empty() || p_coordinates.size() % 3 || count > INT32_MAX / 3 - m_mesh.m_nodes.size() ||
-            !m_mesh.m_instance_sizes.emplace(p_name, count).second)
+        if (p_name.empty() || p_coordinates.size() % 3 || count > INT32_MAX / 3 - this->m_mesh.m_nodes.size() ||
+            !this->m_mesh.m_instance_sizes.emplace(p_name, count).second)
             throw std::invalid_argument("Invalid or duplicate mesh instance " + p_name);
-        m_mesh.m_instance_order.push_back(p_name);
-        m_offsets.emplace_back(p_name, m_mesh.m_nodes.size());
+        this->m_mesh.m_instance_order.push_back(p_name);
+        this->m_offsets.emplace_back(p_name, this->m_mesh.m_nodes.size());
         for (size_t row = 0; row < p_coordinates.size(); row += 3)
         {
             Point point{p_coordinates[row], p_coordinates[row + 1], p_coordinates[row + 2]};
             for (double coordinate : point)
                 if (!std::isfinite(coordinate))
                     throw std::invalid_argument("Nonfinite instance coordinate");
-            m_mesh.m_nodes.push_back(point);
+            this->m_mesh.m_nodes.push_back(point);
         }
     }
 
     void MeshBuilder::add_table(size_t p_instance, const std::string &p_name, const std::string &p_type,
                                 std::span<const int32_t> p_indices)
     {
-        const auto &[instance, offset] = m_offsets.at(p_instance);
-        const auto key = m_mesh.table_name(instance, p_name);
-        const size_t node_count = m_mesh.m_instance_sizes.at(instance);
+        const auto &[instance, offset] = this->m_offsets.at(p_instance);
+        const auto key = this->m_mesh.table_name(instance, p_name);
+        const size_t node_count = this->m_mesh.m_instance_sizes.at(instance);
         std::vector<int32_t> indices;
         indices.reserve(p_indices.size());
         for (int32_t local : p_indices)
@@ -41,7 +41,7 @@ namespace torchfea
         }
         if (p_type.empty())
         {
-            if (!m_mesh.m_node_sets.emplace(key, std::move(indices)).second)
+            if (!this->m_mesh.m_node_sets.emplace(key, std::move(indices)).second)
                 throw std::invalid_argument("Duplicate node set " + p_name);
             return;
         }
@@ -51,26 +51,26 @@ namespace torchfea
             throw std::invalid_argument("Incomplete connectivity in " + p_name);
         if (cell.m_dimension == 3)
         {
-            if (!m_mesh.m_block_types.emplace(key, p_type).second)
+            if (!this->m_mesh.m_block_types.emplace(key, p_type).second)
                 throw std::invalid_argument("Duplicate block " + p_name);
-            m_mesh.m_block_instances.emplace(key, instance);
-            m_mesh.m_cells.emplace(key, std::move(indices));
+            this->m_mesh.m_block_instances.emplace(key, instance);
+            this->m_mesh.m_cells.emplace(key, std::move(indices));
         }
         else
         {
-            auto &triangles = m_mesh.m_surfaces[key];
+            auto &triangles = this->m_mesh.m_surfaces[key];
             for (size_t start = 0; start < indices.size(); start += width)
                 for (const auto &face : cell.m_faces)
                     triangles.push_back(
                         {indices[start + face[0]], indices[start + face[1]], indices[start + face[2]]});
-            auto &faces = m_mesh.m_surface_cells[key][width];
+            auto &faces = this->m_mesh.m_surface_cells[key][width];
             faces.insert(faces.end(), indices.begin(), indices.end());
         }
     }
 
     PlacedMesh MeshBuilder::finish() &&
     {
-        return std::move(m_mesh);
+        return std::move(this->m_mesh);
     }
     std::string MeshBuilder::encode_layout(const PlacedMesh &p_part)
     {
@@ -121,7 +121,7 @@ namespace torchfea
         if (p_nodes.size() > std::numeric_limits<int32_t>::max() / 3)
             throw std::invalid_argument("Too many archived mesh nodes");
         for (const auto &node : p_nodes)
-            if (std::ranges::any_of(node, [](double coordinate) { return !std::isfinite(coordinate); }))
+            if (std::ranges::any_of(node, [](double p_coordinate) { return !std::isfinite(p_coordinate); }))
                 throw std::invalid_argument("Nonfinite archived node coordinate");
 
         PlacedMesh mesh;

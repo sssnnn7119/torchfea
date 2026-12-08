@@ -7,27 +7,30 @@ namespace torchfea
     class NeoHookean : public Materials_Base
     {
       public:
+        /// Returns the material's named constitutive parameters for serialization.
+        Fields _serialize() const override { return {{"_mu", this->m_mu}, {"_kappa", this->m_kappa} , {"type", int64_t{1}}}; }
+
         /// Retains shear and bulk moduli for the quadratic volume law.
         /// @param[in] p_mu Shear modulus.
         /// @param[in] p_kappa Bulk modulus.
         /// @param[in] p_cell_parameters Whether the parameters are indexed by cell.
         NeoHookean(const Tensor &p_mu, const Tensor &p_kappa, bool p_cell_parameters = false);
         /// Computes the Neo-Hookean energy density at each integration point.
-        /// @param[in] p_gradient Deformation gradients in quadrature and cell order.
+        /// @param[in] p_F Deformation gradients in quadrature and cell order.
         /// @return Strain energy density.
-        Tensor strain_energy_density_C3(const Tensor &p_gradient) const;
+        Tensor strain_energy_density_C3(const Tensor &p_F) const;
         /// Computes stress and tangent using optional precomputed kinematic fields.
-        /// @param[in] p_gradient Deformation gradients in quadrature and cell order.
-        /// @param[in] p_determinant Jacobian determinant.
-        /// @param[in] p_isochoric_scale Isochoric scale.
-        /// @param[in] p_inverse Inverse deformation gradient.
-        /// @param[in] p_first_invariant First isochoric invariant.
+        /// @param[in] p_F Deformation gradients in quadrature and cell order.
+        /// @param[in] p_J Jacobian determinant.
+        /// @param[in] p_Jneg Isochoric scale.
+        /// @param[in] p_invF Inverse deformation gradient.
+        /// @param[in] p_I1 First isochoric invariant.
         /// @return Stress and tangent in the editable element convention.
-        std::tuple<Tensor, Tensor> material_Constitutive_C3(const Tensor &p_gradient,
-                                                const std::optional<Tensor> &p_determinant,
-                                                const std::optional<Tensor> &p_isochoric_scale,
-                                                const std::optional<Tensor> &p_inverse,
-                                                const std::optional<Tensor> &p_first_invariant) const;
+        std::tuple<Tensor, Tensor> material_Constitutive_C3(const Tensor &p_F,
+                                                const std::optional<Tensor> &p_J,
+                                                const std::optional<Tensor> &p_Jneg,
+                                                const std::optional<Tensor> &p_invF,
+                                                const std::optional<Tensor> &p_I1) const;
 
       protected:
         /// Retains the moduli and selects the volumetric energy used by the model.
@@ -37,55 +40,50 @@ namespace torchfea
         /// @param[in] p_logarithmic Whether the volumetric energy is quadratic in log(J).
         NeoHookean(const Tensor &p_mu, const Tensor &p_kappa, bool p_cell_parameters, bool p_logarithmic);
 
+      protected:
+        Tensor m_mu;
+        Tensor m_kappa;
+        /// Collects the concrete material's parameters in constitutive argument order.
+        std::vector<Tensor> _parameter_tensors() const override { return {this->m_mu, this->m_kappa}; }
+
       private:
         bool m_logarithmic;
 
         /// Evaluates energy and the requested derivatives for a batch of elements.
-        /// @param[in] p_gradient Deformation gradients in quadrature and cell order.
+        /// @param[in] p_F Deformation gradients in quadrature and cell order.
         /// @param[in] p_parameters Selected shear and bulk modulus fields.
         /// @param[in] p_derivatives Requests first Piola stress.
         /// @param[in] p_tangent Requests the material tangent.
         /// @return Energy density, stress and tangent in the solid integration convention.
-        MaterialResponse evaluate_field(const Tensor &p_gradient, at::TensorList p_parameters,
+        MaterialResponse evaluate_field(const Tensor &p_F, at::TensorList p_parameters,
                                         bool p_derivatives, bool p_tangent) const override;
 
-        /// Evaluates isochoric Neo-Hookean and quadratic volumetric terms.
-        ///
-        /// @param[in] p_gradient Deformation gradients [cell, reference axis, spatial axis].
-        /// @param[in] p_mu Shear modulus per cell.
-        /// @param[in] p_kappa Bulk modulus per cell.
-        /// @param[in] p_derivatives Requests first Piola stress and material tangent.
-        /// @param[in] p_tangent Whether to assemble the tangent as well as the residual.
-        /// @return Energy density and the requested derivatives with respect to the gradient.
-        static MaterialResponse quadratic_response(const Tensor &p_gradient, const Tensor &p_mu,
-                                                   const Tensor &p_kappa, bool p_derivatives,
-                                                   bool p_tangent = true);
         /// Evaluates the neo-Hookean strain-energy density.
         ///
-        /// @param[in] p_gradient Deformation gradient at each integration point.
+        /// @param[in] p_F Deformation gradient at each integration point.
         /// @param[in] p_mu Shear modulus of the material.
         /// @param[in] p_kappa Bulk modulus of the material.
         /// @param[in] p_logarithmic Whether to use the logarithmic volumetric energy.
         /// @return Neo-Hookean strain-energy density.
-        static Tensor energy_kernel(const Tensor &p_gradient, const Tensor &p_mu, const Tensor &p_kappa,
+        static Tensor energy_kernel(const Tensor &p_F, const Tensor &p_mu, const Tensor &p_kappa,
                                     bool p_logarithmic);
         /// Evaluates the neo-Hookean stress and material tangent.
         ///
-        /// @param[in] p_gradient Deformation gradient at each integration point.
+        /// @param[in] p_F Deformation gradient at each integration point.
         /// @param[in] p_mu Shear modulus of the material.
         /// @param[in] p_kappa Bulk modulus of the material.
         /// @param[in] p_logarithmic Whether to use the logarithmic volumetric energy.
-        /// @param[in] p_determinant Determinant of the deformation gradient.
-        /// @param[in] p_isochoric_scale Volume correction for the isochoric response.
-        /// @param[in] p_inverse Whether to apply the inverse mapping.
-        /// @param[in] p_first_invariant First invariant of the deformation tensor.
+        /// @param[in] p_J Determinant of the deformation gradient.
+        /// @param[in] p_Jneg Volume correction for the isochoric response.
+        /// @param[in] p_invF Whether to apply the inverse mapping.
+        /// @param[in] p_I1 First invariant of the deformation tensor.
         /// @return Stress and tangent tensors.
         static std::tuple<Tensor, Tensor>
-        constitutive_kernel(const Tensor &p_gradient, const Tensor &p_mu, const Tensor &p_kappa,
-                            bool p_logarithmic, const std::optional<Tensor> &p_determinant = {},
-                            const std::optional<Tensor> &p_isochoric_scale = {},
-                            const std::optional<Tensor> &p_inverse = {},
-                            const std::optional<Tensor> &p_first_invariant = {});
+        constitutive_kernel(const Tensor &p_F, const Tensor &p_mu, const Tensor &p_kappa,
+                            bool p_logarithmic, const std::optional<Tensor> &p_J = {},
+                            const std::optional<Tensor> &p_Jneg = {},
+                            const std::optional<Tensor> &p_invF = {},
+                            const std::optional<Tensor> &p_I1 = {});
     };
 
     /// Uses logarithmic volumetric energy with the Neo-Hookean isochoric response.
@@ -112,48 +110,48 @@ namespace torchfea
     {
       public:
         /// Computes strain energy density at each integration point.
-        /// @param[in] p_gradient Deformation gradients [quadrature, cell, spatial, reference].
-        /// @param[in] p_determinant Optional determinant of the deformation gradients.
+        /// @param[in] p_F Deformation gradients [quadrature, cell, spatial, reference].
+        /// @param[in] p_J Optional determinant of the deformation gradients.
         /// @return One energy density per quadrature point and cell.
-        Tensor strain_energy_density_C3(const Tensor &p_gradient,
-                                     const std::optional<Tensor> &p_determinant = {}) const;
+        Tensor strain_energy_density_C3(const Tensor &p_F,
+                                     const std::optional<Tensor> &p_J = {}) const;
         /// Computes transposed first Piola stress and its consistent tangent.
-        /// @param[in] p_gradient Deformation gradients in quadrature and cell order.
-        /// @param[in] p_determinant Optional determinant of the deformation gradients.
-        /// @param[in] p_inverse Optional inverse deformation gradients.
+        /// @param[in] p_F Deformation gradients in quadrature and cell order.
+        /// @param[in] p_J Optional determinant of the deformation gradients.
+        /// @param[in] p_invF Optional inverse deformation gradients.
         /// @return Stress and tangent in the editable element convention.
-        std::tuple<Tensor, Tensor> material_Constitutive_C3(const Tensor &p_gradient,
-                                                const std::optional<Tensor> &p_determinant = {},
-                                                const std::optional<Tensor> &p_inverse = {}) const;
+        std::tuple<Tensor, Tensor> material_Constitutive_C3(const Tensor &p_F,
+                                                const std::optional<Tensor> &p_J = {},
+                                                const std::optional<Tensor> &p_invF = {}) const;
 
       protected:
         using Materials_Base::Materials_Base;
         /// Computes the energy using the parameters selected for this batch.
         /// @param[in] p_parameters Constitutive parameters.
-        /// @param[in] p_gradient Deformation gradients in quadrature and cell order.
-        /// @param[in] p_determinant Optional deformation determinants.
+        /// @param[in] p_F Deformation gradients in quadrature and cell order.
+        /// @param[in] p_J Optional deformation determinants.
         /// @return One energy density per quadrature point and cell.
-        virtual Tensor energy_field(at::TensorList p_parameters, const Tensor &p_gradient,
-                                    const std::optional<Tensor> &p_determinant) const;
+        virtual Tensor energy_field(at::TensorList p_parameters, const Tensor &p_F,
+                                    const std::optional<Tensor> &p_J) const;
         /// Computes the constitutive fields using the parameters selected for this batch.
         /// @param[in] p_parameters Constitutive parameters.
-        /// @param[in] p_gradient Deformation gradients in quadrature and cell order.
-        /// @param[in] p_determinant Optional deformation determinants.
-        /// @param[in] p_inverse Optional inverse deformation gradients.
+        /// @param[in] p_F Deformation gradients in quadrature and cell order.
+        /// @param[in] p_J Optional deformation determinants.
+        /// @param[in] p_invF Optional inverse deformation gradients.
         /// @return Transposed first Piola stress and its consistent tangent.
         virtual std::tuple<Tensor, Tensor>
-        constitutive_field(at::TensorList p_parameters, const Tensor &p_gradient,
-                           const std::optional<Tensor> &p_determinant,
-                           const std::optional<Tensor> &p_inverse) const;
+        constitutive_field(at::TensorList p_parameters, const Tensor &p_F,
+                           const std::optional<Tensor> &p_J,
+                           const std::optional<Tensor> &p_invF) const;
 
       private:
         /// Adapts the constitutive fields to the numerical solid integration convention.
-        /// @param[in] p_gradient Deformation gradients in quadrature and cell order.
+        /// @param[in] p_F Deformation gradients in quadrature and cell order.
         /// @param[in] p_parameters Constitutive parameters selected for the batch.
         /// @param[in] p_derivatives Requests the first Piola stress.
         /// @param[in] p_tangent Requests the material tangent.
         /// @return Energy density, stress and tangent.
-        MaterialResponse evaluate_field(const Tensor &p_gradient, at::TensorList p_parameters,
+        MaterialResponse evaluate_field(const Tensor &p_F, at::TensorList p_parameters,
                                         bool p_derivatives, bool p_tangent) const override;
 
       protected:
@@ -178,11 +176,21 @@ namespace torchfea
     class MooneyRivlin final : public _InvariantHyperelastic
     {
       public:
+        /// Returns the material's named constitutive parameters for serialization.
+        Fields _serialize() const override { return {{"c10", this->m_c10}, {"c01", this->m_c01}, {"kappa", this->m_kappa}}; }
+
         /// Retains the MooneyRivlin parameters.
         /// @param[in] p_c10 First modified-invariant coefficient.
         /// @param[in] p_c01 Second modified-invariant coefficient.
         /// @param[in] p_kappa Bulk modulus.
         MooneyRivlin(const Tensor &p_c10, const Tensor &p_c01, const Tensor &p_kappa);
+
+      protected:
+        Tensor m_c10;
+        Tensor m_c01;
+        Tensor m_kappa;
+        /// Collects the concrete material's parameters in constitutive argument order.
+        std::vector<Tensor> _parameter_tensors() const override { return {this->m_c10, this->m_c01, this->m_kappa}; }
 
       private:
         /// Computes the energy and its first and second invariant derivatives.
@@ -199,12 +207,23 @@ namespace torchfea
     class Yeoh final : public _InvariantHyperelastic
     {
       public:
+        /// Returns the material's named constitutive parameters for serialization.
+        Fields _serialize() const override { return {{"c1", this->m_c1}, {"c2", this->m_c2}, {"c3", this->m_c3}, {"kappa", this->m_kappa}}; }
+
         /// Retains the Yeoh parameters.
         /// @param[in] p_c1 Linear invariant coefficient.
         /// @param[in] p_c2 Quadratic invariant coefficient.
         /// @param[in] p_c3 Cubic invariant coefficient.
         /// @param[in] p_kappa Bulk modulus.
         Yeoh(const Tensor &p_c1, const Tensor &p_c2, const Tensor &p_c3, const Tensor &p_kappa);
+
+      protected:
+        Tensor m_c1;
+        Tensor m_c2;
+        Tensor m_c3;
+        Tensor m_kappa;
+        /// Collects the concrete material's parameters in constitutive argument order.
+        std::vector<Tensor> _parameter_tensors() const override { return {this->m_c1, this->m_c2, this->m_c3, this->m_kappa}; }
 
       private:
         /// Computes the energy and its first and second invariant derivatives.
@@ -221,11 +240,21 @@ namespace torchfea
     class Gent final : public _InvariantHyperelastic
     {
       public:
+        /// Returns the material's named constitutive parameters for serialization.
+        Fields _serialize() const override { return {{"mu", this->m_mu}, {"Jm", this->m_Jm}, {"kappa", this->m_kappa}}; }
+
         /// Retains the Gent parameters.
         /// @param[in] p_mu Shear modulus.
         /// @param[in] p_limit Limiting modified first invariant.
         /// @param[in] p_kappa Bulk modulus.
         Gent(const Tensor &p_mu, const Tensor &p_limit, const Tensor &p_kappa);
+
+      protected:
+        Tensor m_mu;
+        Tensor m_Jm;
+        Tensor m_kappa;
+        /// Collects the concrete material's parameters in constitutive argument order.
+        std::vector<Tensor> _parameter_tensors() const override { return {this->m_mu, this->m_Jm, this->m_kappa}; }
 
       private:
         /// Computes the energy and its first and second invariant derivatives.
@@ -242,11 +271,21 @@ namespace torchfea
     class ArrudaBoyce final : public _InvariantHyperelastic
     {
       public:
+        /// Returns the material's named constitutive parameters for serialization.
+        Fields _serialize() const override { return {{"mu", this->m_mu}, {"N", this->m_N}, {"kappa", this->m_kappa}}; }
+
         /// Retains the ArrudaBoyce parameters.
         /// @param[in] p_mu Shear modulus.
         /// @param[in] p_chain_segments Number of chain segments.
         /// @param[in] p_kappa Bulk modulus.
         ArrudaBoyce(const Tensor &p_mu, const Tensor &p_chain_segments, const Tensor &p_kappa);
+
+      protected:
+        Tensor m_mu;
+        Tensor m_N;
+        Tensor m_kappa;
+        /// Collects the concrete material's parameters in constitutive argument order.
+        std::vector<Tensor> _parameter_tensors() const override { return {this->m_mu, this->m_N, this->m_kappa}; }
 
       private:
         /// Computes the energy and its first and second invariant derivatives.
@@ -264,29 +303,39 @@ namespace torchfea
     class Ogden final : public _InvariantHyperelastic
     {
       public:
+        /// Returns the material's named constitutive parameters for serialization.
+        Fields _serialize() const override { return {{"mu", this->m_mu}, {"alpha", this->m_alpha}, {"kappa", this->m_kappa}}; }
+
         /// Retains the Ogden parameters.
         /// @param[in] p_mu Vector of shear coefficients.
         /// @param[in] p_alpha Vector of principal-stretch exponents.
         /// @param[in] p_kappa Bulk modulus.
         Ogden(const Tensor &p_mu, const Tensor &p_alpha, const Tensor &p_kappa);
 
+      protected:
+        Tensor m_mu;
+        Tensor m_alpha;
+        Tensor m_kappa;
+        /// Collects the concrete material's parameters in constitutive argument order.
+        std::vector<Tensor> _parameter_tensors() const override { return {this->m_mu, this->m_alpha, this->m_kappa}; }
+
       private:
         /// Computes energy from principal stretches.
         /// @param[in] p_parameters Ogden coefficients and exponents with bulk modulus.
-        /// @param[in] p_gradient Deformation gradients in quadrature and cell order.
-        /// @param[in] p_determinant Optional deformation determinants.
+        /// @param[in] p_F Deformation gradients in quadrature and cell order.
+        /// @param[in] p_J Optional deformation determinants.
         /// @return One energy density per quadrature point and cell.
-        Tensor energy_field(at::TensorList p_parameters, const Tensor &p_gradient,
-                            const std::optional<Tensor> &p_determinant) const override;
+        Tensor energy_field(at::TensorList p_parameters, const Tensor &p_F,
+                            const std::optional<Tensor> &p_J) const override;
         /// Computes the spectral stress and consistent material tangent.
         /// @param[in] p_parameters Ogden coefficients and exponents with bulk modulus.
-        /// @param[in] p_gradient Deformation gradients in quadrature and cell order.
-        /// @param[in] p_determinant Optional deformation determinants.
-        /// @param[in] p_inverse Optional inverse deformation gradients.
+        /// @param[in] p_F Deformation gradients in quadrature and cell order.
+        /// @param[in] p_J Optional deformation determinants.
+        /// @param[in] p_invF Optional inverse deformation gradients.
         /// @return Transposed first Piola stress and material tangent.
-        std::tuple<Tensor, Tensor> constitutive_field(at::TensorList p_parameters, const Tensor &p_gradient,
-                                                      const std::optional<Tensor> &p_determinant,
-                                                      const std::optional<Tensor> &p_inverse) const override;
+        std::tuple<Tensor, Tensor> constitutive_field(at::TensorList p_parameters, const Tensor &p_F,
+                                                      const std::optional<Tensor> &p_J,
+                                                      const std::optional<Tensor> &p_invF) const override;
         /// Identifies spectral coefficients shared by the material.
         /// @param[in] p_index Position in constitutive argument order.
         /// @return Whether the parameter contains one entry per Ogden term.

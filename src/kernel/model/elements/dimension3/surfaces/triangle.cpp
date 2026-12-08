@@ -2,7 +2,7 @@
 
 namespace torchfea
 {
-    T3::T3() : BaseSurface(rule()) {}
+    T3::T3() : BaseSurface(T3::rule()) {}
 
     const ReferenceCell &T3::rule()
     {
@@ -14,7 +14,7 @@ namespace torchfea
         return cell;
     }
 
-    T6::T6() : BaseSurface(rule()) {}
+    T6::T6() : BaseSurface(T6::rule()) {}
 
     const ReferenceCell &T6::rule()
     {

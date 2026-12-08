@@ -14,7 +14,7 @@ namespace torchfea
             std::vector<Edge> m_edges;
         };
         /// Returns the interpolation node order for one linear Abaqus solid.
-        const QuadraticRule &quadratic_rule(const std::string &type)
+        const QuadraticRule &quadratic_rule(const std::string &p_type)
         {
             static const QuadraticRule tetra{4, "C3D10", {{0, 1}, {1, 2}, {0, 2}, {0, 3}, {1, 3}, {2, 3}}};
             static const QuadraticRule wedge{
@@ -33,13 +33,13 @@ namespace torchfea
                                               {1, 5},
                                               {2, 6},
                                               {3, 7}}};
-            if (type == "C3D4")
+            if (p_type == "C3D4")
                 return tetra;
-            if (type == "C3D6")
+            if (p_type == "C3D6")
                 return wedge;
-            if (type == "C3D8" || type == "C3D8R")
+            if (p_type == "C3D8" || p_type == "C3D8R")
                 return brick;
-            TORCH_CHECK_VALUE(false, "Unsupported linear element type: ", type);
+            TORCH_CHECK_VALUE(false, "Unsupported linear element type: ", p_type);
         }
     }
     std::tuple<Tensor, std::vector<std::string>, std::vector<Tensor>, Tensor, std::vector<Tensor>>
@@ -123,9 +123,9 @@ namespace torchfea
         const auto rows = cells.accessor<int64_t, 2>();
         struct Face
         {
-            int64_t row;
-            size_t side;
-            bool shared;
+            int64_t m_row;
+            size_t m_side;
+            bool m_shared;
         };
         std::map<std::vector<int64_t>, Face> faces;
         for (int64_t row = 0; row < cells.size(0); ++row)
@@ -137,12 +137,12 @@ namespace torchfea
                 std::sort(nodes.begin(), nodes.end());
                 auto [it, inserted] = faces.try_emplace(std::move(nodes), Face{row, side, false});
                 if (!inserted)
-                    it->second.shared = true;
+                    it->second.m_shared = true;
             }
         std::vector<std::vector<int64_t>> exterior(cell.m_faces.size());
         for (const auto &[nodes, face] : faces)
-            if (!face.shared)
-                exterior[face.side].push_back(face.row);
+            if (!face.m_shared)
+                exterior[face.m_side].push_back(face.m_row);
         std::vector<Tensor> result;
         for (auto &side : exterior)
         {

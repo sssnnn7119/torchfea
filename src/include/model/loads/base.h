@@ -19,9 +19,9 @@ namespace torchfea
     };
 
     /// Returns the number of prescribed scalar parameters for a built-in load.
-    /// @param[in] kind Load type supplied by the caller or archive.
+    /// @param[in] p_kind Load type supplied by the caller or archive.
     /// @return Expected length of the parameter tensor.
-    size_t load_parameter_count(LoadKind kind);
+    size_t load_parameter_count(LoadKind p_kind);
 
     /// Owns a prescribed load and its initialized integration data.
     class BaseLoad : public BaseObj
@@ -35,7 +35,7 @@ namespace torchfea
         virtual std::shared_ptr<BaseLoad> clone() const = 0;
         /// Returns the current parameters.
         /// @return Borrowed parameter tensor retaining design derivatives.
-        const Tensor &parameters() const { return _parameters; }
+        const Tensor &parameters() const { return this->m_parameters; }
         /// Borrows the contiguous CPU parameters of a registered load.
         /// @return Prescribed values in load parameter order.
         std::span<const double> values() const;
@@ -60,14 +60,14 @@ namespace torchfea
         void initialize(const Assembly &p_assembly) override = 0;
 
         /// Returns the applied force and its derivative in the full RGC layout.
-        /// @param[in] RGC Redundant coordinate fields in assembly order.
-        /// @param[in] if_onlyforce Omits the tangent when true.
+        /// @param[in] p_RGC Redundant coordinate fields in assembly order.
+        /// @param[in] p_if_onlyforce Omits the tangent when true.
         /// @return Force indices and values, followed by COO tangent indices and values when requested.
-        virtual std::vector<Tensor> get_stiffness(at::TensorList RGC, bool if_onlyforce = false) const;
+        virtual std::vector<Tensor> get_stiffness(at::TensorList p_RGC, bool p_if_onlyforce = false) const;
         /// Returns the conservative work of the load on the supplied state.
-        /// @param[in] RGC Redundant coordinate fields in assembly order.
+        /// @param[in] p_RGC Redundant coordinate fields in assembly order.
         /// @return Scalar work, or an undefined tensor for a nonconservative load.
-        virtual Tensor get_potential_energy(at::TensorList RGC) const;
+        virtual Tensor get_potential_energy(at::TensorList p_RGC) const;
         /// Reports that an undeformed force is specific to the load type.
         /// @throws std::logic_error Always, unless reimplemented by a concrete class.
         static Tensor get_F0();
@@ -75,24 +75,24 @@ namespace torchfea
         ~BaseLoad() override = default;
 
       protected:
-        Tensor _indices_matrix; ///< COO tangent coordinates declared by the load.
-        Tensor _indices_force; ///< RGC indices of the load's applied force.
-        Tensor _index_matrix_coalesce; ///< Mapping from local tangent entries to sparse slots.
-        Tensor _parameters; ///< Prescribed parameters retained by the load.
+        Tensor m_indices_matrix; ///< COO tangent coordinates declared by the load.
+        Tensor m_indices_force; ///< RGC indices of the load's applied force.
+        Tensor m_index_matrix_coalesce; ///< Mapping from local tangent entries to sparse slots.
+        Tensor m_parameters; ///< Prescribed parameters retained by the load.
 
         /// Stores the concrete load's prescribed parameters.
         /// @param[in] p_parameters Parameter tensor retained by the load.
         explicit BaseLoad(Tensor p_parameters);
 
         /// Computes the force and optional tangent of the concrete load.
-        /// @param[in] RGC Redundant coordinate fields in assembly order.
-        /// @param[in] if_onlyforce Omits the tangent when true.
+        /// @param[in] p_RGC Redundant coordinate fields in assembly order.
+        /// @param[in] p_if_onlyforce Omits the tangent when true.
         /// @return Force indices and values, followed by the optional sparse tangent.
-        virtual std::vector<Tensor> _get_stiffness(at::TensorList RGC, bool if_onlyforce) const = 0;
+        virtual std::vector<Tensor> _get_stiffness(at::TensorList p_RGC, bool p_if_onlyforce) const = 0;
         /// Computes the work of the concrete load.
-        /// @param[in] RGC Redundant coordinate fields in assembly order.
+        /// @param[in] p_RGC Redundant coordinate fields in assembly order.
         /// @return Scalar load work.
-        virtual Tensor _get_potential_energy(at::TensorList RGC) const = 0;
+        virtual Tensor _get_potential_energy(at::TensorList p_RGC) const = 0;
 
     };
 
@@ -102,30 +102,30 @@ namespace torchfea
       public:
         /// Returns the current continuation factor.
         /// @return Scalar or scalar tensor weighting the applied load.
-        const std::variant<double, Tensor> &continuation_factor() const { return _continuation_factor; }
+        const std::variant<double, Tensor> &continuation_factor() const { return this->m_continuation_factor; }
         /// Stores the factor used by the next continuation evaluation.
-        /// @param[in] value Scalar or scalar tensor weighting the applied load.
-        void continuation_factor(std::variant<double, Tensor> value);
+        /// @param[in] p_value Scalar or scalar tensor weighting the applied load.
+        void continuation_factor(std::variant<double, Tensor> p_value);
         /// Returns the applied force and tangent scaled by the continuation factor.
-        /// @param[in] RGC Redundant coordinate fields in assembly order.
-        /// @param[in] if_onlyforce Omits the tangent when true.
+        /// @param[in] p_RGC Redundant coordinate fields in assembly order.
+        /// @param[in] p_if_onlyforce Omits the tangent when true.
         /// @return Scaled forces and optional sparse tangent in full RGC order.
-        std::vector<Tensor> get_stiffness(at::TensorList RGC, bool if_onlyforce = false) const override;
+        std::vector<Tensor> get_stiffness(at::TensorList p_RGC, bool p_if_onlyforce = false) const override;
         /// Returns the work scaled by the continuation factor.
-        /// @param[in] RGC Redundant coordinate fields in assembly order.
+        /// @param[in] p_RGC Redundant coordinate fields in assembly order.
         /// @return Scaled scalar work.
-        Tensor get_potential_energy(at::TensorList RGC) const override;
+        Tensor get_potential_energy(at::TensorList p_RGC) const override;
 
       protected:
         using BaseLoad::BaseLoad;
 
       private:
-        std::variant<double, Tensor> _continuation_factor = 1.0; ///< Current fraction of the prescribed load.
+        std::variant<double, Tensor> m_continuation_factor = 1.0; ///< Current fraction of the prescribed load.
 
         /// Converts the continuation factor to the device and precision of the response.
-        /// @param[in] reference Force, tangent or energy tensor.
+        /// @param[in] p_reference Force, tangent or energy tensor.
         /// @return Scalar factor on the reference device and dtype.
-        Tensor _factor_like(const Tensor &reference) const;
+        Tensor _factor_like(const Tensor &p_reference) const;
     };
 
 } // namespace torchfea

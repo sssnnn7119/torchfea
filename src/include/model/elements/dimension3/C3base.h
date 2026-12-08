@@ -17,12 +17,12 @@ namespace torchfea
                         const std::optional<MaterialRegion> &p_region = {}, bool p_with_tangent = true) override;
 
         /// Computes the quadrature-weighted energy and requested nodal derivatives.
-        /// @param[in] p_positions Current Cartesian coordinates [cell, node, axis].
+        /// @param[in] p_U Nodal displacements [cell, node, axis].
         /// @param[in] p_first_cell First cell of this batch in the block.
         /// @param[in] p_derivatives Requests the cell residual.
         /// @param[in] p_tangent Requests the cell tangent when derivatives are enabled.
         /// @return Per-cell energy, residual and tangent in node-major order.
-        CellEvaluation evaluate(const Tensor &p_positions, int64_t p_first_cell, bool p_derivatives,
+        CellEvaluation evaluate(const Tensor &p_U, int64_t p_first_cell, bool p_derivatives,
                                 bool p_tangent = true) const override;
 
         /// Prepares the editable block's reference quadrature and sparse assembly indices.
@@ -44,20 +44,17 @@ namespace torchfea
         };
         struct ReferenceGeometry
         {
-            Tensor m_nodes, m_inverse, m_shape_gradient, m_volume;
+            Tensor m_nodes, m_shape_gradient, m_volume;
         };
 
         const ReferenceCell &m_cell;
         ReferenceGeometry m_reference;
 
-        /// Evaluates the constant-gradient path for a linear tetrahedron.
-        /// @param[in] p_positions Current Cartesian coordinates [cell, node, axis].
-        /// @param[in] p_first_cell First cell of this batch in the block.
-        /// @param[in] p_derivatives Requests the cell residual.
-        /// @param[in] p_tangent Requests the cell tangent when derivatives are enabled.
-        /// @return Per-cell energy, residual and tangent in node-major order.
-        CellEvaluation evaluate_constant_gradient(const Tensor &p_positions, int64_t p_first_cell,
-                                                  bool p_derivatives, bool p_tangent) const;
+        /// Forms I + grad(U) by accumulating node contributions in connectivity order.
+        /// @param[in] p_U Element displacements of shape [element, node, axis].
+        /// @return Deformation gradients of shape [gauss, element, 3, 3].
+        Tensor get_deformation_gradient(const Tensor &p_U) const;
+
         /// Builds sparse indices in component-major order for the editable block's response.
         /// @param[in] p_cells Zero-based local connectivity of shape [cell_count, nodes_per_cell].
         /// @return Flattened force rows, unique COO matrix coordinates and the coalescing map.

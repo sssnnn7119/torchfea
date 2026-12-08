@@ -1,10 +1,16 @@
 #pragma once
+#include <ATen/core/Tensor.h>
+#include <optional>
+#include <string>
 
 namespace torchfea
 {
-    /// Records diagnostics common to static and dynamic solver results.
+    /// Stores the equilibrium coordinates and the identities shared by solver results.
     struct BaseResult
     {
-        double total_time = 0;
+        bool m_converged = false;
+        std::optional<std::string> m_model_hash;
+        std::optional<std::string> m_compatibility_hash;
+        at::Tensor m_GC;
     };
 } // namespace torchfea

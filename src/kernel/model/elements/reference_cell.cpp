@@ -109,36 +109,36 @@ namespace torchfea
 
     std::pair<Tensor, Tensor> ReferenceCell::shape_functions() const
     {
-        const auto powers = polynomial_powers(m_dimension);
-        const int64_t points = m_points.size(), width = m_coefficients.size();
+        const auto powers = polynomial_powers(this->m_dimension);
+        const int64_t points = this->m_points.size(), width = this->m_coefficients.size();
         auto n = at::zeros({points, width}, at::kDouble);
-        auto dn = at::zeros({points, m_dimension, width}, at::kDouble);
+        auto dn = at::zeros({points, this->m_dimension, width}, at::kDouble);
         auto values = n.accessor<double, 2>();
         auto gradients = dn.accessor<double, 3>();
         for (int64_t g = 0; g < points; ++g)
             for (int64_t node = 0; node < width; ++node)
-                for (size_t term = 0; term < m_coefficients[node].size(); ++term)
+                for (size_t term = 0; term < this->m_coefficients[node].size(); ++term)
                 {
-                    const double coefficient = m_coefficients[node][term];
+                    const double coefficient = this->m_coefficients[node][term];
                     if (coefficient == 0)
                         continue;
-                    const auto monomial = [&](int derivative) {
+                    const auto monomial = [&](int p_derivative) {
                         double value = coefficient;
-                        for (int axis = 0; axis < m_dimension; ++axis)
+                        for (int axis = 0; axis < this->m_dimension; ++axis)
                         {
                             int power = powers[term][axis];
-                            if (axis == derivative)
+                            if (axis == p_derivative)
                             {
                                 if (power == 0)
                                     return 0.0;
                                 value *= power--;
                             }
-                            value *= std::pow(m_points[g][axis], power);
+                            value *= std::pow(this->m_points[g][axis], power);
                         }
                         return value;
                     };
                     values[g][node] += monomial(-1);
-                    for (int axis = 0; axis < m_dimension; ++axis)
+                    for (int axis = 0; axis < this->m_dimension; ++axis)
                         gradients[g][axis][node] += monomial(axis);
                 }
         return {n, dn};

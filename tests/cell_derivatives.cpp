@@ -24,7 +24,7 @@ namespace
     void check_controller_initializes_assembly()
     {
         FEAController controller;
-        auto &assembly = controller.assembly;
+        auto &assembly = controller.m_assembly;
         const auto part = c10::make_intrusive<DefinitionFields>("Part");
         initialize_part(*part, points(std::vector<Point>{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}}));
         part->set_index_set(&MeshSetsMembers::m_set_nodes, "base", at::tensor({0, 1, 2}, at::kLong));
@@ -62,8 +62,8 @@ namespace
         const auto first = controller.solve();
         load->set_load_parameters(at::tensor({0., 0., 2.}, at::kDouble));
         const auto second = controller.solve(std::nullopt, {}, false);
-        if (!first.converged || !second.converged || assembly.offsets().back() != 12 ||
-            first.GC.size() != 3 || second.GC.size() != 3 || first.GC[2] <= 0 || second.GC[2] <= first.GC[2])
+        if (!first.m_converged || !second.m_converged || assembly.offsets().back() != 12 ||
+            first.m_GC.numel() != 3 || second.m_GC.numel() != 3 || first.m_GC[2].item<double>() <= 0 || second.m_GC[2].item<double>() <= first.m_GC[2].item<double>())
             throw std::runtime_error("Controller solve did not initialize the editable assembly and current loads");
     }
 
@@ -115,6 +115,31 @@ namespace
         }
     }
 
+    /// Checks every assembled solid force and tangent column against central differences.
+    /// @param[in] p_element Initialized whole element block.
+    /// @param[in] p_U Nodal displacements shared by all elements.
+    void check_solid_derivatives(const BaseElement &p_element, const Tensor &p_U)
+    {
+        const auto response = p_element.structural_Force(p_U);
+        const auto R = p_U.new_zeros({p_U.numel()}).scatter_add(0, response[0], response[1]);
+        const auto K = at::sparse_coo_tensor(response[2], response[3], {p_U.numel(), p_U.numel()},
+                                            response[3].options().layout(at::kSparse)).to_dense();
+        constexpr double step = 1e-6;
+        for (int64_t i = 0; i < p_U.numel(); ++i)
+        {
+            auto delta = at::zeros_like(p_U).flatten();
+            delta[i] = step;
+            const auto plus = p_element.structural_Force(p_U + delta.view_as(p_U), {}, true);
+            const auto minus = p_element.structural_Force(p_U - delta.view_as(p_U), {}, true);
+            const auto dR = (p_U.new_zeros({p_U.numel()}).scatter_add(0, plus[0], plus[1]) -
+                             p_U.new_zeros({p_U.numel()}).scatter_add(0, minus[0], minus[1])) / (2 * step);
+            const auto dE = (p_element.potential_Energy(p_U + delta.view_as(p_U)) -
+                             p_element.potential_Energy(p_U - delta.view_as(p_U))) / (2 * step);
+            if (!at::allclose(R[i], dE, 1e-7, 1e-9) || !at::allclose(K.select(1, i), dR, 1e-7, 1e-9))
+                throw std::runtime_error("Whole-block solid response failed central differences");
+        }
+    }
+
     /// Checks the assembled response for shared nodes and a rotated displacement frame.
     /// @param[in] p_element Initialized block with connected cells.
     /// @param[in] p_RGC Nodal displacements in the rotated frame.
@@ -158,21 +183,18 @@ int main()
         const std::vector<Point> moved{
             {0.1, 0.2, 0.0}, {1.3, -0.1, 0.0}, {0.2, 0.85, 0.0}, {0.4, 0.1, 0.92}, {0.1, 0.2, 1.8}};
         const auto deformed = points(moved);
-        check_derivatives(std::bind_front(&BaseElement::evaluate, std::cref(tetrahedra)),
-                          deformed.index({tetrahedra.cells()}));
+        check_solid_derivatives(tetrahedra, deformed - reference);
         check_assembled_derivatives(tetrahedra, deformed - reference);
         ElementBlock linear = solids;
         linear.m_material = ElementBlock::Material::linear_elastic;
         C3D4 elastic;
         elastic.initialize(linear, reference);
-        check_derivatives(std::bind_front(&BaseElement::evaluate, std::cref(elastic)),
-                          deformed.index({elastic.cells()}));
+        check_solid_derivatives(elastic, deformed - reference);
         const MaterialRegion region{"invariant", "MooneyRivlin", {},
                                     {at::tensor({0.2, 0.3}, at::kDouble), at::tensor(0.1, at::kDouble),
                                      at::tensor(4.0, at::kDouble)}, true};
         const auto assigned = make_element(solids, reference, region);
-        check_derivatives(std::bind_front(&BaseElement::evaluate, std::cref(*assigned)),
-                          deformed.index({assigned->cells()}));
+        check_solid_derivatives(*assigned, deformed - reference);
         // Include a face in a plane through the origin and both orientations of an off-plane face.
         const auto faces = connectivity(std::vector<Face>{{0, 1, 2}, {1, 2, 3}, {1, 3, 2}});
         const auto positions = deformed.index({faces});

@@ -31,9 +31,9 @@ namespace torchfea
         };
 
         /// Converts a persistent object field to a value in the native model archive.
-        /// @param[in] field Scalar, shape vector or numeric tensor returned by the object.
+        /// @param[in] p_field Scalar, shape vector or numeric tensor returned by the object.
         /// @return JSON value encoded as part of the model fields.
-        nlohmann::json encode_field(const Serializable::Field &field)
+        nlohmann::json encode_field(const Serializable::Field &p_field)
         {
             return std::visit([](const auto &p_value) -> nlohmann::json {
                 using Value = std::decay_t<decltype(p_value)>;
@@ -45,27 +45,63 @@ namespace torchfea
                 }
                 else if constexpr (std::is_same_v<Value, std::monostate>)
                     return nullptr;
+                else if constexpr (std::is_same_v<Value, c10::IValue>)
+                    throw std::logic_error("Nested definitions use the structured archive record");
                 else if constexpr (std::is_same_v<Value, Serializable::Flags> ||
                                    std::is_same_v<Value, Serializable::NamedTensors>)
                     throw std::logic_error("Work conditions belong to a result archive");
                 else
                     return p_value;
-            }, field);
+            }, p_field);
         }
     } // namespace
 
+    FEAController::FEAController(const FEAController &p_other)
+        : m_assembly(p_other.m_assembly.analysis_copy()),
+          m_solver(p_other.m_solver ? p_other.m_solver->clone() : nullptr), m_model_hash(p_other.m_model_hash) {}
+
+    FEAController &FEAController::operator=(const FEAController &p_other)
+    {
+        if (this != &p_other)
+        {
+            FEAController copy(p_other);
+            *this = std::move(copy);
+        }
+        return *this;
+    }
+
+    Serializable::Fields FEAController::_serialize() const
+    {
+        return {{"assembly", Serializable::_serialize_obj(this->m_assembly._serialize())},
+                {"solver", this->m_solver ? Serializable::_serialize_obj(this->m_solver->_serialize()) : c10::IValue{}}};
+    }
+
+    StaticImplicitSolver &FEAController::static_solver()
+    {
+        TORCH_CHECK_VALUE(this->m_solver, "Configure a static solver before this operation");
+        return dynamic_cast<StaticImplicitSolver &>(*this->m_solver);
+    }
+
+    const StaticImplicitSolver &FEAController::static_solver() const
+    {
+        TORCH_CHECK_VALUE(this->m_solver, "Configure a static solver before this operation");
+        return dynamic_cast<const StaticImplicitSolver &>(*this->m_solver);
+    }
+
     void FEAController::initialize()
     {
-        assembly.initialize();
+        this->m_assembly.initialize();
     }
     StaticResult FEAController::solve(std::optional<std::reference_wrapper<std::ostream>> p_log,
-                                      const Tensor &p_initial, bool if_initialize)
+                                      const Tensor &p_initial, bool p_if_initialize)
     {
-        if (if_initialize)
-            initialize();
+        if (p_if_initialize)
+            this->initialize();
         else
-            assembly.refresh_coordinates();
-        return solver.solve(assembly, p_initial, p_log);
+            this->m_assembly.refresh_coordinates();
+        TORCH_CHECK_VALUE(this->m_solver, "Configure a solver before solving the model");
+        this->m_solver->initialize(this->m_assembly);
+        return this->m_solver->solve(this->m_assembly, p_initial, p_log);
     }
 
     void FEAController::save_model(const std::filesystem::path &p_path, bool p_include_source,
@@ -73,15 +109,15 @@ namespace torchfea
                                    Archive::Fields p_metadata) const
     {
         std::ostringstream output_stream;
-        output_stream << std::setprecision(17) << "solver " << solver.tol_error << ' '
-                      << solver.maximum_iteration << '\n';
-        const auto &controls = solver.m_continuation;
-        output_stream << "continuation " << controls.m_initial << ' ' << controls.m_maximum << ' '
-                      << controls.m_minimum << ' ' << controls.m_cutback << ' ' << controls.m_growth << ' '
-                      << controls.m_max_cutbacks << '\n';
-        for (const auto &name : assembly.m_disabled_instances)
+        output_stream << std::setprecision(17) << "solver " << this->static_solver().m_tol_error << ' '
+                      << this->static_solver().m_maximum_iteration << '\n';
+        const auto &controls = this->static_solver();
+        output_stream << "continuation " << controls.m_initial_increment << ' ' << controls.m_maximum_increment << ' '
+                      << controls.m_minimum_increment << ' ' << controls.m_cutback_factor << ' ' << controls.m_growth_factor << ' '
+                      << controls.m_maximum_cutbacks << '\n';
+        for (const auto &name : this->m_assembly.m_disabled_instances)
             output_stream << "disabled_instance " << std::quoted(name) << '\n';
-        for (const auto &[name, nodes] : assembly.m_node_set_changes)
+        for (const auto &[name, nodes] : this->m_assembly.m_node_set_changes)
         {
             output_stream << "node_set " << std::quoted(name) << ' '
                           << (nodes ? static_cast<int64_t>(nodes->size()) : -1);
@@ -90,7 +126,7 @@ namespace torchfea
                     output_stream << ' ' << row;
             output_stream << '\n';
         }
-        for (const auto &[type, regions] : assembly.m_material_overrides)
+        for (const auto &[type, regions] : this->m_assembly.m_material_overrides)
         {
             output_stream << "material_block " << std::quoted(type) << '\n';
             for (const auto &region : regions)
@@ -114,7 +150,7 @@ namespace torchfea
             }
         }
         auto loads = nlohmann::json::array();
-        for (const auto &[name, load] : assembly.m_loads)
+        for (const auto &[name, load] : this->m_assembly.m_placed_loads)
         {
             auto attributes = nlohmann::json::object();
             for (const auto &[field, value] : load->_serialize())
@@ -122,30 +158,30 @@ namespace torchfea
             loads.push_back({name, load_classes.at(static_cast<size_t>(load->kind())), std::move(attributes)});
         }
         auto boundarys = nlohmann::json::array();
-        for (const auto &[name, boundary] : assembly.m_boundaries)
+        for (const auto &[name, boundary] : this->m_assembly.m_boundaries)
         {
             auto attributes = nlohmann::json::object();
             for (const auto &[field, value] : boundary->_serialize())
                 attributes[field] = encode_field(value);
             boundarys.push_back({name, std::move(attributes)});
         }
-        for (const auto &reference : assembly.m_reference_points)
+        for (const auto &reference : this->m_assembly.m_placed_reference_points)
         {
-            const auto *node = reference.node.const_data_ptr<double>();
+            const auto *node = reference.m_node.const_data_ptr<double>();
             output_stream << "rp " << node[0] << ' ' << node[1] << ' ' << node[2] << ' '
                           << std::quoted(reference.m_name) << '\n';
         }
-        for (const auto &couple : assembly.m_constraints)
+        for (const auto &couple : this->m_assembly.m_placed_constraints)
         {
-            output_stream << "couple " << std::quoted(couple.instance_name) << ' '
-                          << std::quoted(couple.set_nodes_name) << ' ' << couple.m_reference_point << ' '
+            output_stream << "couple " << std::quoted(couple.m_instance_name) << ' '
+                          << std::quoted(couple.m_set_nodes_name) << ' ' << couple.m_reference_point << ' '
                           << std::quoted(couple.m_name) << '\n';
         }
         Archive::Fields fields{{"setup", Archive::encode_bytes(output_stream.str())},
-                               {"mesh_layout", Archive::encode_bytes(MeshBuilder::encode_layout(*assembly.m_placed_mesh))},
+                               {"mesh_layout", Archive::encode_bytes(MeshBuilder::encode_layout(*this->m_assembly.m_placed_mesh))},
                                {"_loads", Archive::encode_bytes(loads.dump())},
                                {"_boundarys", Archive::encode_bytes(boundarys.dump())}};
-        const auto &nodes = assembly.m_placed_mesh->m_nodes;
+        const auto &nodes = this->m_assembly.m_placed_mesh->m_nodes;
         fields["nodes"] = Archive::encode_array(std::span(nodes));
         if (p_include_source)
         {
@@ -158,20 +194,20 @@ namespace torchfea
     FEAController FEAController::load_model(const Archive &p_archive)
     {
         FEAController controller;
-        controller.assembly.m_placed_mesh = std::make_shared<PlacedMesh>(
+        controller.m_assembly.m_placed_mesh = std::make_shared<PlacedMesh>(
             MeshBuilder::decode_layout(p_archive.read_bytes("mesh_layout"), p_archive.read_array<Point>("nodes")));
         std::istringstream input_stream(p_archive.read_bytes("setup"));
         for (std::string key; input_stream >> key;)
         {
             if (key == "solver")
             {
-                input_stream >> controller.solver.tol_error >> controller.solver.maximum_iteration;
+                input_stream >> controller.static_solver().m_tol_error >> controller.static_solver().m_maximum_iteration;
             }
             else if (key == "continuation")
             {
-                auto &c = controller.solver.m_continuation;
-                input_stream >> c.m_initial >> c.m_maximum >> c.m_minimum >> c.m_cutback >> c.m_growth >>
-                    c.m_max_cutbacks;
+                auto &c = controller.static_solver();
+                input_stream >> c.m_initial_increment >> c.m_maximum_increment >> c.m_minimum_increment >> c.m_cutback_factor >> c.m_growth_factor >>
+                    c.m_maximum_cutbacks;
                 c.validate();
             }
             else if (key == "disabled_instance")
@@ -179,7 +215,7 @@ namespace torchfea
                 std::string name;
                 if (!(input_stream >> std::quoted(name)))
                     throw std::invalid_argument("Invalid archived instance");
-                controller.assembly.m_disabled_instances.emplace(std::move(name));
+                controller.m_assembly.m_disabled_instances.emplace(std::move(name));
             }
             else if (key == "node_set")
             {
@@ -187,7 +223,7 @@ namespace torchfea
                 int64_t count;
                 if (!(input_stream >> std::quoted(name) >> count) || count < -1)
                     throw std::runtime_error("Invalid archived node set");
-                auto &assembly = controller.assembly;
+                auto &assembly = controller.m_assembly;
                 std::optional<std::vector<int>> rows;
                 if (count >= 0)
                     rows.emplace();
@@ -205,9 +241,9 @@ namespace torchfea
             {
                 std::string type;
                 input_stream >> std::quoted(type);
-                const auto &part = *controller.assembly.m_placed_mesh;
+                const auto &part = *controller.m_assembly.m_placed_mesh;
                 const auto cell_count = part.m_cells.at(type).size() / reference_cell(part.block_type(type)).m_coefficients.size();
-                auto &regions = controller.assembly.m_material_overrides[type];
+                auto &regions = controller.m_assembly.m_material_overrides[type];
                 if (key == "material_region")
                 {
                     MaterialRegion region;
@@ -263,17 +299,17 @@ namespace torchfea
                 std::string suffix;
                 std::getline(input_stream, suffix);
                 std::istringstream(suffix) >> std::quoted(name);
-                controller.assembly.add_reference_point({node, std::move(name)});
+                controller.m_assembly.add_reference_point({node, std::move(name)});
             }
             else if (key == "couple")
             {
                 Couple couple;
-                input_stream >> std::quoted(couple.instance_name) >> std::quoted(couple.set_nodes_name) >>
+                input_stream >> std::quoted(couple.m_instance_name) >> std::quoted(couple.m_set_nodes_name) >>
                     couple.m_reference_point;
                 std::string suffix;
                 std::getline(input_stream, suffix);
                 std::istringstream(suffix) >> std::quoted(couple.m_name);
-                controller.assembly.m_constraints.push_back(couple);
+                controller.m_assembly.m_placed_constraints.push_back(couple);
             }
             else
             {
@@ -284,7 +320,7 @@ namespace torchfea
                 throw std::runtime_error("Invalid archived " + key);
             }
         }
-        auto &assembly = controller.assembly;
+        auto &assembly = controller.m_assembly;
         const auto boundarys = nlohmann::json::parse(p_archive.read_bytes("_boundarys"));
         for (const auto &record : boundarys)
         {

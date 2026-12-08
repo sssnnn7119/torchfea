@@ -388,7 +388,8 @@ def write_document(value: Any, arrays: list[np.ndarray], archive: bool, /) -> st
         item = slots[slot]
         if archive and isinstance(item, np.generic):
             return "scalar", keep(np.asarray(item))
-        if isinstance(item, torch.Tensor):
+        tensor = isinstance(item, torch.Tensor)
+        if tensor:
             item = item.detach().cpu().numpy()
         if isinstance(item, np.ndarray):
             if archive and item.dtype.fields:
@@ -404,7 +405,9 @@ def write_document(value: Any, arrays: list[np.ndarray], archive: bool, /) -> st
                 return "objects", (list(item.shape), keep(item.tolist()))
             storage = np.ascontiguousarray(item, dtype=item.dtype.newbyteorder("<"))
             arrays.append(storage)
-            return "array", (len(arrays) - 1, storage.dtype.str, list(item.shape))
+            return ("tensor" if tensor and not archive else "array"), (
+                len(arrays) - 1, storage.dtype.str, list(item.shape)
+            )
         if isinstance(item, Mapping):
             return "map", [(keep(key), keep(child)) for key, child in item.items()]
         if isinstance(item, (list, tuple)):

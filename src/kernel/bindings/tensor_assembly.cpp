@@ -3,8 +3,6 @@
 #include "bindings/mesh_builder.h"
 #include "model/assembly.h"
 #include "model/elements/reference_cell.h"
-#include "solver/dynamic/explicit.h"
-#include "solver/dynamic/implicit.h"
 #include <torch/library.h>
 #include <algorithm>
 #include <mutex>
@@ -127,10 +125,10 @@ namespace torchfea
             auto assembly = get_tensor_assembly(p_id);
             std::vector<std::string> names;
             std::vector<Tensor> rows;
-            auto collect = [&](const std::string &name) {
-                if (auto nodes = assembly->node_set(name))
+            auto collect = [&](const std::string &p_name) {
+                if (auto nodes = assembly->node_set(p_name))
                 {
-                    names.push_back(name);
+                    names.push_back(p_name);
                     rows.push_back(at::tensor(nodes->get(), at::kLong));
                 }
             };
@@ -165,8 +163,8 @@ namespace torchfea
             PlacedTables result;
             auto &[instances, sizes, owners, names, types, tables] = result;
             size_t offset = 0;
-            const auto append_instance = [&](const std::string &instance, size_t count) {
-                const auto prefix = part.table_name(instance, "");
+            const auto append_instance = [&](const std::string &p_instance, size_t p_count) {
+                const auto prefix = part.table_name(p_instance, "");
                 const auto append = [&](const std::string &p_name, const std::string &p_type,
                                         const auto &p_rows) {
                     owners.push_back(instances.size());
@@ -186,9 +184,9 @@ namespace torchfea
                     if (key.starts_with(prefix))
                         for (const auto &[width, indices] : blocks)
                             append(key, surface_name(width), indices);
-                instances.push_back(instance);
-                sizes.push_back(count);
-                offset += count;
+                instances.push_back(p_instance);
+                sizes.push_back(p_count);
+                offset += p_count;
             };
             if (part.m_instance_order.empty() && !part.m_name.empty())
                 append_instance(part.m_name, part.m_nodes.size());
@@ -295,58 +293,6 @@ namespace torchfea
             return share_tensor_assembly(std::move(assembly));
         }
 
-        /// Advances the assembly using explicit time integration.
-        ///
-        /// @param[in] p_id Handle identifying a registered assembly snapshot.
-        /// @param[in] p_gc Independent generalized coordinates.
-        /// @param[in] p_velocity Current generalized velocity vector.
-        /// @param[in] p_inverse Whether to apply the inverse mapping.
-        /// @param[in] p_step Integration step size.
-        /// @param[in] p_end End time of integration.
-        /// @param[in] p_storage Time interval for recording state histories.
-        /// @param[in] p_next Next.
-        /// @return Sample times and corresponding coordinate, velocity and acceleration histories.
-        std::tuple<std::vector<Tensor>, std::vector<Tensor>, std::vector<Tensor>, std::vector<double>, double>
-        integrate_explicit(int64_t p_id, const Tensor &p_gc, const Tensor &p_velocity,
-                                          const Tensor &p_inverse, double p_step, double p_end,
-                                          double p_storage, double p_next)
-        {
-            DynamicExplicitSolver solver(p_step, p_end, p_storage);
-            const auto assembly = get_tensor_assembly(p_id);
-            solver.initialize(*assembly);
-            auto [history, next_storage] = solver.solve(p_gc, p_velocity, p_inverse, p_next);
-            return {std::move(history.GC_list), std::move(history.GV_list),
-                    std::move(history.GA_list), std::move(history.time_list), next_storage};
-        }
-
-        /// Advances the assembly using implicit time integration.
-        ///
-        /// @param[in] p_id Handle identifying a registered assembly snapshot.
-        /// @param[in] gc Independent generalized coordinates.
-        /// @param[in] v V.
-        /// @param[in] i I.
-        /// @param[in] m M.
-        /// @param[in] dt Time increment.
-        /// @param[in] end End time of integration.
-        /// @param[in] beta Newmark displacement integration coefficient.
-        /// @param[in] gamma Newmark velocity integration coefficient.
-        /// @param[in] iterations Number or limit of nonlinear iterations for this solve.
-        /// @param[in] tol Tol.
-        /// @param[in] p_assembly_gc Generalized coordinates of the assembly.
-        /// @return Sample times and corresponding coordinate, velocity and acceleration histories.
-        std::tuple<std::vector<Tensor>, std::vector<Tensor>, std::vector<Tensor>, std::vector<double>>
-        integrate_implicit(int64_t p_id, const Tensor &gc, const Tensor &v, const Tensor &i,
-                                          const Tensor &m, double dt, double end, double beta, double gamma,
-                                          int64_t iterations, double tol, const std::optional<Tensor> &p_assembly_gc)
-        {
-            DynamicImplicitSolver solver(dt, end, beta, gamma, iterations, tol);
-            const auto assembly = get_tensor_assembly(p_id);
-            solver.initialize(*assembly);
-            auto history = solver.solve(gc, v, i, m, p_assembly_gc);
-            return {std::move(history.GC_list), std::move(history.GV_list),
-                    std::move(history.GA_list), std::move(history.time_list)};
-        }
-
         /// Maps coordinates between full and reduced representations.
         ///
         /// @param[in] p_id Handle identifying a registered assembly snapshot.
@@ -358,35 +304,8 @@ namespace torchfea
             return assembly.full_to_reduced();
         }
 
-        /// Assembles the sparse mass in reduced coordinates.
-        ///
-        /// @param[in] p_id Handle identifying a registered assembly snapshot.
-        /// @param[in] p_indices Zero-based indices into the corresponding data.
-        /// @param[in] p_values Values corresponding to the entries in index order.
-        /// @return Reduced mass indices and corresponding values.
-        std::tuple<Tensor, Tensor> reduced_mass(int64_t p_id, const Tensor &p_indices, const Tensor &p_values)
-        {
-            const auto assembly = get_tensor_assembly(p_id);
-            TORCH_CHECK(assembly->m_constraints.empty(),
-                        "Constraint 'Couple' returned None from modify_mass_matrix().");
-            const auto reduced = coordinate_map(p_id).index({p_indices});
-            const auto active = (reduced >= 0).all(0);
-            return {reduced.index({at::indexing::Slice(), active}), p_values.index({active})};
-        }
-
         TORCH_LIBRARY(torchfea, m)
         {
-            m.def("reduced_mass",
-                  torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(reduced_mass)));
-            m.def("implicit_dynamics(int _0, Tensor _1, Tensor _2, Tensor _3, Tensor _4, float _5, "
-                  "float _6, float _7, float _8, int _9, float _10, Tensor? assembly_gc=None) "
-                  "-> (Tensor[], Tensor[], Tensor[], float[])",
-                  torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(integrate_implicit)));
-            m.def("critical_timestep", TORCH_FN(DynamicExplicitSolver::estimate_critical_timestep));
-            m.def("explicit_dynamics",
-                  torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(integrate_explicit)));
-            m.def("inverse_lumped_mass", torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd,
-                                                         TORCH_FN(DynamicExplicitSolver::get_lumped_mass_inv)));
             m.def("node_sets",
                   torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(node_sets)));
             m.def("disabled_instances", torch::dispatch(c10::DispatchKey::CompositeImplicitAutograd, TORCH_FN(disabled_instances)));
@@ -442,17 +361,17 @@ namespace torchfea
     bool assembly_requires_grad(const Assembly &p_assembly)
     {
         if (p_assembly.placed_nodes().requires_grad() ||
-            std::ranges::any_of(p_assembly.reference_points(), [](const ReferencePoint &point) {
-                return point.node.requires_grad();
+            std::ranges::any_of(p_assembly.reference_points(), [](const ReferencePoint &p_point) {
+                return p_point.m_node.requires_grad();
             }) ||
-            std::ranges::any_of(p_assembly.m_loads, [](const auto &p_entry) {
+            std::ranges::any_of(p_assembly.m_placed_loads, [](const auto &p_entry) {
                 return p_entry.second->parameters().requires_grad();
             }))
             return true;
         for (const auto &[block, regions] : p_assembly.m_material_overrides)
             for (const auto &region : regions)
-                if (std::ranges::any_of(region.m_parameters, [](const Tensor &parameter) {
-                        return parameter.requires_grad();
+                if (std::ranges::any_of(region.m_parameters, [](const Tensor &p_parameter) {
+                        return p_parameter.requires_grad();
                     }))
                     return true;
         return false;

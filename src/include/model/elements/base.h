@@ -8,21 +8,23 @@
 namespace torchfea
 {
     /// Owns the connectivity and constitutive model of a solid element block.
-    class BaseElement
+    class BaseElement : public Serializable
     {
       protected:
         /// Stores the local quadrature results of a batch of solid cells.
         struct CellEvaluation
         {
             Tensor m_energy;   ///< Strain energy per cell.
-            Tensor m_residual; ///< Local residual in [cell, row] order.
-            Tensor m_tangent;  ///< Local tangent in [cell, row, column] order.
+            Tensor m_residual; ///< Local residual in [node, axis, element] order.
+            Tensor m_tangent;  ///< Local tangent in [node, axis, node, axis, element] order.
         };
 
       public:
+        /// Returns the object's persistent model fields.
+        Fields _serialize() const override;
         /// Returns the initialized connectivity in the node order supplied at initialization.
         /// @return Borrowed tensor with one row of node indices per cell.
-        const Tensor &cells() const { return _elems; }
+        const Tensor &cells() const { return this->m_elems; }
 
         /// Initializes the element on its undeformed mesh with the selected material.
         /// @param[in] p_block Connectivity and imported material parameters.
@@ -33,29 +35,29 @@ namespace torchfea
                                 const std::optional<MaterialRegion> &p_region = {}, bool p_with_tangent = true) = 0;
 
         /// Integrates the stored cells at the supplied redundant coordinates.
-        /// @param[in] RGC Nodal displacements in the part's node order.
-        /// @param[in] rotation_matrix Optional rotation from element axes to the displacement frame.
+        /// @param[in] p_RGC Nodal displacements in the part's node order.
+        /// @param[in] p_rotation_matrix Optional rotation from element axes to the displacement frame.
         /// @return Scalar strain energy.
-        Tensor potential_Energy(const Tensor &RGC, const std::optional<Tensor> &rotation_matrix = {}) const;
+        Tensor potential_Energy(const Tensor &p_RGC, const std::optional<Tensor> &p_rotation_matrix = {}) const;
 
         /// Integrates internal force and the optional sparse tangent for this element block.
-        /// @param[in] RGC Nodal displacements in the part's node order.
-        /// @param[in] rotation_matrix Optional rotation from element axes to the displacement frame.
-        /// @param[in] if_onlyforce Whether to omit the tangent.
+        /// @param[in] p_RGC Nodal displacements in the part's node order.
+        /// @param[in] p_rotation_matrix Optional rotation from element axes to the displacement frame.
+        /// @param[in] p_if_onlyforce Whether to omit the tangent.
         /// @return Force indices and values, followed by the optional COO tangent.
-        std::vector<Tensor> structural_Force(const Tensor &RGC, const std::optional<Tensor> &rotation_matrix = {},
-                                             bool if_onlyforce = false) const;
+        std::vector<Tensor> structural_Force(const Tensor &p_RGC, const std::optional<Tensor> &p_rotation_matrix = {},
+                                             bool p_if_onlyforce = false) const;
 
         /// Releases the connectivity, material and integration data owned by the element.
         virtual ~BaseElement() = default;
 
-        /// Evaluates a batch of elements in the current configuration.
-        /// @param[in] p_positions Cartesian positions of shape [cell, node, axis].
+        /// Evaluates the whole element block at its nodal displacements.
+        /// @param[in] p_U Nodal displacements of shape [cell, node, axis].
         /// @param[in] p_first_cell First cell in the batch within the initialized element.
         /// @param[in] p_derivatives Requests the nodal residual.
         /// @param[in] p_tangent Requests the consistent tangent with the residual.
         /// @return Per-cell energy and requested derivatives in node-major order.
-        virtual CellEvaluation evaluate(const Tensor &p_positions, int64_t p_first_cell,
+        virtual CellEvaluation evaluate(const Tensor &p_U, int64_t p_first_cell,
                                           bool p_derivatives, bool p_tangent = true) const = 0;
 
       protected:
@@ -71,21 +73,15 @@ namespace torchfea
                               const std::optional<MaterialRegion> &p_region, bool p_with_tangent);
 
       private:
-        static constexpr int64_t m_integration_batch_size = 4096; ///< Maximum cells integrated in one batch.
-        Tensor nodes; ///< Reference coordinates in part node order.
-        Tensor _elems; ///< Zero-based connectivity in the block's cell order.
-        Tensor _indices_force; ///< Local force indices in cell and component order.
-        Tensor _indices_matrix; ///< Unique local COO tangent indices.
-        Tensor _index_matrix_coalesce; ///< First tangent slot for each node pair of each cell.
+        Tensor m_nodes; ///< Reference coordinates in part node order.
+        Tensor m_elems; ///< Zero-based connectivity in the block's cell order.
+        Tensor m_indices_force; ///< Force indices in node, component and element order.
+        Tensor m_indices_matrix; ///< Unique local COO tangent indices.
+        Tensor m_index_matrix_coalesce; ///< Scalar tangent entry coalescing map in node, component and element order.
 
         /// Prepares the local COO indices and maps each cell Hessian to them.
         void prepare_stiffness();
 
-        /// Accumulates batched cell Hessians into the CPU tangent storage.
-        /// @param[in] p_offsets Starting slot of each connected node pair.
-        /// @param[in] p_tangent Batched Hessians in cell, row, column order.
-        /// @param[in,out] p_values Packed COO tangent values.
-        void add_cell_tangent(const Tensor &p_offsets, const Tensor &p_tangent, Tensor &p_values) const;
     };
 
     /// Constructs the concrete solid element registered for a block.

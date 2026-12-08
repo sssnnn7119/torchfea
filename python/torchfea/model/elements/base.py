@@ -258,23 +258,6 @@ class BaseElement(BindingOwner):
                 implementation.
         """
 
-    def get_mass_matrix(
-        self, rotation_matrix: torch.Tensor
-    ) -> tuple[torch.Tensor, torch.Tensor]:
-        """
-        get the mass matrix of the element
-
-        Args:
-            rotation_matrix: Rotation mapping local vector components into the
-                global frame.
-
-        Returns:
-            indices (torch.Tensor): the indices of the mass matrix M (torch.Tensor):
-            the mass matrix of the element
-        """
-        raise NotImplementedError(
-            "The mass matrix of the element is not implemented yet"
-        )
 
     def potential_Energy(self, RGC: torch.Tensor) -> torch.Tensor:
         """

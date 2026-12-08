@@ -37,20 +37,20 @@ namespace torchfea
         /// @param[in] p_assembly Analysis supplying the mesh and reference coordinates.
         void initialize(const Assembly &p_assembly) override;
         /// Assembles the penalty residual and its scalar tangent.
-        /// @param[in] RGC Current displacements and rotations in full RGC order.
-        /// @param[in] if_onlyforce Omits the tangent when true.
+        /// @param[in] p_RGC Current displacements and rotations in full RGC order.
+        /// @param[in] p_if_onlyforce Omits the tangent when true.
         /// @return Indexed residual and optional diagonal tangent entry.
-        std::vector<Tensor> _get_stiffness(at::TensorList RGC, bool if_onlyforce) const override;
+        std::vector<Tensor> _get_stiffness(at::TensorList p_RGC, bool p_if_onlyforce) const override;
         /// Computes the quadratic penalty energy.
-        /// @param[in] RGC Current displacements and rotations in full RGC order.
+        /// @param[in] p_RGC Current displacements and rotations in full RGC order.
         /// @return Scalar penalty potential.
-        Tensor _get_potential_energy(at::TensorList RGC) const override;
+        Tensor _get_potential_energy(at::TensorList p_RGC) const override;
 
       private:
         std::string m_instance_name; ///< Selected instance name for a nodal penalty.
         int m_reference = -1; ///< Selected reference point, or -1 for a nodal penalty.
         int64_t m_local_dof; ///< Coordinate within the selected object.
-        int64_t _rgc_list_index = -1; ///< Redundant coordinate block of the selected target.
+        int64_t m_rgc_list_index = -1; ///< Redundant coordinate block of the selected target.
 
         /// Collects the persistent fields of this load.
         /// @return Prescribed parameters and target fields keyed by name.
@@ -61,8 +61,8 @@ namespace torchfea
         /// @return Index into the full RGC vector.
         int64_t target_dof(const PlacedMesh &p_part) const;
         /// Reads the selected scalar from the object's redundant coordinate field.
-        /// @param[in] RGC Redundant coordinates in assembly order.
+        /// @param[in] p_RGC Redundant coordinates in assembly order.
         /// @return The selected coordinate as a one-entry tensor.
-        Tensor _get_s_now(at::TensorList RGC) const;
+        Tensor _get_s_now(at::TensorList p_RGC) const;
     };
 } // namespace torchfea

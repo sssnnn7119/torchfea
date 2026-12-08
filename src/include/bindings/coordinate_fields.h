@@ -27,11 +27,11 @@ namespace torchfea
     Tensor couple_dofs(const DefinitionFields &p_couple, const std::vector<int64_t> &p_offsets,
                        bool p_input);
     /// Applies the constraint or boundary projection to its redundant coordinate field.
-    /// @param[in] object Initialized boundary or constraint definition.
-    /// @param[in] RGC Redundant coordinates in assembly order.
+    /// @param[in] p_object Initialized boundary or constraint definition.
+    /// @param[in] p_RGC Redundant coordinates in assembly order.
     /// @return Index and replacement value of the affected coordinate block.
-    std::tuple<int64_t, Tensor> condition_coordinate(const c10::intrusive_ptr<DefinitionFields> &object,
-                                                    const std::vector<Tensor> &RGC);
+    std::tuple<int64_t, Tensor> condition_coordinate(const c10::intrusive_ptr<DefinitionFields> &p_object,
+                                                    const std::vector<Tensor> &p_RGC);
     /// Marks specified axes of the existing mask.
     void mark_components(Tensor, const std::optional<Tensor> &, const std::optional<std::vector<int64_t>> &,
                          bool);

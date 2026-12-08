@@ -8,20 +8,20 @@
 
 namespace torchfea
 {
-    Pressure::Pressure(std::string instance_name, std::string surface_set, Tensor pressure)
-        : ContinuousLoad(std::move(pressure)), instance_name(std::move(instance_name)), surface_set(std::move(surface_set))
+    Pressure::Pressure(std::string p_instance_name, std::string p_surface_set, Tensor p_pressure)
+        : ContinuousLoad(std::move(p_pressure)), m_instance_name(std::move(p_instance_name)), m_surface_set(std::move(p_surface_set))
     {
     }
 
     void Pressure::validate_target(const PlacedMesh &p_part, size_t) const
     {
-        if (!p_part.m_surfaces.contains(p_part.table_name(instance_name, surface_set)))
-            throw std::invalid_argument("Unknown load target " + surface_set);
+        if (!p_part.m_surfaces.contains(p_part.table_name(this->m_instance_name, this->m_surface_set)))
+            throw std::invalid_argument("Unknown load target " + this->m_surface_set);
     }
 
     void Pressure::mark_dofs(const PlacedMesh &p_part, std::vector<bool> &p_active) const
     {
-        const auto &faces = p_part.m_surface_cells.at(p_part.table_name(instance_name, surface_set));
+        const auto &faces = p_part.m_surface_cells.at(p_part.table_name(this->m_instance_name, this->m_surface_set));
         for (const auto &[width, indices] : faces)
             for (const int node : indices)
                 std::fill_n(p_active.begin() + 3 * node, 3, true);
@@ -31,31 +31,31 @@ namespace torchfea
     {
         const auto &part = p_assembly.placed_mesh();
         const auto &reference = p_assembly.reference_nodes();
-        const auto &faces = part.m_surface_cells.at(part.table_name(instance_name, surface_set));
+        const auto &faces = part.m_surface_cells.at(part.table_name(this->m_instance_name, this->m_surface_set));
         const auto axes = at::arange(3, reference.options().dtype(at::kLong));
-        _load_index = p_assembly.instance_RGC_index(instance_name);
-        m_instance_start = p_assembly.index_start(_load_index);
+        this->m_load_index = p_assembly.instance_RGC_index(this->m_instance_name);
+        this->m_instance_start = p_assembly.index_start(this->m_load_index);
         std::vector<Tensor> indices_force;
-        surface_element.clear();
-        surface_element.reserve(faces.size());
+        this->m_surface_element.clear();
+        this->m_surface_element.reserve(faces.size());
         for (const auto &[face_width, indices] : faces)
         {
             const auto nodes = at::tensor(indices, at::kLong).view({-1, face_width}).to(reference.device());
             const auto dofs = 3 * nodes.unsqueeze(-1) + axes;
             indices_force.push_back(dofs.flatten());
-            surface_element.push_back({dofs - m_instance_start, reference.index({nodes}),
-                                       prepare_quadrature(face_width, reference.device())});
+            this->m_surface_element.push_back({dofs - this->m_instance_start, reference.index({nodes}),
+                                       Pressure::prepare_quadrature(face_width, reference.device())});
         }
-        _Vdot_indices = indices_force.empty() ? at::empty({0}, axes.options()) : at::cat(indices_force);
+        this->m_Vdot_indices = indices_force.empty() ? at::empty({0}, axes.options()) : at::cat(indices_force);
     }
 
-    std::vector<Tensor> Pressure::_get_stiffness(at::TensorList RGC, bool if_onlyforce) const
+    std::vector<Tensor> Pressure::_get_stiffness(at::TensorList p_RGC, bool p_if_onlyforce) const
     {
-        const bool p_tangent = !if_onlyforce;
-        const auto displacement = RGC.at(_load_index).flatten();
+        const bool p_tangent = !p_if_onlyforce;
+        const auto displacement = p_RGC.at(this->m_load_index).flatten();
         std::vector<Tensor> residual_values;
         std::vector<Tensor> tangent_rows, tangent_columns, tangent_values;
-        for (const auto &group : surface_element)
+        for (const auto &group : this->m_surface_element)
         {
             // Limit the dense quadrature intermediates for surface tangents.
             constexpr int64_t tangent_batch_size = 4096;
@@ -66,11 +66,11 @@ namespace torchfea
                 const auto count = std::min(batch_size, face_count - first_face);
                 const auto dofs = group.m_dofs.narrow(0, first_face, count);
                 const auto positions = group.m_reference_positions.narrow(0, first_face, count) + displacement.index({dofs});
-                const auto response = evaluate_faces(positions, group.m_quadrature, true, p_tangent);
+                const auto response = Pressure::evaluate_faces(positions, group.m_quadrature, true, p_tangent);
                 residual_values.push_back(response.m_residual.flatten());
                 if (!p_tangent)
                     continue;
-                const auto face_dofs = dofs.flatten(1) + m_instance_start;
+                const auto face_dofs = dofs.flatten(1) + this->m_instance_start;
                 const auto width = face_dofs.size(1);
                 const auto rows = face_dofs.unsqueeze(2).expand({-1, -1, width});
                 tangent_rows.push_back(rows.flatten());
@@ -81,37 +81,37 @@ namespace torchfea
         if (residual_values.empty())
             return {};
 
-        const auto pressure = _parameters[0];
+        const auto pressure = this->m_parameters[0];
         const auto Vdot_values = -pressure * at::cat(residual_values);
-        if (if_onlyforce)
-            return {_Vdot_indices, Vdot_values};
-        return {_Vdot_indices, Vdot_values, at::stack({at::cat(tangent_rows), at::cat(tangent_columns)}),
+        if (p_if_onlyforce)
+            return {this->m_Vdot_indices, Vdot_values};
+        return {this->m_Vdot_indices, Vdot_values, at::stack({at::cat(tangent_rows), at::cat(tangent_columns)}),
                 -pressure * at::cat(tangent_values)};
     }
 
-    Tensor Pressure::_get_potential_energy(at::TensorList RGC) const
+    Tensor Pressure::_get_potential_energy(at::TensorList p_RGC) const
     {
-        const auto displacement = RGC.at(_load_index).flatten();
+        const auto displacement = p_RGC.at(this->m_load_index).flatten();
         auto V = displacement.narrow(0, 0, 0).sum();
-        for (const auto &group : surface_element)
+        for (const auto &group : this->m_surface_element)
         {
             const auto positions = group.m_reference_positions + displacement.index({group.m_dofs});
-            V = V + evaluate_faces(positions, group.m_quadrature, false, false).m_energy.sum();
+            V = V + Pressure::evaluate_faces(positions, group.m_quadrature, false, false).m_energy.sum();
         }
-        return -_parameters[0] * V;
+        return -this->m_parameters[0] * V;
     }
 
     Pressure::FaceEvaluation Pressure::evaluate_faces(const Tensor &p_positions, bool p_derivatives, bool p_tangent)
     {
-        const auto quadrature = prepare_quadrature(p_positions.size(1), p_positions.device());
-        return evaluate_faces(p_positions, quadrature, p_derivatives, p_tangent);
+        const auto quadrature = Pressure::prepare_quadrature(p_positions.size(1), p_positions.device());
+        return Pressure::evaluate_faces(p_positions, quadrature, p_derivatives, p_tangent);
     }
 
     Pressure::FaceEvaluation Pressure::evaluate_faces(const Tensor &p_positions, const FaceQuadrature &p_quadrature,
                                                       bool p_derivatives, bool p_tangent)
     {
         if (!p_quadrature.m_mapping.defined())
-            return evaluate_triangles(p_positions, p_derivatives, p_tangent);
+            return Pressure::evaluate_triangles(p_positions, p_derivatives, p_tangent);
 
         const auto &mapping = p_quadrature.m_mapping;
         const auto &weights = p_quadrature.m_weights;
@@ -150,7 +150,7 @@ namespace torchfea
             const auto width = indices.size(1);
             const auto nodes = indices.to(at::kLong);
             const auto local = p_positions.index({nodes});
-            const auto response = evaluate_faces(local, p_order > 0, p_order == 2);
+            const auto response = Pressure::evaluate_faces(local, p_order > 0, p_order == 2);
             if (!p_order)
             {
                 energy -= p_pressure * response.m_energy.sum();
@@ -184,9 +184,9 @@ namespace torchfea
 
     Serializable::Fields Pressure::_serialize() const
     {
-        auto fields = BaseLoad::_serialize();
-        fields.emplace("instance_name", instance_name);
-        fields.emplace("surface_set", surface_set);
+        auto fields = this->BaseLoad::_serialize();
+        fields.emplace("instance_name", this->m_instance_name);
+        fields.emplace("surface_set", this->m_surface_set);
         return fields;
     }
 

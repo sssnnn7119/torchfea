@@ -43,7 +43,7 @@ namespace torchfea
     void initialize_reference_point(DefinitionFields &p_fields, const c10::IValue &p_node)
     {
         set_reference_node(p_fields, p_node);
-        p_fields.write(ObjectMembers::_RGC_requirements, 6);
+        p_fields.write(ObjectMembers::m_RGC_requirements, 6);
     }
 
     void initialize_instance(DefinitionFields &p_fields, const std::string &p_part_name,
@@ -82,8 +82,6 @@ namespace torchfea
         p_fields.write(&MeshSetsMembers::m_set_elements, IndexTables{});
         p_fields.write(&PartMembers::m_surfaces, surfaces);
         p_fields.write(&PartMembers::m_exterior_surface, "extern");
-        p_fields.write(&PartMembers::m_mass_matrix_indices, {});
-        p_fields.write(&PartMembers::m_mass_matrix_values, {});
         p_fields.set_midpoints(at::empty({0, 3}, at::kLong));
         p_fields.write(&PartMembers::m_mid_pt_idxmap_torch, {});
     }

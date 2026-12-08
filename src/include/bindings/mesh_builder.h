@@ -31,9 +31,9 @@ namespace torchfea
         /// @return Local collection name to the placed mesh table.
         std::string table_name(const std::string &p_instance, const std::string &p_name) const
         {
-            if (m_instance_sizes.empty() && p_instance == m_name)
+            if (this->m_instance_sizes.empty() && p_instance == this->m_name)
                 return p_name;
-            if (!m_instance_sizes.contains(p_instance))
+            if (!this->m_instance_sizes.contains(p_instance))
                 throw std::invalid_argument("Unknown instance " + p_instance);
             return std::to_string(p_instance.size()) + ":" + p_instance + p_name;
         }
@@ -43,9 +43,9 @@ namespace torchfea
         /// @return Reference cell of a named element block.
         const std::string &block_type(const std::string &p_name) const
         {
-            if (m_block_types.empty())
+            if (this->m_block_types.empty())
                 return p_name;
-            return m_block_types.at(p_name);
+            return this->m_block_types.at(p_name);
         }
     };
 

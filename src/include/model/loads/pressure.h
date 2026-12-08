@@ -16,10 +16,10 @@ namespace torchfea
 
       public:
         /// Stores the target surface and prescribed pressure.
-        /// @param[in] instance_name Registered instance name.
-        /// @param[in] surface_set Surface name on the instance's part.
-        /// @param[in] pressure Prescribed scalar pressure in a one-entry tensor.
-        Pressure(std::string instance_name, std::string surface_set, Tensor pressure);
+        /// @param[in] p_instance_name Registered instance name.
+        /// @param[in] p_surface_set Surface name on the instance's part.
+        /// @param[in] p_pressure Prescribed scalar pressure in a one-entry tensor.
+        Pressure(std::string p_instance_name, std::string p_surface_set, Tensor p_pressure);
 
         /// Identifies this load when exported or queried through the C interface.
         /// @return Pressure load kind.
@@ -42,14 +42,14 @@ namespace torchfea
         void initialize(const Assembly &p_assembly) override;
 
         /// Evaluates the pressure residual and optional tangent on the displaced surface.
-        /// @param[in] RGC Current redundant displacements and rotations.
-        /// @param[in] if_onlyforce Omits the tangent when true.
+        /// @param[in] p_RGC Current redundant displacements and rotations.
+        /// @param[in] p_if_onlyforce Omits the tangent when true.
         /// @return Indexed residual and optional COO tangent in the full RGC layout.
-        std::vector<Tensor> _get_stiffness(at::TensorList RGC, bool if_onlyforce) const override;
+        std::vector<Tensor> _get_stiffness(at::TensorList p_RGC, bool p_if_onlyforce) const override;
         /// Evaluates the pressure potential on the displaced surface.
-        /// @param[in] RGC Current redundant displacements and rotations.
+        /// @param[in] p_RGC Current redundant displacements and rotations.
         /// @return Scalar oriented pressure potential.
-        Tensor _get_potential_energy(at::TensorList RGC) const override;
+        Tensor _get_potential_energy(at::TensorList p_RGC) const override;
 
         /// Evaluates oriented face contributions per unit pressure.
         /// @param[in] p_positions Current Cartesian coordinates of shape [face, node, axis].
@@ -83,11 +83,11 @@ namespace torchfea
             FaceQuadrature m_quadrature; ///< Integration data for this face type.
         };
 
-        std::string instance_name; ///< Registered instance name.
-        std::string surface_set; ///< Loaded surface name.
-        std::vector<FaceGroup> surface_element; ///< Initialized surface data grouped by face type.
-        Tensor _Vdot_indices; ///< Assembly RGC indices of the pressure forces.
-        int64_t _load_index = -1; ///< Coordinate block for the loaded instance.
+        std::string m_instance_name; ///< Registered instance name.
+        std::string m_surface_set; ///< Loaded surface name.
+        std::vector<FaceGroup> m_surface_element; ///< Initialized surface data grouped by face type.
+        Tensor m_Vdot_indices; ///< Assembly RGC indices of the pressure forces.
+        int64_t m_load_index = -1; ///< Coordinate block for the loaded instance.
         int64_t m_instance_start = -1; ///< First flattened RGC coordinate of the loaded instance.
 
         /// Collects the persistent fields of this load.

@@ -2,6 +2,11 @@
 #include "utils/tensor.h"
 #include <ATen/core/grad_mode.h>
 #include <torch/library.h>
+#include <Eigen/SparseLU>
+#ifdef TORCHFEA_USE_PARDISO
+#include <Eigen/PardisoSupport>
+#endif
+#include <mutex>
 #include <limits>
 #include <stdexcept>
 
@@ -9,15 +14,6 @@ namespace torchfea
 {
     namespace
     {
-        /// Tests the full matrix without discarding entries in either triangle.
-        /// @param[in] p_matrix Sparse real coefficient matrix.
-        /// @return Whether the coefficient matrix is symmetric to the scalar's numerical tolerance.
-        bool is_symmetric(const Sparse &p_matrix)
-        {
-            const Sparse transpose = p_matrix.transpose();
-            return p_matrix.isApprox(transpose);
-        }
-
         /// Solves one right-hand side, using the Hermitian inner product for complex systems.
         Tensor solve_column(const Tensor &p_matrix, const Tensor &p_rhs, const Tensor &p_initial,
                             double p_tolerance, int64_t p_max_iterations)
@@ -96,109 +92,114 @@ namespace torchfea
         }
     } // namespace
 
+    struct SparseSolver::State
+    {
+        using Matrix = Eigen::SparseMatrix<double, Eigen::ColMajor, int>;
+        Matrix m_matrix;
+        Eigen::SparseLU<Matrix> m_lu;
+#ifdef TORCHFEA_USE_PARDISO
+        Eigen::PardisoLU<Matrix> m_pardiso;
+#endif
+        bool m_use_pardiso = false;
+        bool m_require_pardiso = false;
+        mutable std::mutex m_mutex;
+
+        /// Factors the full nonsymmetric matrix with Eigen SparseLU.
+        void factorize_eigen()
+        {
+            this->m_lu.compute(this->m_matrix);
+            TORCH_CHECK(this->m_lu.info() == Eigen::Success, "Eigen SparseLU factorization failed");
+            this->m_use_pardiso = false;
+        }
+    };
+
+    SparseSolver::SparseSolver(SparseBackend p_backend) : m_backend(p_backend) {}
+    SparseSolver::~SparseSolver() = default;
+
     void SparseSolver::factorize(const Tensor &p_tangent)
     {
         TORCH_CHECK_VALUE(p_tangent.is_sparse() && p_tangent.dim() == 2 && p_tangent.size(0) == p_tangent.size(1),
                           "Expected a square COO tangent");
-        const auto matrix = p_tangent.detach().cpu().coalesce();
+        const auto matrix = p_tangent.detach().to(at::kCPU, at::kDouble).coalesce();
         constexpr auto capacity = std::numeric_limits<int>::max();
         TORCH_CHECK_VALUE(matrix.size(0) <= capacity && matrix._nnz() <= capacity,
                           "Direct sparse solve exceeds 32-bit capacity");
+        auto state = std::make_unique<State>();
+        state->m_require_pardiso = this->m_backend == SparseBackend::Pardiso;
         const auto coordinate_data = matrix.indices();
         const auto value_data = matrix.values();
         const auto indices = coordinate_data.accessor<int64_t, 2>();
         const auto values = value_data.accessor<double, 1>();
-        std::vector<Triplet> entries;
+        std::vector<Eigen::Triplet<double, int>> entries;
         entries.reserve(matrix._nnz());
-        for (int64_t entry = 0; entry < matrix._nnz(); ++entry)
-            entries.emplace_back(indices[0][entry], indices[1][entry], values[entry]);
-        Sparse tangent(matrix.size(0), matrix.size(1));
-        tangent.setFromTriplets(entries.begin(), entries.end());
-        factorize_direct(tangent, is_symmetric(tangent));
-    }
-
-    void SparseSolver::factorize_direct(const Sparse &p_tangent, bool p_symmetric)
-    {
-        m_use_lu = true;
-        if (p_symmetric)
+        for (int64_t i = 0; i < matrix._nnz(); ++i)
+            entries.emplace_back(indices[0][i], indices[1][i], values[i]);
+        state->m_matrix.resize(matrix.size(0), matrix.size(1));
+        state->m_matrix.setFromTriplets(entries.begin(), entries.end());
+        state->m_matrix.makeCompressed();
+#ifdef TORCHFEA_USE_PARDISO
+        if (this->m_backend != SparseBackend::Eigen)
         {
-            m_factor.compute(p_tangent);
-            if (m_factor.info() == Eigen::Success)
-            {
-                m_use_lu = false;
-                return;
-            }
+            state->m_pardiso.compute(state->m_matrix);
+            state->m_use_pardiso = state->m_pardiso.info() == Eigen::Success;
+            TORCH_CHECK(!state->m_require_pardiso || state->m_use_pardiso, "Eigen PardisoLU factorization failed");
         }
-        m_lu.compute(p_tangent);
-        if (m_lu.info() != Eigen::Success)
-            throw std::runtime_error("Failed to factorize the stiffness matrix");
+#else
+        TORCH_CHECK_VALUE(!state->m_require_pardiso, "PARDISO was not enabled in this build");
+#endif
+        if (!state->m_use_pardiso)
+            state->factorize_eigen();
+        this->m_state = std::move(state);
     }
 
     Tensor SparseSolver::solve(const Tensor &p_rhs) const
     {
-        return solve_system(p_rhs, false);
+        return this->solve_system(p_rhs, false);
     }
 
     Tensor SparseSolver::solve_transposed(const Tensor &p_rhs) const
     {
-        return solve_system(p_rhs, true);
+        return this->solve_system(p_rhs, true);
     }
 
     Tensor SparseSolver::solve_system(const Tensor &p_rhs, bool p_transpose) const
     {
-        const auto host = p_rhs.cpu().contiguous();
-        const Eigen::Map<const Vector> rhs(host.const_data_ptr<double>(), host.numel());
-        const std::lock_guard lock(m_solve_mutex);
-        Vector solution;
-        if (!m_use_lu)
-            solution = m_factor.solve(rhs);
-        else if (p_transpose)
-            solution = m_lu.transpose().solve(rhs);
+        TORCH_CHECK_VALUE(this->m_state && (p_rhs.dim() == 1 || p_rhs.dim() == 2) &&
+                              p_rhs.size(0) == this->m_state->m_matrix.rows(),
+                          "Right-hand side dimensions do not match the matrix");
+        if (!p_rhs.numel())
+            return at::empty_like(p_rhs);
+        auto &state = *this->m_state;
+        const auto dtype = p_rhs.is_floating_point() ? p_rhs.scalar_type() : at::kDouble;
+        const auto rows = state.m_matrix.rows();
+        const auto columns = p_rhs.dim() == 1 ? 1 : p_rhs.size(1);
+        const auto host = p_rhs.to(at::kCPU, at::kDouble).reshape({rows, columns}).t().contiguous();
+        auto result = at::empty_like(host);
+        const Eigen::Map<const Eigen::MatrixXd> rhs(host.const_data_ptr<double>(), rows, columns);
+        Eigen::Map<Eigen::MatrixXd> solution(result.mutable_data_ptr<double>(), rows, columns);
+        const std::lock_guard lock(state.m_mutex);
+#ifdef TORCHFEA_USE_PARDISO
+        if (state.m_use_pardiso)
+        {
+            state.m_pardiso.pardisoParameterArray()[11] = p_transpose ? 2 : 0;
+            solution = state.m_pardiso.solve(rhs);
+            if (state.m_pardiso.info() == Eigen::Success && solution.allFinite())
+                return result.t().reshape_as(p_rhs).to(p_rhs.device(), dtype);
+            TORCH_CHECK(!state.m_require_pardiso, "Eigen PardisoLU solve failed");
+            state.factorize_eigen();
+        }
+#endif
+        if (p_transpose)
+            solution = state.m_lu.transpose().solve(rhs);
         else
-            solution = m_lu.solve(rhs);
-        if ((m_use_lu ? m_lu.info() : m_factor.info()) != Eigen::Success || !solution.allFinite())
-            throw std::runtime_error("Failed to solve the reduced linear system");
-        return at::tensor(at::ArrayRef<double>(solution.data(), solution.size()), at::kDouble).to(p_rhs.device());
+            solution = state.m_lu.solve(rhs);
+        TORCH_CHECK(state.m_lu.info() == Eigen::Success && solution.allFinite(), "Eigen SparseLU solve failed");
+        return result.t().reshape_as(p_rhs).to(p_rhs.device(), dtype);
     }
 
-    Tensor SparseSolver::newton_step(const Tensor &p_matrix, const Tensor &p_residual, double p_previous_alpha)
+    Tensor SparseSolver::_solve_cg(const Tensor &p_matrix, const Tensor &p_rhs, const Tensor &p_initial,
+                                    double p_tol, int64_t p_max_iter)
     {
-        const auto matrix = p_matrix.coalesce();
-        const auto indices = matrix.indices();
-        const auto values = matrix.values();
-        const auto rows = indices[0], columns = indices[1];
-        const auto diagonal = at::nonzero(rows.eq(columns)).flatten();
-        auto scale = at::zeros_like(p_residual).index_add(0, rows.index_select(0, diagonal),
-                                                        values.index_select(0, diagonal)).abs().sqrt();
-        scale = at::where(scale.eq(0), 1., scale);
-        const auto scaled = at::sparse_coo_tensor(indices, values / scale.index_select(0, rows) /
-                                                               scale.index_select(0, columns),
-                                                  matrix.sizes(), values.options().layout(at::kSparse), true);
-        const auto rhs = -p_residual / scale;
-        if (!matrix.is_cuda())
-        {
-            factorize(scaled);
-            return solve(rhs) / scale;
-        }
-
-        m_low_alpha_count = p_previous_alpha < 0.1 ? m_low_alpha_count + 1 : 0;
-        const auto difference = (scaled - scaled.t()).coalesce();
-        const bool symmetric = (difference.values().norm() <= 1e-12 * scaled.values().norm()).item<bool>();
-        if (!symmetric || m_low_alpha_count > 5 || rhs.abs().max().item<double>() < 1e-2)
-        {
-            factorize(scaled);
-            m_previous_direction = solve(rhs) / scale;
-            m_low_alpha_count = 0;
-        }
-        else
-        {
-            const auto initial = m_previous_direction.defined() ? m_previous_direction * scale : at::zeros_like(rhs);
-            m_previous_direction = conjugate_gradient(scaled.to_sparse_csr(), rhs, initial,
-                                                      m_low_alpha_count ? 1e-5 : 1e-3,
-                                                      m_low_alpha_count ? 3000 : 1200) / scale;
-            if (!m_previous_direction.isfinite().all().item<bool>())
-                throw std::runtime_error("dGC has nan or inf");
-        }
-        return m_previous_direction;
+        return conjugate_gradient(p_matrix, p_rhs, p_initial, p_tol, p_max_iter);
     }
 } // namespace torchfea

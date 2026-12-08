@@ -1,6 +1,6 @@
 # TorchFEA
 
-TorchFEA 的 C++ 内核支持多部件、多实例的静力平衡、显式中心差分和隐式 Newmark 动力学计算。INP 可导入 C3D4、C3D6、C3D8、C3D10、C3D15、C3D20 实体单元，可压缩 Neo-Hookean 与 Saint Venant–Kirchhoff 材料，以及 T3、T6、Q4、Q8 面压力。载荷支持表面压力、均布体力、参考点集中力和力矩。单元和压力切线采用解析导数。节点和参考点可按自由度施加约束，节点与参考点可进行有限转动耦合。静力平衡支持 CPU 和 CUDA，使用 float64，Linux 和 Windows x86-64 在检测到 oneMKL 开发包时默认使用 PARDISO。Python 也可直接构造单元、曲面和材料，调用 LibTorch 计算积分点场、质量矩阵、能量、应力和切线。
+TorchFEA 的 C++ 内核支持多部件、多实例的静力平衡计算。INP 可导入 C3D4、C3D6、C3D8、C3D10、C3D15、C3D20 实体单元，可压缩 Neo-Hookean 与 Saint Venant–Kirchhoff 材料，以及 T3、T6、Q4、Q8 面压力。载荷支持表面压力、均布体力、参考点集中力和力矩。单元和压力切线采用解析导数。节点和参考点可按自由度施加约束，节点与参考点可进行有限转动耦合。静力平衡支持 CPU 和 CUDA，使用 float64，Linux 和 Windows x86-64 在检测到 oneMKL 开发包时默认使用 PARDISO。Python 也可直接构造单元、曲面和材料，调用 LibTorch 计算积分点场、质量矩阵、能量、应力和切线。
 
 ## 构建原生算例
 
@@ -17,7 +17,7 @@ CMake 按 `Python3_EXECUTABLE` 指定的解释器 → 已激活的 venv / conda 
 
 - 使用仓库自带的 [Eigen 3.4.1 头文件](thirdparty/eigen/README.torchfea.md)，并静态链接 [libzip 1.12.1](thirdparty/libzip/README.torchfea.md)。要使用自行安装的 Eigen，可传入 `-DEIGEN_INCLUDE_DIR=/path/containing/Eigen`。
 - 优先查找系统或所选 Python 环境中的 zlib 开发包。缺少时，自动下载并静态编译固定版本的 zlib 1.4，并校验 SHA-256；首次下载需要网络。离线构建可预装 zlib，或通过 `FETCHCONTENT_SOURCE_DIR_TORCHFEA_ZLIB` 指向已有的 zlib 源码。`-DTORCHFEA_FETCH_ZLIB=OFF` 可禁用下载。
-- `TORCHFEA_USE_PARDISO=AUTO`：Linux / Windows x86-64 检测到 oneMKL 开发包时使用 PARDISO，其余情况使用 Eigen SimplicialLDLT。`ON` 表示必须使用 MKL，缺少时配置报错；`OFF` 表示使用 Eigen。CMake 同时查询所选 Python 环境中的 `mkl-devel`；自定义安装可设置 `MKLROOT` 或 `MKL_DIR`，接口仍使用 LP64。
+- `TORCHFEA_USE_PARDISO=AUTO`：Linux / Windows x86-64 检测到 oneMKL 开发包时通过 Eigen::PardisoLU 使用 PARDISO，其余情况使用 Eigen SparseLU。`ON` 表示必须使用 MKL，缺少时配置报错；`OFF` 表示使用 Eigen SparseLU。CMake 同时查询所选 Python 环境中的 `mkl-devel`；自定义安装可设置 `MKLROOT` 或 `MKL_DIR`，接口仍使用 LP64。
 - `TORCHFEA_VIEWER=AUTO`：检测到原生 VTK 开发包时构建交互查看器，否则构建无窗口算例。`ON` 表示必须提供 VTK，`OFF` 表示关闭查看器。Python 的 VTK wheel 不等于原生 VTK 开发包。
 
 从 Python 环境或 `TORCHFEA_TORCH_ROOT` 使用 LibTorch 时只链接 `torch_cpu` 和 `c10`，无需 nvcc。Linux 构建自动匹配 Torch 的 C++ ABI。

@@ -14,9 +14,11 @@ namespace torchfea
     enum class LoadKind;
 
     /// Mutable fields of a model definition. Tensor entries retain their autograd edges.
-    class DefinitionFields : public torch::CustomClassHolder
+    class DefinitionFields : public torch::CustomClassHolder, public Serializable
     {
       public:
+        /// Returns initialized persistent definition attributes in their native value types.
+        Fields _serialize() const override;
         using IndexMember = DefinitionMember<IndexTables> MeshSetsMembers::*;
         using FaceSelection = c10::List<std::tuple<at::Tensor, int64_t>>;
         using Edge = std::tuple<int64_t, int64_t>;
@@ -33,16 +35,16 @@ namespace torchfea
         /// @param[in] p_initialize Callback that fills the staged definition.
         template <class Initialize> void initialize(Initialize p_initialize)
         {
-            std::lock_guard lock(m_mutex);
-            DefinitionFields staged(m_type);
-            staged.m_classes = m_classes;
-            staged.m_members = m_members;
-            staged.m_midpoints = m_midpoints;
-            staged.m_midpoints_initialized = m_midpoints_initialized;
+            std::lock_guard lock(this->m_mutex);
+            DefinitionFields staged(this->m_type);
+            staged.m_classes = this->m_classes;
+            staged.m_members = this->m_members;
+            staged.m_midpoints = this->m_midpoints;
+            staged.m_midpoints_initialized = this->m_midpoints_initialized;
             p_initialize(staged);
-            m_members = std::move(staged.m_members);
-            m_midpoints.swap(staged.m_midpoints);
-            m_midpoints_initialized = staged.m_midpoints_initialized;
+            this->m_members = std::move(staged.m_members);
+            this->m_midpoints.swap(staged.m_midpoints);
+            this->m_midpoints_initialized = staged.m_midpoints_initialized;
         }
         /// Copies field bindings while sharing the tensor values.
         /// @return Independent definition with shared tensor storage.
@@ -55,7 +57,7 @@ namespace torchfea
         /// @return Whether the definition implements the requested interface.
         bool supports(DefinitionClass p_class) const
         {
-            return m_classes.test(static_cast<size_t>(p_class));
+            return this->m_classes.test(static_cast<size_t>(p_class));
         }
 
         /// Returns the names of fields assigned to this object.
@@ -75,24 +77,24 @@ namespace torchfea
         /// @return Current value, with shared ownership of tensor or object storage.
         template <class Member> c10::IValue read(Member p_member) const
         {
-            std::lock_guard lock(m_mutex);
-            return m_members.read(p_member);
+            std::lock_guard lock(this->m_mutex);
+            return this->m_members.read(p_member);
         }
         /// Updates a declared member under the definition lock.
         /// @param[in] p_member Pointer-to-member selecting a statically declared field.
         /// @param[in] p_value Value to move into the member.
         template <class Member> void write(Member p_member, c10::IValue p_value)
         {
-            std::lock_guard lock(m_mutex);
-            m_members.write(p_member, std::move(p_value));
+            std::lock_guard lock(this->m_mutex);
+            this->m_members.write(p_member, std::move(p_value));
         }
         /// Reads a declared property in its native type while holding the definition lock.
         /// @param[in] p_member Slot in the definition's typed property groups.
         /// @return A copy of the property or an empty optional if explicitly cleared.
         template <class T, class Group> std::optional<T> get_field(DefinitionMember<T> Group::*p_member) const
         {
-            std::lock_guard lock(m_mutex);
-            const auto &field = m_members.field(p_member);
+            std::lock_guard lock(this->m_mutex);
+            const auto &field = this->m_members.field(p_member);
             TORCH_CHECK_INDEX(field.m_initialized, "Uninitialized definition attribute");
             return field.m_value;
         }
@@ -101,37 +103,37 @@ namespace torchfea
         /// @return Independent value of the selected field.
         template <class T> std::optional<T> get_object_field(std::optional<T> BaseObj::*p_member) const
         {
-            std::lock_guard lock(m_mutex);
-            return m_members.object_field(p_member);
+            std::lock_guard lock(this->m_mutex);
+            return this->m_members.object_field(p_member);
         }
         /// Replaces a typed model-object field.
         /// @param[in] p_member Field declared by BaseObj.
         /// @param[in] p_value Value to store.
         template <class T> void set_object_field(std::optional<T> BaseObj::*p_member, std::optional<T> p_value)
         {
-            std::lock_guard lock(m_mutex);
-            m_members.set_object_field(p_member, std::move(p_value));
+            std::lock_guard lock(this->m_mutex);
+            this->m_members.set_object_field(p_member, std::move(p_value));
         }
 
         /// Restores the common object fields to their constructor defaults.
         void reset_base_obj();
         /// Assigns the position of this object in the redundant-coordinate list.
-        /// @param[in] index Position assigned by the assembly.
-        void set_RGC_index(int64_t index);
+        /// @param[in] p_index Position assigned by the assembly.
+        void set_RGC_index(int64_t p_index);
         /// Runs the common model-object initialization against the current assembly layout.
-        /// @param[in] assembly Assembly whose layout owns this object.
-        void initialize_object(const Assembly &assembly);
+        /// @param[in] p_assembly Assembly whose layout owns this object.
+        void initialize_object(const Assembly &p_assembly);
 
         /// Initializes the concrete boundary and publishes its resolved RGC target to the bindings.
-        /// @param[in] assembly Assembly with its coordinate layout allocated.
-        void initialize_boundary(const Assembly &assembly);
+        /// @param[in] p_assembly Assembly with its coordinate layout allocated.
+        void initialize_boundary(const Assembly &p_assembly);
         /// Returns the concrete boundary represented by the editable fields.
         /// @param[in] p_initialized Whether to copy the resolved target fields.
         /// @return Boundary with its prepared target fields when available.
         std::unique_ptr<BaseBoundary> boundary(bool p_initialized = true) const;
         /// Initializes the rigid coupling and publishes its resolved targets to the bindings.
-        /// @param[in] assembly Assembly with its coordinate layout allocated.
-        void initialize_couple(const Assembly &assembly);
+        /// @param[in] p_assembly Assembly with its coordinate layout allocated.
+        void initialize_couple(const Assembly &p_assembly);
         /// Returns the concrete coupling represented by the editable fields.
         /// @param[in] p_offsets Optional prefix sums of the redundant coordinate counts.
         /// @return Coupling with its prepared target fields when available.

@@ -66,22 +66,3 @@ class BaseConstraint(_CoordinateObject):
         if if_onlyforce:
             return R
         return R, torch.zeros([2, 0], dtype=torch.int64), torch.zeros([0])
-
-    def modify_mass_matrix(
-        self,
-        mass_indices: torch.Tensor,
-        mass_values: torch.Tensor,
-        RGC: list[torch.Tensor],
-    ) -> tuple[torch.Tensor, torch.Tensor]:
-        """
-        Compute the mass entries contributed by the constrained motion.
-
-        Args:
-            mass_indices: Row and column indices of the sparse mass entries.
-            mass_values: Mass values corresponding to the sparse indices.
-            RGC: Per-object redundant coordinate fields before reduction.
-
-        Returns:
-            Mass entries contributed by the constrained motion.
-        """
-        return torch.zeros([2, 0], dtype=torch.int64), torch.zeros([0])

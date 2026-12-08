@@ -412,12 +412,12 @@ class StaticImplicitSolver(BaseSolver):
         tolerance: float | None = None,
     ) -> StaticResult:
         """
-        Solves from GC0. An explicit tolerance requests strict residual convergence.
+        Solve from GC0 using the reference convergence rule and optional tol_error override.
 
         Args:
             GC0: Initial generalized coordinates.
             need_jacobian: Whether to compute equilibrium derivatives with respect to the active loads.
-            tolerance: Explicit residual tolerance for strict convergence.
+            tolerance: Optional tol_error override for the reference convergence rule.
 
         Returns:
             Saved equilibrium and its convergence diagnostics.

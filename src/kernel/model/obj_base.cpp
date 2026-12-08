@@ -3,30 +3,30 @@
 
 namespace torchfea
 {
-    void BaseObj::set_RGC_index(int64_t index)
+    void BaseObj::set_RGC_index(int64_t p_index)
     {
-        _RGC_index = index;
+        this->m_RGC_index = p_index;
     }
 
-    void BaseObj::initialize(const Assembly &assembly)
+    void BaseObj::initialize(const Assembly &p_assembly)
     {
-        _assembly = std::cref(assembly);
-        _index_start = assembly._RGC_list_indexStart.at(_RGC_index.value());
+        this->m_assembly = std::cref(p_assembly);
+        this->m_index_start = p_assembly.m_RGC_list_indexStart.at(this->m_RGC_index.value());
     }
 
-    std::vector<at::Tensor> BaseObj::set_required_DoFs(std::vector<at::Tensor> RGC_remain_index) const
+    std::vector<at::Tensor> BaseObj::set_required_DoFs(std::vector<at::Tensor> p_RGC_remain_index) const
     {
-        return RGC_remain_index;
+        return p_RGC_remain_index;
     }
 
-    std::vector<at::Tensor> BaseObj::modify_RGC(std::vector<at::Tensor> RGC) const
+    std::vector<at::Tensor> BaseObj::modify_RGC(std::vector<at::Tensor> p_RGC) const
     {
-        return RGC;
+        return p_RGC;
     }
 
     Serializable::Fields BaseObj::_serialize() const
     {
-        return {{"enabled", enabled ? Field(*enabled) : Field{}},
-                {"_RGC_requirements", _RGC_requirements ? Field(*_RGC_requirements) : Field{}}};
+        return {{"enabled", this->m_enabled ? Field(*this->m_enabled) : Field{}},
+                {"_RGC_requirements", this->m_RGC_requirements ? Field(*this->m_RGC_requirements) : Field{}}};
     }
 } // namespace torchfea

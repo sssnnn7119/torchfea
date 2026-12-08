@@ -95,7 +95,6 @@ class Assembly(BindingOwner):
     def _invalidate_model(self) -> None:
         """Discard numerical state after a registry edit."""
         self._model = None
-        self._mass_entries = None
 
     def _registry(self, kind: str) -> Registry:
         """Bind a native registry to the Python objects used by initialization and callbacks.
@@ -143,7 +142,6 @@ class Assembly(BindingOwner):
         """
         self._model = model
         self._kernel = _native.Assembly()
-        self._mass_entries: tuple[torch.Tensor, torch.Tensor] | None = None
         if model is not None:
             self._restore_model(model)
 
@@ -381,34 +379,7 @@ class Assembly(BindingOwner):
         self._ensure_model()
         return self._model_from_snapshot(self._kernel.snapshot(loads), self._model)
 
-    def initialize_dynamic(self) -> None:
-        """Prepare transient fields for time integration."""
-        instances = list(self._placed_instances().values())
-        entries = [
-            i.part.get_mass_matrix(i.rotation_matrix) if i.enabled is not False else ()
-            for i in instances
-        ]
-        self._mass_entries = _native.collect_entries(
-            entries, [i.nodes.numel() for i in instances]
-        )
 
-    def assemble_mass_matrix(
-        self, GC_now: torch.Tensor
-    ) -> tuple[torch.Tensor, torch.Tensor]:
-        """
-        Map sparse mass entries to the independent coordinates.
-
-        Args:
-            GC_now: Current independent generalized coordinates.
-
-        Returns:
-            Sparse mass indices and values in reduced coordinates.
-        """
-        if self._mass_entries is None:
-            self.initialize_dynamic()
-        self._ensure_model()
-        with self._model.tensor_assembly() as model:
-            return _native.reduced_mass(model, *self._mass_entries)
 
     def assemble_force(
         self, RGC: list[torch.Tensor] | None = None, GC: torch.Tensor | None = None

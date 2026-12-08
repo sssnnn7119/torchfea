@@ -242,21 +242,6 @@ class Couple(BaseConstraint):
         """
         return _modify_coordinates(self._definition_fields, RGC)
 
-    def modify_mass_matrix(
-        self,
-        mass_indices: torch.Tensor,
-        mass_values: torch.Tensor,
-        RGC: list[torch.Tensor],
-    ) -> None:
-        """
-        Return None because coupled mass reduction is unsupported.
-
-        Args:
-            mass_indices: Row and column indices of the sparse mass entries.
-            mass_values: Mass values corresponding to the sparse indices.
-            RGC: Per-object redundant coordinate fields before reduction.
-        """
-        return
 
     def set_required_DoFs(self, RGC_remain_index: list[np.ndarray]) -> list[np.ndarray]:
         """

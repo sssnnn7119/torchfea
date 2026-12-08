@@ -26,8 +26,6 @@ namespace torchfea
         ContactSelf,
         ContinuousLoad,
         Couple,
-        DynamicExplicitSolver,
-        DynamicImplicitSolver,
         Element3D,
         Gent,
         Instance,
@@ -59,10 +57,10 @@ namespace torchfea
     /// Exposes the BaseObj fields to the bindings' typed field selectors.
     struct ObjectMembers
     {
-        static constexpr auto enabled = &BaseObj::enabled;
-        static constexpr auto _index_start = &BaseObj::_index_start;
-        static constexpr auto _RGC_requirements = &BaseObj::_RGC_requirements;
-        static constexpr auto _RGC_index = &BaseObj::_RGC_index;
+        static constexpr auto m_enabled = &BaseObj::m_enabled;
+        static constexpr auto m_index_start = &BaseObj::m_index_start;
+        static constexpr auto m_RGC_requirements = &BaseObj::m_RGC_requirements;
+        static constexpr auto m_RGC_index = &BaseObj::m_RGC_index;
     };
 
     /// Editable part properties.
@@ -70,8 +68,6 @@ namespace torchfea
     {
         DefinitionMember<at::Tensor> m_nodes;
         DefinitionMember<std::string> m_exterior_surface;
-        DefinitionMember<at::Tensor> m_mass_matrix_indices;
-        DefinitionMember<at::Tensor> m_mass_matrix_values;
         DefinitionMember<at::Tensor> m_mid_pt_idxmap_torch;
         DefinitionMember<c10::intrusive_ptr<DefinitionFields>> m_surfaces;
         DefinitionMember<c10::intrusive_ptr<DefinitionRegistry>> m_elems;
@@ -216,18 +212,6 @@ namespace torchfea
         DefinitionMember<std::string> m_device;
     };
 
-    /// Editable dynamic solver properties.
-    struct DynamicSolverMembers
-    {
-        DefinitionMember<double> m_time_end;
-        DefinitionMember<double> m_time_per_storage;
-        DefinitionMember<double> m_next_storage_time;
-        DefinitionMember<double> m_delta_t;
-        DefinitionMember<at::Tensor> m_gc;
-        DefinitionMember<double> m_beta;
-        DefinitionMember<double> m_gamma;
-    };
-
     /// Allocates state only for the families of properties present on an editable object.
     /// Copying a group preserves tensor handles and independently owns its editable slots.
     template <class Group> struct MemberGroup
@@ -240,7 +224,7 @@ namespace torchfea
         /// Copies the allocated property group, including explicit None values.
         MemberGroup &operator=(const MemberGroup &p_source)
         {
-            m_values = p_source.m_values ? std::make_unique<Group>(*p_source.m_values) : nullptr;
+            this->m_values = p_source.m_values ? std::make_unique<Group>(*p_source.m_values) : nullptr;
             return *this;
         }
     };
@@ -260,8 +244,7 @@ namespace torchfea
                               private MemberGroup<SelectionMembers>,
                               private MemberGroup<BoundaryMembers>,
                               private MemberGroup<CoupleMembers>,
-                              private MemberGroup<SolverMembers>,
-                              private MemberGroup<DynamicSolverMembers>
+                              private MemberGroup<SolverMembers>
     {
         enum class ShapeForm { list, scalar, tuple };
         ShapeForm m_shape_form = ShapeForm::list; ///< Presentation of RGC dimensions through the binding.
@@ -280,8 +263,8 @@ namespace torchfea
         /// Restores the model object's default values and the binding's default shape representation.
         void reset_base_obj()
         {
-            base_obj() = BaseObj{};
-            m_shape_form = ShapeForm::list;
+            this->base_obj() = BaseObj{};
+            this->m_shape_form = ShapeForm::list;
         }
 
         /// Returns a typed domain field, retaining explicitly cleared values.
@@ -299,9 +282,9 @@ namespace torchfea
         /// @param[in] p_value Value to store, or an empty optional to clear it.
         template <class T> void set_object_field(std::optional<T> BaseObj::*p_member, std::optional<T> p_value)
         {
-            base_obj().*p_member = std::move(p_value);
+            this->base_obj().*p_member = std::move(p_value);
             if constexpr (std::is_same_v<T, std::vector<int64_t>>)
-                m_shape_form = ShapeForm::list;
+                this->m_shape_form = ShapeForm::list;
         }
 
         /// Reports whether an editable definition declares the selected typed domain field.
@@ -329,9 +312,9 @@ namespace torchfea
                 return {};
             if constexpr (std::is_same_v<T, std::vector<int64_t>>)
             {
-                if (m_shape_form == ShapeForm::scalar)
+                if (this->m_shape_form == ShapeForm::scalar)
                     return value->front();
-                if (m_shape_form == ShapeForm::tuple)
+                if (this->m_shape_form == ShapeForm::tuple)
                 {
                     const std::vector<c10::IValue> axes(value->begin(), value->end());
                     return c10::ivalue::Tuple::create(axes);
@@ -357,8 +340,8 @@ namespace torchfea
             {
                 if (p_value.isInt())
                 {
-                    base_obj().*p_member = std::vector<int64_t>{p_value.toInt()};
-                    m_shape_form = ShapeForm::scalar;
+                    this->base_obj().*p_member = std::vector<int64_t>{p_value.toInt()};
+                    this->m_shape_form = ShapeForm::scalar;
                     return;
                 }
                 if (p_value.isTuple())
@@ -366,8 +349,8 @@ namespace torchfea
                     std::vector<int64_t> axes;
                     for (const auto &axis : p_value.toTupleRef().elements())
                         axes.push_back(axis.toInt());
-                    base_obj().*p_member = std::move(axes);
-                    m_shape_form = ShapeForm::tuple;
+                    this->base_obj().*p_member = std::move(axes);
+                    this->m_shape_form = ShapeForm::tuple;
                     return;
                 }
             }

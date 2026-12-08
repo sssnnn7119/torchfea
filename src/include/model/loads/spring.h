@@ -9,10 +9,10 @@ namespace torchfea
     {
       public:
         /// Stores the spring endpoints and prescribed properties.
-        /// @param[in] reference Index of the first reference point.
-        /// @param[in] second_reference Index of the second reference point.
-        /// @param[in] parameters Stiffness and rest length.
-        Spring_RP_RP(int reference, int second_reference, Tensor parameters);
+        /// @param[in] p_reference Index of the first reference point.
+        /// @param[in] p_second_reference Index of the second reference point.
+        /// @param[in] p_parameters Stiffness and rest length.
+        Spring_RP_RP(int p_reference, int p_second_reference, Tensor p_parameters);
         /// Identifies this spring for the assembly and its archive.
         /// @return Load kind of the spring.
         LoadKind kind() const override { return LoadKind::spring_rp_rp; }
@@ -28,16 +28,16 @@ namespace torchfea
         /// @param[in,out] p_active Markers in full RGC order.
         void mark_dofs(const PlacedMesh &p_part, std::vector<bool> &p_active) const override;
         /// Resolves the redundant indices and undeformed length.
-        /// @param[in] assembly Analysis supplying reference-point geometry and coordinates.
-        void initialize(const Assembly &assembly) override;
+        /// @param[in] p_assembly Analysis supplying reference-point geometry and coordinates.
+        void initialize(const Assembly &p_assembly) override;
 
       private:
         int m_reference; ///< Reference-point index of the first endpoint.
         int m_second_reference; ///< Reference-point index of the movable second endpoint.
-        int64_t _rp_index1 = -1; ///< Redundant coordinate block of the first reference point.
-        int64_t _rp_index2 = -1; ///< Redundant coordinate block of the second reference point.
-        Tensor _idx_tr1; ///< Assembly indices of the first endpoint translations.
-        Tensor _idx_tr2; ///< Assembly indices of the second endpoint translations.
+        int64_t m_rp_index1 = -1; ///< Redundant coordinate block of the first reference point.
+        int64_t m_rp_index2 = -1; ///< Redundant coordinate block of the second reference point.
+        Tensor m_idx_tr1; ///< Assembly indices of the first endpoint translations.
+        Tensor m_idx_tr2; ///< Assembly indices of the second endpoint translations.
         Tensor m_reference_segment; ///< Undeformed segment or negative origin of the anchored spring.
         Tensor m_nominal_length; ///< Rest length when no value is prescribed.
 
@@ -45,21 +45,21 @@ namespace torchfea
         /// @return Prescribed parameters and target fields keyed by name.
         Fields _serialize() const override;
         /// Forms the current vector from the first endpoint to the second.
-        /// @param[in] RGC Redundant coordinate fields in assembly order.
+        /// @param[in] p_RGC Redundant coordinate fields in assembly order.
         /// @return Cartesian segment between the endpoints.
-        Tensor _segment(at::TensorList RGC) const;
+        Tensor _segment(at::TensorList p_RGC) const;
         /// Resolves the current rest length.
         /// @return Prescribed length or the length of the undeformed segment.
         Tensor rest_length() const;
         /// Computes the applied force and optional tangent.
-        /// @param[in] RGC Redundant coordinate fields in assembly order.
-        /// @param[in] if_onlyforce Omits the tangent when true.
+        /// @param[in] p_RGC Redundant coordinate fields in assembly order.
+        /// @param[in] p_if_onlyforce Omits the tangent when true.
         /// @return Indexed forces followed by optional COO tangent indices and values.
-        std::vector<Tensor> _get_stiffness(at::TensorList RGC, bool if_onlyforce) const override;
+        std::vector<Tensor> _get_stiffness(at::TensorList p_RGC, bool p_if_onlyforce) const override;
         /// Computes the negative of the spring's stored energy.
-        /// @param[in] RGC Redundant coordinate fields in assembly order.
+        /// @param[in] p_RGC Redundant coordinate fields in assembly order.
         /// @return Scalar load potential.
-        Tensor _get_potential_energy(at::TensorList RGC) const override;
+        Tensor _get_potential_energy(at::TensorList p_RGC) const override;
     };
 
     /// Stores a spring between a reference point and a fixed anchor.
@@ -67,9 +67,9 @@ namespace torchfea
     {
       public:
         /// Stores the spring endpoints and prescribed properties.
-        /// @param[in] reference Index of the first reference point.
-        /// @param[in] parameters Stiffness and rest length followed by the anchor coordinates.
-        Spring_RP_Point(int reference, Tensor parameters);
+        /// @param[in] p_reference Index of the first reference point.
+        /// @param[in] p_parameters Stiffness and rest length followed by the anchor coordinates.
+        Spring_RP_Point(int p_reference, Tensor p_parameters);
         /// Identifies this spring for the assembly and its archive.
         /// @return Load kind of the spring.
         LoadKind kind() const override { return LoadKind::spring_rp_point; }
@@ -85,13 +85,13 @@ namespace torchfea
         /// @param[in,out] p_active Markers in full RGC order.
         void mark_dofs(const PlacedMesh &p_part, std::vector<bool> &p_active) const override;
         /// Resolves the redundant indices and undeformed length.
-        /// @param[in] assembly Analysis supplying reference-point geometry and coordinates.
-        void initialize(const Assembly &assembly) override;
+        /// @param[in] p_assembly Analysis supplying reference-point geometry and coordinates.
+        void initialize(const Assembly &p_assembly) override;
 
       private:
         int m_reference; ///< Reference-point index of the first endpoint.
-        int64_t _rp_index = -1; ///< Redundant coordinate block of the reference point.
-        Tensor _idx_tr; ///< Assembly indices of the movable endpoint translations.
+        int64_t m_rp_index = -1; ///< Redundant coordinate block of the reference point.
+        Tensor m_idx_tr; ///< Assembly indices of the movable endpoint translations.
         Tensor m_reference_segment; ///< Undeformed segment or negative origin of the anchored spring.
         Tensor m_nominal_length; ///< Rest length when no value is prescribed.
 
@@ -99,20 +99,20 @@ namespace torchfea
         /// @return Prescribed parameters and target fields keyed by name.
         Fields _serialize() const override;
         /// Forms the current vector from the first endpoint to the second.
-        /// @param[in] RGC Redundant coordinate fields in assembly order.
+        /// @param[in] p_RGC Redundant coordinate fields in assembly order.
         /// @return Cartesian segment between the endpoints.
-        Tensor _segment(at::TensorList RGC) const;
+        Tensor _segment(at::TensorList p_RGC) const;
         /// Resolves the current rest length.
         /// @return Prescribed length or the length of the undeformed segment.
         Tensor rest_length() const;
         /// Computes the applied force and optional tangent.
-        /// @param[in] RGC Redundant coordinate fields in assembly order.
-        /// @param[in] if_onlyforce Omits the tangent when true.
+        /// @param[in] p_RGC Redundant coordinate fields in assembly order.
+        /// @param[in] p_if_onlyforce Omits the tangent when true.
         /// @return Indexed forces followed by optional COO tangent indices and values.
-        std::vector<Tensor> _get_stiffness(at::TensorList RGC, bool if_onlyforce) const override;
+        std::vector<Tensor> _get_stiffness(at::TensorList p_RGC, bool p_if_onlyforce) const override;
         /// Computes the negative of the spring's stored energy.
-        /// @param[in] RGC Redundant coordinate fields in assembly order.
+        /// @param[in] p_RGC Redundant coordinate fields in assembly order.
         /// @return Scalar load potential.
-        Tensor _get_potential_energy(at::TensorList RGC) const override;
+        Tensor _get_potential_energy(at::TensorList p_RGC) const override;
     };
 } // namespace torchfea

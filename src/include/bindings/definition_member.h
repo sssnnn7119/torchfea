@@ -15,8 +15,8 @@ namespace torchfea
         /// Returns the current value, including None for a cleared attribute.
         c10::IValue get() const
         {
-            TORCH_CHECK_INDEX(m_initialized, "Uninitialized definition attribute");
-            return m_value ? c10::IValue(*m_value) : c10::IValue{};
+            TORCH_CHECK_INDEX(this->m_initialized, "Uninitialized definition attribute");
+            return this->m_value ? c10::IValue(*this->m_value) : c10::IValue{};
         }
 
         /// Validates the replacement before publishing it. Tensor transfers retain autograd history.
@@ -25,14 +25,14 @@ namespace torchfea
             if (p_value.isTensor() && !p_value.toTensor().is_cpu())
                 p_value = p_value.toTensor().cpu();
             if (p_value.isNone())
-                m_value.reset();
+                this->m_value.reset();
             else if constexpr (std::is_same_v<T, c10::IValue>)
-                m_value = std::move(p_value);
+                this->m_value = std::move(p_value);
             else if constexpr (std::is_same_v<T, double>)
-                m_value = p_value.toScalar().toDouble();
+                this->m_value = p_value.toScalar().toDouble();
             else
-                m_value = p_value.to<T>();
-            m_initialized = true;
+                this->m_value = p_value.to<T>();
+            this->m_initialized = true;
         }
     };
 

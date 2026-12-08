@@ -12,29 +12,29 @@ namespace torchfea
     {
         using Json = nlohmann::json;
         /// Parses a signed whole-number label, requiring the complete field to be numeric.
-        int64_t label(std::string_view text)
+        int64_t label(std::string_view p_text)
         {
             int64_t value;
-            const auto [end, error] = std::from_chars(text.data() + (text.starts_with('+') ? 1 : 0),
-                                                      text.data() + text.size(), value);
-            if (error != std::errc{} || end != text.data() + text.size())
-                throw std::invalid_argument("Invalid INP set label: " + std::string(text));
+            const auto [end, error] = std::from_chars(p_text.data() + (p_text.starts_with('+') ? 1 : 0),
+                                                      p_text.data() + p_text.size(), value);
+            if (error != std::errc{} || end != p_text.data() + p_text.size())
+                throw std::invalid_argument("Invalid INP set label: " + std::string(p_text));
             return value;
         }
 
         /// Expands the inclusive endpoints and signed stride of a generated set.
-        void generate(const Json &members, std::set<int64_t> &out)
+        void generate(const Json &p_members, std::set<int64_t> &p_out)
         {
-            for (size_t i = 0; i < members.size(); i += 3)
+            for (size_t i = 0; i < p_members.size(); i += 3)
             {
-                auto current = label(members.at(i).get_ref<const std::string &>());
-                const auto last = label(members.at(i + 1).get_ref<const std::string &>());
-                const auto step = label(members.at(i + 2).get_ref<const std::string &>());
+                auto current = label(p_members.at(i).get_ref<const std::string &>());
+                const auto last = label(p_members.at(i + 1).get_ref<const std::string &>());
+                const auto step = label(p_members.at(i + 2).get_ref<const std::string &>());
                 if (step == 0)
                     throw std::invalid_argument("Zero increment in generated INP set");
                 while (step > 0 ? current <= last : current >= last)
                 {
-                    out.insert(current);
+                    p_out.insert(current);
                     if ((step > 0 && current > INT64_MAX - step) || (step < 0 && current < INT64_MIN - step))
                         break;
                     current += step;
@@ -51,20 +51,20 @@ namespace torchfea
 
           public:
             /// Indexes the borrowed set blocks by name for the duration of this query.
-            SetResolver(const Json &blocks, bool numeric) : m_numeric(numeric)
+            SetResolver(const Json &p_blocks, bool p_numeric) : m_numeric(p_numeric)
             {
-                for (const auto &block : blocks)
-                    m_blocks[block.at(0).get<std::string>()].push_back(&block);
+                for (const auto &block : p_blocks)
+                    this->m_blocks[block.at(0).get<std::string>()].push_back(&block);
             }
             /// Expands literal labels, generated ranges and named references in one set.
-            const std::set<int64_t> &resolve(const std::string &name)
+            const std::set<int64_t> &resolve(const std::string &p_name)
             {
-                if (m_cache.contains(name))
-                    return m_cache.at(name);
-                if (!m_active.insert(name).second)
-                    throw std::invalid_argument("Cyclic set reference: " + name);
+                if (this->m_cache.contains(p_name))
+                    return this->m_cache.at(p_name);
+                if (!this->m_active.insert(p_name).second)
+                    throw std::invalid_argument("Cyclic set reference: " + p_name);
                 std::set<int64_t> labels;
-                for (const auto *block : m_blocks[name])
+                for (const auto *block : this->m_blocks[p_name])
                 {
                     if (block->at(2) == true)
                         generate(block->at(1), labels);
@@ -72,18 +72,18 @@ namespace torchfea
                         for (const auto &member : block->at(1))
                         {
                             const auto &text = member.get_ref<const std::string &>();
-                            if (m_numeric ||
+                            if (this->m_numeric ||
                                 (!text.empty() && text.find_first_not_of("0123456789") == text.npos))
                                 labels.insert(label(text));
                             else
                             {
-                                const auto &nested = resolve(text);
+                                const auto &nested = this->resolve(text);
                                 labels.insert(nested.begin(), nested.end());
                             }
                         }
                 }
-                m_active.erase(name);
-                return m_cache.emplace(name, std::move(labels)).first->second;
+                this->m_active.erase(p_name);
+                return this->m_cache.emplace(p_name, std::move(labels)).first->second;
             }
         };
     } // namespace
@@ -119,8 +119,8 @@ namespace torchfea
     {
         const auto records = Json::parse(p_records);
         Json groups = Json::array();
-        const auto group = [&](std::string kind, int64_t owner) {
-            groups.push_back(Json::array({std::move(kind), owner, Json::object(), Json::object()}));
+        const auto group = [&](std::string p_kind, int64_t p_owner) {
+            groups.push_back(Json::array({std::move(p_kind), p_owner, Json::object(), Json::object()}));
             return static_cast<int64_t>(groups.size() - 1);
         };
         const auto mesh = group("mesh", -1), assembly = group("assembly", -1);

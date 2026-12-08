@@ -60,7 +60,8 @@ def test_equilibrium_pressure_gradient_and_archive(tmp_path: Path) -> None:
         archive.assembly.get_load("p").parameters = pressure_override
         return archive.solve(tolerance=1e-12).displacement
 
-    assert torch.autograd.gradcheck(solve, (loaded, pressure), atol=1e-8, rtol=1e-5)
+    # The reference Armijo search leaves roundoff-sized residuals; resolve the finite difference above that noise.
+    assert torch.autograd.gradcheck(solve, (loaded, pressure), eps=1e-4, atol=1e-8, rtol=1e-5)
     del loaded
     displacement[3, 2].backward()
     assert pressure.grad < 0
@@ -252,11 +253,11 @@ def test_class_bindings_and_pressure_sensitivity(tmp_path: Path) -> None:
     torch.testing.assert_close(automatic, explicit)
     with torch.no_grad():
         values: list[Any] = []
-        for step in [-1e-6, 1e-6]:
+        for step in [-1e-4, 1e-4]:
             apply_pressure(fe.assembly, design + step)
             values.append(objective(fe.solve(tolerance=1e-12), fe.assembly))
         torch.testing.assert_close(
-            explicit, (values[1] - values[0]) / 2e-6, atol=1e-8, rtol=1e-5
+            explicit, (values[1] - values[0]) / 2e-4, atol=1e-8, rtol=1e-5
         )
     load.parameters = 0.08
     torch.testing.assert_close(

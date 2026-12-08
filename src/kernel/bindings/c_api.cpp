@@ -25,43 +25,43 @@ namespace
     {
         if (auto optional = p_type->cast<c10::OptionalType>())
             p_type = optional->getElementType();
-        const auto *children = static_cast<const torchfea_value *>(p_value.data);
-        TORCH_CHECK_VALUE(p_value.data || !p_value.count, "Null span in C API argument");
-        switch (p_value.kind)
+        const auto *children = static_cast<const torchfea_value *>(p_value.m_data);
+        TORCH_CHECK_VALUE(p_value.m_data || !p_value.m_count, "Null span in C API argument");
+        switch (p_value.m_kind)
         {
         case TORCHFEA_NONE:
             return {};
         case TORCHFEA_BOOL:
-            return static_cast<bool>(p_value.integer);
+            return static_cast<bool>(p_value.m_integer);
         case TORCHFEA_INTEGER:
             if (p_type == c10::FloatType::get())
-                return static_cast<double>(p_value.integer);
-            return p_value.integer;
+                return static_cast<double>(p_value.m_integer);
+            return p_value.m_integer;
         case TORCHFEA_REAL:
-            return p_value.real;
+            return p_value.m_real;
         case TORCHFEA_STRING: {
-            std::string text(p_value.data ? static_cast<const char *>(p_value.data) : "", p_value.count);
+            std::string text(p_value.m_data ? static_cast<const char *>(p_value.m_data) : "", p_value.m_count);
             if (p_type == c10::DeviceObjType::get())
                 return c10::Device(text);
             return text;
         }
         case TORCHFEA_TENSOR:
-            TORCH_CHECK_VALUE(p_value.data, "Null tensor");
-            return *static_cast<const at::Tensor *>(p_value.data);
+            TORCH_CHECK_VALUE(p_value.m_data, "Null tensor");
+            return *static_cast<const at::Tensor *>(p_value.m_data);
         case TORCHFEA_OBJECT:
-            TORCH_CHECK_VALUE(p_value.data, "Null native object");
-            return *static_cast<const Value *>(p_value.data);
+            TORCH_CHECK_VALUE(p_value.m_data, "Null native object");
+            return *static_cast<const Value *>(p_value.m_data);
         case TORCHFEA_TUPLE:
         case TORCHFEA_LIST: {
             const auto list = p_type->cast<c10::ListType>();
             const auto tuple = p_type->cast<c10::TupleType>();
-            TORCH_CHECK_VALUE(!tuple || tuple->elements().size() == p_value.count, "Invalid tuple length");
+            TORCH_CHECK_VALUE(!tuple || tuple->elements().size() == p_value.m_count, "Invalid tuple length");
             Stack entries;
-            for (size_t i = 0; i < p_value.count; ++i)
+            for (size_t i = 0; i < p_value.m_count; ++i)
                 entries.push_back(unpack(children[i], list    ? list->getElementType()
                                                       : tuple ? tuple->elements()[i]
                                                               : c10::AnyType::get()));
-            if (tuple || (!list && p_value.kind == TORCHFEA_TUPLE))
+            if (tuple || (!list && p_value.m_kind == TORCHFEA_TUPLE))
                 return c10::ivalue::Tuple::create(std::move(entries));
             Type element = list ? list->getElementType() : c10::AnyType::get();
             if (!list && !entries.empty())
@@ -80,18 +80,18 @@ namespace
             return result;
         }
         case TORCHFEA_DICT: {
-            TORCH_CHECK_VALUE(p_value.count <= std::numeric_limits<size_t>::max() / 2,
+            TORCH_CHECK_VALUE(p_value.m_count <= std::numeric_limits<size_t>::max() / 2,
                               "Dictionary too large");
             const auto dict = p_type->cast<c10::DictType>();
             c10::Dict<Value, Value> result(dict ? dict->getKeyType() : c10::StringType::get(),
                                            dict ? dict->getValueType() : c10::AnyType::get());
-            for (size_t i = 0; i < p_value.count; ++i)
+            for (size_t i = 0; i < p_value.m_count; ++i)
                 result.insert(unpack(children[2 * i], result.keyType()),
                               unpack(children[2 * i + 1], result.valueType()));
             return result;
         }
         default:
-            TORCH_CHECK_VALUE(false, "Unknown C API value tag ", p_value.kind);
+            TORCH_CHECK_VALUE(false, "Unknown C API value tag ", p_value.m_kind);
         }
     }
 
@@ -99,14 +99,14 @@ namespace
     thread_local const torchfea_call *active_call = nullptr;
     struct CallScope
     {
-        const torchfea_call *previous;
-        explicit CallScope(const torchfea_call *p_call) : previous(active_call)
+        const torchfea_call *m_previous;
+        explicit CallScope(const torchfea_call *p_call) : m_previous(active_call)
         {
             active_call = p_call;
         }
         ~CallScope()
         {
-            active_call = previous;
+            active_call = this->m_previous;
         }
     };
 
@@ -149,18 +149,18 @@ namespace
     }
 
     /// Binds positional arguments and applies defaults from the native schema.
-    Stack arguments(const torchfea_call &call, const c10::FunctionSchema &schema,
-                    const Value *receiver = nullptr)
+    Stack arguments(const torchfea_call &p_call, const c10::FunctionSchema &p_schema,
+                    const Value *p_receiver = nullptr)
     {
         Stack stack;
-        if (receiver)
-            stack.push_back(*receiver);
-        const auto &params = schema.arguments();
+        if (p_receiver)
+            stack.push_back(*p_receiver);
+        const auto &params = p_schema.arguments();
         const size_t offset = stack.size();
-        TORCH_CHECK_VALUE(offset <= params.size() && call.count <= params.size() - offset,
-                          "Too many arguments for ", schema.name());
-        for (size_t i = 0; i < call.count; ++i)
-            stack.push_back(unpack(call.arguments[i], params[i + offset].type()));
+        TORCH_CHECK_VALUE(offset <= params.size() && p_call.m_count <= params.size() - offset,
+                          "Too many arguments for ", p_schema.name());
+        for (size_t i = 0; i < p_call.m_count; ++i)
+            stack.push_back(unpack(p_call.m_arguments[i], params[i + offset].type()));
         while (stack.size() < params.size())
         {
             const auto &param = params[stack.size()];
@@ -170,194 +170,194 @@ namespace
         return stack;
     }
     /// Packs the method's zero, one or multiple return values into one ABI result.
-    Value returned(Stack stack)
+    Value returned(Stack p_stack)
     {
-        if (stack.empty())
+        if (p_stack.empty())
             return {};
-        if (stack.size() == 1)
-            return std::move(stack[0]);
-        return c10::ivalue::Tuple::create(std::move(stack));
+        if (p_stack.size() == 1)
+            return std::move(p_stack[0]);
+        return c10::ivalue::Tuple::create(std::move(p_stack));
     }
 }
 
 /// Owns the native objects, tensors and spans borrowed from a returned value tree.
 struct torchfea_value_result
 {
-    Value source;
-    std::deque<Value> leaves;
-    std::deque<std::vector<torchfea_value>> blocks;
-    torchfea_value root;
+    Value m_source;
+    std::deque<Value> m_leaves;
+    std::deque<std::vector<torchfea_value>> m_blocks;
+    torchfea_value m_root;
 
-    explicit torchfea_value_result(Value p_value) : source(std::move(p_value)), root(pack(source))
+    explicit torchfea_value_result(Value p_value) : m_source(std::move(p_value)), m_root(this->pack(this->m_source))
     {
     }
     /// Builds a borrowed view backed by this result's stable tensor, string and container storage.
-    torchfea_value pack(const Value &v)
+    torchfea_value pack(const Value &p_v)
     {
         torchfea_value result{};
-        if (v.isNone())
+        if (p_v.isNone())
             return result;
-        if (v.isBool())
+        if (p_v.isBool())
         {
-            result.kind = TORCHFEA_BOOL;
-            result.integer = v.toBool();
+            result.m_kind = TORCHFEA_BOOL;
+            result.m_integer = p_v.toBool();
         }
-        else if (v.isInt())
+        else if (p_v.isInt())
         {
-            result.kind = TORCHFEA_INTEGER;
-            result.integer = v.toInt();
+            result.m_kind = TORCHFEA_INTEGER;
+            result.m_integer = p_v.toInt();
         }
-        else if (v.isDouble())
+        else if (p_v.isDouble())
         {
-            result.kind = TORCHFEA_REAL;
-            result.real = v.toDouble();
+            result.m_kind = TORCHFEA_REAL;
+            result.m_real = p_v.toDouble();
         }
-        else if (v.isString())
+        else if (p_v.isString())
         {
-            result.kind = TORCHFEA_STRING;
-            auto &s = v.toStringRef();
-            result.data = s.data();
-            result.count = s.size();
+            result.m_kind = TORCHFEA_STRING;
+            auto &s = p_v.toStringRef();
+            result.m_data = s.data();
+            result.m_count = s.size();
         }
-        else if (v.isTensor())
+        else if (p_v.isTensor())
         {
-            result.kind = TORCHFEA_TENSOR;
-            result.data = &leaves.emplace_back(v).toTensor();
+            result.m_kind = TORCHFEA_TENSOR;
+            result.m_data = &this->m_leaves.emplace_back(p_v).toTensor();
         }
-        else if (v.isObject())
+        else if (p_v.isObject())
         {
-            result.kind = TORCHFEA_OBJECT;
-            result.data = &leaves.emplace_back(v);
+            result.m_kind = TORCHFEA_OBJECT;
+            result.m_data = &this->m_leaves.emplace_back(p_v);
         }
         else
         {
-            auto &items = blocks.emplace_back();
-            if (v.isTuple())
+            auto &items = this->m_blocks.emplace_back();
+            if (p_v.isTuple())
             {
-                result.kind = TORCHFEA_TUPLE;
-                for (const auto &item : v.toTupleRef().elements())
-                    items.push_back(pack(item));
+                result.m_kind = TORCHFEA_TUPLE;
+                for (const auto &item : p_v.toTupleRef().elements())
+                    items.push_back(this->pack(item));
             }
-            else if (v.isList())
+            else if (p_v.isList())
             {
-                result.kind = TORCHFEA_LIST;
-                for (const auto &item : v.toListRef())
-                    items.push_back(pack(item));
+                result.m_kind = TORCHFEA_LIST;
+                for (const auto &item : p_v.toListRef())
+                    items.push_back(this->pack(item));
             }
-            else if (v.isGenericDict())
+            else if (p_v.isGenericDict())
             {
-                result.kind = TORCHFEA_DICT;
-                for (const auto &entry : v.toGenericDict())
+                result.m_kind = TORCHFEA_DICT;
+                for (const auto &entry : p_v.toGenericDict())
                 {
-                    items.push_back(pack(entry.key()));
-                    items.push_back(pack(entry.value()));
+                    items.push_back(this->pack(entry.key()));
+                    items.push_back(this->pack(entry.value()));
                 }
             }
             else
-                TORCH_CHECK_VALUE(false, "Unsupported C API result ", v.tagKind());
-            result.data = items.data();
-            result.count = items.size() / (v.isGenericDict() ? 2 : 1);
+                TORCH_CHECK_VALUE(false, "Unsupported C API result ", p_v.tagKind());
+            result.m_data = items.data();
+            result.m_count = items.size() / (p_v.isGenericDict() ? 2 : 1);
         }
         return result;
     }
 };
 
-const torchfea_value *torchfea_value_view(const torchfea_value_result *r)
+const torchfea_value *torchfea_value_view(const torchfea_value_result *p_r)
 {
-    return r ? &r->root : nullptr;
+    return p_r ? &p_r->m_root : nullptr;
 }
-void torchfea_value_free(torchfea_value_result *r)
+void torchfea_value_free(torchfea_value_result *p_r)
 {
-    delete r;
+    delete p_r;
 }
-void *torchfea_tensor_retain(const void *t)
+void *torchfea_tensor_retain(const void *p_t)
 {
-    return t ? new (std::nothrow) at::Tensor(*static_cast<const at::Tensor *>(t)) : nullptr;
+    return p_t ? new (std::nothrow) at::Tensor(*static_cast<const at::Tensor *>(p_t)) : nullptr;
 }
-void torchfea_tensor_free(void *t)
+void torchfea_tensor_free(void *p_t)
 {
-    delete static_cast<at::Tensor *>(t);
+    delete static_cast<at::Tensor *>(p_t);
 }
-void *torchfea_object_retain(const void *o)
+void *torchfea_object_retain(const void *p_o)
 {
-    return o ? new (std::nothrow) Value(*static_cast<const Value *>(o)) : nullptr;
+    return p_o ? new (std::nothrow) Value(*static_cast<const Value *>(p_o)) : nullptr;
 }
-void torchfea_object_free(void *o)
+void torchfea_object_free(void *p_o)
 {
-    delete static_cast<Value *>(o);
+    delete static_cast<Value *>(p_o);
 }
-const char *torchfea_object_type(const void *o)
+const char *torchfea_object_type(const void *p_o)
 {
-    return o ? static_cast<const Value *>(o)->toObjectRef().type()->name()->name().c_str() : nullptr;
+    return p_o ? static_cast<const Value *>(p_o)->toObjectRef().type()->name()->name().c_str() : nullptr;
 }
-torchfea_status torchfea_tensor_from_dlpack(void *p, void **out)
+torchfea_status torchfea_tensor_from_dlpack(void *p_p, void **p_out)
 {
     return protect([&] {
-        TORCH_CHECK_VALUE(p && out, "Missing DLPack input");
-        *out = nullptr;
+        TORCH_CHECK_VALUE(p_p && p_out, "Missing DLPack input");
+        *p_out = nullptr;
         auto t = std::make_unique<at::Tensor>();
-        *t = at::fromDLPack(static_cast<DLManagedTensor *>(p));
-        *out = t.release();
+        *t = at::fromDLPack(static_cast<DLManagedTensor *>(p_p));
+        *p_out = t.release();
     });
 }
-torchfea_status torchfea_tensor_to_dlpack(const void *p, void **out)
+torchfea_status torchfea_tensor_to_dlpack(const void *p_p, void **p_out)
 {
     return protect([&] {
-        TORCH_CHECK_VALUE(p && out, "Missing DLPack output");
-        *out = nullptr;
-        *out = at::toDLPack(*static_cast<const at::Tensor *>(p));
+        TORCH_CHECK_VALUE(p_p && p_out, "Missing DLPack output");
+        *p_out = nullptr;
+        *p_out = at::toDLPack(*static_cast<const at::Tensor *>(p_p));
     });
 }
-torchfea_status torchfea_value_copy(const torchfea_value *p, torchfea_value_result **out)
+torchfea_status torchfea_value_copy(const torchfea_value *p_p, torchfea_value_result **p_out)
 {
     return protect([&] {
-        TORCH_CHECK_VALUE(p && out, "Missing value");
-        *out = nullptr;
-        *out = new torchfea_value_result(unpack(*p));
+        TORCH_CHECK_VALUE(p_p && p_out, "Missing value");
+        *p_out = nullptr;
+        *p_out = new torchfea_value_result(unpack(*p_p));
     });
 }
-c10::IValue torchfea::host_callback(int operation, const Value &v)
+c10::IValue torchfea::host_callback(int p_operation, const Value &p_v)
 {
-    TORCH_CHECK(active_call && active_call->callback, "A synchronous host callback is required");
-    torchfea_value_result input(v);
+    TORCH_CHECK(active_call && active_call->m_callback, "A synchronous host callback is required");
+    torchfea_value_result input(p_v);
     torchfea_value_result *raw = nullptr;
-    const auto ok = active_call->callback(active_call->context, operation, &input.root, &raw);
+    const auto ok = active_call->m_callback(active_call->m_context, p_operation, &input.m_root, &raw);
     std::unique_ptr<torchfea_value_result> output(raw);
     TORCH_CHECK(ok && output, "Host callback failed");
-    return output->source;
+    return output->m_source;
 }
 
 namespace
 {
     /// Validates a C call and transfers ownership of its result to the caller.
-    template <class F> torchfea_status invoke(const torchfea_call *call, torchfea_value_result **out, F fn)
+    template <class F> torchfea_status invoke(const torchfea_call *p_call, torchfea_value_result **p_out, F p_fn)
     {
         return protect([&] {
-            TORCH_CHECK_VALUE(out, "Missing output");
-            *out = nullptr;
-            TORCH_CHECK_VALUE(call && (!call->count || call->arguments), "Missing arguments");
-            CallScope scope(call);
-            *out = new torchfea_value_result(fn(*call));
+            TORCH_CHECK_VALUE(p_out, "Missing output");
+            *p_out = nullptr;
+            TORCH_CHECK_VALUE(p_call && (!p_call->m_count || p_call->m_arguments), "Missing arguments");
+            CallScope scope(p_call);
+            *p_out = new torchfea_value_result(p_fn(*p_call));
         });
     }
     /// Invokes a method on a checked editable object or creates an instance for a constructor call.
-    Value method(const torchfea_call &call, const char *cls, const char *name)
+    Value method(const torchfea_call &p_call, const char *p_cls, const char *p_name)
     {
-        const auto type = torch::getCustomClass(std::string("__torch__.torch.classes.torchfea.") + cls);
-        TORCH_CHECK(type, "Unavailable native class ", cls);
-        auto &function = type->getMethod(name);
-        const bool create = std::string_view(name) == "__init__";
+        const auto type = torch::getCustomClass(std::string("__torch__.torch.classes.torchfea.") + p_cls);
+        TORCH_CHECK(type, "Unavailable native class ", p_cls);
+        auto &function = type->getMethod(p_name);
+        const bool create = std::string_view(p_name) == "__init__";
         Value receiver;
         if (create)
             receiver = c10::ivalue::Object::create(type, 1);
         else
         {
-            TORCH_CHECK_VALUE(call.count && call.arguments[0].kind == TORCHFEA_OBJECT,
+            TORCH_CHECK_VALUE(p_call.m_count && p_call.m_arguments[0].m_kind == TORCHFEA_OBJECT,
                               "Missing native receiver");
-            receiver = unpack(call.arguments[0]);
-            TORCH_CHECK_VALUE(receiver.type() == type, "Incorrect receiver for ", cls);
+            receiver = unpack(p_call.m_arguments[0]);
+            TORCH_CHECK_VALUE(receiver.type() == type, "Incorrect receiver for ", p_cls);
         }
-        auto stack = arguments(call, function.getSchema(), create ? &receiver : nullptr);
+        auto stack = arguments(p_call, function.getSchema(), create ? &receiver : nullptr);
         function.run(stack);
         return create ? receiver : returned(std::move(stack));
     }
@@ -388,9 +388,9 @@ namespace
     /// Checks the receiver and arity before dereferencing any C call arguments.
     template <class Owner> c10::intrusive_ptr<Owner> receiver(const torchfea_call &p_call, size_t p_count)
     {
-        TORCH_CHECK_VALUE(p_call.count == p_count && p_call.arguments[0].kind == TORCHFEA_OBJECT,
+        TORCH_CHECK_VALUE(p_call.m_count == p_count && p_call.m_arguments[0].m_kind == TORCHFEA_OBJECT,
                           "Incorrect receiver or argument count");
-        return unpack(p_call.arguments[0]).toCustomClass<Owner>();
+        return unpack(p_call.m_arguments[0]).toCustomClass<Owner>();
     }
 
     /// Validates both the opaque handle type and the concrete model class.
@@ -407,17 +407,17 @@ namespace
     torchfea_status read_member(const torchfea_call *p_call, torchfea_value_result **p_out)
     {
         return invoke(p_call, p_out,
-                      [](const torchfea_call &args) { return definition<Owner>(args, 1)->read(Member); });
+                      [](const torchfea_call &p_args) { return definition<Owner>(p_args, 1)->read(Member); });
     }
 
     /// Writes a statically selected member and preserves integer-list types for empty selections.
     template <torchfea::DefinitionClass Owner, auto Member>
     torchfea_status write_member(const torchfea_call *p_call, torchfea_value_result **p_out)
     {
-        return invoke(p_call, p_out, [](const torchfea_call &args) -> Value {
-            const auto owner = definition<Owner>(args, 2);
-            const auto &value = args.arguments[1];
-            if (value.kind == TORCHFEA_LIST && value.count == 0)
+        return invoke(p_call, p_out, [](const torchfea_call &p_args) -> Value {
+            const auto owner = definition<Owner>(p_args, 2);
+            const auto &value = p_args.m_arguments[1];
+            if (value.m_kind == TORCHFEA_LIST && value.m_count == 0)
             {
                 owner->write(Member, std::vector<int64_t>{});
                 return {};
@@ -471,12 +471,12 @@ TORCHFEA_MEMBER(BaseElement, base_element_get_materials, base_element_set_materi
                 ElementMembers::m_materials)
 TORCHFEA_MEMBER(BaseLoad, base_load_get_parameter_storage, base_load_set_parameter_storage,
                 LoadMembers::m_parameter_storage)
-TORCHFEA_MEMBER_SELECTOR(BaseObj, base_obj_get_enabled, base_obj_set_enabled, torchfea::ObjectMembers::enabled)
+TORCHFEA_MEMBER_SELECTOR(BaseObj, base_obj_get_enabled, base_obj_set_enabled, torchfea::ObjectMembers::m_enabled)
 TORCHFEA_MEMBER_SELECTOR(BaseObj, base_obj_get_index_start, base_obj_set_index_start,
-                         torchfea::ObjectMembers::_index_start)
+                         torchfea::ObjectMembers::m_index_start)
 TORCHFEA_MEMBER_SELECTOR(BaseObj, base_obj_get_rgc_requirements, base_obj_set_rgc_requirements,
-                         torchfea::ObjectMembers::_RGC_requirements)
-TORCHFEA_MEMBER_SELECTOR(BaseObj, base_obj_get_rgc_index, base_obj_set_rgc_index, torchfea::ObjectMembers::_RGC_index)
+                         torchfea::ObjectMembers::m_RGC_requirements)
+TORCHFEA_MEMBER_SELECTOR(BaseObj, base_obj_get_rgc_index, base_obj_set_rgc_index, torchfea::ObjectMembers::m_RGC_index)
 TORCHFEA_MEMBER(BodyForce, body_force_get_instance_name, body_force_set_instance_name,
                 BodyForceMembers::m_instance_name)
 TORCHFEA_MEMBER(BodyForce, body_force_get_element_name, body_force_set_element_name,
@@ -508,9 +508,9 @@ torchfea_status torchfea_continuous_load_get_continuation_factor(const torchfea_
 torchfea_status torchfea_continuous_load_set_continuation_factor(const torchfea_call *p_call,
                                                                  torchfea_value_result **p_out)
 {
-    return invoke(p_call, p_out, [](const torchfea_call &args) -> Value {
-        const auto object = definition<torchfea::DefinitionClass::ContinuousLoad>(args, 2);
-        const auto value = unpack(args.arguments[1]);
+    return invoke(p_call, p_out, [](const torchfea_call &p_args) -> Value {
+        const auto object = definition<torchfea::DefinitionClass::ContinuousLoad>(p_args, 2);
+        const auto value = unpack(p_args.m_arguments[1]);
         TORCH_CHECK_VALUE(!value.isTensor() || value.toTensor().numel() == 1,
                           "continuation_factor must be a scalar");
         object->write(&torchfea::LoadMembers::m_continuation_factor,
@@ -529,30 +529,6 @@ TORCHFEA_MEMBER(Couple, couple_get_instance_rgc_index, couple_set_instance_rgc_i
                 SelectionMembers::m_instance_rgc_index)
 TORCHFEA_MEMBER(Couple, couple_get_node_lookup, couple_set_node_lookup, CoupleMembers::m_node_lookup)
 TORCHFEA_MEMBER(Couple, couple_get_ref_location, couple_set_ref_location, CoupleMembers::m_ref_location)
-TORCHFEA_MEMBER(DynamicExplicitSolver, dynamic_explicit_solver_get_time_end,
-                dynamic_explicit_solver_set_time_end, DynamicSolverMembers::m_time_end)
-TORCHFEA_MEMBER(DynamicExplicitSolver, dynamic_explicit_solver_get_time_per_storage,
-                dynamic_explicit_solver_set_time_per_storage, DynamicSolverMembers::m_time_per_storage)
-TORCHFEA_MEMBER(DynamicExplicitSolver, dynamic_explicit_solver_get_next_storage_time,
-                dynamic_explicit_solver_set_next_storage_time, DynamicSolverMembers::m_next_storage_time)
-TORCHFEA_MEMBER(DynamicExplicitSolver, dynamic_explicit_solver_get_delta_t,
-                dynamic_explicit_solver_set_delta_t, DynamicSolverMembers::m_delta_t)
-TORCHFEA_MEMBER(DynamicExplicitSolver, dynamic_explicit_solver_get_gc, dynamic_explicit_solver_set_gc,
-                DynamicSolverMembers::m_gc)
-TORCHFEA_MEMBER(DynamicImplicitSolver, dynamic_implicit_solver_get_time_end,
-                dynamic_implicit_solver_set_time_end, DynamicSolverMembers::m_time_end)
-TORCHFEA_MEMBER(DynamicImplicitSolver, dynamic_implicit_solver_get_delta_t,
-                dynamic_implicit_solver_set_delta_t, DynamicSolverMembers::m_delta_t)
-TORCHFEA_MEMBER(DynamicImplicitSolver, dynamic_implicit_solver_get_beta, dynamic_implicit_solver_set_beta,
-                DynamicSolverMembers::m_beta)
-TORCHFEA_MEMBER(DynamicImplicitSolver, dynamic_implicit_solver_get_gamma, dynamic_implicit_solver_set_gamma,
-                DynamicSolverMembers::m_gamma)
-TORCHFEA_MEMBER(DynamicImplicitSolver, dynamic_implicit_solver_get_maximum_iteration,
-                dynamic_implicit_solver_set_maximum_iteration, SolverMembers::m_maximum_iteration)
-TORCHFEA_MEMBER(DynamicImplicitSolver, dynamic_implicit_solver_get_tol_error,
-                dynamic_implicit_solver_set_tol_error, SolverMembers::m_tol_error)
-TORCHFEA_MEMBER(DynamicImplicitSolver, dynamic_implicit_solver_get_gc, dynamic_implicit_solver_set_gc,
-                DynamicSolverMembers::m_gc)
 TORCHFEA_MEMBER(Element3D, element_3_d_get_d_nw, element_3_d_set_d_nw, ElementMembers::m_d_nw)
 TORCHFEA_MEMBER(Element3D, element_3_d_get_shape_function_d0_gaussian,
                 element_3_d_set_shape_function_d0_gaussian, ElementMembers::m_shape_function_d0_gaussian)
@@ -592,9 +568,9 @@ torchfea_status torchfea_neo_hookean_set_mu(const torchfea_call *p_call, torchfe
 torchfea_status torchfea_neo_hookean_set_shear_modulus(const torchfea_call *p_call,
                                                        torchfea_value_result **p_out)
 {
-    return invoke(p_call, p_out, [](const torchfea_call &args) -> Value {
-        const auto object = definition<torchfea::DefinitionClass::NeoHookean>(args, 2);
-        const auto value = unpack(args.arguments[1]);
+    return invoke(p_call, p_out, [](const torchfea_call &p_args) -> Value {
+        const auto object = definition<torchfea::DefinitionClass::NeoHookean>(p_args, 2);
+        const auto value = unpack(p_args.m_arguments[1]);
         object->write(&torchfea::MaterialMembers::m_neo_hookean_mu, torchfea::neo_parameter(value));
         return {};
     });
@@ -612,9 +588,9 @@ torchfea_status torchfea_neo_hookean_set_kappa(const torchfea_call *p_call, torc
 torchfea_status torchfea_neo_hookean_set_bulk_modulus(const torchfea_call *p_call,
                                                       torchfea_value_result **p_out)
 {
-    return invoke(p_call, p_out, [](const torchfea_call &args) -> Value {
-        const auto object = definition<torchfea::DefinitionClass::NeoHookean>(args, 2);
-        const auto value = unpack(args.arguments[1]);
+    return invoke(p_call, p_out, [](const torchfea_call &p_args) -> Value {
+        const auto object = definition<torchfea::DefinitionClass::NeoHookean>(p_args, 2);
+        const auto value = unpack(p_args.m_arguments[1]);
         object->write(&torchfea::MaterialMembers::m_neo_hookean_kappa, torchfea::neo_parameter(value));
         return {};
     });
@@ -624,10 +600,6 @@ TORCHFEA_MEMBER(Ogden, ogden_get_alpha, ogden_set_alpha, MaterialMembers::m_alph
 TORCHFEA_MEMBER(Ogden, ogden_get_kappa, ogden_set_kappa, MaterialMembers::m_kappa)
 TORCHFEA_MEMBER(Part, part_get_nodes, part_set_nodes, PartMembers::m_nodes)
 TORCHFEA_MEMBER(Part, part_get_exterior_surface, part_set_exterior_surface, PartMembers::m_exterior_surface)
-TORCHFEA_MEMBER(Part, part_get_mass_matrix_indices, part_set_mass_matrix_indices,
-                PartMembers::m_mass_matrix_indices)
-TORCHFEA_MEMBER(Part, part_get_mass_matrix_values, part_set_mass_matrix_values,
-                PartMembers::m_mass_matrix_values)
 TORCHFEA_MEMBER(Part, part_get_mid_pt_idxmap_torch, part_set_mid_pt_idxmap_torch,
                 PartMembers::m_mid_pt_idxmap_torch)
 TORCHFEA_MEMBER(Part, part_get_surfaces, part_set_surfaces, PartMembers::m_surfaces)
@@ -664,9 +636,9 @@ torchfea_status torchfea_reference_point_get_node(const torchfea_call *p_call, t
 }
 torchfea_status torchfea_reference_point_set_node(const torchfea_call *p_call, torchfea_value_result **p_out)
 {
-    return invoke(p_call, p_out, [](const torchfea_call &args) -> Value {
-        const auto object = definition<torchfea::DefinitionClass::ReferencePoint>(args, 2);
-        const auto value = unpack(args.arguments[1]);
+    return invoke(p_call, p_out, [](const torchfea_call &p_args) -> Value {
+        const auto object = definition<torchfea::DefinitionClass::ReferencePoint>(p_args, 2);
+        const auto value = unpack(p_args.m_arguments[1]);
         torchfea::set_reference_node(*object, value);
         return {};
     });
@@ -676,66 +648,66 @@ torchfea_status torchfea_reference_point_set_node(const torchfea_call *p_call, t
 
 torchfea_status torchfea_part_get_node_set(const torchfea_call *p_call, torchfea_value_result **p_out)
 {
-    return invoke(p_call, p_out, [](const torchfea_call &args) -> Value {
-        const auto fields = definition<torchfea::DefinitionClass::Part>(args, 2);
+    return invoke(p_call, p_out, [](const torchfea_call &p_args) -> Value {
+        const auto fields = definition<torchfea::DefinitionClass::Part>(p_args, 2);
         return fields->index_set(&torchfea::MeshSetsMembers::m_set_nodes,
-                                 unpack(args.arguments[1]).toStringRef());
+                                 unpack(p_args.m_arguments[1]).toStringRef());
     });
 }
 
 torchfea_status torchfea_part_set_node_set(const torchfea_call *p_call, torchfea_value_result **p_out)
 {
-    return invoke(p_call, p_out, [](const torchfea_call &args) -> Value {
-        const auto fields = definition<torchfea::DefinitionClass::Part>(args, 3);
+    return invoke(p_call, p_out, [](const torchfea_call &p_args) -> Value {
+        const auto fields = definition<torchfea::DefinitionClass::Part>(p_args, 3);
         fields->set_index_set(&torchfea::MeshSetsMembers::m_set_nodes,
-                              unpack(args.arguments[1]).toStringRef(), unpack(args.arguments[2]).toTensor());
+                              unpack(p_args.m_arguments[1]).toStringRef(), unpack(p_args.m_arguments[2]).toTensor());
         return {};
     });
 }
 
 torchfea_status torchfea_part_list_node_set_names(const torchfea_call *p_call, torchfea_value_result **p_out)
 {
-    return invoke(p_call, p_out, [](const torchfea_call &args) -> Value {
-        const auto fields = definition<torchfea::DefinitionClass::Part>(args, 1);
+    return invoke(p_call, p_out, [](const torchfea_call &p_args) -> Value {
+        const auto fields = definition<torchfea::DefinitionClass::Part>(p_args, 1);
         return fields->index_names(&torchfea::MeshSetsMembers::m_set_nodes);
     });
 }
 
 torchfea_status torchfea_part_erase_node_set(const torchfea_call *p_call, torchfea_value_result **p_out)
 {
-    return invoke(p_call, p_out, [](const torchfea_call &args) -> Value {
-        const auto fields = definition<torchfea::DefinitionClass::Part>(args, 2);
+    return invoke(p_call, p_out, [](const torchfea_call &p_args) -> Value {
+        const auto fields = definition<torchfea::DefinitionClass::Part>(p_args, 2);
         fields->erase_index_set(&torchfea::MeshSetsMembers::m_set_nodes,
-                                unpack(args.arguments[1]).toStringRef());
+                                unpack(p_args.m_arguments[1]).toStringRef());
         return {};
     });
 }
 
 torchfea_status torchfea_part_replace_set_nodes(const torchfea_call *p_call, torchfea_value_result **p_out)
 {
-    return invoke(p_call, p_out, [](const torchfea_call &args) -> Value {
-        const auto fields = definition<torchfea::DefinitionClass::Part>(args, 2);
+    return invoke(p_call, p_out, [](const torchfea_call &p_args) -> Value {
+        const auto fields = definition<torchfea::DefinitionClass::Part>(p_args, 2);
         fields->write(&torchfea::MeshSetsMembers::m_set_nodes,
-                      unpack(args.arguments[1], c10::getTypePtr<torchfea::IndexTables>()));
+                      unpack(p_args.m_arguments[1], c10::getTypePtr<torchfea::IndexTables>()));
         return {};
     });
 }
 
 torchfea_status torchfea_part_get_element_set(const torchfea_call *p_call, torchfea_value_result **p_out)
 {
-    return invoke(p_call, p_out, [](const torchfea_call &args) -> Value {
-        const auto fields = definition<torchfea::DefinitionClass::Part>(args, 2);
+    return invoke(p_call, p_out, [](const torchfea_call &p_args) -> Value {
+        const auto fields = definition<torchfea::DefinitionClass::Part>(p_args, 2);
         return fields->index_set(&torchfea::MeshSetsMembers::m_set_elements,
-                                 unpack(args.arguments[1]).toStringRef());
+                                 unpack(p_args.m_arguments[1]).toStringRef());
     });
 }
 
 torchfea_status torchfea_part_set_element_set(const torchfea_call *p_call, torchfea_value_result **p_out)
 {
-    return invoke(p_call, p_out, [](const torchfea_call &args) -> Value {
-        const auto fields = definition<torchfea::DefinitionClass::Part>(args, 3);
+    return invoke(p_call, p_out, [](const torchfea_call &p_args) -> Value {
+        const auto fields = definition<torchfea::DefinitionClass::Part>(p_args, 3);
         fields->set_index_set(&torchfea::MeshSetsMembers::m_set_elements,
-                              unpack(args.arguments[1]).toStringRef(), unpack(args.arguments[2]).toTensor());
+                              unpack(p_args.m_arguments[1]).toStringRef(), unpack(p_args.m_arguments[2]).toTensor());
         return {};
     });
 }
@@ -743,28 +715,28 @@ torchfea_status torchfea_part_set_element_set(const torchfea_call *p_call, torch
 torchfea_status torchfea_part_list_element_set_names(const torchfea_call *p_call,
                                                      torchfea_value_result **p_out)
 {
-    return invoke(p_call, p_out, [](const torchfea_call &args) -> Value {
-        const auto fields = definition<torchfea::DefinitionClass::Part>(args, 1);
+    return invoke(p_call, p_out, [](const torchfea_call &p_args) -> Value {
+        const auto fields = definition<torchfea::DefinitionClass::Part>(p_args, 1);
         return fields->index_names(&torchfea::MeshSetsMembers::m_set_elements);
     });
 }
 
 torchfea_status torchfea_part_erase_element_set(const torchfea_call *p_call, torchfea_value_result **p_out)
 {
-    return invoke(p_call, p_out, [](const torchfea_call &args) -> Value {
-        const auto fields = definition<torchfea::DefinitionClass::Part>(args, 2);
+    return invoke(p_call, p_out, [](const torchfea_call &p_args) -> Value {
+        const auto fields = definition<torchfea::DefinitionClass::Part>(p_args, 2);
         fields->erase_index_set(&torchfea::MeshSetsMembers::m_set_elements,
-                                unpack(args.arguments[1]).toStringRef());
+                                unpack(p_args.m_arguments[1]).toStringRef());
         return {};
     });
 }
 
 torchfea_status torchfea_part_replace_set_elements(const torchfea_call *p_call, torchfea_value_result **p_out)
 {
-    return invoke(p_call, p_out, [](const torchfea_call &args) -> Value {
-        const auto fields = definition<torchfea::DefinitionClass::Part>(args, 2);
+    return invoke(p_call, p_out, [](const torchfea_call &p_args) -> Value {
+        const auto fields = definition<torchfea::DefinitionClass::Part>(p_args, 2);
         fields->write(&torchfea::MeshSetsMembers::m_set_elements,
-                      unpack(args.arguments[1], c10::getTypePtr<torchfea::IndexTables>()));
+                      unpack(p_args.m_arguments[1], c10::getTypePtr<torchfea::IndexTables>()));
         return {};
     });
 }
@@ -772,20 +744,20 @@ torchfea_status torchfea_part_replace_set_elements(const torchfea_call *p_call, 
 torchfea_status torchfea_base_element_get_material_rows(const torchfea_call *p_call,
                                                         torchfea_value_result **p_out)
 {
-    return invoke(p_call, p_out, [](const torchfea_call &args) -> Value {
-        const auto fields = definition<torchfea::DefinitionClass::BaseElement>(args, 2);
+    return invoke(p_call, p_out, [](const torchfea_call &p_args) -> Value {
+        const auto fields = definition<torchfea::DefinitionClass::BaseElement>(p_args, 2);
         return fields->index_set(&torchfea::MeshSetsMembers::m_material_element_indices,
-                                 unpack(args.arguments[1]).toStringRef());
+                                 unpack(p_args.m_arguments[1]).toStringRef());
     });
 }
 
 torchfea_status torchfea_base_element_set_material_rows(const torchfea_call *p_call,
                                                         torchfea_value_result **p_out)
 {
-    return invoke(p_call, p_out, [](const torchfea_call &args) -> Value {
-        const auto fields = definition<torchfea::DefinitionClass::BaseElement>(args, 3);
+    return invoke(p_call, p_out, [](const torchfea_call &p_args) -> Value {
+        const auto fields = definition<torchfea::DefinitionClass::BaseElement>(p_args, 3);
         fields->set_index_set(&torchfea::MeshSetsMembers::m_material_element_indices,
-                              unpack(args.arguments[1]).toStringRef(), unpack(args.arguments[2]).toTensor());
+                              unpack(p_args.m_arguments[1]).toStringRef(), unpack(p_args.m_arguments[2]).toTensor());
         return {};
     });
 }
@@ -793,8 +765,8 @@ torchfea_status torchfea_base_element_set_material_rows(const torchfea_call *p_c
 torchfea_status torchfea_base_element_list_material_rows_names(const torchfea_call *p_call,
                                                                torchfea_value_result **p_out)
 {
-    return invoke(p_call, p_out, [](const torchfea_call &args) -> Value {
-        const auto fields = definition<torchfea::DefinitionClass::BaseElement>(args, 1);
+    return invoke(p_call, p_out, [](const torchfea_call &p_args) -> Value {
+        const auto fields = definition<torchfea::DefinitionClass::BaseElement>(p_args, 1);
         return fields->index_names(&torchfea::MeshSetsMembers::m_material_element_indices);
     });
 }
@@ -802,10 +774,10 @@ torchfea_status torchfea_base_element_list_material_rows_names(const torchfea_ca
 torchfea_status torchfea_base_element_erase_material_rows(const torchfea_call *p_call,
                                                           torchfea_value_result **p_out)
 {
-    return invoke(p_call, p_out, [](const torchfea_call &args) -> Value {
-        const auto fields = definition<torchfea::DefinitionClass::BaseElement>(args, 2);
+    return invoke(p_call, p_out, [](const torchfea_call &p_args) -> Value {
+        const auto fields = definition<torchfea::DefinitionClass::BaseElement>(p_args, 2);
         fields->erase_index_set(&torchfea::MeshSetsMembers::m_material_element_indices,
-                                unpack(args.arguments[1]).toStringRef());
+                                unpack(p_args.m_arguments[1]).toStringRef());
         return {};
     });
 }
@@ -813,44 +785,44 @@ torchfea_status torchfea_base_element_erase_material_rows(const torchfea_call *p
 torchfea_status torchfea_base_element_replace_material_element_indices(const torchfea_call *p_call,
                                                                        torchfea_value_result **p_out)
 {
-    return invoke(p_call, p_out, [](const torchfea_call &args) -> Value {
-        const auto fields = definition<torchfea::DefinitionClass::BaseElement>(args, 2);
+    return invoke(p_call, p_out, [](const torchfea_call &p_args) -> Value {
+        const auto fields = definition<torchfea::DefinitionClass::BaseElement>(p_args, 2);
         fields->write(&torchfea::MeshSetsMembers::m_material_element_indices,
-                      unpack(args.arguments[1], c10::getTypePtr<torchfea::IndexTables>()));
+                      unpack(p_args.m_arguments[1], c10::getTypePtr<torchfea::IndexTables>()));
         return {};
     });
 }
 
 torchfea_status torchfea_surfaces_list_names(const torchfea_call *p_call, torchfea_value_result **p_out)
 {
-    return invoke(p_call, p_out, [](const torchfea_call &args) -> Value {
-        const auto fields = definition<torchfea::DefinitionClass::Surfaces>(args, 1);
+    return invoke(p_call, p_out, [](const torchfea_call &p_args) -> Value {
+        const auto fields = definition<torchfea::DefinitionClass::Surfaces>(p_args, 1);
         return fields->face_names();
     });
 }
 
 torchfea_status torchfea_surfaces_erase(const torchfea_call *p_call, torchfea_value_result **p_out)
 {
-    return invoke(p_call, p_out, [](const torchfea_call &args) -> Value {
-        const auto fields = definition<torchfea::DefinitionClass::Surfaces>(args, 2);
-        fields->erase_face(unpack(args.arguments[1]).toStringRef());
+    return invoke(p_call, p_out, [](const torchfea_call &p_args) -> Value {
+        const auto fields = definition<torchfea::DefinitionClass::Surfaces>(p_args, 2);
+        fields->erase_face(unpack(p_args.m_arguments[1]).toStringRef());
         return {};
     });
 }
 
 torchfea_status torchfea_surfaces_get_connectivity(const torchfea_call *p_call, torchfea_value_result **p_out)
 {
-    return invoke(p_call, p_out, [](const torchfea_call &args) -> Value {
-        const auto fields = definition<torchfea::DefinitionClass::Surfaces>(args, 1);
+    return invoke(p_call, p_out, [](const torchfea_call &p_args) -> Value {
+        const auto fields = definition<torchfea::DefinitionClass::Surfaces>(p_args, 1);
         return fields->read(&torchfea::SurfaceMembers::m_connectivity);
     });
 }
 
 torchfea_status torchfea_surfaces_set_connectivity(const torchfea_call *p_call, torchfea_value_result **p_out)
 {
-    return invoke(p_call, p_out, [](const torchfea_call &args) -> Value {
-        const auto fields = definition<torchfea::DefinitionClass::Surfaces>(args, 2);
-        fields->set_connectivity(unpack(args.arguments[1], c10::getTypePtr<torchfea::SurfaceConnectivity>())
+    return invoke(p_call, p_out, [](const torchfea_call &p_args) -> Value {
+        const auto fields = definition<torchfea::DefinitionClass::Surfaces>(p_args, 2);
+        fields->set_connectivity(unpack(p_args.m_arguments[1], c10::getTypePtr<torchfea::SurfaceConnectivity>())
                                      .to<torchfea::SurfaceConnectivity>());
         return {};
     });
@@ -859,39 +831,39 @@ torchfea_status torchfea_surfaces_set_connectivity(const torchfea_call *p_call, 
 torchfea_status torchfea_surfaces_append_connectivity(const torchfea_call *p_call,
                                                       torchfea_value_result **p_out)
 {
-    return invoke(p_call, p_out, [](const torchfea_call &args) -> Value {
-        const auto fields = definition<torchfea::DefinitionClass::Surfaces>(args, 3);
+    return invoke(p_call, p_out, [](const torchfea_call &p_args) -> Value {
+        const auto fields = definition<torchfea::DefinitionClass::Surfaces>(p_args, 3);
         fields->append_connectivity(
-            unpack(args.arguments[1], c10::getTypePtr<std::string>()).to<std::string>(),
-            unpack(args.arguments[2], c10::getTypePtr<at::Tensor>()).to<at::Tensor>());
+            unpack(p_args.m_arguments[1], c10::getTypePtr<std::string>()).to<std::string>(),
+            unpack(p_args.m_arguments[2], c10::getTypePtr<at::Tensor>()).to<at::Tensor>());
         return {};
     });
 }
 
 torchfea_status torchfea_surfaces_replace_faces(const torchfea_call *p_call, torchfea_value_result **p_out)
 {
-    return invoke(p_call, p_out, [](const torchfea_call &args) -> Value {
-        const auto fields = definition<torchfea::DefinitionClass::Surfaces>(args, 2);
+    return invoke(p_call, p_out, [](const torchfea_call &p_args) -> Value {
+        const auto fields = definition<torchfea::DefinitionClass::Surfaces>(p_args, 2);
         fields->set_faces(
-            unpack(args.arguments[1], c10::getTypePtr<torchfea::FaceTables>()).to<torchfea::FaceTables>());
+            unpack(p_args.m_arguments[1], c10::getTypePtr<torchfea::FaceTables>()).to<torchfea::FaceTables>());
         return {};
     });
 }
 
 torchfea_status torchfea_surfaces_get_face(const torchfea_call *p_call, torchfea_value_result **p_out)
 {
-    return invoke(p_call, p_out, [](const torchfea_call &args) -> Value {
-        const auto fields = definition<torchfea::DefinitionClass::Surfaces>(args, 2);
-        return fields->faces(unpack(args.arguments[1], c10::getTypePtr<std::string>()).to<std::string>());
+    return invoke(p_call, p_out, [](const torchfea_call &p_args) -> Value {
+        const auto fields = definition<torchfea::DefinitionClass::Surfaces>(p_args, 2);
+        return fields->faces(unpack(p_args.m_arguments[1], c10::getTypePtr<std::string>()).to<std::string>());
     });
 }
 
 torchfea_status torchfea_surfaces_set_face(const torchfea_call *p_call, torchfea_value_result **p_out)
 {
-    return invoke(p_call, p_out, [](const torchfea_call &args) -> Value {
-        const auto fields = definition<torchfea::DefinitionClass::Surfaces>(args, 3);
-        fields->set_face(unpack(args.arguments[1], c10::getTypePtr<std::string>()).to<std::string>(),
-                         unpack(args.arguments[2], c10::getTypePtr<torchfea::FaceSelection>())
+    return invoke(p_call, p_out, [](const torchfea_call &p_args) -> Value {
+        const auto fields = definition<torchfea::DefinitionClass::Surfaces>(p_args, 3);
+        fields->set_face(unpack(p_args.m_arguments[1], c10::getTypePtr<std::string>()).to<std::string>(),
+                         unpack(p_args.m_arguments[2], c10::getTypePtr<torchfea::FaceSelection>())
                              .to<torchfea::FaceSelection>());
         return {};
     });
@@ -899,28 +871,28 @@ torchfea_status torchfea_surfaces_set_face(const torchfea_call *p_call, torchfea
 
 torchfea_status torchfea_part_get_midpoint(const torchfea_call *p_call, torchfea_value_result **p_out)
 {
-    return invoke(p_call, p_out, [](const torchfea_call &args) -> Value {
-        const auto fields = definition<torchfea::DefinitionClass::Part>(args, 2);
-        return fields->midpoint(unpack(args.arguments[1], c10::getTypePtr<torchfea::DefinitionFields::Edge>())
+    return invoke(p_call, p_out, [](const torchfea_call &p_args) -> Value {
+        const auto fields = definition<torchfea::DefinitionClass::Part>(p_args, 2);
+        return fields->midpoint(unpack(p_args.m_arguments[1], c10::getTypePtr<torchfea::DefinitionFields::Edge>())
                                     .to<torchfea::DefinitionFields::Edge>());
     });
 }
 
 torchfea_status torchfea_part_list_midpoints(const torchfea_call *p_call, torchfea_value_result **p_out)
 {
-    return invoke(p_call, p_out, [](const torchfea_call &args) -> Value {
-        const auto fields = definition<torchfea::DefinitionClass::Part>(args, 1);
+    return invoke(p_call, p_out, [](const torchfea_call &p_args) -> Value {
+        const auto fields = definition<torchfea::DefinitionClass::Part>(p_args, 1);
         return fields->midpoint_keys();
     });
 }
 
 torchfea_status torchfea_part_set_midpoint(const torchfea_call *p_call, torchfea_value_result **p_out)
 {
-    return invoke(p_call, p_out, [](const torchfea_call &args) -> Value {
-        const auto fields = definition<torchfea::DefinitionClass::Part>(args, 3);
-        fields->set_midpoint(unpack(args.arguments[1], c10::getTypePtr<torchfea::DefinitionFields::Edge>())
+    return invoke(p_call, p_out, [](const torchfea_call &p_args) -> Value {
+        const auto fields = definition<torchfea::DefinitionClass::Part>(p_args, 3);
+        fields->set_midpoint(unpack(p_args.m_arguments[1], c10::getTypePtr<torchfea::DefinitionFields::Edge>())
                                  .to<torchfea::DefinitionFields::Edge>(),
-                             unpack(args.arguments[2], c10::getTypePtr<std::optional<int64_t>>())
+                             unpack(p_args.m_arguments[2], c10::getTypePtr<std::optional<int64_t>>())
                                  .to<std::optional<int64_t>>());
         return {};
     });
@@ -928,27 +900,27 @@ torchfea_status torchfea_part_set_midpoint(const torchfea_call *p_call, torchfea
 
 torchfea_status torchfea_part_replace_midpoints(const torchfea_call *p_call, torchfea_value_result **p_out)
 {
-    return invoke(p_call, p_out, [](const torchfea_call &args) -> Value {
-        const auto fields = definition<torchfea::DefinitionClass::Part>(args, 2);
-        fields->set_midpoints(unpack(args.arguments[1], c10::getTypePtr<at::Tensor>()).to<at::Tensor>());
+    return invoke(p_call, p_out, [](const torchfea_call &p_args) -> Value {
+        const auto fields = definition<torchfea::DefinitionClass::Part>(p_args, 2);
+        fields->set_midpoints(unpack(p_args.m_arguments[1], c10::getTypePtr<at::Tensor>()).to<at::Tensor>());
         return {};
     });
 }
 
 torchfea_status torchfea_part_get_named_surface(const torchfea_call *p_call, torchfea_value_result **p_out)
 {
-    return invoke(p_call, p_out, [](const torchfea_call &args) -> Value {
-        const auto fields = definition<torchfea::DefinitionClass::Part>(args, 2);
+    return invoke(p_call, p_out, [](const torchfea_call &p_args) -> Value {
+        const auto fields = definition<torchfea::DefinitionClass::Part>(p_args, 2);
         return fields->named_surface(
-            unpack(args.arguments[1], c10::getTypePtr<std::string>()).to<std::string>());
+            unpack(p_args.m_arguments[1], c10::getTypePtr<std::string>()).to<std::string>());
     });
 }
 
 torchfea_status torchfea_materials_base_get_parameters(const torchfea_call *p_call,
                                                        torchfea_value_result **p_out)
 {
-    return invoke(p_call, p_out, [](const torchfea_call &args) -> Value {
-        return torchfea::material_parameters(*definition<torchfea::DefinitionClass::MaterialsBase>(args, 1));
+    return invoke(p_call, p_out, [](const torchfea_call &p_args) -> Value {
+        return torchfea::material_parameters(*definition<torchfea::DefinitionClass::MaterialsBase>(p_args, 1));
     });
 }
 
@@ -970,12 +942,12 @@ namespace
                                           void (*p_init)(torchfea::DefinitionFields &, Args...),
                                           std::index_sequence<Index...>)
     {
-        return invoke(p_call, p_out, [&](const torchfea_call &args) -> Value {
-            const auto object = definition<Owner>(args, sizeof...(Args) + 1);
-            object->initialize([&](torchfea::DefinitionFields &fields) {
-                torchfea::initialize_base_members(fields);
+        return invoke(p_call, p_out, [&](const torchfea_call &p_args) -> Value {
+            const auto object = definition<Owner>(p_args, sizeof...(Args) + 1);
+            object->initialize([&](torchfea::DefinitionFields &p_fields) {
+                torchfea::initialize_base_members(p_fields);
                 if (p_init)
-                    p_init(fields, constructor_argument<Args>(args.arguments[1 + Index])...);
+                    p_init(p_fields, constructor_argument<Args>(p_args.m_arguments[1 + Index])...);
             });
             return {};
         });
@@ -1003,7 +975,7 @@ torchfea_status torchfea_element_3_d_prepare(const torchfea_call *p_call, torchf
 {
     return invoke(p_call, p_output, [](const torchfea_call &p_args) -> Value {
         const auto element = definition<torchfea::DefinitionClass::Element3D>(p_args, 2);
-        const auto nodes = constructor_argument<at::Tensor>(p_args.arguments[1]);
+        const auto nodes = constructor_argument<at::Tensor>(p_args.m_arguments[1]);
         torchfea::Element_3D::prepare_definition(*element, nodes);
         return {};
     });
@@ -1194,20 +1166,6 @@ torchfea_status torchfea_ogden_init(const torchfea_call *p_call, torchfea_value_
     return initialize_definition<torchfea::DefinitionClass::Ogden>(p_call, p_out, torchfea::initialize_ogden);
 }
 
-torchfea_status torchfea_dynamic_explicit_solver_init(const torchfea_call *p_call,
-                                                      torchfea_value_result **p_out)
-{
-    return initialize_definition<torchfea::DefinitionClass::DynamicExplicitSolver>(
-        p_call, p_out, torchfea::initialize_dynamic_explicit_solver);
-}
-
-torchfea_status torchfea_dynamic_implicit_solver_init(const torchfea_call *p_call,
-                                                      torchfea_value_result **p_out)
-{
-    return initialize_definition<torchfea::DefinitionClass::DynamicImplicitSolver>(
-        p_call, p_out, torchfea::initialize_dynamic_implicit_solver);
-}
-
 torchfea_status torchfea_static_implicit_solver_init(const torchfea_call *p_call,
                                                      torchfea_value_result **p_out)
 {
@@ -1217,17 +1175,17 @@ torchfea_status torchfea_static_implicit_solver_init(const torchfea_call *p_call
 
 torchfea_status torchfea_base_load_get_parameters(const torchfea_call *p_call, torchfea_value_result **p_out)
 {
-    return invoke(p_call, p_out, [](const torchfea_call &args) -> Value {
-        const auto load = definition<torchfea::DefinitionClass::BaseLoad>(args, 1);
+    return invoke(p_call, p_out, [](const torchfea_call &p_args) -> Value {
+        const auto load = definition<torchfea::DefinitionClass::BaseLoad>(p_args, 1);
         return load->load_parameters();
     });
 }
 
 torchfea_status torchfea_base_load_set_parameters(const torchfea_call *p_call, torchfea_value_result **p_out)
 {
-    return invoke(p_call, p_out, [](const torchfea_call &args) -> Value {
-        const auto load = definition<torchfea::DefinitionClass::BaseLoad>(args, 2);
-        load->set_load_parameters(unpack(args.arguments[1]));
+    return invoke(p_call, p_out, [](const torchfea_call &p_args) -> Value {
+        const auto load = definition<torchfea::DefinitionClass::BaseLoad>(p_args, 2);
+        load->set_load_parameters(unpack(p_args.m_arguments[1]));
         return {};
     });
 }
@@ -1235,8 +1193,8 @@ torchfea_status torchfea_base_load_set_parameters(const torchfea_call *p_call, t
 torchfea_status torchfea_body_force_get_force_density(const torchfea_call *p_call,
                                                       torchfea_value_result **p_out)
 {
-    return invoke(p_call, p_out, [](const torchfea_call &args) -> Value {
-        const auto object = definition<torchfea::DefinitionClass::BodyForce>(args, 1);
+    return invoke(p_call, p_out, [](const torchfea_call &p_args) -> Value {
+        const auto object = definition<torchfea::DefinitionClass::BodyForce>(p_args, 1);
         return object->load_parameters();
     });
 }
@@ -1244,26 +1202,26 @@ torchfea_status torchfea_body_force_get_force_density(const torchfea_call *p_cal
 torchfea_status torchfea_body_force_set_force_density(const torchfea_call *p_call,
                                                       torchfea_value_result **p_out)
 {
-    return invoke(p_call, p_out, [](const torchfea_call &args) -> Value {
-        const auto object = definition<torchfea::DefinitionClass::BodyForce>(args, 2);
-        object->set_load_parameters(unpack(args.arguments[1]));
+    return invoke(p_call, p_out, [](const torchfea_call &p_args) -> Value {
+        const auto object = definition<torchfea::DefinitionClass::BodyForce>(p_args, 2);
+        object->set_load_parameters(unpack(p_args.m_arguments[1]));
         return {};
     });
 }
 
 torchfea_status torchfea_pressure_get_pressure(const torchfea_call *p_call, torchfea_value_result **p_out)
 {
-    return invoke(p_call, p_out, [](const torchfea_call &args) -> Value {
-        const auto object = definition<torchfea::DefinitionClass::Pressure>(args, 1);
+    return invoke(p_call, p_out, [](const torchfea_call &p_args) -> Value {
+        const auto object = definition<torchfea::DefinitionClass::Pressure>(p_args, 1);
         return object->load_parameters();
     });
 }
 
 torchfea_status torchfea_pressure_set_pressure(const torchfea_call *p_call, torchfea_value_result **p_out)
 {
-    return invoke(p_call, p_out, [](const torchfea_call &args) -> Value {
-        const auto object = definition<torchfea::DefinitionClass::Pressure>(args, 2);
-        object->set_load_parameters(unpack(args.arguments[1]));
+    return invoke(p_call, p_out, [](const torchfea_call &p_args) -> Value {
+        const auto object = definition<torchfea::DefinitionClass::Pressure>(p_args, 2);
+        object->set_load_parameters(unpack(p_args.m_arguments[1]));
         return {};
     });
 }
@@ -1271,8 +1229,8 @@ torchfea_status torchfea_pressure_set_pressure(const torchfea_call *p_call, torc
 torchfea_status torchfea_concentrate_force_get_force(const torchfea_call *p_call,
                                                      torchfea_value_result **p_out)
 {
-    return invoke(p_call, p_out, [](const torchfea_call &args) -> Value {
-        const auto object = definition<torchfea::DefinitionClass::ConcentrateForce>(args, 1);
+    return invoke(p_call, p_out, [](const torchfea_call &p_args) -> Value {
+        const auto object = definition<torchfea::DefinitionClass::ConcentrateForce>(p_args, 1);
         return object->load_parameters();
     });
 }
@@ -1280,26 +1238,26 @@ torchfea_status torchfea_concentrate_force_get_force(const torchfea_call *p_call
 torchfea_status torchfea_concentrate_force_set_force(const torchfea_call *p_call,
                                                      torchfea_value_result **p_out)
 {
-    return invoke(p_call, p_out, [](const torchfea_call &args) -> Value {
-        const auto object = definition<torchfea::DefinitionClass::ConcentrateForce>(args, 2);
-        object->set_load_parameters(unpack(args.arguments[1]));
+    return invoke(p_call, p_out, [](const torchfea_call &p_args) -> Value {
+        const auto object = definition<torchfea::DefinitionClass::ConcentrateForce>(p_args, 2);
+        object->set_load_parameters(unpack(p_args.m_arguments[1]));
         return {};
     });
 }
 
 torchfea_status torchfea_moment_get_moment(const torchfea_call *p_call, torchfea_value_result **p_out)
 {
-    return invoke(p_call, p_out, [](const torchfea_call &args) -> Value {
-        const auto object = definition<torchfea::DefinitionClass::Moment>(args, 1);
+    return invoke(p_call, p_out, [](const torchfea_call &p_args) -> Value {
+        const auto object = definition<torchfea::DefinitionClass::Moment>(p_args, 1);
         return object->load_parameters();
     });
 }
 
 torchfea_status torchfea_moment_set_moment(const torchfea_call *p_call, torchfea_value_result **p_out)
 {
-    return invoke(p_call, p_out, [](const torchfea_call &args) -> Value {
-        const auto object = definition<torchfea::DefinitionClass::Moment>(args, 2);
-        object->set_load_parameters(unpack(args.arguments[1]));
+    return invoke(p_call, p_out, [](const torchfea_call &p_args) -> Value {
+        const auto object = definition<torchfea::DefinitionClass::Moment>(p_args, 2);
+        object->set_load_parameters(unpack(p_args.m_arguments[1]));
         return {};
     });
 }
@@ -1325,10 +1283,10 @@ namespace torchfea
                 return result;
             };
             BoundLoads loads;
-            for (const auto &[name, value] : conditions.load_info)
+            for (const auto &[name, value] : conditions.m_load_info)
                 loads.insert(name, value);
-            return {pack(conditions.ins_enabled), pack(conditions.load_enabled),
-                    pack(conditions.constraint_enabled), pack(conditions.boundary_enabled), std::move(loads)};
+            return {pack(conditions.m_ins_enabled), pack(conditions.m_load_enabled),
+                    pack(conditions.m_constraint_enabled), pack(conditions.m_boundary_enabled), std::move(loads)};
         }
 
         /// Restores work conditions from the existing binding schema.
@@ -1346,13 +1304,13 @@ namespace torchfea
             };
             const auto &[instances, loads, constraints, boundaries, values] = p_fields;
             WorkCondition conditions;
-            conditions.ins_enabled = unpack(instances);
-            conditions.load_enabled = unpack(loads);
-            conditions.constraint_enabled = unpack(constraints);
-            conditions.boundary_enabled = unpack(boundaries);
-            conditions.load_info.reserve(values.size());
+            conditions.m_ins_enabled = unpack(instances);
+            conditions.m_load_enabled = unpack(loads);
+            conditions.m_constraint_enabled = unpack(constraints);
+            conditions.m_boundary_enabled = unpack(boundaries);
+            conditions.m_load_info.reserve(values.size());
             for (const auto &item : values)
-                conditions.load_info.emplace_back(item.key(), item.value());
+                conditions.m_load_info.emplace_back(item.key(), item.value());
             return p_assembly->set_work_conditions(conditions);
         }
     } // namespace

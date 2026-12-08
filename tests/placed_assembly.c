@@ -47,7 +47,7 @@ int main(int p_argc, char **p_argv)
         goto finish;
     torchfea_item_info boundary;
     if (torchfea_assembly_get_item_info(restored, TORCHFEA_BOUNDARY, 2, &boundary) ||
-        boundary.reference != second_point || boundary.value != 32)
+        boundary.m_reference != second_point || boundary.m_value != 32)
         goto finish;
     double displacement[24];
     if (torchfea_result_displacement(solution, displacement, 24))

@@ -5,8 +5,8 @@
 
 namespace torchfea
 {
-    Materials_Base::Materials_Base(at::TensorList p_parameters, bool p_cell_parameters)
-        : m_parameters(p_parameters.vec()), m_cell_parameters(p_cell_parameters)
+    Materials_Base::Materials_Base(bool p_cell_parameters)
+        : m_cell_parameters(p_cell_parameters)
     {
     }
 
@@ -15,10 +15,10 @@ namespace torchfea
         return false;
     }
 
-    Tensor Materials_Base::parameter_field(const Tensor &p_parameter, const Tensor &p_gradient)
+    Tensor Materials_Base::parameter_field(const Tensor &p_parameter, const Tensor &p_F)
     {
-        const auto field = p_parameter.to(p_gradient.options());
-        const auto points = p_gradient.size(0), cells = p_gradient.size(1);
+        const auto field = p_parameter.to(p_F.options());
+        const auto points = p_F.size(0), cells = p_F.size(1);
         if (field.numel() == 1)
             return field.reshape({1, 1}).expand({points, cells});
         if (field.dim() == 1 && field.size(0) == points)
@@ -30,21 +30,22 @@ namespace torchfea
         return field;
     }
 
-    MaterialResponse Materials_Base::evaluate(const Tensor &p_gradient, int64_t p_first_cell,
+    MaterialResponse Materials_Base::evaluate(const Tensor &p_F, int64_t p_first_cell,
                                             int64_t p_total_cells, bool p_derivatives, bool p_tangent) const
     {
-        const auto points = p_gradient.size(0), count = p_gradient.size(1);
+        const auto points = p_F.size(0), count = p_F.size(1);
         std::vector<Tensor> parameters;
-        parameters.reserve(m_parameters.size());
-        for (size_t index = 0; index < m_parameters.size(); ++index)
+        const auto parameter_tensors = this->_parameter_tensors();
+        parameters.reserve(parameter_tensors.size());
+        for (size_t index = 0; index < parameter_tensors.size(); ++index)
         {
-            auto field = m_parameters[index].to(p_gradient.options());
-            if (coefficient_list(index))
+            auto field = parameter_tensors[index].to(p_F.options());
+            if (this->coefficient_list(index))
             {
                 parameters.push_back(std::move(field));
                 continue;
             }
-            if (m_cell_parameters)
+            if (this->m_cell_parameters)
             {
                 parameters.push_back(field.narrow(0, p_first_cell, count).expand({points, count}));
                 continue;
@@ -57,7 +58,7 @@ namespace torchfea
                 field = field.unsqueeze(0);
             parameters.push_back(field.expand({points, p_total_cells}).narrow(1, p_first_cell, count));
         }
-        return evaluate_field(p_gradient, parameters, p_derivatives, p_tangent);
+        return this->evaluate_field(p_F, parameters, p_derivatives, p_tangent);
     }
 
     std::unique_ptr<Materials_Base> make_material(const ElementBlock &p_block,

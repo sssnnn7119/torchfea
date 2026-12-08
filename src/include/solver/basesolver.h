@@ -6,26 +6,38 @@
 #include <initializer_list>
 #include <functional>
 #include <optional>
+#include <memory>
+#include <iosfwd>
 #include <string>
 #include <string_view>
 
 namespace torchfea
 {
     class Assembly;
+    class StaticResult;
 
     /// Shares coordinate setup, timing and progress formatting across solvers.
     class BaseSolver : public Serializable
     {
       public:
+        /// Copies a configured solver without sharing its mutable iteration state.
+        virtual std::unique_ptr<BaseSolver> clone() const = 0;
+        /// Solves the bound model through the concrete solver implementation.
+        /// @param[in,out] p_analysis Initialized model for this solve.
+        /// @param[in] p_GC0 Optional starting generalized coordinates.
+        /// @param[in] p_log Optional borrowed iteration stream.
+        /// @return Equilibrium result produced by the concrete solver.
+        virtual StaticResult solve(Assembly &p_analysis, const at::Tensor &p_GC0 = {},
+                                    std::optional<std::reference_wrapper<std::ostream>> p_log = std::nullopt) const = 0;
         /// Binds the solver to the model it will use for subsequent solves.
-        /// @param[in] assembly Model kept alive by the analysis controller throughout the solve.
-        void initialize(const Assembly &assembly);
+        /// @param[in] p_assembly Model kept alive by the analysis controller throughout the solve.
+        void initialize(const Assembly &p_assembly);
         /// Collects persistent solver attributes before any derived settings are added.
         /// @return Empty base fields.
         Fields _serialize() const override;
 
       protected:
-        std::optional<std::reference_wrapper<const Assembly>> assembly; ///< Model bound for the solve.
+        std::optional<std::reference_wrapper<const Assembly>> m_assembly; ///< Model bound for the solve.
         using SolverClock = std::chrono::steady_clock;
 
         struct IterationColumn

@@ -38,11 +38,11 @@ namespace torchfea
         template <typename... Fields>
         void write(int p_level, std::string_view p_name, const Fields &...p_fields)
         {
-            if (p_level < m_minimum.load(std::memory_order_relaxed))
+            if (p_level < this->m_minimum.load(std::memory_order_relaxed))
                 return;
             std::ostringstream message;
             (message << ... << p_fields);
-            emit(p_level, p_name, message.str());
+            this->emit(p_level, p_name, message.str());
         }
 
       private:

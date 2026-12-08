@@ -1,4 +1,5 @@
 #include "model/loads/contact.h"
+#include "bindings/contact_search.h"
 #include "bindings/mesh_builder.h"
 #include "model/assembly.h"
 #include <ATen/core/grad_mode.h>
@@ -18,11 +19,11 @@ namespace torchfea
         /// Owns the integration callable after the contact analysis has been released.
         struct SavedBatch : torch::CustomClassHolder
         {
-            BatchFunction evaluate;
+            BatchFunction m_evaluate;
 
             /// Keeps the deterministic batch computation for recomputation.
             /// @param[in] p_evaluate Integration callable with no references to the analysis.
-            explicit SavedBatch(BatchFunction p_evaluate) : evaluate(std::move(p_evaluate)) {}
+            explicit SavedBatch(BatchFunction p_evaluate) : m_evaluate(std::move(p_evaluate)) {}
         };
 
         /// Stores contact batch inputs and recomputes the pair intermediates for differentiation.
@@ -41,7 +42,7 @@ namespace torchfea
                 p_context->saved_data["batch"] = c10::IValue::make_capsule(batch);
                 p_context->set_materialize_grads(false);
                 p_context->save_for_backward(p_inputs.vec());
-                return batch->evaluate(p_inputs);
+                return batch->m_evaluate(p_inputs);
             }
 
             /// Recomputes the pair response and differentiates the requested batch outputs.
@@ -72,7 +73,7 @@ namespace torchfea
                     return gradients;
 
                 const auto saved = p_context->saved_data.at("batch").toCapsule();
-                const auto outputs = static_cast<const SavedBatch &>(*saved).evaluate(inputs);
+                const auto outputs = static_cast<const SavedBatch &>(*saved).m_evaluate(inputs);
                 std::vector<Tensor> seeded_outputs, seeds;
                 for (size_t index = 0; index < outputs.size(); ++index)
                     if (p_seeds[index].defined() && outputs[index].requires_grad())
@@ -105,46 +106,46 @@ namespace torchfea
         }
 
         /// Evaluates the contact penalty's quintic ramp.
-        /// @param[in] t Ramp coordinate clipped to [0, 1].
+        /// @param[in] p_t Ramp coordinate clipped to [0, 1].
         /// @return Quintic value.
-        Tensor _smooth_step(const Tensor &t)
+        Tensor _smooth_step(const Tensor &p_t)
         {
-            return t.pow(3) * (6 * t.square() - 15 * t + 10);
+            return p_t.pow(3) * (6 * p_t.square() - 15 * p_t + 10);
         }
 
         /// Differentiates the ramp for a decreasing coordinate of the given scale.
-        /// @param[in] t Clipped ramp coordinate.
-        /// @param[in] scale Width of the interval before normalization.
+        /// @param[in] p_t Clipped ramp coordinate.
+        /// @param[in] p_scale Width of the interval before normalization.
         /// @return First and second derivatives, zero outside the transition.
-        std::pair<Tensor, Tensor> _smooth_derivatives(const Tensor &t, const Tensor &scale)
+        std::pair<Tensor, Tensor> _smooth_derivatives(const Tensor &p_t, const Tensor &p_scale)
         {
-            const auto active = t.gt(0) & t.lt(1);
-            const auto zero = at::zeros_like(t);
-            return {at::where(active, -30 * t.square() * (t - 1).square() / scale, zero),
-                    at::where(active, 60 * t * (t - 1) * (2 * t - 1) / scale.square(), zero)};
+            const auto active = p_t.gt(0) & p_t.lt(1);
+            const auto zero = at::zeros_like(p_t);
+            return {at::where(active, -30 * p_t.square() * (p_t - 1).square() / p_scale, zero),
+                    at::where(active, 60 * p_t * (p_t - 1) * (2 * p_t - 1) / p_scale.square(), zero)};
         }
 
         /// Expands row and column indices of one dense contact tangent block.
-        /// @param[in] rows Force indices in pair and local component order.
-        /// @param[in] columns Displacement indices in pair and local component order.
+        /// @param[in] p_rows Force indices in pair and local component order.
+        /// @param[in] p_columns Displacement indices in pair and local component order.
         /// @return Two COO index rows.
-        Tensor _coo_block(const Tensor &rows, const Tensor &columns)
+        Tensor _coo_block(const Tensor &p_rows, const Tensor &p_columns)
         {
-            const std::array shape{rows.size(0), rows.size(1), columns.size(1)};
-            return at::stack({rows.unsqueeze(2).expand(shape), columns.unsqueeze(1).expand(shape)}).reshape({2, -1});
+            const std::array shape{p_rows.size(0), p_rows.size(1), p_columns.size(1)};
+            return at::stack({p_rows.unsqueeze(2).expand(shape), p_columns.unsqueeze(1).expand(shape)}).reshape({2, -1});
         }
     } // namespace
 
-    ContactBase::ContactBase(Tensor parameters, double mesh_size, int64_t pair_batch_size)
-        : BaseLoad(std::move(parameters)), mesh_size(mesh_size), pair_batch_size(pair_batch_size)
+    ContactBase::ContactBase(Tensor p_parameters, double p_mesh_size, int64_t p_pair_batch_size)
+        : BaseLoad(std::move(p_parameters)), m_mesh_size(p_mesh_size), m_pair_batch_size(p_pair_batch_size)
     {
-        TORCH_CHECK_VALUE(pair_batch_size > 0, "pair_batch_size must be a positive integer");
+        TORCH_CHECK_VALUE(p_pair_batch_size > 0, "pair_batch_size must be a positive integer");
     }
 
     void ContactBase::validate_target(const PlacedMesh &p_part, size_t) const
     {
-        const auto first = p_part.table_name(instance_name1, surface_name1);
-        const auto second = p_part.table_name(instance_name2, surface_name2);
+        const auto first = p_part.table_name(this->m_instance_name1, this->m_surface_name1);
+        const auto second = p_part.table_name(this->m_instance_name2, this->m_surface_name2);
         TORCH_CHECK_VALUE(p_part.m_surface_cells.contains(first) && p_part.m_surface_cells.contains(second),
                           "Unknown contact surface");
         TORCH_CHECK_VALUE(!p_part.m_surface_cells.at(first).empty() && !p_part.m_surface_cells.at(second).empty(),
@@ -153,169 +154,122 @@ namespace torchfea
 
     void ContactBase::mark_dofs(const PlacedMesh &p_part, std::vector<bool> &p_active) const
     {
-        const auto &first = p_part.m_surface_cells.at(p_part.table_name(instance_name1, surface_name1));
-        const auto &second = p_part.m_surface_cells.at(p_part.table_name(instance_name2, surface_name2));
+        const auto &first = p_part.m_surface_cells.at(p_part.table_name(this->m_instance_name1, this->m_surface_name1));
+        const auto &second = p_part.m_surface_cells.at(p_part.table_name(this->m_instance_name2, this->m_surface_name2));
         for (const auto node : first.begin()->second)
             std::fill_n(p_active.begin() + 3 * node, 3, true);
-        if (!is_self_contact)
+        if (!this->m_is_self_contact)
             for (const auto node : second.begin()->second)
                 std::fill_n(p_active.begin() + 3 * node, 3, true);
     }
 
-    void ContactBase::initialize(const Assembly &assembly)
+    void ContactBase::initialize(const Assembly &p_assembly)
     {
-        const auto &part = assembly.placed_mesh();
-        const auto &nodes = assembly.reference_nodes();
-        m_RGC_index1 = assembly.instance_RGC_index(instance_name1);
-        m_RGC_index2 = assembly.instance_RGC_index(instance_name2);
-        m_start1 = assembly.index_start(m_RGC_index1);
-        m_start2 = assembly.index_start(m_RGC_index2);
-        m_initial1 = nodes.narrow(0, m_start1 / 3, (assembly.index_start(m_RGC_index1 + 1) - m_start1) / 3);
-        m_initial2 = nodes.narrow(0, m_start2 / 3, (assembly.index_start(m_RGC_index2 + 1) - m_start2) / 3);
-        const auto initialize_surface = [&](std::optional<BaseSurface> &surface, const std::string &instance_name,
-                                            const std::string &surface_name, const Tensor &initial, int64_t start) {
-            const auto &groups = part.m_surface_cells.at(part.table_name(instance_name, surface_name));
+        const auto &part = p_assembly.placed_mesh();
+        const auto &nodes = p_assembly.reference_nodes();
+        this->m_RGC_index1 = p_assembly.instance_RGC_index(this->m_instance_name1);
+        this->m_RGC_index2 = p_assembly.instance_RGC_index(this->m_instance_name2);
+        this->m_start1 = p_assembly.index_start(this->m_RGC_index1);
+        this->m_start2 = p_assembly.index_start(this->m_RGC_index2);
+        this->m_initial1 = nodes.narrow(0, this->m_start1 / 3, (p_assembly.index_start(this->m_RGC_index1 + 1) - this->m_start1) / 3);
+        this->m_initial2 = nodes.narrow(0, this->m_start2 / 3, (p_assembly.index_start(this->m_RGC_index2 + 1) - this->m_start2) / 3);
+        const auto initialize_surface = [&](std::optional<BaseSurface> &p_surface, const std::string &p_instance_name,
+                                            const std::string &p_surface_name, const Tensor &p_initial, int64_t p_start) {
+            const auto &groups = part.m_surface_cells.at(part.table_name(p_instance_name, p_surface_name));
             const auto &[width, indices] = *groups.begin();
-            const auto elems = at::tensor(indices, at::kLong).view({-1, width}).to(nodes.device()) - start / 3;
-            surface.emplace(reference_surface(torchfea::surface_name(width)));
-            surface->initialize(elems, initial);
+            const auto elems = at::tensor(indices, at::kLong).view({-1, width}).to(nodes.device()) - p_start / 3;
+            p_surface.emplace(reference_surface(torchfea::surface_name(width)));
+            p_surface->initialize(elems, p_initial);
         };
-        initialize_surface(surface_element1, instance_name1, surface_name1, m_initial1, m_start1);
-        initialize_surface(surface_element2, instance_name2, surface_name2, m_initial2, m_start2);
+        initialize_surface(this->m_surface_element1, this->m_instance_name1, this->m_surface_name1, this->m_initial1, this->m_start1);
+        initialize_surface(this->m_surface_element2, this->m_instance_name2, this->m_surface_name2, this->m_initial2, this->m_start2);
     }
 
     Serializable::Fields ContactBase::_serialize() const
     {
-        auto fields = BaseLoad::_serialize();
-        fields.emplace("instance_name1", instance_name1);
-        fields.emplace("instance_name2", instance_name2);
-        fields.emplace("surface_name1", surface_name1);
-        fields.emplace("surface_name2", surface_name2);
-        fields.emplace("mesh_size", mesh_size);
-        fields.emplace("pair_batch_size", pair_batch_size);
+        auto fields = this->BaseLoad::_serialize();
+        fields.emplace("instance_name1", this->m_instance_name1);
+        fields.emplace("instance_name2", this->m_instance_name2);
+        fields.emplace("surface_name1", this->m_surface_name1);
+        fields.emplace("surface_name2", this->m_surface_name2);
+        fields.emplace("mesh_size", this->m_mesh_size);
+        fields.emplace("pair_batch_size", this->m_pair_batch_size);
         return fields;
     }
 
-    Tensor ContactBase::_filter_point_pairs(const Tensor &y1, const Tensor &y2, double max_search_length_ratio) const
+    Tensor ContactBase::_filter_point_pairs(const Tensor &p_y1, const Tensor &p_y2, double p_max_search_length_ratio) const
     {
         const at::NoGradGuard no_grad;
-        const double radius = max_search_length_ratio * _parameters[4].item<double>() + mesh_size;
-        const auto mid1 = surface_element1->gaussian_points_position(y1).mean(0).cpu().contiguous();
-        const auto mid2 = is_self_contact ? mid1 : surface_element2->gaussian_points_position(y2).mean(0).cpu().contiguous();
-        const auto first = mid1.accessor<double, 2>();
-        const auto second = mid2.accessor<double, 2>();
-        std::vector<int64_t> order(mid2.size(0));
-        std::iota(order.begin(), order.end(), 0);
-
-        // A balanced k-d tree uses each range's median as its splitting point.
-        const auto build = [&](const auto &self, int64_t begin, int64_t end, int axis) -> void {
-            if (end - begin < 2)
-                return;
-            const auto middle = begin + (end - begin) / 2;
-            std::nth_element(order.begin() + begin, order.begin() + middle, order.begin() + end,
-                             [&](int64_t a, int64_t b) { return second[a][axis] < second[b][axis]; });
-            self(self, begin, middle, (axis + 1) % 3);
-            self(self, middle + 1, end, (axis + 1) % 3);
-        };
-        build(build, 0, mid2.size(0), 0);
-
-        std::vector<int64_t> rows, columns;
-        for (int64_t element = 0; element < mid1.size(0); ++element)
-        {
-            const auto query = [&](const auto &self, int64_t begin, int64_t end, int axis) -> void {
-                if (begin == end)
-                    return;
-                const auto middle = begin + (end - begin) / 2;
-                const auto candidate = order[middle];
-                const double delta = first[element][axis] - second[candidate][axis];
-                if (delta <= radius)
-                    self(self, begin, middle, (axis + 1) % 3);
-                if (!is_self_contact || element < candidate)
-                {
-                    double square_distance = 0;
-                    for (int component = 0; component < 3; ++component)
-                    {
-                        const double difference = first[element][component] - second[candidate][component];
-                        square_distance += difference * difference;
-                    }
-                    if (square_distance <= radius * radius)
-                    {
-                        rows.push_back(element);
-                        columns.push_back(candidate);
-                    }
-                }
-                if (delta >= -radius)
-                    self(self, middle + 1, end, (axis + 1) % 3);
-            };
-            query(query, 0, mid2.size(0), 0);
-        }
-        return at::stack({at::tensor(rows, at::kLong), at::tensor(columns, at::kLong)}).to(y1.device());
+        const double radius = p_max_search_length_ratio * this->m_parameters[4].item<double>() + this->m_mesh_size;
+        const auto mid1 = this->m_surface_element1->gaussian_points_position(p_y1).mean(0).cpu().contiguous();
+        const auto mid2 = this->m_is_self_contact ? mid1 : this->m_surface_element2->gaussian_points_position(p_y2).mean(0).cpu().contiguous();
+        return query_contact_pairs(mid1, mid2, radius, this->m_is_self_contact).to(p_y1.device());
     }
 
     int64_t ContactBase::_value_batch_size() const
     {
-        const auto gauss_pairs = surface_element1->gaussian_weight.numel() * surface_element2->gaussian_weight.numel();
+        const auto gauss_pairs = this->m_surface_element1->m_gaussian_weight.numel() * this->m_surface_element2->m_gaussian_weight.numel();
         return std::min<int64_t>(65536, std::max<int64_t>(1, 262144 / gauss_pairs));
     }
 
     std::array<Tensor, 2> ContactBase::_reference_weights() const
     {
-        return {surface_element1->det_Jacobian * surface_element1->gaussian_weight.unsqueeze(1),
-                surface_element2->det_Jacobian * surface_element2->gaussian_weight.unsqueeze(1)};
+        return {this->m_surface_element1->m_det_Jacobian * this->m_surface_element1->m_gaussian_weight.unsqueeze(1),
+                this->m_surface_element2->m_det_Jacobian * this->m_surface_element2->m_gaussian_weight.unsqueeze(1)};
     }
 
     int64_t ContactBase::_batch_size() const
     {
-        const auto gauss_pairs = surface_element1->gaussian_weight.numel() * surface_element2->gaussian_weight.numel();
-        return std::min(pair_batch_size, std::max<int64_t>(1, 4096 / gauss_pairs));
+        const auto gauss_pairs = this->m_surface_element1->m_gaussian_weight.numel() * this->m_surface_element2->m_gaussian_weight.numel();
+        return std::min(this->m_pair_batch_size, std::max<int64_t>(1, 4096 / gauss_pairs));
     }
 
-    std::tuple<Tensor, Tensor, Tensor> ContactBase::_configuration(at::TensorList RGC) const
+    std::tuple<Tensor, Tensor, Tensor> ContactBase::_configuration(at::TensorList p_RGC) const
     {
-        const auto y1 = m_initial1 + RGC.at(m_RGC_index1);
-        const auto y2 = is_self_contact ? y1 : m_initial2 + RGC.at(m_RGC_index2);
-        return {y1, y2, _filter_point_pairs(y1, y2)};
+        const auto y1 = this->m_initial1 + p_RGC.at(this->m_RGC_index1);
+        const auto y2 = this->m_is_self_contact ? y1 : this->m_initial2 + p_RGC.at(this->m_RGC_index2);
+        return {y1, y2, this->_filter_point_pairs(y1, y2)};
     }
 
-    Tensor ContactBase::_active_pairs(const Tensor &y1, const Tensor &y2, const Tensor &pairs,
-                                     const std::array<Tensor, 2> &weights) const
+    Tensor ContactBase::_active_pairs(const Tensor &p_y1, const Tensor &p_y2, const Tensor &p_pairs,
+                                     const std::array<Tensor, 2> &p_weights) const
     {
         const at::NoGradGuard no_grad;
-        const auto first = _surface_values(*surface_element1, y1);
-        const auto second = is_self_contact ? first : _surface_values(*surface_element2, y2);
-        const double threshold = is_self_contact ? 1e-12 : 0.;
+        const auto first = ContactBase::_surface_values(*this->m_surface_element1, p_y1);
+        const auto second = this->m_is_self_contact ? first : ContactBase::_surface_values(*this->m_surface_element2, p_y2);
+        const double threshold = this->m_is_self_contact ? 1e-12 : 0.;
         std::vector<Tensor> active;
-        for (const auto &batch : pairs.split(_value_batch_size(), 1))
+        for (const auto &batch : p_pairs.split(this->_value_batch_size(), 1))
         {
-            const auto value = _pair_values(first, second, batch, _parameters, weights);
-            const auto penalty = (value.f * value.g * value.h * value.weight).sum({0, 1});
+            const auto value = ContactBase::_pair_values(first, second, batch, this->m_parameters, p_weights);
+            const auto penalty = (value.m_f * value.m_g * value.m_h * value.m_weight).sum({0, 1});
             active.push_back(batch.index({Slice(), penalty.gt(threshold)}));
         }
-        return active.empty() ? pairs : at::cat(active, 1);
+        return active.empty() ? p_pairs : at::cat(active, 1);
     }
 
-    ContactBase::_SurfaceValues ContactBase::_surface_values(const BaseSurface &surface, const Tensor &nodes,
-                                                              const Tensor &elements)
+    ContactBase::_SurfaceValues ContactBase::_surface_values(const BaseSurface &p_surface, const Tensor &p_nodes,
+                                                              const Tensor &p_elements)
     {
-        const auto connectivity = elements.defined() ? surface._elems.index_select(0, elements) : surface._elems;
-        const auto element_nodes = nodes.index({connectivity});
-        const auto &[shape, derivative] = surface.shape_function_gaussian;
+        const auto connectivity = p_elements.defined() ? p_surface.m_elems.index_select(0, p_elements) : p_surface.m_elems;
+        const auto element_nodes = p_nodes.index({connectivity});
+        const auto &[shape, derivative] = p_surface.m_shape_function_gaussian;
         const auto position = at::einsum("ga,eai->gei", {shape, element_nodes});
         const auto tangent = at::einsum("gma,eai->gemi", {derivative, element_nodes});
         const auto normal = at::cross(tangent.select(2, 0), tangent.select(2, 1), -1);
         return {position, normal / normal.norm(2, -1, true)};
     }
 
-    std::pair<Tensor, Tensor> ContactBase::_surface_derivatives(const BaseSurface &surface, const Tensor &nodes,
-                                                               const Tensor &elements, bool second)
+    std::pair<Tensor, Tensor> ContactBase::_surface_derivatives(const BaseSurface &p_surface, const Tensor &p_nodes,
+                                                               const Tensor &p_elements, bool p_second)
     {
-        const auto &[shape, derivative] = surface.shape_function_gaussian;
+        const auto &[shape, derivative] = p_surface.m_shape_function_gaussian;
         const auto tangent = at::einsum("gma,eai->gemi",
-                                        {derivative, nodes.index({surface._elems.index_select(0, elements)})});
+                                        {derivative, p_nodes.index({p_surface.m_elems.index_select(0, p_elements)})});
         const auto normal = at::cross(tangent.select(2, 0), tangent.select(2, 1), -1);
         const auto length = normal.norm(2, -1);
         const auto n = normal / length.unsqueeze(-1);
-        const auto eye = at::eye(3, nodes.options());
+        const auto eye = at::eye(3, p_nodes.options());
         const auto epsilon = at::cross(eye.unsqueeze(1).expand({3, 3, 3}), eye.unsqueeze(0).expand({3, 3, 3}), 2);
         const auto cross_j = at::einsum("ijl,geja->geial", {
             epsilon, at::einsum("gei,ga->geia", {tangent.select(2, 0), derivative.select(1, 1)}) -
@@ -323,8 +277,8 @@ namespace torchfea
         const auto normalize_j = (eye - n.unsqueeze(-1) * n.unsqueeze(-2)) / length.unsqueeze(-1).unsqueeze(-1);
         const auto normal_j = normalize_j.matmul(cross_j);
         const auto position_j = at::einsum("ga,ij->giaj", {shape, eye}).flatten(-2);
-        const auto J = at::cat({position_j.unsqueeze(1).expand({-1, elements.numel(), -1, -1}), normal_j}, 2);
-        if (!second)
+        const auto J = at::cat({position_j.unsqueeze(1).expand({-1, p_elements.numel(), -1, -1}), normal_j}, 2);
+        if (!p_second)
             return {J, {}};
 
         const auto cross_h = at::einsum("ipl,gab->gialbp", {
@@ -341,47 +295,47 @@ namespace torchfea
         return {J, normal_h};
     }
 
-    ContactBase::_PairValues ContactBase::_pair_values(const _SurfaceValues &first, const _SurfaceValues &second,
-                                                       const Tensor &pairs, const Tensor &parameters,
-                                                       const std::array<Tensor, 2> &weights, const Tensor &value_pairs)
+    ContactBase::_PairValues ContactBase::_pair_values(const _SurfaceValues &p_first, const _SurfaceValues &p_second,
+                                                       const Tensor &p_pairs, const Tensor &p_parameters,
+                                                       const std::array<Tensor, 2> &p_weights, const Tensor &p_value_pairs)
     {
-        const auto &selection = value_pairs.defined() ? value_pairs : pairs;
-        const auto delta = first.position.index_select(1, selection[0]).unsqueeze(1) -
-                           second.position.index_select(1, selection[1]).unsqueeze(0);
-        const auto n1 = first.normal.index_select(1, selection[0]).unsqueeze(1);
-        const auto n2 = second.normal.index_select(1, selection[1]).unsqueeze(0);
+        const auto &selection = p_value_pairs.defined() ? p_value_pairs : p_pairs;
+        const auto delta = p_first.m_position.index_select(1, selection[0]).unsqueeze(1) -
+                           p_second.m_position.index_select(1, selection[1]).unsqueeze(0);
+        const auto n1 = p_first.m_normal.index_select(1, selection[0]).unsqueeze(1);
+        const auto n2 = p_second.m_normal.index_select(1, selection[1]).unsqueeze(0);
         const auto distance = delta.norm(2, -1);
-        const auto angle_step = ((parameters[2] - (n1 * n2).sum(-1)) / (parameters[2] - parameters[3])).clamp(0, 1);
-        const auto distance_step = ((parameters[4] - distance) / (parameters[5] * parameters[4])).clamp(0, 1);
-        const auto g = at::exp(((n1 - n2) * delta).sum(-1) * parameters[1] / 2) * parameters[0];
-        const auto weight1 = weights[0].index_select(1, pairs[0]);
-        const auto weight2 = weights[1].index_select(1, pairs[1]);
+        const auto angle_step = ((p_parameters[2] - (n1 * n2).sum(-1)) / (p_parameters[2] - p_parameters[3])).clamp(0, 1);
+        const auto distance_step = ((p_parameters[4] - distance) / (p_parameters[5] * p_parameters[4])).clamp(0, 1);
+        const auto g = at::exp(((n1 - n2) * delta).sum(-1) * p_parameters[1] / 2) * p_parameters[0];
+        const auto weight1 = p_weights[0].index_select(1, p_pairs[0]);
+        const auto weight2 = p_weights[1].index_select(1, p_pairs[1]);
         return {delta, n1, n2, distance, angle_step, distance_step, _smooth_step(angle_step), g,
                 _smooth_step(distance_step), weight1.unsqueeze(1) * weight2.unsqueeze(0)};
     }
 
-    std::pair<Tensor, Tensor> ContactBase::_pair_derivatives(const _PairValues &value, const Tensor &parameters,
-                                                           bool second)
+    std::pair<Tensor, Tensor> ContactBase::_pair_derivatives(const _PairValues &p_value, const Tensor &p_parameters,
+                                                           bool p_second)
     {
-        const auto &[a, b, c, distance, angle_step, distance_step, f, g, h, w] = value;
+        const auto &[a, b, c, distance, angle_step, distance_step, f, g, h, w] = p_value;
         const auto zeros = at::zeros_like(a);
         const auto unit = a / distance.unsqueeze(-1);
         const auto d_j = at::cat({(b - c).expand_as(a) / 2, a / 2, -a / 2}, -1);
         const auto m_j = at::cat({zeros, c.expand_as(a), b.expand_as(a)}, -1);
         const auto l_j = at::cat({unit, zeros, zeros}, -1);
         const auto j = at::stack({d_j, m_j, l_j}, -2);
-        const auto [fd, fdd] = _smooth_derivatives(angle_step, parameters[2] - parameters[3]);
-        const auto [hd, hdd] = _smooth_derivatives(distance_step, parameters[5] * parameters[4]);
-        const auto gd = parameters[1] * g;
+        const auto [fd, fdd] = _smooth_derivatives(angle_step, p_parameters[2] - p_parameters[3]);
+        const auto [hd, hdd] = _smooth_derivatives(distance_step, p_parameters[5] * p_parameters[4]);
+        const auto gd = p_parameters[1] * g;
         const auto scalar_j = at::stack({gd * f * h, g * fd * h, g * f * hd}, -1) * w.unsqueeze(-1);
         const auto gradient = scalar_j.unsqueeze(-2).matmul(j).squeeze(-2);
-        if (!second)
+        if (!p_second)
             return {gradient, {}};
         const auto dm = gd * fd * h;
         const auto dl = gd * f * hd;
         const auto ml = g * fd * hd;
         const auto scalar_h = at::stack({
-            at::stack({parameters[1].square() * g * f * h, dm, dl}, -1),
+            at::stack({p_parameters[1].square() * g * f * h, dm, dl}, -1),
             at::stack({dm, g * fdd * h, ml}, -1),
             at::stack({dl, ml, g * f * hdd}, -1)}, -2) * w.unsqueeze(-1).unsqueeze(-1);
         auto hessian = j.transpose(-2, -1).matmul(scalar_h).matmul(j);
@@ -401,19 +355,19 @@ namespace torchfea
         return {gradient, hessian};
     }
 
-    std::vector<Tensor> ContactBase::_batch_values(const std::array<BaseSurface, 2> &surfaces,
-                                                  const Tensor &y1, const Tensor &y2, const Tensor &pairs,
-                                                  const Tensor &parameters, const std::array<Tensor, 2> &weights,
-                                                  bool second_order)
+    std::vector<Tensor> ContactBase::_batch_values(const std::array<BaseSurface, 2> &p_surfaces,
+                                                  const Tensor &p_y1, const Tensor &p_y2, const Tensor &p_pairs,
+                                                  const Tensor &p_parameters, const std::array<Tensor, 2> &p_weights,
+                                                  bool p_second_order)
     {
-        const auto [elements1, inverse1, count1] = at::_unique2(pairs[0], true, true, false);
-        const auto [elements2, inverse2, count2] = at::_unique2(pairs[1], true, true, false);
-        const auto first = _surface_values(surfaces[0], y1, elements1);
-        const auto second = _surface_values(surfaces[1], y2, elements2);
-        const auto value = _pair_values(first, second, pairs, parameters, weights, at::stack({inverse1, inverse2}));
-        const auto [gradient, hessian] = _pair_derivatives(value, parameters, second_order);
-        const auto [j1, h1] = _surface_derivatives(surfaces[0], y1, elements1, second_order);
-        const auto [j2, h2] = _surface_derivatives(surfaces[1], y2, elements2, second_order);
+        const auto [elements1, inverse1, count1] = at::_unique2(p_pairs[0], true, true, false);
+        const auto [elements2, inverse2, count2] = at::_unique2(p_pairs[1], true, true, false);
+        const auto first = ContactBase::_surface_values(p_surfaces[0], p_y1, elements1);
+        const auto second = ContactBase::_surface_values(p_surfaces[1], p_y2, elements2);
+        const auto value = ContactBase::_pair_values(first, second, p_pairs, p_parameters, p_weights, at::stack({inverse1, inverse2}));
+        const auto [gradient, hessian] = ContactBase::_pair_derivatives(value, p_parameters, p_second_order);
+        const auto [j1, h1] = ContactBase::_surface_derivatives(p_surfaces[0], p_y1, elements1, p_second_order);
+        const auto [j2, h2] = ContactBase::_surface_derivatives(p_surfaces[1], p_y2, elements2, p_second_order);
         const auto first_j = j1.index_select(1, inverse1);
         const auto second_j = j2.index_select(1, inverse2);
         const auto a = at::cat({first_j.narrow(2, 0, 3), first_j.narrow(2, 3, 3),
@@ -422,7 +376,7 @@ namespace torchfea
                                 second_j.narrow(2, 3, 3)}, 2);
         const auto f1 = at::einsum("gpi,gpia->pa", {gradient.sum(1), a});
         const auto f2 = at::einsum("Gpi,Gpia->pa", {gradient.sum(0), b});
-        if (!second_order)
+        if (!p_second_order)
             return {-f1, -f2};
         const auto k00 = at::einsum("gpij,gpia,gpjb->pab", {hessian.sum(1), a, a}) +
                          at::einsum("gpi,gpiab->pab", {gradient.sum(1).narrow(-1, 3, 3), h1.index_select(1, inverse1)});
@@ -432,70 +386,70 @@ namespace torchfea
         return {-f1, -f2, -k00, -k01, -k11};
     }
 
-    Tensor ContactBase::_energy_values(const _SurfaceValues &first, const _SurfaceValues &second,
-                                      const Tensor &pairs, const Tensor &parameters,
-                                      const std::array<Tensor, 2> &weights)
+    Tensor ContactBase::_energy_values(const _SurfaceValues &p_first, const _SurfaceValues &p_second,
+                                      const Tensor &p_pairs, const Tensor &p_parameters,
+                                      const std::array<Tensor, 2> &p_weights)
     {
-        const auto value = _pair_values(first, second, pairs, parameters, weights);
-        return -(value.f * value.g * value.h * value.weight).sum();
+        const auto value = ContactBase::_pair_values(p_first, p_second, p_pairs, p_parameters, p_weights);
+        return -(value.m_f * value.m_g * value.m_h * value.m_weight).sum();
     }
 
-    Tensor ContactBase::_get_potential_energy(at::TensorList RGC) const
+    Tensor ContactBase::_get_potential_energy(at::TensorList p_RGC) const
     {
-        const auto [y1, y2, pairs] = _configuration(RGC);
-        auto energy = (y1.sum() + y2.sum() + _parameters.sum()) * 0;
+        const auto [y1, y2, pairs] = this->_configuration(p_RGC);
+        auto energy = (y1.sum() + y2.sum() + this->m_parameters.sum()) * 0;
         if (pairs.size(1) == 0)
             return energy;
-        const auto first = _surface_values(*surface_element1, y1);
-        const auto second = is_self_contact ? first : _surface_values(*surface_element2, y2);
-        const auto weights = _reference_weights();
-        for (const auto &batch : pairs.split(_value_batch_size(), 1))
+        const auto first = ContactBase::_surface_values(*this->m_surface_element1, y1);
+        const auto second = this->m_is_self_contact ? first : ContactBase::_surface_values(*this->m_surface_element2, y2);
+        const auto weights = this->_reference_weights();
+        for (const auto &batch : pairs.split(this->_value_batch_size(), 1))
         {
-            const std::array inputs{first.position, first.normal, second.position, second.normal, batch,
-                                    _parameters, weights[0], weights[1]};
+            const std::array inputs{first.m_position, first.m_normal, second.m_position, second.m_normal, batch,
+                                    this->m_parameters, weights[0], weights[1]};
             energy = energy + checkpoint_batch([](at::TensorList p_inputs) {
-                return std::vector<Tensor>{_energy_values({p_inputs[0], p_inputs[1]}, {p_inputs[2], p_inputs[3]},
+                return std::vector<Tensor>{ContactBase::_energy_values({p_inputs[0], p_inputs[1]}, {p_inputs[2], p_inputs[3]},
                                                            p_inputs[4], p_inputs[5], {p_inputs[6], p_inputs[7]})};
             }, inputs).front();
         }
         return energy;
     }
 
-    std::vector<Tensor> ContactBase::_get_stiffness(at::TensorList RGC, bool if_onlyforce) const
+    std::vector<Tensor> ContactBase::_get_stiffness(at::TensorList p_RGC, bool p_if_onlyforce) const
     {
-        const auto [y1, y2, candidates] = _configuration(RGC);
-        const auto weights = _reference_weights();
-        const auto pairs = _active_pairs(y1, y2, candidates, weights);
+        const auto [y1, y2, candidates] = this->_configuration(p_RGC);
+        const auto weights = this->_reference_weights();
+        const auto pairs = this->_active_pairs(y1, y2, candidates, weights);
         if (pairs.size(1) == 0)
         {
-            const auto indices = RGC.at(m_RGC_index1).new_empty({0}, y1.options().dtype(at::kLong));
-            const auto values = y1.flatten().narrow(0, 0, 0) + _parameters.sum() * 0;
-            if (if_onlyforce)
+            const auto indices = p_RGC.at(this->m_RGC_index1).new_empty({0}, y1.options().dtype(at::kLong));
+            const auto values = y1.flatten().narrow(0, 0, 0) + this->m_parameters.sum() * 0;
+            if (p_if_onlyforce)
                 return {indices, values};
             return {indices, values, indices.reshape({2, 0}), values};
         }
         const auto components = at::arange(3, pairs.options());
-        std::array surfaces{*surface_element1, *surface_element2};
+        std::array surfaces{*this->m_surface_element1, *this->m_surface_element2};
         // Weights are explicit differentiable inputs. Keep only interpolation in the callable.
         for (auto &surface : surfaces)
-            surface.det_Jacobian = Tensor{};
+            surface.m_det_Jacobian = Tensor{};
         std::vector<Tensor> force_indices, force_values, tangent_indices, tangent_values;
-        for (const auto &batch : pairs.split(_batch_size(), 1))
+        for (const auto &batch : pairs.split(this->_batch_size(), 1))
         {
-            const std::array inputs{y1, y2, batch, _parameters, weights[0], weights[1]};
-            const auto response = checkpoint_batch([surfaces, if_onlyforce](at::TensorList p_inputs) {
-                return _batch_values(surfaces, p_inputs[0], p_inputs[1], p_inputs[2], p_inputs[3],
-                                     {p_inputs[4], p_inputs[5]}, !if_onlyforce);
+            const std::array inputs{y1, y2, batch, this->m_parameters, weights[0], weights[1]};
+            const auto response = checkpoint_batch([surfaces, p_if_onlyforce](at::TensorList p_inputs) {
+                return ContactBase::_batch_values(surfaces, p_inputs[0], p_inputs[1], p_inputs[2], p_inputs[3],
+                                     {p_inputs[4], p_inputs[5]}, !p_if_onlyforce);
             }, inputs);
-            const auto dofs1 = (surface_element1->_elems.index_select(0, batch[0]).unsqueeze(-1) * 3 +
-                                components + m_start1).flatten(1);
-            const auto dofs2 = (surface_element2->_elems.index_select(0, batch[1]).unsqueeze(-1) * 3 +
-                                components + m_start2).flatten(1);
+            const auto dofs1 = (this->m_surface_element1->m_elems.index_select(0, batch[0]).unsqueeze(-1) * 3 +
+                                components + this->m_start1).flatten(1);
+            const auto dofs2 = (this->m_surface_element2->m_elems.index_select(0, batch[1]).unsqueeze(-1) * 3 +
+                                components + this->m_start2).flatten(1);
             force_indices.push_back(dofs1.flatten());
             force_indices.push_back(dofs2.flatten());
             force_values.push_back(response[0].flatten());
             force_values.push_back(response[1].flatten());
-            if (!if_onlyforce)
+            if (!p_if_onlyforce)
             {
                 tangent_indices.push_back(_coo_block(dofs1, dofs1));
                 tangent_indices.push_back(_coo_block(dofs1, dofs2));
@@ -507,60 +461,63 @@ namespace torchfea
                 tangent_values.push_back(response[4].flatten());
             }
         }
-        if (if_onlyforce)
+        if (p_if_onlyforce)
             return {at::cat(force_indices), at::cat(force_values)};
         return {at::cat(force_indices), at::cat(force_values), at::cat(tangent_indices, 1), at::cat(tangent_values)};
     }
 
-    Contact::Contact(std::string instance_name1, std::string instance_name2, std::string surface_name1,
-                     std::string surface_name2, Tensor parameters, double mesh_size, int64_t pair_batch_size)
-        : ContactBase(std::move(parameters), mesh_size, pair_batch_size)
+    Contact::Contact(std::string p_instance_name1, std::string p_instance_name2, std::string p_surface_name1,
+                     std::string p_surface_name2, Tensor p_parameters, double p_mesh_size, int64_t p_pair_batch_size)
+        : ContactBase(std::move(p_parameters), p_mesh_size, p_pair_batch_size)
     {
-        this->instance_name1 = std::move(instance_name1);
-        this->instance_name2 = std::move(instance_name2);
-        this->surface_name1 = std::move(surface_name1);
-        this->surface_name2 = std::move(surface_name2);
-        is_self_contact = false;
+        this->m_instance_name1 = std::move(p_instance_name1);
+        this->m_instance_name2 = std::move(p_instance_name2);
+        this->m_surface_name1 = std::move(p_surface_name1);
+        this->m_surface_name2 = std::move(p_surface_name2);
+        this->m_is_self_contact = false;
     }
 
-    ContactSelf::ContactSelf(std::string instance_name, std::string surface_name, double ignore_min_normal,
-                             double ignore_max_normal, double initial_detact_ratio, Tensor parameters,
-                             double mesh_size, int64_t pair_batch_size)
-        : ContactBase(std::move(parameters), mesh_size, pair_batch_size), _ignore_min_normal(ignore_min_normal),
-          _ignore_max_normal(ignore_max_normal), _initial_detact_ratio(initial_detact_ratio)
+    ContactSelf::ContactSelf(std::string p_instance_name, std::string p_surface_name, double p_ignore_min_normal,
+                             double p_ignore_max_normal, double p_initial_detact_ratio, Tensor p_parameters,
+                             double p_mesh_size, int64_t p_pair_batch_size)
+        : ContactBase(std::move(p_parameters), p_mesh_size, p_pair_batch_size), m_ignore_min_normal(p_ignore_min_normal),
+          m_ignore_max_normal(p_ignore_max_normal), m_initial_detact_ratio(p_initial_detact_ratio)
     {
-        instance_name1 = instance_name2 = std::move(instance_name);
-        surface_name1 = surface_name2 = std::move(surface_name);
-        is_self_contact = true;
+        this->m_instance_name1 = this->m_instance_name2 = std::move(p_instance_name);
+        this->m_surface_name1 = this->m_surface_name2 = std::move(p_surface_name);
+        this->m_is_self_contact = true;
     }
 
     Serializable::Fields ContactSelf::_serialize() const
     {
-        auto fields = ContactBase::_serialize();
-        fields.emplace("_ignore_min_normal", _ignore_min_normal);
-        fields.emplace("_ignore_max_normal", _ignore_max_normal);
-        fields.emplace("_initial_detact_ratio", _initial_detact_ratio);
+        auto fields = this->ContactBase::_serialize();
+        fields.emplace("_ignore_min_normal", this->m_ignore_min_normal);
+        fields.emplace("_ignore_max_normal", this->m_ignore_max_normal);
+        fields.emplace("_initial_detact_ratio", this->m_initial_detact_ratio);
         return fields;
     }
 
-    Tensor ContactSelf::_filter_point_pairs(const Tensor &y1, const Tensor &, double) const
+    Tensor ContactSelf::_filter_point_pairs(const Tensor &p_y1, const Tensor &, double) const
     {
         const at::NoGradGuard no_grad;
-        const auto pairs = ContactBase::_filter_point_pairs(y1, y1, _initial_detact_ratio);
-        const auto position = surface_element1->gaussian_points_position(m_initial1);
-        const auto normal_weighted = surface_element1->get_gaussian_normal(m_initial1);
+        const auto pairs = this->ContactBase::_filter_point_pairs(p_y1, p_y1, this->m_initial_detact_ratio);
+        const auto position = this->m_surface_element1->gaussian_points_position(this->m_initial1);
+        const auto normal_weighted = this->m_surface_element1->get_gaussian_normal(this->m_initial1);
         const auto normal = normal_weighted / normal_weighted.norm(2, -1, true);
         std::vector<Tensor> kept;
-        for (const auto &batch : pairs.split(_value_batch_size(), 1))
+        for (const auto &batch : pairs.split(this->_value_batch_size(), 1))
         {
             const auto delta = position.index({Slice(), batch[0]}).unsqueeze(1) -
                                position.index({Slice(), batch[1]}).unsqueeze(0);
             const auto dm = normal.index({Slice(), batch[0]}).unsqueeze(1) -
                             normal.index({Slice(), batch[1]}).unsqueeze(0);
-            const auto direction = delta / delta.norm(2, -1, true);
-            const auto t = (-(dm * direction).sum(-1) - _ignore_min_normal) /
-                           (_ignore_max_normal - _ignore_min_normal);
-            kept.push_back(batch.index({Slice(), _smooth_step(t.clamp(0, 1)).sum({0, 1}).gt(0)}));
+            auto direction = delta / delta.norm(2, -1, true);
+            direction = direction / direction.norm(2, -1, true);
+            const auto t = (-(dm * direction).sum(-1) - this->m_ignore_min_normal) /
+                           (this->m_ignore_max_normal - this->m_ignore_min_normal);
+            const auto clipped = t.clamp(0, 1);
+            const auto ratio = 6 * clipped.pow(5) - 15 * clipped.pow(4) + 10 * clipped.pow(3);
+            kept.push_back(batch.index({Slice(), ratio.sum({0, 1}).gt(0)}));
         }
         return kept.empty() ? pairs : at::cat(kept, 1);
     }

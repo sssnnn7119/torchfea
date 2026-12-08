@@ -188,28 +188,6 @@ class Element_3D(BaseElement):
             U, self._elems, self.shape_function_d1_gaussian
         )
 
-    def get_mass_matrix(
-        self, rotation_matrix: torch.Tensor | None = None
-    ) -> tuple[torch.Tensor, torch.Tensor]:
-        """
-        Assemble the consistent mass matrix for the element.
-
-        Args:
-            rotation_matrix: Rotation mapping local vector components into the
-                global frame.
-
-        Returns:
-            Sparse mass indices and their corresponding values.
-        """
-        values: torch.Tensor = _native.solid_mass(
-            self.shape_function_d0_gaussian,
-            self.gaussian_weight,
-            self.density,
-            self._index_matrix_coalesce,
-            self._indices_matrix.shape[1],
-            rotation_matrix,
-        )
-        return self._indices_matrix, values
 
     def get_potential_energy_density(self, U: torch.Tensor) -> torch.Tensor:
         """

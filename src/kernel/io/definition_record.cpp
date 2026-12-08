@@ -49,10 +49,6 @@ namespace torchfea
                "_instance_RGC_index", "_node_lookup", "_ref_location"},
               {"instance_name", "set_nodes_name", "rp_name"},
               {"_node_lookup"}}},
-            {"DynamicExplicitSolver",
-             {{"_time_end", "_time_per_storage", "_next_storage_time", "_deltaT", "GC"}, {}, {}}},
-            {"DynamicImplicitSolver",
-             {{"_time_end", "_deltaT", "_beta", "_gamma", "maximum_iteration", "tol_error", "GC"}, {}, {}}},
             {"Element_3D",
              {{"_dNW", "shape_function_d0_gaussian", "shape_function_d1_gaussian",
                "shape_function_d2_gaussian"},
@@ -69,10 +65,9 @@ namespace torchfea
             {"NeoHookean", {{"_mu", "_kappa"}, {}, {}}},
             {"Ogden", {{"mu", "alpha", "kappa"}, {}, {}}},
             {"Part",
-             {{"nodes", "exterior_surface", "mass_matrix_indices", "mass_matrix_values",
-               "mid_pt_idxmap_torch"},
+             {{"nodes", "exterior_surface", "mid_pt_idxmap_torch"},
               {},
-              {"mass_matrix_indices", "mass_matrix_values", "mid_pt_idxmap_torch", "_gmsh_surface_sets",
+              {"mid_pt_idxmap_torch", "_gmsh_surface_sets",
                "_gmsh_surface_nodes", "_gmsh_volume_elements", "_gmsh_vertex_nodes"}}},
             {"Penalty_DoF", {{"obj_name", "obj_type", "s"}, {}, {}}},
             {"Pressure",
@@ -275,7 +270,7 @@ namespace torchfea
             TORCH_CHECK_VALUE(node.size() == 2, "Expected an archive source kind and payload");
             const auto &kind = node[0].toStringRef();
             const auto &value = node[1];
-            const auto encode = [&](int64_t slot) { return encode_document_value(slot, p_depth + 1); };
+            const auto encode = [&](int64_t p_slot) { return encode_document_value(p_slot, p_depth + 1); };
             if (kind == "json")
                 return Json::parse(value.toStringRef());
             if (kind == "float")
@@ -288,10 +283,10 @@ namespace torchfea
                 return Json{{"type", description.at(0).toStringRef()},
                             {"repr", description.at(1).toStringRef()}};
             }
-            if (kind == "array")
+            if (kind == "array" || kind == "tensor")
             {
                 const auto &array = value.toTupleRef().elements();
-                return Json{{"array", Json::array({array.at(0).toInt(), array.at(1).toStringRef(),
+                return Json{{kind, Json::array({array.at(0).toInt(), array.at(1).toStringRef(),
                                                    host_list<int64_t>(array.at(2))})}};
             }
             if (kind == "objects" || kind == "object_items")
@@ -350,11 +345,11 @@ namespace torchfea
                                      c10::ivalue::Tuple::create({std::move(p_kind), std::move(p_value)}))
                     .toInt();
             };
-            const auto child = [&](const Json &item) { return decode_document_value(item, p_depth + 1); };
-            const auto sequence = [&](const Json &entries) {
-                TORCH_CHECK_VALUE(entries.is_array(), "Invalid archive sequence");
+            const auto child = [&](const Json &p_item) { return decode_document_value(p_item, p_depth + 1); };
+            const auto sequence = [&](const Json &p_entries) {
+                TORCH_CHECK_VALUE(p_entries.is_array(), "Invalid archive sequence");
                 Slots items;
-                for (const auto &item : entries)
+                for (const auto &item : p_entries)
                     items.push_back(child(item));
                 return items;
             };

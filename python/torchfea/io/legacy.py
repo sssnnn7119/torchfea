@@ -86,18 +86,17 @@ def model_definition(path: str | PathLike[str]) -> Any:
     return read_object(path, "definition")
 
 
-def result_fields(path: str | PathLike[str], *, dynamic: bool) -> dict[str, Any]:
+def result_fields(path: str | PathLike[str]) -> dict[str, Any]:
     """Read state fields saved before structured result archives.
 
     Args:
         path: Source result archive.
-        dynamic: Select dynamic state histories or static equilibrium fields.
 
     Returns:
         Result fields keyed by the current binding names.
     """
     with np.load(path, allow_pickle=False) as archive:
-        return _legacy_result(archive, partial(read_object, path), dynamic)
+        return _legacy_result(archive, partial(read_object, path))
 
 
 def source_text(path: str | PathLike[str]) -> bytes:
@@ -123,29 +122,23 @@ def source_text(path: str | PathLike[str]) -> bytes:
 
 
 def _legacy_result(
-    archive: Any, read: Callable[[str], Any], dynamic: bool, /
+    archive: Any, read: Callable[[str], Any], /
 ) -> dict[str, Any]:
     """Restore legacy result fields.
 
     Args:
         archive: Enforce portable archive encoding.
         read: Callback that reads an archive field or buffer.
-        dynamic: Read the fields of a dynamic result.
 
     Returns:
         Restored fields for the legacy result wrapper.
     """
     fields = {
         k: str(archive[k].item())
-        for k in (("model_hash",) if dynamic else ("model_hash", "compatibility_hash"))
+        for k in ("model_hash", "compatibility_hash")
         if k in archive.files
     }
-    if dynamic:
-        fields.update({k: archive[k] for k in ("GC_list", "GV_list", "GA_list")})
-        fields.update(
-            time_list=archive["time_list"].tolist(), load_params=read("load_params")
-        )
-    elif "work_conditions" in archive.files:
+    if "work_conditions" in archive.files:
         fields.update(
             GC=archive["GC"],
             work_conditions=read("work_conditions"),

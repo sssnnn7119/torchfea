@@ -21,64 +21,67 @@ namespace torchfea
     /// Captures the active objects and named load parameters of an equilibrium.
     struct WorkCondition : Serializable
     {
-        NamedTensors load_info; ///< Parameter tensor for each named load in registration order.
-        Flags ins_enabled; ///< Activation state of each named instance.
-        Flags load_enabled; ///< Activation state of each named load.
-        Flags constraint_enabled; ///< Activation state of each named constraint.
-        Flags boundary_enabled; ///< Activation state of each named boundary.
+        NamedTensors m_load_info; ///< Parameter tensor for each named load in registration order.
+        Flags m_ins_enabled; ///< Activation state of each named instance.
+        Flags m_load_enabled; ///< Activation state of each named load.
+        Flags m_constraint_enabled; ///< Activation state of each named constraint.
+        Flags m_boundary_enabled; ///< Activation state of each named boundary.
 
         /// Returns whether a named load contributes to the solve.
         /// @param[in] p_name Registered load name.
         /// @return Whether the load is enabled. Missing flags default to enabled.
         bool is_load_enabled(const std::string &p_name) const
         {
-            const auto flag = load_enabled.find(p_name);
-            return flag == load_enabled.end() || flag->second;
+            const auto flag = this->m_load_enabled.find(p_name);
+            return flag == this->m_load_enabled.end() || flag->second;
         }
 
         /// Returns the original work condition fields for serialization.
         /// @return Activation and parameter dictionaries.
         Fields _serialize() const override
         {
-            return {{"load_info", load_info}, {"ins_enabled", ins_enabled},
-                    {"load_enabled", load_enabled}, {"constraint_enabled", constraint_enabled},
-                    {"boundary_enabled", boundary_enabled}};
+            return {{"load_info", this->m_load_info}, {"ins_enabled", this->m_ins_enabled},
+                    {"load_enabled", this->m_load_enabled}, {"constraint_enabled", this->m_constraint_enabled},
+                    {"boundary_enabled", this->m_boundary_enabled}};
         }
     };
 
     /// Owns model objects, their redundant coordinates and the independent DOF layout.
-    class Assembly : public torch::CustomClassHolder
+    class Assembly : public torch::CustomClassHolder, public Serializable
     {
         friend class BaseObj;
 
       public:
+        /// Returns the registered model objects in the reference assembly namespaces.
+        Fields _serialize() const override;
+
         // Execution device for element integration and nodal assembly. ABI arrays remain host-owned.
         at::Device m_device{at::kCPU};
         std::shared_ptr<const PlacedMesh> m_placed_mesh; ///< Placed mesh and global table indices shared by the analysis.
         std::map<std::string, std::optional<std::vector<int>>> m_node_set_changes; ///< Replaced or deleted sets.
         std::set<std::string> m_disabled_instances; ///< Placements whose solid elements are inactive.
         std::map<std::string, std::vector<MaterialRegion>> m_material_overrides;
-        std::vector<std::pair<std::string, std::shared_ptr<const BaseLoad>>> m_loads; ///< Named loads in registration order.
-        std::vector<std::pair<std::string, std::shared_ptr<const BaseBoundary>>> m_boundaries;
-        std::vector<ReferencePoint> m_reference_points;
-        std::vector<Couple> m_constraints;
+        std::vector<std::pair<std::string, std::shared_ptr<const BaseLoad>>> m_placed_loads; ///< Named loads in registration order.
+        std::vector<std::pair<std::string, std::shared_ptr<BaseBoundary>>> m_boundaries;
+        std::vector<ReferencePoint> m_placed_reference_points;
+        std::vector<Couple> m_placed_constraints;
         WorkCondition m_work_conditions; ///< Named state of authored objects, including inactive entries.
 
         /// Creates an empty assembly with independent registries for its model objects.
         Assembly() = default;
 
         /// @return Shared registry of editable parts.
-        c10::intrusive_ptr<DefinitionRegistry> get_parts() const { return _parts; }
+        c10::intrusive_ptr<DefinitionRegistry> get_parts() const { return this->m_parts; }
         /// @return Shared registry of editable instances.
-        c10::intrusive_ptr<DefinitionRegistry> get_instances() const { return _instances; }
+        c10::intrusive_ptr<DefinitionRegistry> get_instances() const { return this->m_instances; }
         /// @return Shared registry of editable loads.
-        c10::intrusive_ptr<DefinitionRegistry> get_loads() const { return _loads; }
+        c10::intrusive_ptr<DefinitionRegistry> get_loads() const { return this->m_loads; }
         /// @return Shared registry of editable boundary conditions.
-        c10::intrusive_ptr<DefinitionRegistry> get_boundaries() const { return _boundarys; }
+        c10::intrusive_ptr<DefinitionRegistry> get_boundaries() const { return this->m_boundarys; }
         /// @return Shared registry of editable constraints.
-        c10::intrusive_ptr<DefinitionRegistry> get_constraints() const { return _constraints; }
+        c10::intrusive_ptr<DefinitionRegistry> get_constraints() const { return this->m_constraints; }
         /// @return Shared registry of editable reference points.
-        c10::intrusive_ptr<DefinitionRegistry> get_reference_points() const { return _reference_points; }
+        c10::intrusive_ptr<DefinitionRegistry> get_reference_points() const { return this->m_reference_points; }
 
         /// Resolves the namespace containing a registered object.
         /// @param[in] p_kind Explicit namespace or auto to search all placed object namespaces.
@@ -117,14 +120,14 @@ namespace torchfea
         /// @return Block offsets in assembly order, including the final total.
         std::vector<int64_t> offsets() const
         {
-            return _RGC_list_indexStart;
+            return this->m_RGC_list_indexStart;
         }
 
         /// Returns the current redundant coordinate tensors.
         /// @return Tensor handles sharing each object's coordinate storage in layout order.
         std::vector<at::Tensor> coordinates() const
         {
-            return _RGC;
+            return this->m_RGC;
         }
         /// Returns the independent coordinates of the current state.
         /// @return Reduced coordinates, or an initial zero vector if only the mesh was compiled.
@@ -136,16 +139,16 @@ namespace torchfea
         /// @throws c10::ValueError If the coordinate reduction has not been initialized.
         void set_generalized_coordinates(const at::Tensor &p_generalized_coordinates);
         /// Expands a reduced state into the coordinate blocks of the editable model objects.
-        /// @param[in] GC Independent coordinates in solver order.
+        /// @param[in] p_GC Independent coordinates in solver order.
         /// @return Redundant blocks in layout order, including empty non-geometric blocks.
         /// @throws c10::ValueError If the coordinate reduction has not been initialized.
-        std::vector<at::Tensor> _GC2RGC(const at::Tensor &GC) const;
+        std::vector<at::Tensor> _GC2RGC(const at::Tensor &p_GC) const;
 
         /// Projects redundant coordinates into the solver's independent coordinate order.
-        /// @param[in] RGC Redundant coordinates in assembly layout order.
+        /// @param[in] p_RGC Redundant coordinates in assembly layout order.
         /// @return Independent generalized coordinates in solver order.
         /// @throws c10::ValueError If the coordinate reduction has not been initialized.
-        at::Tensor _RGC2GC(const std::vector<at::Tensor> &RGC) const;
+        at::Tensor _RGC2GC(const std::vector<at::Tensor> &p_RGC) const;
         /// Builds the retained coordinate masks and prefix sums for the initialized objects.
         void define_required_DoFs();
 
@@ -155,26 +158,26 @@ namespace torchfea
         std::vector<at::Tensor> retained_dofs() const;
         /// Maps flattened RGC indices to reduced indices, using -1 for eliminated entries.
         /// @return Full-to-reduced coordinate map on the CPU.
-        const Tensor &full_to_reduced() const { return _RGC_to_GC; }
+        const Tensor &full_to_reduced() const { return this->m_RGC_to_GC; }
         /// Counts coordinates in the reduced potential.
         /// @return Reduced dimension.
         int size() const;
         /// Returns the redundant coordinate block of a placed instance.
-        /// @param[in] instance_name Registered instance name.
+        /// @param[in] p_instance_name Registered instance name.
         /// @return Zero-based block index.
-        int64_t instance_RGC_index(const std::string &instance_name) const;
+        int64_t instance_RGC_index(const std::string &p_instance_name) const;
         /// Returns the redundant coordinate block of a reference point.
-        /// @param[in] rp_index Index of the point among the registered reference points.
+        /// @param[in] p_rp_index Index of the point among the registered reference points.
         /// @return Zero-based block index after the instances.
-        int64_t reference_point_RGC_index(int64_t rp_index) const;
+        int64_t reference_point_RGC_index(int64_t p_rp_index) const;
         /// Returns the first flattened coordinate of a redundant block.
-        /// @param[in] RGC_index Index of the block in assembly order.
+        /// @param[in] p_RGC_index Index of the block in assembly order.
         /// @return Offset in the full redundant layout.
-        int64_t index_start(int64_t RGC_index) const { return _RGC_list_indexStart.at(RGC_index); }
+        int64_t index_start(int64_t p_RGC_index) const { return this->m_RGC_list_indexStart.at(p_RGC_index); }
 
         /// Returns the placed mesh used to initialize this analysis.
         /// @return Borrowed placed mesh in assembly node order.
-        const PlacedMesh &placed_mesh() const { return *m_placed_mesh; }
+        const PlacedMesh &placed_mesh() const { return *this->m_placed_mesh; }
         /// @return Undeformed placed nodes, including their geometry graph when available.
         Tensor placed_nodes() const;
         /// Replaces the coordinates of a numerical mesh whose nodes are supplied independently.
@@ -182,10 +185,10 @@ namespace torchfea
         void set_placed_nodes(Tensor p_nodes);
         /// Returns the current reference coordinates on the execution device.
         /// @return Borrowed reference mesh retaining geometry derivatives.
-        const Tensor &reference_nodes() const { return m_device_reference; }
+        const Tensor &reference_nodes() const { return this->m_device_reference; }
         /// Returns the reference points in RGC order.
         /// @return Borrowed reference-point definitions.
-        std::span<const ReferencePoint> reference_points() const { return m_reference_points; }
+        std::span<const ReferencePoint> reference_points() const { return this->m_placed_reference_points; }
         /// Looks up a named node set after applying assembly edits.
         /// @param[in] p_key Qualified node-set key in the placed mesh.
         /// @return Borrowed node indices in assembly order, if the set exists.
@@ -229,11 +232,11 @@ namespace torchfea
         /// @return Whether any activation flags changed and the reduction must be rebuilt.
         bool set_work_conditions(const WorkCondition &p_conditions);
         /// Returns the load values captured at initialization.
-        const WorkCondition &work_conditions() const { return m_work_conditions; }
+        const WorkCondition &work_conditions() const { return this->m_work_conditions; }
         /// Scales the applied loads for a continuation increment.
         ///
-        /// @param[in] factor Fraction of the prescribed load reached by the solve.
-        void set_load_factor(double factor);
+        /// @param[in] p_factor Fraction of the prescribed load reached by the solve.
+        void set_load_factor(double p_factor);
         /// Counts the scalar parameters across registered loads.
         ///
         /// @return Number of scalar load parameters.
@@ -251,49 +254,49 @@ namespace torchfea
         void set_load_parameters(size_t p_index, Tensor p_parameters);
 
         /// Assembles the differentiable total potential of the elements and loads.
-        /// @param[in] GC Independent generalized coordinates.
-        /// @param[in] RGC Optional full state at which to evaluate the potential.
+        /// @param[in] p_GC Independent generalized coordinates.
+        /// @param[in] p_RGC Optional full state at which to evaluate the potential.
         /// @return Scalar total potential energy.
-        Tensor potential_energy(const Tensor &GC, const Tensor &RGC = {}) const;
+        Tensor potential_energy(const Tensor &p_GC, const Tensor &p_RGC = {}) const;
         /// Assembles differentiable reduced forces using the initialized cell and coordinate data.
-        /// @param[in] GC Independent generalized coordinates on the autograd graph.
-        /// @param[in] RGC Optional full state at which to evaluate the forces.
+        /// @param[in] p_GC Independent generalized coordinates on the autograd graph.
+        /// @param[in] p_RGC Optional full state at which to evaluate the forces.
         /// @return Reduced residual retaining derivatives through the kinematic map.
-        Tensor assemble_force(const Tensor &GC, const Tensor &RGC = {}) const;
+        Tensor assemble_force(const Tensor &p_GC, const Tensor &p_RGC = {}) const;
         /// Assembles the reduced residual and sparse tangent.
-        /// @param[in] GC Independent coordinates.
-        /// @param[in] RGC Optional full state in assembly order.
+        /// @param[in] p_GC Independent coordinates.
+        /// @param[in] p_RGC Optional full state in assembly order.
         /// @return Reduced residual and COO tangent indices and values on the assembly device.
-        std::tuple<Tensor, Tensor, Tensor> assemble_Stiffness_Matrix(const Tensor &GC, const Tensor &RGC = {}) const;
+        std::tuple<Tensor, Tensor, Tensor> assemble_Stiffness_Matrix(const Tensor &p_GC, const Tensor &p_RGC = {}) const;
         /// Expands generalized coordinates to the nodal displacement field.
         /// @param[in] p_generalized_coordinates Reduced translations and reference-point rotations.
         /// @return Cartesian displacements in node order.
         Tensor displacement(const Tensor &p_generalized_coordinates) const;
 
       private:
-        c10::intrusive_ptr<DefinitionRegistry> _parts = c10::make_intrusive<DefinitionRegistry>();
-        c10::intrusive_ptr<DefinitionRegistry> _instances = c10::make_intrusive<DefinitionRegistry>();
-        c10::intrusive_ptr<DefinitionRegistry> _loads = c10::make_intrusive<DefinitionRegistry>();
-        c10::intrusive_ptr<DefinitionRegistry> _boundarys = c10::make_intrusive<DefinitionRegistry>();
-        c10::intrusive_ptr<DefinitionRegistry> _constraints = c10::make_intrusive<DefinitionRegistry>();
-        c10::intrusive_ptr<DefinitionRegistry> _reference_points = c10::make_intrusive<DefinitionRegistry>();
+        c10::intrusive_ptr<DefinitionRegistry> m_parts = c10::make_intrusive<DefinitionRegistry>();
+        c10::intrusive_ptr<DefinitionRegistry> m_instances = c10::make_intrusive<DefinitionRegistry>();
+        c10::intrusive_ptr<DefinitionRegistry> m_loads = c10::make_intrusive<DefinitionRegistry>();
+        c10::intrusive_ptr<DefinitionRegistry> m_boundarys = c10::make_intrusive<DefinitionRegistry>();
+        c10::intrusive_ptr<DefinitionRegistry> m_constraints = c10::make_intrusive<DefinitionRegistry>();
+        c10::intrusive_ptr<DefinitionRegistry> m_reference_points = c10::make_intrusive<DefinitionRegistry>();
 
-        std::vector<int64_t> _RGC_list_indexStart;         ///< Prefix sums of redundant coordinate counts.
-        std::vector<at::Tensor> _RGC; ///< Redundant coordinate blocks in assembly layout order.
-        std::vector<std::vector<int64_t>> _RGC_size; ///< Shape required by each redundant block.
-        std::vector<at::Tensor> _RGC_remain_index; ///< Independent-component masks in RGC order.
-        at::Tensor _RGC_remain_index_flatten; ///< Flat indices of the independent components.
-        std::vector<int64_t> _GC_list_indexStart; ///< Prefix sums of retained coordinates per block.
-        std::vector<std::string> _constraints_forward; ///< Active constraints in reconstruction order.
-        std::vector<std::string> _boundarys_enabled; ///< Active boundary conditions applied after constraints.
+        std::vector<int64_t> m_RGC_list_indexStart;         ///< Prefix sums of redundant coordinate counts.
+        std::vector<at::Tensor> m_RGC; ///< Redundant coordinate blocks in assembly layout order.
+        std::vector<std::vector<int64_t>> m_RGC_size; ///< Shape required by each redundant block.
+        std::vector<at::Tensor> m_RGC_remain_index; ///< Independent-component masks in RGC order.
+        at::Tensor m_RGC_remain_index_flatten; ///< Boolean mask of the independent components.
+        std::vector<int64_t> m_GC_list_indexStart; ///< Prefix sums of retained coordinates per block.
+        std::vector<std::string> m_constraints_forward; ///< Active constraints in reconstruction order.
+        std::vector<std::string> m_boundarys_enabled; ///< Active boundary conditions applied after constraints.
         std::map<std::string, Tensor> m_part_nodes; ///< Local reference coordinates by authored part name.
         std::map<std::string, Instance> m_placed_instances; ///< Authored rigid placements by instance name.
-        Tensor _RGC_to_GC; ///< Reduced index of every full coordinate, with -1 for eliminated components.
-        Tensor _fixed_coupled_dofs; ///< Coupled coordinates overwritten by boundary conditions.
+        Tensor m_RGC_to_GC; ///< Reduced index of every full coordinate, with -1 for eliminated components.
+        Tensor m_GC; ///< Independent generalized coordinates of the current state.
         Tensor m_placed_nodes; ///< Undeformed placed nodes retaining the part and placement graphs.
         Tensor m_device_reference; ///< Reference nodes on the integration device.
-        std::vector<Instance> _instances_enabled; ///< Enabled placements with initialized part data.
-        std::vector<std::shared_ptr<BaseLoad>> _loads_enabled; ///< Initialized loads with per-solve working parameters.
+        std::vector<Instance> m_instances_enabled; ///< Enabled placements with initialized part data.
+        std::vector<std::shared_ptr<BaseLoad>> m_loads_enabled; ///< Initialized loads with per-solve working parameters.
 
         /// Initializes enabled boundaries and orders constraints by their RGC dependencies.
         void _initialize_enabled_objects();
@@ -374,27 +377,27 @@ namespace torchfea
         at::Tensor parameters() const;
 
         /// Views a flat redundant state as one field per placed object.
-        /// @param[in] RGC_flat Flat redundant displacements and rotations.
+        /// @param[in] p_RGC_flat Flat redundant displacements and rotations.
         /// @return Shared views in assembly order.
-        std::vector<Tensor> _RGC_fields(const Tensor &RGC_flat) const;
+        std::vector<Tensor> _RGC_fields(const Tensor &p_RGC_flat) const;
         /// Assembles element and load contributions in the full redundant coordinate layout.
-        /// @param[in] RGC Redundant coordinate blocks in assembly order.
-        /// @param[in] if_onlyforce Skips tangent evaluation when requested.
+        /// @param[in] p_RGC Redundant coordinate blocks in assembly order.
+        /// @param[in] p_if_onlyforce Skips tangent evaluation when requested.
         /// @return Full residual and optional COO tangent entries.
-        std::tuple<Tensor, Tensor, Tensor> _assemble_generalized_Matrix(at::TensorList RGC,
-                                                                       bool if_onlyforce) const;
+        std::tuple<Tensor, Tensor, Tensor> _assemble_generalized_Matrix(at::TensorList p_RGC,
+                                                                       bool p_if_onlyforce) const;
         /// Applies constraints in reverse order and selects the retained coordinates.
-        /// @param[in] RGC Redundant coordinate blocks in assembly order.
-        /// @param[in] R Assembled full residual.
-        /// @param[in] K_indices Full tangent COO indices, if requested.
-        /// @param[in] K_values Full tangent values in index order, if requested.
+        /// @param[in] p_RGC Redundant coordinate blocks in assembly order.
+        /// @param[in] p_R Assembled full residual.
+        /// @param[in] p_K_indices Full tangent COO indices, if requested.
+        /// @param[in] p_K_values Full tangent values in index order, if requested.
         /// @return Reduced residual and optional COO tangent indices and values.
-        std::tuple<Tensor, Tensor, Tensor> _assemble_reduced_Matrix(at::TensorList RGC, Tensor R,
-                                                                   Tensor K_indices, Tensor K_values) const;
+        std::tuple<Tensor, Tensor, Tensor> _assemble_reduced_Matrix(at::TensorList p_RGC, Tensor p_R,
+                                                                   Tensor p_K_indices, Tensor p_K_values) const;
 
         /// Sums the structural and load contributions to the total potential.
-        /// @param[in] RGC Redundant coordinates in assembly order.
+        /// @param[in] p_RGC Redundant coordinates in assembly order.
         /// @return Internal strain energy minus the work of the loads.
-        Tensor _total_Potential_Energy(at::TensorList RGC) const;
+        Tensor _total_Potential_Energy(at::TensorList p_RGC) const;
     };
 } // namespace torchfea

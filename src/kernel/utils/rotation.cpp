@@ -160,46 +160,46 @@ namespace torchfea
         }
     } // namespace
 
-    Rotation::Rotation(const Tensor &quaternion) : _quaternion(normalized(quaternion)) {}
+    Rotation::Rotation(const Tensor &p_quaternion) : m_quaternion(normalized(p_quaternion)) {}
 
-    Rotation Rotation::from_quaternion(const Tensor &quaternion) { return Rotation(quaternion); }
+    Rotation Rotation::from_quaternion(const Tensor &p_quaternion) { return Rotation(p_quaternion); }
 
-    Rotation Rotation::from_rotvec(const Tensor &rotation_vector)
+    Rotation Rotation::from_rotvec(const Tensor &p_rotation_vector)
     {
-        return Rotation(torchfea::from_rotvec(rotation_vector));
+        return Rotation(torchfea::from_rotvec(p_rotation_vector));
     }
 
-    Rotation Rotation::from_matrix(const Tensor &matrix)
+    Rotation Rotation::from_matrix(const Tensor &p_matrix)
     {
-        return Rotation(torchfea::from_matrix(matrix));
+        return Rotation(torchfea::from_matrix(p_matrix));
     }
 
-    Rotation Rotation::from_euler(const Tensor &angles, bool degrees)
+    Rotation Rotation::from_euler(const Tensor &p_angles, bool p_degrees)
     {
-        return Rotation(torchfea::from_euler(angles, degrees));
+        return Rotation(torchfea::from_euler(p_angles, p_degrees));
     }
 
-    Tensor Rotation::as_quaternion() const { return _quaternion.clone(); }
+    Tensor Rotation::as_quaternion() const { return this->m_quaternion.clone(); }
 
-    Tensor Rotation::as_matrix() const { return torchfea::as_matrix(_quaternion); }
+    Tensor Rotation::as_matrix() const { return torchfea::as_matrix(this->m_quaternion); }
 
-    Tensor Rotation::as_rotvec() const { return torchfea::as_rotvec(_quaternion); }
+    Tensor Rotation::as_rotvec() const { return torchfea::as_rotvec(this->m_quaternion); }
 
-    Tensor Rotation::as_euler(bool degrees) const { return torchfea::as_euler(_quaternion, degrees); }
+    Tensor Rotation::as_euler(bool p_degrees) const { return torchfea::as_euler(this->m_quaternion, p_degrees); }
 
     Rotation Rotation::inverse() const
     {
-        return Rotation(_quaternion * at::tensor({1., -1., -1., -1.}, _quaternion.options()));
+        return Rotation(this->m_quaternion * at::tensor({1., -1., -1., -1.}, this->m_quaternion.options()));
     }
 
-    Rotation Rotation::compose(const Rotation &other) const
+    Rotation Rotation::compose(const Rotation &p_other) const
     {
-        return Rotation(product(_quaternion, other._quaternion));
+        return Rotation(product(this->m_quaternion, p_other.m_quaternion));
     }
 
-    Tensor Rotation::apply(const Tensor &vector) const
+    Tensor Rotation::apply(const Tensor &p_vector) const
     {
-        return vector.to(_quaternion).matmul(as_matrix().t());
+        return p_vector.to(this->m_quaternion).matmul(this->as_matrix().t());
     }
 
     Tensor rotation(const Tensor &p_rotation_vector)

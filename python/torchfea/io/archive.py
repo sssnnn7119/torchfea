@@ -112,13 +112,13 @@ class Archive:
         finally:
             lib.torchfea_library_free_bytes(data)
 
-    def read_result(self, kind: Literal["static", "dynamic"]) -> dict[str, Any]:
+    def read_result(self, kind: Literal["static"] = "static") -> dict[str, Any]:
         """Read result fields from a structured or legacy archive."""
         fields = self.read_record(kind)
         return (
             fields
             if fields is not None
-            else legacy.result_fields(self.path, dynamic=kind == "dynamic")
+            else legacy.result_fields(self.path)
         )
 
     def extract_source(self, destination: str | PathLike[str]) -> None:

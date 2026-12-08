@@ -15,7 +15,7 @@ namespace torchfea
         friend struct ObjectMembers;
 
       public:
-        std::optional<bool> enabled = true; ///< Whether the object participates in analysis.
+        std::optional<bool> m_enabled = true; ///< Whether the object participates in analysis.
 
         /// Creates an enabled model object with an empty redundant coordinate field.
         BaseObj() = default;
@@ -28,24 +28,22 @@ namespace torchfea
         /// Moves the assigned model-object state.
         BaseObj &operator=(BaseObj &&) noexcept = default;
         /// Stores the object's index in the assembly's redundant coordinate list.
-        /// @param[in] index Index of the object's coordinate block.
-        void set_RGC_index(int64_t index);
+        /// @param[in] p_index Index of the object's coordinate block.
+        void set_RGC_index(int64_t p_index);
         /// Binds the object and resolves the first flattened redundant coordinate.
-        /// @param[in] assembly Assembly owning this object and its allocated coordinate layout.
-        virtual void initialize(const Assembly &assembly);
+        /// @param[in] p_assembly Assembly owning this object and its allocated coordinate layout.
+        virtual void initialize(const Assembly &p_assembly);
         /// Returns the retained-coordinate masks of objects with no additional requirements.
-        /// @param[in] RGC_remain_index Masks in assembly order.
+        /// @param[in] p_RGC_remain_index Masks in assembly order.
         /// @return The same retained-coordinate masks.
-        virtual std::vector<at::Tensor> set_required_DoFs(std::vector<at::Tensor> RGC_remain_index) const;
+        virtual std::vector<at::Tensor> set_required_DoFs(std::vector<at::Tensor> p_RGC_remain_index) const;
         /// Returns the redundant coordinates for objects imposing no kinematic relation.
-        /// @param[in] RGC Current coordinate fields in assembly order.
+        /// @param[in] p_RGC Current coordinate fields in assembly order.
         /// @return The same redundant coordinate fields.
-        virtual std::vector<at::Tensor> modify_RGC(std::vector<at::Tensor> RGC) const;
-        /// Prepares state used by dynamic analysis.
-        virtual void initialize_dynamic() {}
+        virtual std::vector<at::Tensor> modify_RGC(std::vector<at::Tensor> p_RGC) const;
         /// Refreshes transient state at a new redundant configuration.
-        /// @param[in] RGC Current coordinate fields in assembly order.
-        virtual void reinitialize(const std::vector<at::Tensor> &RGC) {}
+        /// @param[in] p_RGC Current coordinate fields in assembly order.
+        virtual void reinitialize(const std::vector<at::Tensor> &p_RGC) {}
         /// Collects the activation and coordinate shape used to recreate the object.
         /// @return Persistent BaseObj attributes.
         Fields _serialize() const override;
@@ -53,9 +51,9 @@ namespace torchfea
         virtual ~BaseObj() = default;
 
       protected:
-        std::optional<std::vector<int64_t>> _RGC_requirements = std::vector<int64_t>{0}; ///< Shape of the RGC field.
-        std::optional<int64_t> _RGC_index; ///< Position of the field in the assembly's RGC list.
-        std::optional<int64_t> _index_start; ///< First flattened coordinate of the field.
-        std::optional<std::reference_wrapper<const Assembly>> _assembly; ///< Owning editable assembly during initialization.
+        std::optional<std::vector<int64_t>> m_RGC_requirements = std::vector<int64_t>{0}; ///< Shape of the RGC field.
+        std::optional<int64_t> m_RGC_index; ///< Position of the field in the assembly's RGC list.
+        std::optional<int64_t> m_index_start; ///< First flattened coordinate of the field.
+        std::optional<std::reference_wrapper<const Assembly>> m_assembly; ///< Owning editable assembly during initialization.
     };
 } // namespace torchfea

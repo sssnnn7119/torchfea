@@ -12,52 +12,8 @@ import torchfea
 from torchfea import _native, _records
 from torchfea.interfaces import Serializable
 from torchfea.io.archive import read_record, write_record
-from torchfea.solver import DynamicResult
 
 
-def test_dynamic_history_and_legacy_reader(tmp_path: Path) -> None:
-    """Compare new and legacy histories, including dtype, shape and an empty load.
-
-    Args:
-        tmp_path: Destination directory for both archive formats.
-    """
-    states: list[torch.Tensor] = [
-        torch.tensor([0.0, 1.0], dtype=torch.float32),
-        torch.tensor([2.0, 3.0], dtype=torch.float32),
-    ]
-    conditions: dict[str, torch.Tensor] = {
-        "force": torch.tensor(2.0, dtype=torch.float64),
-        "empty": torch.empty(0),
-    }
-    result: DynamicResult = DynamicResult(
-        states, states, states, [0.0, 0.125], conditions, 0.25, {"step": [0.125]}, "abc"
-    )
-    new: Path = tmp_path / "new.npz"
-    old: Path = tmp_path / "old.npz"
-    result.save(str(new))
-    with np.load(new, allow_pickle=False) as fields:
-        assert "torchfea/record" in fields.files
-        assert all(fields[key].dtype == np.uint8 for key in fields.files)
-    np.savez_compressed(
-        old,
-        GC_list=torch.stack(states).numpy(),
-        GV_list=torch.stack(states).numpy(),
-        GA_list=torch.stack(states).numpy(),
-        time_list=result.time_list,
-        load_params={k: v.numpy() for k, v in conditions.items()},
-        total_time=result.total_time,
-        time_items=result.time_items,
-        model_hash=result.model_hash,
-    )
-    for path in (new, old):
-        restored: DynamicResult = DynamicResult.load(str(path))
-        assert restored.time_items == result.time_items
-        assert restored.time_list == result.time_list
-        assert restored.model_hash == result.model_hash
-        assert restored.total_time == result.total_time
-        for key in ("GC_list", "GV_list", "GA_list"):
-            torch.testing.assert_close(getattr(restored, key), getattr(result, key))
-        torch.testing.assert_close(restored.load_params, conditions)
 
 
 def test_archive_buffer_lifetime_and_failed_write(tmp_path: Path) -> None:

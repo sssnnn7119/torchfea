@@ -71,6 +71,24 @@ class _Pardiso:
         self._factors = None
 
 
+class _EigenLU:
+    """Adapt the reference sparse containers to portable native Eigen SparseLU."""
+
+    def __init__(self, matrix: csr_matrix) -> None:
+        """Factor canonical CSR arrays through the native Eigen frontend."""
+        if not matrix.has_canonical_format:
+            matrix = matrix.copy()
+            matrix.sum_duplicates()
+        self._factors = _native.EigenSparseLU(
+            torch.from_numpy(matrix.indptr), torch.from_numpy(matrix.indices), torch.from_numpy(matrix.data)
+        )
+
+    def solve(self, rhs: np.ndarray, trans: str = "N") -> np.ndarray:
+        """Solve ordinary or transposed right-hand sides using the saved native factors."""
+        operation = self._factors.solve_transposed if trans == "T" else self._factors.solve
+        return operation(torch.from_numpy(np.ascontiguousarray(rhs))).numpy()
+
+
 @cache
 def _pardiso_solver_class() -> type[_Pardiso] | None:
     """
@@ -87,7 +105,7 @@ class SparseSolver:
     Solve one fixed square sparse matrix for one or more right-hand sides.
 
     Direct backends factorize on demand. Auto mode prefers PARDISO for float64
-    and falls back to SciPy SuperLU. The cg backend iterates on a PyTorch CSR
+    and falls back to native Eigen SparseLU for real matrices. The cg backend iterates on a PyTorch CSR
     matrix and is intended for symmetric positive-definite systems.
 
     Attributes:
@@ -104,7 +122,7 @@ class SparseSolver:
     _lock: LockType
     _pardiso: _Pardiso | None
     _release: finalize | None
-    _superlu: SuperLU | None
+    _superlu: SuperLU | _EigenLU | None
     _backend: Backend
     matrix: Any
 
@@ -290,7 +308,7 @@ def _fallback(solver: Any, error: Exception) -> None:
     solver._pardiso = None
     if solver._backend == "pardiso":
         raise error
-    logger.warning("PARDISO failed, retrying this matrix with SciPy SuperLU: %s", error)
+    logger.warning("PARDISO failed, retrying this matrix with Eigen SparseLU: %s", error)
     solver._backend = "scipy"
 
 
@@ -300,8 +318,6 @@ def _factorize_sparse(solver: SparseSolver, /) -> None:
     Args:
         solver: Sparse or static solver that owns this operation.
     """
-    from scipy.sparse.linalg import splu
-
     if solver._pardiso is not None or solver._superlu is not None:
         return
     if solver._backend != "scipy":
@@ -320,7 +336,11 @@ def _factorize_sparse(solver: SparseSolver, /) -> None:
             raise RuntimeError(
                 "PARDISO requires a working runtime and a float64 matrix"
             )
-    solver._superlu = splu(solver.matrix.tocsc())
+    if np.issubdtype(solver.matrix.dtype, np.floating):
+        solver._superlu = _EigenLU(solver.matrix)
+    else:
+        from scipy.sparse.linalg import splu
+        solver._superlu = splu(solver.matrix.tocsc())
 
 
 def _solve_sparse_array(solver: SparseSolver, rhs: np.ndarray, transpose: bool, /) -> np.ndarray:
@@ -336,10 +356,8 @@ def _solve_sparse_array(solver: SparseSolver, rhs: np.ndarray, transpose: bool, 
     """
     _factorize_sparse(solver)
     if transpose:
-        if solver._superlu is None:
-            from scipy.sparse.linalg import splu
-
-            solver._superlu = splu(solver.matrix.tocsc())
+        if solver._pardiso is not None:
+            return solver._pardiso._factors.solve_transposed(torch.from_numpy(np.ascontiguousarray(rhs))).numpy()
         return solver._superlu.solve(rhs, trans="T")
     if solver._pardiso:
         try:

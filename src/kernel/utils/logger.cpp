@@ -17,7 +17,7 @@ namespace torchfea
     void Logger::configure(int p_level, const std::filesystem::path &p_path, int p_file_level)
     {
         auto path = p_path.empty() ? p_path : std::filesystem::absolute(p_path);
-        std::lock_guard lock(m_mutex);
+        std::lock_guard lock(this->m_mutex);
         std::ofstream file;
         if (!path.empty())
         {
@@ -25,29 +25,29 @@ namespace torchfea
             if (!file)
                 throw std::runtime_error("Cannot open TorchFEA log file");
         }
-        m_file = std::move(file);
-        m_file_path = std::move(path);
-        m_console_level = p_level;
-        m_file_level = p_file_level;
-        m_enabled = true;
-        m_minimum.store(m_file.is_open() ? std::min(p_level, p_file_level) : p_level,
+        this->m_file = std::move(file);
+        this->m_file_path = std::move(path);
+        this->m_console_level = p_level;
+        this->m_file_level = p_file_level;
+        this->m_enabled = true;
+        this->m_minimum.store(this->m_file.is_open() ? std::min(p_level, p_file_level) : p_level,
                         std::memory_order_relaxed);
     }
 
     void Logger::disable()
     {
-        std::lock_guard lock(m_mutex);
-        m_enabled = false;
-        m_minimum.store(INT32_MAX, std::memory_order_relaxed);
-        m_file = std::ofstream{};
-        m_file_path.clear();
+        std::lock_guard lock(this->m_mutex);
+        this->m_enabled = false;
+        this->m_minimum.store(INT32_MAX, std::memory_order_relaxed);
+        this->m_file = std::ofstream{};
+        this->m_file_path.clear();
     }
 
     std::ofstream Logger::open_iteration_trace(const std::filesystem::path &p_path)
     {
-        std::lock_guard lock(m_mutex);
+        std::lock_guard lock(this->m_mutex);
         std::error_code error;
-        const bool shared = m_file.is_open() && std::filesystem::equivalent(p_path, m_file_path, error);
+        const bool shared = this->m_file.is_open() && std::filesystem::equivalent(p_path, this->m_file_path, error);
         std::ofstream file(p_path, shared ? std::ios::app : std::ios::trunc);
         if (!file)
             throw std::runtime_error("Cannot open solver log");
@@ -56,11 +56,11 @@ namespace torchfea
 
     void Logger::emit(int p_level, std::string_view p_name, std::string_view p_message)
     {
-        std::lock_guard lock(m_mutex);
-        if (!m_enabled)
+        std::lock_guard lock(this->m_mutex);
+        if (!this->m_enabled)
             return;
-        const bool console = p_level >= m_console_level;
-        const bool file = m_file.is_open() && p_level >= m_file_level;
+        const bool console = p_level >= this->m_console_level;
+        const bool file = this->m_file.is_open() && p_level >= this->m_file_level;
         if (!console && !file)
             return;
 
@@ -101,7 +101,7 @@ namespace torchfea
         if (console)
             std::clog << timestamp.str() << label.str() << p_message << std::endl;
         if (file)
-            m_file << timestamp.str() << ',' << std::setfill('0') << std::setw(3)
+            this->m_file << timestamp.str() << ',' << std::setfill('0') << std::setw(3)
                    << std::chrono::duration_cast<std::chrono::milliseconds>(now - seconds).count()
                    << label.str() << p_name << " | " << p_message << std::endl;
     }

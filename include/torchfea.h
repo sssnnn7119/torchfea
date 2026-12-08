@@ -26,13 +26,13 @@ extern "C"
     /// Borrowed byte buffer. Size is measured in bytes.
     typedef struct torchfea_bytes
     {
-        const uint8_t *data;
-        size_t count;
+        const uint8_t *m_data;
+        size_t m_count;
     } torchfea_bytes;
     typedef struct torchfea_array
     {
-        const double *data;
-        size_t count;
+        const double *m_data;
+        size_t m_count;
     } torchfea_array;
     /// Placed coordinates of one instance in global axes, with three doubles per node.
     typedef struct torchfea_instance_mesh
@@ -107,9 +107,9 @@ extern "C"
     } torchfea_item_kind;
     typedef struct torchfea_item_info
     {
-        const char *name, *instance, *set_name;
-        double value, location[3];
-        int32_t reference;
+        const char *m_name, *m_instance, *m_set_name;
+        double m_value, m_location[3];
+        int32_t m_reference;
     } torchfea_item_info;
     /// Borrows immutable solid connectivity of the requested type, in input order.
     /// @param[in] p_model Model retaining the connectivity.
@@ -135,8 +135,8 @@ extern "C"
                                                                   int32_t p_axes, const char *p_name);
     typedef struct torchfea_continuation
     {
-        double initial_increment, maximum_increment, minimum_increment, cutback_factor, growth_factor;
-        int32_t maximum_cutbacks;
+        double m_initial_increment, m_maximum_increment, m_minimum_increment, m_cutback_factor, m_growth_factor;
+        int32_t m_maximum_cutbacks;
     } torchfea_continuation;
     /// Configures or reads the continuous-load increment controls of the model's static solver.
     ///
@@ -153,12 +153,12 @@ extern "C"
     TORCHFEA_API torchfea_status torchfea_static_solver_get_continuation(const torchfea_model *p_model,
                                                            torchfea_continuation *p_options);
     /// Solves with registered loads and optional initial generalized coordinates. A null tolerance uses
-    /// the configured Python convergence rule. A supplied tolerance bounds the converged residual.
+    /// the configured Python convergence rule. A supplied tolerance overrides tol_error in that rule.
     ///
     /// @param[in] p_model Native model handle used for this operation.
     /// @param[in] p_initial Starting coordinates in reduced degree-of-freedom order.
     /// @param[in] p_count Length of the optional initial coordinate vector.
-    /// @param[in] p_tolerance Optional strict tolerance. Pass NULL to use the configured legacy convergence test.
+    /// @param[in] p_tolerance Optional tol_error override. Pass NULL to use the configured convergence tolerance.
     /// @param[out] p_out_result Receives an owned result handle. Release it with torchfea_result_free().
     /// @return TORCHFEA_OK on success, otherwise consult torchfea_library_error().
     TORCHFEA_API torchfea_status torchfea_static_solver_solve_equilibrium(const torchfea_model *p_model,
@@ -741,39 +741,39 @@ extern "C"
         TORCHFEA_TENSOR, TORCHFEA_LIST, TORCHFEA_TUPLE, TORCHFEA_DICT, TORCHFEA_OBJECT
     } torchfea_value_kind;
     typedef struct torchfea_value {
-        int32_t kind;
-        int64_t integer;
-        double real;
-        const void *data;
-        size_t count;
+        int32_t m_kind;
+        int64_t m_integer;
+        double m_real;
+        const void *m_data;
+        size_t m_count;
     } torchfea_value;
     typedef struct torchfea_value_result torchfea_value_result;
     /// Inspect a result; all pointers in this value are borrowed until the result is freed.
-    TORCHFEA_API const torchfea_value *torchfea_value_view(const torchfea_value_result *result);
+    TORCHFEA_API const torchfea_value *torchfea_value_view(const torchfea_value_result *p_result);
     /// Releases the returned value tree, including all borrowed child views.
-    TORCHFEA_API void torchfea_value_free(torchfea_value_result *result);
+    TORCHFEA_API void torchfea_value_free(torchfea_value_result *p_result);
     /// Retains one tensor reference including its autograd history. Release with torchfea_tensor_free.
-    TORCHFEA_API void *torchfea_tensor_retain(const void *tensor);
+    TORCHFEA_API void *torchfea_tensor_retain(const void *p_tensor);
     /// Releases an owned tensor reference. Accepts NULL.
-    TORCHFEA_API void torchfea_tensor_free(void *tensor);
+    TORCHFEA_API void torchfea_tensor_free(void *p_tensor);
     /// Retains one editable object independently of the result that returned it.
-    TORCHFEA_API void *torchfea_object_retain(const void *object);
+    TORCHFEA_API void *torchfea_object_retain(const void *p_object);
     /// Releases one owned editable object reference. Accepts NULL.
-    TORCHFEA_API void torchfea_object_free(void *object);
+    TORCHFEA_API void torchfea_object_free(void *p_object);
     /// Returns the native class name, borrowed for the lifetime of the object.
-    TORCHFEA_API const char *torchfea_object_type(const void *object);
+    TORCHFEA_API const char *torchfea_object_type(const void *p_object);
     /// Exchange tensor storage with DLPack clients; import consumes the DLManagedTensor on success.
-    TORCHFEA_API torchfea_status torchfea_tensor_from_dlpack(void *managed, void **tensor);
+    TORCHFEA_API torchfea_status torchfea_tensor_from_dlpack(void *p_managed, void **p_tensor);
     /// Exports a DLManagedTensor whose deleter must be invoked by the consumer.
-    TORCHFEA_API torchfea_status torchfea_tensor_to_dlpack(const void *tensor, void **managed);
+    TORCHFEA_API torchfea_status torchfea_tensor_to_dlpack(const void *p_tensor, void **p_managed);
     /// Synchronous callbacks for constitutive laws, saved Jacobian factors and host archive values.
     /// Return nonzero on success and transfer an owned result created with torchfea_value_copy.
-    typedef int (*torchfea_host_callback)(void *context, int operation, const torchfea_value *input, torchfea_value_result **output);
+    typedef int (*torchfea_host_callback)(void *p_context, int p_operation, const torchfea_value *p_input, torchfea_value_result **p_output);
     typedef struct torchfea_call {
-        const torchfea_value *arguments;
-        size_t count;
-        torchfea_host_callback callback;
-        void *context;
+        const torchfea_value *m_arguments;
+        size_t m_count;
+        torchfea_host_callback m_callback;
+        void *m_context;
     } torchfea_call;
     enum { TORCHFEA_SOLVE_TANGENT = 0, TORCHFEA_NEXT_JACOBIAN_STEP = 1, TORCHFEA_EVALUATE_MATERIAL = 2, TORCHFEA_EVALUATE_SOLID = 3,
            TORCHFEA_RECORD_DESCRIBE = 4, TORCHFEA_RECORD_FIELDS = 5, TORCHFEA_RECORD_BUILD = 6,
@@ -794,7 +794,7 @@ extern "C"
        VALUE(kind, payload) returns a constructed slot; map entries arrive as alternating
        key and value slots. The external and objects forms are used only for hashing. */
     /// Copies a borrowed argument tree into an owned result suitable for returning from a callback.
-    TORCHFEA_API torchfea_status torchfea_value_copy(const torchfea_value *value, torchfea_value_result **output);
+    TORCHFEA_API torchfea_status torchfea_value_copy(const torchfea_value *p_value, torchfea_value_result **p_output);
     /* Each method takes the arguments in its signature below; class methods take the receiver first. */
     /// Encodes the root host value (slot zero) as a portable UTF-8 document, using RECORD_SOURCE callbacks.
     TORCHFEA_API torchfea_status torchfea_archive_encode_document(const torchfea_call *p_call, torchfea_value_result **p_output);
@@ -836,8 +836,6 @@ extern "C"
     TORCHFEA_API torchfea_status torchfea_couple_get_dofs(const torchfea_call *p_call, torchfea_value_result **p_output);
     /// couple_response(DefinitionFields self, int[] offsets, Tensor[] rgc, Tensor residual, Tensor? indices, Tensor? values, bool force_only) -> Any
     TORCHFEA_API torchfea_status torchfea_couple_modify_response(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// critical_timestep(float safety_factor) -> float
-    TORCHFEA_API torchfea_status torchfea_dynamic_solver_critical_timestep(const torchfea_call *p_call, torchfea_value_result **p_output);
     /// deformation_gradient(Tensor displacement, Tensor cells, Tensor gradients) -> Tensor
     TORCHFEA_API torchfea_status torchfea_element_deformation_gradient(const torchfea_call *p_call, torchfea_value_result **p_output);
     /// disabled_instances(int id) -> str[]
@@ -850,8 +848,6 @@ extern "C"
     TORCHFEA_API torchfea_status torchfea_static_solver_equilibrium(const torchfea_call *p_call, torchfea_value_result **p_output);
     /// Returns whether this build includes the PARDISO sparse factorization.
     TORCHFEA_API bool torchfea_pardiso_lu_available(void);
-    /// explicit_dynamics(int id, Tensor gc, Tensor velocity, Tensor inverse, float step, float end, float storage, float next) -> (Tensor[], Tensor[], Tensor[], float[], float)
-    TORCHFEA_API torchfea_status torchfea_dynamic_solver_explicit_dynamics(const torchfea_call *p_call, torchfea_value_result **p_output);
     /// exterior_faces(Tensor cells, str type) -> Tensor[]
     TORCHFEA_API torchfea_status torchfea_element_exterior_faces(const torchfea_call *p_call, torchfea_value_result **p_output);
     /// get_jacobian(int model, Tensor gc, int[] columns) -> Tensor
@@ -866,24 +862,14 @@ extern "C"
     TORCHFEA_API torchfea_status torchfea_static_solver_get_stiffness_matrix(const torchfea_call *p_call, torchfea_value_result **p_output);
     /// global_response(Tensor force, Tensor? tangent, Tensor? rotation, Tensor scatter, int count) -> Tensor[]
     TORCHFEA_API torchfea_status torchfea_element_global_response(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// implicit_dynamics(int snapshot, Tensor gc, Tensor velocity, Tensor mass_indices, Tensor mass_values, float step, float end, float beta, float gamma, int iterations, float tolerance, Tensor? assembly_gc=None) -> (Tensor[], Tensor[], Tensor[], float[])
-    TORCHFEA_API torchfea_status torchfea_dynamic_solver_implicit_dynamics(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// incremental_energy(Tensor potential, Tensor current, Tensor predictor, Tensor indices, Tensor values, float step, float beta) -> Tensor
-    TORCHFEA_API torchfea_status torchfea_dynamic_solver_incremental_energy(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// incremental_stiffness(Tensor residual, Tensor indices, Tensor values, Tensor delta, Tensor mass_indices, Tensor mass_values, float step, float beta) -> (Tensor, Tensor, Tensor)
-    TORCHFEA_API torchfea_status torchfea_dynamic_solver_incremental_stiffness(const torchfea_call *p_call, torchfea_value_result **p_output);
     /// integrate_field(Tensor weights, Tensor? field) -> Tensor
     TORCHFEA_API torchfea_status torchfea_element_integrate_field(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// inverse_lumped_mass(Tensor gc, Tensor indices, Tensor values) -> Tensor
-    TORCHFEA_API torchfea_status torchfea_dynamic_solver_inverse_lumped_mass(const torchfea_call *p_call, torchfea_value_result **p_output);
     /// inverse_quaternion(Tensor quaternion) -> Tensor
     TORCHFEA_API torchfea_status torchfea_rotation_inverse_quaternion(const torchfea_call *p_call, torchfea_value_result **p_output);
     /// isotropic_constitutive(Tensor F, Tensor[] parameters, int law, Tensor? J=None, Tensor? invF=None) -> (Tensor, Tensor)
     TORCHFEA_API torchfea_status torchfea_material_isotropic_constitutive(const torchfea_call *p_call, torchfea_value_result **p_output);
     /// isotropic_energy(Tensor F, Tensor[] parameters, int law, Tensor? J=None) -> Tensor
     TORCHFEA_API torchfea_status torchfea_material_isotropic_energy(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// kinetic_energy(Tensor motion, Tensor indices, Tensor values) -> Tensor
-    TORCHFEA_API torchfea_status torchfea_dynamic_solver_kinetic_energy(const torchfea_call *p_call, torchfea_value_result **p_output);
     /// lame_parameters(Tensor young, Tensor poisson) -> (Tensor, Tensor)
     TORCHFEA_API torchfea_status torchfea_material_lame_parameters(const torchfea_call *p_call, torchfea_value_result **p_output);
     /// linear_elastic_constitutive(Tensor F, Tensor lame_lambda, Tensor mu) -> (Tensor, Tensor)
@@ -912,8 +898,6 @@ extern "C"
     TORCHFEA_API torchfea_status torchfea_material_neo_constitutive(const torchfea_call *p_call, torchfea_value_result **p_output);
     /// neo_energy(Tensor F, Tensor mu, Tensor kappa, bool logarithmic) -> Tensor
     TORCHFEA_API torchfea_status torchfea_material_neo_energy(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// newmark_update(Tensor current, Tensor previous, Tensor velocity, Tensor acceleration, float step, float beta, float gamma) -> (Tensor, Tensor)
-    TORCHFEA_API torchfea_status torchfea_dynamic_solver_newmark_update(const torchfea_call *p_call, torchfea_value_result **p_output);
     /// node_sets(int id) -> (str[], Tensor[])
     TORCHFEA_API torchfea_status torchfea_assembly_node_sets(const torchfea_call *p_call, torchfea_value_result **p_output);
     /// normalize_quaternion(Tensor q) -> Tensor
@@ -946,8 +930,6 @@ extern "C"
     TORCHFEA_API torchfea_status torchfea_rotation_quaternion_product(const torchfea_call *p_call, torchfea_value_result **p_output);
     /// reduced_coordinates(int model, Tensor[] fields) -> Tensor
     TORCHFEA_API torchfea_status torchfea_assembly_reduced_coordinates(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// reduced_mass(int id, Tensor indices, Tensor values) -> (Tensor, Tensor)
-    TORCHFEA_API torchfea_status torchfea_assembly_reduced_mass(const torchfea_call *p_call, torchfea_value_result **p_output);
     /// redundant_coordinates(int model, Tensor gc, Tensor nodes) -> Tensor[]
     TORCHFEA_API torchfea_status torchfea_assembly_redundant_coordinates(const torchfea_call *p_call, torchfea_value_result **p_output);
     /// rotate_vectors(Tensor quaternion, Tensor vectors) -> Tensor
@@ -958,8 +940,6 @@ extern "C"
     TORCHFEA_API torchfea_status torchfea_element_select_faces(const torchfea_call *p_call, torchfea_value_result **p_output);
     /// skew_symmetric(Tensor vector) -> Tensor
     TORCHFEA_API torchfea_status torchfea_rotation_skew_symmetric(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// solid_mass(Tensor values, Tensor weights, Tensor density, Tensor scatter, int size, Tensor? rotation) -> Tensor
-    TORCHFEA_API torchfea_status torchfea_element_solid_mass(const torchfea_call *p_call, torchfea_value_result **p_output);
     /// solid_positions(Tensor nodes, Tensor cells, Tensor local, Tensor coefficients) -> Tensor
     TORCHFEA_API torchfea_status torchfea_element_solid_positions(const torchfea_call *p_call, torchfea_value_result **p_output);
     /// solid_response(Tensor stress, Tensor elasticity, Tensor gradients, Tensor weighted, bool force_only) -> Tensor[]
@@ -1360,126 +1340,6 @@ extern "C"
     /// @param[out] p_output Owned result, released with torchfea_value_free().
     /// @return TORCHFEA_OK on success.
     TORCHFEA_API torchfea_status torchfea_couple_set_ref_location(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Returns DynamicExplicitSolver._time_end.
-    /// @param[in] p_call Call containing owning DefinitionFields.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_dynamic_explicit_solver_get_time_end(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Replaces DynamicExplicitSolver._time_end.
-    /// @param[in] p_call Call containing owning DefinitionFields, then the replacement value.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_dynamic_explicit_solver_set_time_end(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Returns DynamicExplicitSolver._time_per_storage.
-    /// @param[in] p_call Call containing owning DefinitionFields.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_dynamic_explicit_solver_get_time_per_storage(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Replaces DynamicExplicitSolver._time_per_storage.
-    /// @param[in] p_call Call containing owning DefinitionFields, then the replacement value.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_dynamic_explicit_solver_set_time_per_storage(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Returns DynamicExplicitSolver._next_storage_time.
-    /// @param[in] p_call Call containing owning DefinitionFields.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_dynamic_explicit_solver_get_next_storage_time(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Replaces DynamicExplicitSolver._next_storage_time.
-    /// @param[in] p_call Call containing owning DefinitionFields, then the replacement value.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_dynamic_explicit_solver_set_next_storage_time(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Returns DynamicExplicitSolver._deltaT.
-    /// @param[in] p_call Call containing owning DefinitionFields.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_dynamic_explicit_solver_get_delta_t(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Replaces DynamicExplicitSolver._deltaT.
-    /// @param[in] p_call Call containing owning DefinitionFields, then the replacement value.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_dynamic_explicit_solver_set_delta_t(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Returns DynamicExplicitSolver.GC.
-    /// @param[in] p_call Call containing owning DefinitionFields.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_dynamic_explicit_solver_get_gc(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Replaces DynamicExplicitSolver.GC.
-    /// @param[in] p_call Call containing owning DefinitionFields, then the replacement value.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_dynamic_explicit_solver_set_gc(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Returns DynamicImplicitSolver._time_end.
-    /// @param[in] p_call Call containing owning DefinitionFields.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_dynamic_implicit_solver_get_time_end(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Replaces DynamicImplicitSolver._time_end.
-    /// @param[in] p_call Call containing owning DefinitionFields, then the replacement value.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_dynamic_implicit_solver_set_time_end(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Returns DynamicImplicitSolver._deltaT.
-    /// @param[in] p_call Call containing owning DefinitionFields.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_dynamic_implicit_solver_get_delta_t(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Replaces DynamicImplicitSolver._deltaT.
-    /// @param[in] p_call Call containing owning DefinitionFields, then the replacement value.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_dynamic_implicit_solver_set_delta_t(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Returns DynamicImplicitSolver._beta.
-    /// @param[in] p_call Call containing owning DefinitionFields.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_dynamic_implicit_solver_get_beta(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Replaces DynamicImplicitSolver._beta.
-    /// @param[in] p_call Call containing owning DefinitionFields, then the replacement value.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_dynamic_implicit_solver_set_beta(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Returns DynamicImplicitSolver._gamma.
-    /// @param[in] p_call Call containing owning DefinitionFields.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_dynamic_implicit_solver_get_gamma(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Replaces DynamicImplicitSolver._gamma.
-    /// @param[in] p_call Call containing owning DefinitionFields, then the replacement value.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_dynamic_implicit_solver_set_gamma(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Returns DynamicImplicitSolver.maximum_iteration.
-    /// @param[in] p_call Call containing owning DefinitionFields.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_dynamic_implicit_solver_get_maximum_iteration(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Replaces DynamicImplicitSolver.maximum_iteration.
-    /// @param[in] p_call Call containing owning DefinitionFields, then the replacement value.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_dynamic_implicit_solver_set_maximum_iteration(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Returns DynamicImplicitSolver.tol_error.
-    /// @param[in] p_call Call containing owning DefinitionFields.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_dynamic_implicit_solver_get_tol_error(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Replaces DynamicImplicitSolver.tol_error.
-    /// @param[in] p_call Call containing owning DefinitionFields, then the replacement value.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_dynamic_implicit_solver_set_tol_error(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Returns DynamicImplicitSolver.GC.
-    /// @param[in] p_call Call containing owning DefinitionFields.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_dynamic_implicit_solver_get_gc(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Replaces DynamicImplicitSolver.GC.
-    /// @param[in] p_call Call containing owning DefinitionFields, then the replacement value.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_dynamic_implicit_solver_set_gc(const torchfea_call *p_call, torchfea_value_result **p_output);
     /// Returns Element_3D._dNW.
     /// @param[in] p_call Call containing owning DefinitionFields.
     /// @param[out] p_output Owned result, released with torchfea_value_free().
@@ -1760,26 +1620,6 @@ extern "C"
     /// @param[out] p_output Owned result, released with torchfea_value_free().
     /// @return TORCHFEA_OK on success.
     TORCHFEA_API torchfea_status torchfea_part_set_exterior_surface(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Returns Part.mass_matrix_indices.
-    /// @param[in] p_call Call containing owning DefinitionFields.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_part_get_mass_matrix_indices(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Replaces Part.mass_matrix_indices.
-    /// @param[in] p_call Call containing owning DefinitionFields, then the replacement value.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_part_set_mass_matrix_indices(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Returns Part.mass_matrix_values.
-    /// @param[in] p_call Call containing owning DefinitionFields.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_part_get_mass_matrix_values(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Replaces Part.mass_matrix_values.
-    /// @param[in] p_call Call containing owning DefinitionFields, then the replacement value.
-    /// @param[out] p_output Owned result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_part_set_mass_matrix_values(const torchfea_call *p_call, torchfea_value_result **p_output);
     /// Returns Part.mid_pt_idxmap_torch.
     /// @param[in] p_call Call containing owning DefinitionFields.
     /// @param[out] p_output Owned result, released with torchfea_value_free().
@@ -2255,16 +2095,6 @@ extern "C"
     /// @param[out] p_output Owned None result, released with torchfea_value_free().
     /// @return TORCHFEA_OK on success.
     TORCHFEA_API torchfea_status torchfea_ogden_init(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Initializes DynamicExplicitSolver and its inherited model fields.
-    /// @param[in] p_call Definition handle, time_end, time_per_storage.
-    /// @param[out] p_output Owned None result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_dynamic_explicit_solver_init(const torchfea_call *p_call, torchfea_value_result **p_output);
-    /// Initializes DynamicImplicitSolver and its inherited model fields.
-    /// @param[in] p_call Definition handle, maximum_iteration, deltaT, time_end, tol_error.
-    /// @param[out] p_output Owned None result, released with torchfea_value_free().
-    /// @return TORCHFEA_OK on success.
-    TORCHFEA_API torchfea_status torchfea_dynamic_implicit_solver_init(const torchfea_call *p_call, torchfea_value_result **p_output);
     /// Initializes StaticImplicitSolver and its inherited model fields.
     /// @param[in] p_call Definition handle, maximum_iteration, tol_error, initial_increment, maximum_increment, minimum_increment, cutback_factor, growth_factor, maximum_cutbacks, device.
     /// @param[out] p_output Owned None result, released with torchfea_value_free().
@@ -2518,6 +2348,14 @@ extern "C"
     TORCHFEA_API torchfea_status torchfea_pardiso_lu_create(const torchfea_call *p_call, torchfea_value_result **p_output);
     /// solve(PardisoLU self, Tensor rhs) -> Tensor
     TORCHFEA_API torchfea_status torchfea_pardiso_lu_solve(const torchfea_call *p_call, torchfea_value_result **p_output);
+    /// Solves a transposed system with the retained Eigen PardisoLU factors.
+    TORCHFEA_API torchfea_status torchfea_pardiso_lu_solve_transposed(const torchfea_call *p_call, torchfea_value_result **p_output);
+    /// Creates Eigen SparseLU factors from CSR arrays.
+    TORCHFEA_API torchfea_status torchfea_eigen_sparse_lu_create(const torchfea_call *p_call, torchfea_value_result **p_output);
+    /// Solves a system with the retained Eigen SparseLU factors.
+    TORCHFEA_API torchfea_status torchfea_eigen_sparse_lu_solve(const torchfea_call *p_call, torchfea_value_result **p_output);
+    /// Solves a transposed system with the retained Eigen SparseLU factors.
+    TORCHFEA_API torchfea_status torchfea_eigen_sparse_lu_solve_transposed(const torchfea_call *p_call, torchfea_value_result **p_output);
 #ifdef __cplusplus
 }
 #endif

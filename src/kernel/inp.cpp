@@ -35,102 +35,102 @@ namespace torchfea
             std::vector<std::pair<std::string, std::string>> m_sections;
         };
         /// Checks that an Abaqus label fits the kernel's positive 32-bit index domain.
-        int label(const Json &v)
+        int label(const Json &p_v)
         {
-            const auto value = v.get<int64_t>();
+            const auto value = p_v.get<int64_t>();
             if (value < 1 || value > INT32_MAX)
                 throw std::invalid_argument("Expected a positive 32-bit INP label");
             return static_cast<int>(value);
         }
 
         /// Appends one typed keyword to the geometry of its enclosing part.
-        void add_record(PartInput &input, const std::string &type, const Json &a)
+        void add_record(PartInput &p_input, const std::string &p_type, const Json &p_a)
         {
-            auto &part = input.m_part;
-            if (type == "Nodes")
+            auto &part = p_input.m_part;
+            if (p_type == "Nodes")
             {
                 auto ids = Json::array();
-                for (size_t i = 0; i < a.at(0).size(); ++i)
+                for (size_t i = 0; i < p_a.at(0).size(); ++i)
                 {
-                    const int id = label(a[0][i]);
+                    const int id = label(p_a[0][i]);
                     if (part.m_nodes.size() >= size_t(INT32_MAX) / 3)
                         throw std::length_error("Mesh exceeds 32-bit DOF indexing");
-                    if (!input.m_node_rows.emplace(id, part.m_nodes.size()).second)
+                    if (!p_input.m_node_rows.emplace(id, part.m_nodes.size()).second)
                         throw std::invalid_argument("Duplicate node label");
-                    part.m_nodes.push_back(a.at(1).at(i).get<Point>());
-                    if (!a.at(2).is_null())
+                    part.m_nodes.push_back(p_a.at(1).at(i).get<Point>());
+                    if (!p_a.at(2).is_null())
                         ids.push_back(std::to_string(id));
                 }
-                if (!a.at(2).is_null())
-                    input.m_node_sets.push_back({a[2], std::move(ids), false});
+                if (!p_a.at(2).is_null())
+                    p_input.m_node_sets.push_back({p_a[2], std::move(ids), false});
             }
-            else if (type == "Elements")
+            else if (p_type == "Elements")
             {
-                const auto cell_type = a.at(0).get<std::string>();
+                const auto cell_type = p_a.at(0).get<std::string>();
                 const auto &rule = reference_cell(cell_type);
                 if (rule.m_dimension != 3)
                     throw std::invalid_argument("Expected a solid element");
                 auto &cells = part.m_cells[cell_type];
                 auto ids = Json::array();
-                for (size_t i = 0; i < a.at(1).size(); ++i)
+                for (size_t i = 0; i < p_a.at(1).size(); ++i)
                 {
-                    const int id = label(a[1][i]);
-                    if (!input.m_element_rows.emplace(id, input.m_cells.size()).second)
+                    const int id = label(p_a[1][i]);
+                    if (!p_input.m_element_rows.emplace(id, p_input.m_cells.size()).second)
                         throw std::invalid_argument("Duplicate element");
-                    const auto &row = a.at(2).at(i);
+                    const auto &row = p_a.at(2).at(i);
                     if (row.size() != rule.m_coefficients.size())
                         throw std::invalid_argument("Incorrect node count for " + cell_type);
-                    input.m_cells.emplace_back(cell_type, cells.size());
+                    p_input.m_cells.emplace_back(cell_type, cells.size());
                     part.m_labels[cell_type].push_back(id - 1);
                     for (const auto &node : row)
                         cells.push_back(label(node));
-                    if (!a.at(3).is_null())
+                    if (!p_a.at(3).is_null())
                         ids.push_back(std::to_string(id));
                 }
-                if (!a.at(3).is_null())
-                    input.m_element_sets.push_back({a[3], std::move(ids), false});
+                if (!p_a.at(3).is_null())
+                    p_input.m_element_sets.push_back({p_a[3], std::move(ids), false});
             }
-            else if (type == "NodeSet" || type == "ElementSet")
-                (type == "NodeSet" ? input.m_node_sets : input.m_element_sets)
-                    .push_back({a.at(0), a.at(1), a.at(2)});
-            else if (type == "SolidSection")
-                input.m_sections.emplace_back(a.at(0), a.at(1));
-            else if (type == "Surface" && a.at(1) == "ELEMENT")
+            else if (p_type == "NodeSet" || p_type == "ElementSet")
+                (p_type == "NodeSet" ? p_input.m_node_sets : p_input.m_element_sets)
+                    .push_back({p_a.at(0), p_a.at(1), p_a.at(2)});
+            else if (p_type == "SolidSection")
+                p_input.m_sections.emplace_back(p_a.at(0), p_a.at(1));
+            else if (p_type == "Surface" && p_a.at(1) == "ELEMENT")
             {
-                for (const auto &r : a.at(2))
+                for (const auto &r : p_a.at(2))
                 {
                     const std::string face = r.at(1);
                     if (face.size() != 2 || (face[0] != 's' && face[0] != 'S') || face[1] < '1' ||
                         face[1] > '6')
                         throw std::invalid_argument("Invalid solid face " + face);
-                    input.m_surfaces[a.at(0).get<std::string>()].emplace_back(r.at(0), face[1] - '1');
+                    p_input.m_surfaces[p_a.at(0).get<std::string>()].emplace_back(r.at(0), face[1] - '1');
                 }
             }
         }
 
         /// Resolves connectivity, surfaces and solid sections to the solver's part storage.
-        void finish_part(PartInput &input, const std::map<std::string, Material> &materials,
-                         std::map<std::string, double> &densities,
+        void finish_part(PartInput &p_input, const std::map<std::string, Material> &p_materials,
+                         std::map<std::string, double> &p_densities,
                          std::optional<std::reference_wrapper<Json>> p_editable)
         {
-            auto &part = input.m_part;
-            const auto &cells = input.m_cells;
-            const auto &element_rows = input.m_element_rows;
-            const auto &sections = input.m_sections;
-            auto elsets = inp_mesh_sets(input.m_element_sets);
+            auto &part = p_input.m_part;
+            const auto &cells = p_input.m_cells;
+            const auto &element_rows = p_input.m_element_rows;
+            const auto &sections = p_input.m_sections;
+            auto elsets = inp_mesh_sets(p_input.m_element_sets);
             if (part.m_nodes.empty() || cells.empty())
                 throw std::invalid_argument("Incomplete solid mesh in " + part.m_name);
             for (auto &[type, indices] : part.m_cells)
                 for (auto &id : indices)
-                    id = input.m_node_rows.at(id);
-            for (const auto &[name, ids] : inp_mesh_sets(input.m_node_sets))
+                    id = p_input.m_node_rows.at(id);
+            for (const auto &[name, ids] : inp_mesh_sets(p_input.m_node_sets))
             {
                 auto &rows = part.m_node_sets[name];
                 for (auto id : ids)
-                    rows.push_back(input.m_node_rows.at(id));
+                    rows.push_back(p_input.m_node_rows.at(id));
             }
             Json faces = Json::object();
-            for (const auto &[name, entries] : input.m_surfaces)
+            for (const auto &[name, entries] : p_input.m_surfaces)
             {
                 for (const auto &[target, side] : entries)
                 {
@@ -167,7 +167,7 @@ namespace torchfea
             for (size_t section = 0; section < sections.size(); ++section)
             {
                 const auto &[region, name] = sections[section];
-                const auto &law = materials.at(name);
+                const auto &law = p_materials.at(name);
                 std::map<std::string, std::vector<int32_t>> rows;
                 for (auto label : elsets.at(region))
                 {
@@ -180,7 +180,7 @@ namespace torchfea
                     rows[type].push_back(local);
                     auto &density = part.m_densities[type];
                     density.resize(part.m_labels.at(type).size());
-                    density[local] = densities[name];
+                    density[local] = p_densities[name];
                 }
                 for (auto &[type, selected] : rows)
                 {
@@ -308,8 +308,8 @@ namespace torchfea
                 parts.push_back(std::move(input_part.m_part));
             }
             std::sort(parts.begin(), parts.end(),
-                      [](const PlacedMesh &a, const PlacedMesh &b)
-                      { return a.m_name < b.m_name; });
+                      [](const PlacedMesh &p_a, const PlacedMesh &p_b)
+                      { return p_a.m_name < p_b.m_name; });
             return parts;
         }
     } // namespace
@@ -323,12 +323,12 @@ namespace torchfea
 
     FEAController FEA_INP::to_controller() const
     {
-        auto parts = import_parts(m_text, std::nullopt);
+        auto parts = import_parts(this->m_text, std::nullopt);
         FEAController controller;
         if (parts.size() == 1)
         {
             auto part = std::make_shared<PlacedMesh>(std::move(parts.front()));
-            controller.assembly.m_placed_mesh = std::move(part);
+            controller.m_assembly.m_placed_mesh = std::move(part);
             return controller;
         }
         MeshBuilder builder;
@@ -353,17 +353,17 @@ namespace torchfea
             for (auto &[type, regions] : part.m_regions)
             {
                 const auto key = mesh->table_name(part.m_name, type);
-                controller.assembly.m_material_overrides.emplace(key, std::move(regions));
+                controller.m_assembly.m_material_overrides.emplace(key, std::move(regions));
                 mesh->m_labels.emplace(key, std::move(part.m_labels.at(type)));
                 mesh->m_densities.emplace(key, std::move(part.m_densities.at(type)));
             }
-        controller.assembly.m_placed_mesh = std::move(mesh);
+        controller.m_assembly.m_placed_mesh = std::move(mesh);
         return controller;
     }
     std::string FEA_INP::editable_parts() const
     {
         auto parts = Json::array();
-        import_parts(m_text, std::ref(parts));
+        import_parts(this->m_text, std::ref(parts));
         return parts.dump();
     }
 } // namespace torchfea

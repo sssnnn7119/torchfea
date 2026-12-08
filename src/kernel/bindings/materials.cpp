@@ -199,39 +199,39 @@ namespace torchfea
         using OptionalTensor = std::optional<Tensor>;
         /// Resolves a material name to its constitutive law.
         ///
-        /// @param[in] law Selected isotropic constitutive law.
+        /// @param[in] p_law Selected isotropic constitutive law.
         /// @return Material name to its constitutive law.
-        IsotropicLaw material_law(int64_t law)
+        IsotropicLaw material_law(int64_t p_law)
         {
-            TORCH_CHECK_VALUE(law >= 0 && law <= static_cast<int64_t>(IsotropicLaw::Ogden),
+            TORCH_CHECK_VALUE(p_law >= 0 && p_law <= static_cast<int64_t>(IsotropicLaw::Ogden),
                               "Unknown isotropic material law");
-            return static_cast<IsotropicLaw>(law);
+            return static_cast<IsotropicLaw>(p_law);
         }
 
         /// Evaluates the strain or potential energy for the supplied state.
         ///
-        /// @param[in] F Deformation gradient at each integration point.
-        /// @param[in] parameters Parameters in the order required by the constitutive law.
-        /// @param[in] law Selected isotropic constitutive law.
-        /// @param[in] J Determinant of the deformation gradient.
+        /// @param[in] p_F Deformation gradient at each integration point.
+        /// @param[in] p_parameters Parameters in the order required by the constitutive law.
+        /// @param[in] p_law Selected isotropic constitutive law.
+        /// @param[in] p_J Determinant of the deformation gradient.
         /// @return Strain or potential energy for the supplied state.
-        Tensor energy(const Tensor &F, at::TensorList parameters, int64_t law, const OptionalTensor &J)
+        Tensor energy(const Tensor &p_F, at::TensorList p_parameters, int64_t p_law, const OptionalTensor &p_J)
         {
-            return make_isotropic_material(material_law(law), parameters)->strain_energy_density_C3(F, J);
+            return make_isotropic_material(material_law(p_law), p_parameters)->strain_energy_density_C3(p_F, p_J);
         }
 
         /// Computes the stress and constitutive tangent.
         ///
-        /// @param[in] F Deformation gradient at each integration point.
-        /// @param[in] parameters Parameters in the order required by the constitutive law.
-        /// @param[in] law Selected isotropic constitutive law.
-        /// @param[in] J Determinant of the deformation gradient.
-        /// @param[in] invF Inverse deformation gradient.
+        /// @param[in] p_F Deformation gradient at each integration point.
+        /// @param[in] p_parameters Parameters in the order required by the constitutive law.
+        /// @param[in] p_law Selected isotropic constitutive law.
+        /// @param[in] p_J Determinant of the deformation gradient.
+        /// @param[in] p_invF Inverse deformation gradient.
         /// @return Stress and tangent tensors.
-        std::tuple<Tensor, Tensor> constitutive(const Tensor &F, at::TensorList parameters, int64_t law,
-                                                const OptionalTensor &J, const OptionalTensor &invF)
+        std::tuple<Tensor, Tensor> constitutive(const Tensor &p_F, at::TensorList p_parameters, int64_t p_law,
+                                                const OptionalTensor &p_J, const OptionalTensor &p_invF)
         {
-            return make_isotropic_material(material_law(law), parameters)->material_Constitutive_C3(F, J, invF);
+            return make_isotropic_material(material_law(p_law), p_parameters)->material_Constitutive_C3(p_F, p_J, p_invF);
         }
 
         /// Evaluates the energy density of either Neo-Hookean model.

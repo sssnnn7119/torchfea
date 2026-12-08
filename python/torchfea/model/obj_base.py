@@ -172,8 +172,6 @@ class _CoordinateObject(BaseObj, archive=False):
         """
         return RGC
 
-    def initialize_dynamic(self) -> None:
-        """Prepare transient fields for time integration."""
 
     def reinitialize(self, RGC: list[torch.Tensor]) -> None:
         """
