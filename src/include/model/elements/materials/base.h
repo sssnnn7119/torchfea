@@ -14,6 +14,9 @@ namespace torchfea
     class Materials_Base : public Serializable
     {
       public:
+        /// Stable Python-compatible name used by model archives.
+        static constexpr auto m_archive_name = archive_name(Serializable::m_archive_name, "Materials_Base");
+
         /// Returns P transposed and its derivative with respect to F for each integration point.
         ///
         /// @param[in] p_F Deformation gradients [quadrature point, element, 3, 3].

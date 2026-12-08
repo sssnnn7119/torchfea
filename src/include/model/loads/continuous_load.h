@@ -9,13 +9,9 @@ namespace torchfea
     class ContinuousLoad : public BaseLoad
     {
       public:
-        /// Reports the Python class name used for automatic registry keys.
-        ///
-        /// @return Original class name, with static storage duration.
-        std::string_view class_name() const noexcept override
-        {
-            return "ContinuousLoad";
-        }
+        /// Stable Python-compatible name used by model archives.
+        static constexpr auto m_archive_name = archive_name(BaseLoad::m_archive_name, "ContinuousLoad");
+
         /// Accesses the scalar multiplier for this load.
         ///
         /// @return Scalar multiplier applied to the current load response.

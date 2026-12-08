@@ -55,7 +55,7 @@ int main(int p_argc, char **p_argv)
     const auto restored =
         std::dynamic_pointer_cast<FEAController>(Serializable::_deserialize(archive.at("data")));
     TORCH_CHECK(restored && restored->get_model_hash() == archive.at("model_hash").toStringRef());
-    restored->save_model(dir / "mixed-cpp.npz", false);
+    restored->save_model(dir / "mixed-cpp.npz");
     const auto path = dir / "mixed.actual";
     std::ofstream(path) << "existing job\n";
     bool rejected = false;

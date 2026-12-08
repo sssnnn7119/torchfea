@@ -47,6 +47,11 @@ namespace
             a->add_instance(std::make_shared<Instance>(name), name);
         }
         const auto load = std::make_shared<Contact>("upper", "lower", "face", "face", .04, 4.);
+        {
+            Assembly unnamed;
+            TORCH_CHECK(unnamed.add_load(load) == "Contact-0");
+            TORCH_CHECK(load->_get_obj_name() == "Serializable.BaseObj.BaseLoad.ContactBase.Contact");
+        }
         a->add_load(load, "contact");
         a->initialize();
         const auto gc = torch::zeros_like(a->m_RGC_remain_index_flatten, torch::kDouble).requires_grad_(true);

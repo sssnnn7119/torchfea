@@ -3,112 +3,84 @@
 #include "detail/registered_names.h"
 #include "detail/serialization.h"
 #include "model/elements/elements.h"
-#include "controller.h"
-#include "model/assembly.h"
-#include "model/boundarys/base.h"
-#include "model/boundarys/boundary_condition.h"
-#include "model/boundarys/boundary_condition_rp.h"
-#include "model/constraints/base.h"
-#include "model/constraints/couple.h"
-#include "model/elements/base.h"
-#include "model/elements/dimension3/c3d10.h"
-#include "model/elements/dimension3/c3d15.h"
-#include "model/elements/dimension3/c3d20.h"
-#include "model/elements/dimension3/c3d4.h"
-#include "model/elements/dimension3/c3d6.h"
-#include "model/elements/dimension3/c3d8.h"
-#include "model/elements/dimension3/element_3d.h"
-#include "model/elements/materials/arruda_boyce.h"
-#include "model/elements/materials/base.h"
-#include "model/elements/materials/gent.h"
-#include "model/elements/materials/invariant_hyperelastic.h"
-#include "model/elements/materials/linear_elastic.h"
-#include "model/elements/materials/mooney_rivlin.h"
-#include "model/elements/materials/neo_hookean.h"
-#include "model/elements/materials/neo_hookean_lnj.h"
-#include "model/elements/materials/ogden.h"
-#include "model/elements/materials/yeoh.h"
-#include "model/instance.h"
-#include "model/loads/base.h"
-#include "model/loads/body_force.h"
-#include "model/loads/concentrate_force.h"
-#include "model/loads/contact.h"
-#include "model/loads/contact_base.h"
-#include "model/loads/contact_self.h"
-#include "model/loads/continuous_load.h"
-#include "model/loads/moment.h"
-#include "model/loads/penalty_dof.h"
-#include "model/loads/penalty_joint.h"
-#include "model/loads/pressure.h"
-#include "model/loads/single_dof_joint.h"
-#include "model/loads/spherical_joint.h"
-#include "model/loads/spring_rp_point.h"
-#include "model/loads/spring_rp_rp.h"
-#include "model/obj_base.h"
-#include "model/part.h"
-#include "model/reference_point.h"
-#include "model/surfaces.h"
-#include "model/work_condition.h"
-#include "solver/base_solver.h"
-#include "solver/static/solver.h"
+#include "detail/model_types.h"
 
-#include <typeindex>
+#include <algorithm>
+#include <mutex>
+#include <stdexcept>
 
 namespace torchfea
 {
     namespace
     {
-        const std::map<std::type_index, std::string> class_names{
-            {typeid(Serializable), "Serializable"},
-            {typeid(FEAController), "Serializable.FEAController"},
-            {typeid(BaseSolver), "Serializable.BaseSolver"},
-            {typeid(StaticImplicitSolver), "Serializable.BaseSolver.StaticImplicitSolver"},
-            {typeid(Assembly), "Serializable.Assembly"},
-            {typeid(Part), "Serializable.Part"},
-            {typeid(Surfaces), "Serializable._Surfaces"},
-            {typeid(BaseElement), "Serializable.BaseElement"},
-            {typeid(Element_3D), "Serializable.BaseElement.Element_3D"},
-            {typeid(C3D4), "Serializable.BaseElement.Element_3D.C3D4"},
-            {typeid(Materials_Base), "Serializable.Materials_Base"},
-            {typeid(LinearElastic), "Serializable.Materials_Base.LinearElastic"},
-            {typeid(BaseObj), "Serializable.BaseObj"},
-            {typeid(Instance), "Serializable.BaseObj.Instance"},
-            {typeid(ReferencePoint), "Serializable.BaseObj.ReferencePoint"},
-            {typeid(BaseConstraint), "Serializable.BaseObj.BaseConstraint"},
-            {typeid(Couple), "Serializable.BaseObj.BaseConstraint.Couple"},
-            {typeid(BaseBoundary), "Serializable.BaseObj.BaseBoundary"},
-            {typeid(Boundary_Condition), "Serializable.BaseObj.BaseBoundary.Boundary_Condition"},
-            {typeid(Boundary_Condition_RP), "Serializable.BaseObj.BaseBoundary.Boundary_Condition_RP"},
-            {typeid(BaseLoad), "Serializable.BaseObj.BaseLoad"},
-            {typeid(ContinuousLoad), "Serializable.BaseObj.BaseLoad.ContinuousLoad"},
-            {typeid(Concentrate_Force), "Serializable.BaseObj.BaseLoad.ContinuousLoad.Concentrate_Force"},
-            {typeid(Pressure), "Serializable.BaseObj.BaseLoad.ContinuousLoad.Pressure"},
-            {typeid(BodyForce), "Serializable.BaseObj.BaseLoad.ContinuousLoad.BodyForce"},
-            {typeid(Penalty_DoF), "Serializable.BaseObj.BaseLoad.ContinuousLoad.Penalty_DoF"},
-            {typeid(Moment), "Serializable.BaseObj.BaseLoad.ContinuousLoad.Moment"},
-            {typeid(Spring_RP_RP), "Serializable.BaseObj.BaseLoad.Spring_RP_RP"},
-            {typeid(Spring_RP_Point), "Serializable.BaseObj.BaseLoad.Spring_RP_Point"},
-            {typeid(PenaltyJoint), "Serializable.BaseObj.BaseLoad._PenaltyJoint"},
-            {typeid(SphericalJoint), "Serializable.BaseObj.BaseLoad._PenaltyJoint.SphericalJoint"},
-            {typeid(SingleDoFJoint), "Serializable.BaseObj.BaseLoad._PenaltyJoint.SingleDoFJoint"},
-            {typeid(ContactBase), "Serializable.BaseObj.BaseLoad.ContactBase"},
-            {typeid(Contact), "Serializable.BaseObj.BaseLoad.ContactBase.Contact"},
-            {typeid(ContactSelf), "Serializable.BaseObj.BaseLoad.ContactBase.ContactSelf"},
-            {typeid(NeoHookean), "Serializable.Materials_Base.NeoHookean"},
-            {typeid(NeoHookeanLnJ), "Serializable.Materials_Base.NeoHookean.NeoHookeanLnJ"},
-            {typeid(InvariantHyperelastic), "Serializable.Materials_Base._InvariantHyperelastic"},
-            {typeid(Ogden), "Serializable.Materials_Base._InvariantHyperelastic.Ogden"},
-            {typeid(Gent), "Serializable.Materials_Base._InvariantHyperelastic.Gent"},
-            {typeid(MooneyRivlin), "Serializable.Materials_Base._InvariantHyperelastic.MooneyRivlin"},
-            {typeid(Yeoh), "Serializable.Materials_Base._InvariantHyperelastic.Yeoh"},
-            {typeid(ArrudaBoyce), "Serializable.Materials_Base._InvariantHyperelastic.ArrudaBoyce"},
-            {typeid(C3D6), "Serializable.BaseElement.Element_3D.C3D6"},
-            {typeid(C3D8), "Serializable.BaseElement.Element_3D.C3D8"},
-            {typeid(C3D10), "Serializable.BaseElement.Element_3D.C3D10"},
-            {typeid(C3D15), "Serializable.BaseElement.Element_3D.C3D15"},
-            {typeid(C3D20), "Serializable.BaseElement.Element_3D.C3D20"},
-            {typeid(WorkCondition), "Serializable.WorkCondition"},
+        static_assert([] {
+            for (size_t i = 0; i < std::size(detail::builtin_types); ++i)
+            {
+                for (size_t j = 0; j < i; ++j)
+                {
+                    if (detail::builtin_types[i].m_name == detail::builtin_types[j].m_name)
+                    {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }(), "Each built-in class must declare a unique archive name.");
+
+        bool is_builtin_name(const std::string_view p_name)
+        {
+            const auto found = std::ranges::find(detail::builtin_types, p_name, &detail::BuiltinType::m_name);
+            return found != std::end(detail::builtin_types);
+        }
+
+        struct Subclass
+        {
+            std::type_index m_type;
+            std::function<std::shared_ptr<Serializable>(const std::map<std::string, c10::IValue> &)> m_factory;
         };
+
+        struct SubclassRegistry
+        {
+            std::mutex m_mutex;
+            std::map<std::string, Subclass> m_entries;
+        };
+
+        SubclassRegistry &subclass_registry()
+        {
+            static SubclassRegistry registry;
+            return registry;
+        }
+
+        const detail::BuiltinType *find_builtin_type(const std::type_index p_type)
+        {
+            for (const auto &builtin : detail::builtin_types)
+            {
+                if (p_type == *builtin.m_type)
+                {
+                    return &builtin;
+                }
+            }
+            return nullptr;
+        }
+
+        // The caller holds the registry lock. Entries are never erased or renamed.
+        std::string_view custom_name(const std::type_index p_type, const SubclassRegistry &p_registry)
+        {
+            for (const auto &[name, entry] : p_registry.m_entries)
+            {
+                if (entry.m_type == p_type)
+                {
+                    return name;
+                }
+            }
+            return {};
+        }
+
+        std::string_view registered_name(const std::type_index p_type, const SubclassRegistry &p_registry)
+        {
+            const auto *builtin = find_builtin_type(p_type);
+            return builtin ? builtin->m_name : custom_name(p_type, p_registry);
+        }
 
         c10::IValue ndarray(const torch::Tensor &p_value)
         {
@@ -146,29 +118,66 @@ namespace torchfea
             return detail::tagged(values, "dict");
         }
     } // namespace
+    std::string Serializable::register_subclass(
+        const std::type_index p_type, const std::type_index p_base, const std::string &p_name,
+        std::function<std::shared_ptr<Serializable>(const std::map<std::string, c10::IValue> &)> p_factory)
+    {
+        auto &registry = subclass_registry();
+        const std::lock_guard lock(registry.m_mutex);
+        const auto parent = registered_name(p_base, registry);
+        if (parent.empty() || p_name.empty() || p_name.find('.') != std::string::npos || !p_factory)
+        {
+            throw std::invalid_argument("A registered parent, a simple subclass name and a factory are required.");
+        }
+        const auto name = std::string(parent) + "." + p_name;
+        if (!registered_name(p_type, registry).empty() || registry.m_entries.contains(name) || is_builtin_name(name))
+        {
+            throw std::invalid_argument("Duplicate model class registration for '" + name + "'.");
+        }
+        registry.m_entries.emplace(name, Subclass{p_type, std::move(p_factory)});
+        return name;
+    }
+
+    std::string_view Serializable::class_name() const noexcept
+    {
+        const std::type_index type = typeid(*this);
+        if (const auto *builtin = find_builtin_type(type))
+        {
+            return builtin->m_short_name;
+        }
+        {
+            auto &registry = subclass_registry();
+            const std::lock_guard lock(registry.m_mutex);
+            const auto name = custom_name(type, registry);
+            if (!name.empty())
+            {
+                return short_archive_name(name);
+            }
+        }
+        // Along an inheritance chain, each child's full name extends its parent's name.
+        std::string_view closest = Serializable::m_archive_name.data();
+        for (const auto &builtin : detail::builtin_types)
+        {
+            if (builtin.m_name.size() > closest.size() && builtin.m_is_instance(*this))
+            {
+                closest = builtin.m_name;
+            }
+        }
+        return short_archive_name(closest);
+    }
+
     std::string Serializable::_get_obj_name() const
     {
-        const auto name = class_names.find(typeid(*this));
-        if (name == class_names.end())
+        auto &registry = subclass_registry();
+        const std::lock_guard lock(registry.m_mutex);
+        const auto name = registered_name(typeid(*this), registry);
+        if (name.empty())
         {
             throw std::invalid_argument("Unregistered native model class.");
         }
-        return name->second;
+        return std::string(name);
     }
 
-    const c10::impl::GenericDict &Serializable::_subclass_source_code()
-    {
-        static const auto codes = [] {
-            auto source_code = detail::dictionary();
-#include "model_sources.inc"
-            return source_code;
-        }();
-        return codes;
-    }
-    std::string Serializable::_get_source_code() const
-    {
-        return Serializable::_subclass_source_code().at(this->_get_obj_name()).toStringRef();
-    }
     c10::IValue Serializable::_serialize_obj(const c10::IValue &p_obj)
     {
         if (p_obj.isTensor())
@@ -607,10 +616,18 @@ namespace torchfea
     {
         const auto serialized_data = detail::payload(p_data).toGenericDict();
         const auto &class_name = detail::tag(p_data);
-        if (std::none_of(class_names.begin(), class_names.end(),
-                         [&](const auto &p_item) { return p_item.second == class_name; }))
+        const Subclass *custom = nullptr;
+        if (!is_builtin_name(class_name))
         {
-            throw std::invalid_argument("Unknown class name '" + class_name + "' during deserialization.");
+            auto &registry = subclass_registry();
+            const std::lock_guard lock(registry.m_mutex);
+            const auto entry = registry.m_entries.find(class_name);
+            if (entry == registry.m_entries.end())
+            {
+                throw std::invalid_argument("Unknown class name '" + class_name + "' during deserialization.");
+            }
+            // Entries are immutable and never erased. Call the factory outside the lock.
+            custom = &entry->second;
         }
         const auto name = class_name.substr(class_name.rfind('.') + 1);
         const auto value = [&](const std::string &p_key) {
@@ -649,7 +666,20 @@ namespace torchfea
             return instance;
         };
         std::shared_ptr<Serializable> result;
-        if (name == "FEAController")
+        if (custom)
+        {
+            std::map<std::string, c10::IValue> fields;
+            for (const auto &item : serialized_data)
+            {
+                fields.emplace(item.key().toStringRef(), _deserialize_obj(item.value()));
+            }
+            result = custom->m_factory(fields);
+            if (!result || std::type_index(typeid(*result)) != custom->m_type)
+            {
+                throw std::invalid_argument("Factory for '" + class_name + "' returned an incompatible object.");
+            }
+        }
+        else if (name == "FEAController")
         {
             auto controller = std::make_shared<FEAController>();
             controller->m_assembly = obj.template operator()<Assembly>(serialized_data.at("assembly"));
@@ -920,14 +950,14 @@ namespace torchfea
                     parameter(2), parameter(3), parameter(4), parameter(5), number("mesh_size"),
                     integer("pair_batch_size", 256));
             }
-            if (auto load = std::dynamic_pointer_cast<BaseLoad>(result))
-            {
-                load->m_parameters = parameters;
-            }
         }
         if (!result)
         {
             throw std::invalid_argument("Cannot restore abstract model class '" + class_name + "'.");
+        }
+        if (auto load = std::dynamic_pointer_cast<BaseLoad>(result))
+        {
+            load->m_parameters = tensor("_parameters");
         }
         if (auto base = std::dynamic_pointer_cast<BaseObj>(result))
         {

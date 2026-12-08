@@ -10,6 +10,9 @@ namespace torchfea
     class FEAController : public Serializable
     {
       public:
+        /// Stable Python-compatible name used by model archives.
+        static constexpr auto m_archive_name = archive_name(Serializable::m_archive_name, "FEAController");
+
         /// Constructs an empty controller.
         ///
         /// @param[in] p_maximum_iteration Iteration argument retained from the Python constructor.
@@ -44,8 +47,7 @@ namespace torchfea
         /// Saves the model definition and its identity to a NumPy archive.
         ///
         /// @param[in] p_path Destination NPZ path.
-        /// @param[in] p_if_save_source_code Include the registered class sources.
-        void save_model(const std::filesystem::path &p_path, bool p_if_save_source_code = true) const;
+        void save_model(const std::filesystem::path &p_path) const;
         /// Creates an editable Abaqus static job from the undeformed assembly.
         ///
         /// @param[in] p_nlgeom Enable geometric nonlinearity in the Abaqus step.
@@ -109,9 +111,4 @@ namespace torchfea
     /// @param[in] p_path Input NPZ path.
     /// @return Initialized native controller.
     std::shared_ptr<FEAController> load_model(const std::filesystem::path &p_path);
-    /// Extracts the source text stored in a model archive.
-    ///
-    /// @param[in] p_path Source NPZ path.
-    /// @param[in] p_path_out Output text file.
-    void retrieve_source_code(const std::filesystem::path &p_path, const std::filesystem::path &p_path_out);
 } // namespace torchfea

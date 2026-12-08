@@ -17,6 +17,9 @@ namespace torchfea
     class Surfaces : public Serializable
     {
       public:
+        /// Stable Python-compatible name used by model archives.
+        static constexpr auto m_archive_name = archive_name(Serializable::m_archive_name, "_Surfaces");
+
         /// Looks up the initialized surface elements for a named set.
         ///
         /// @param[in] p_name Name of the requested registry entry.

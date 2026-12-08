@@ -14,6 +14,9 @@ namespace torchfea
     class StaticImplicitSolver : public BaseSolver
     {
       public:
+        /// Stable Python-compatible name used by model archives.
+        static constexpr auto m_archive_name = archive_name(BaseSolver::m_archive_name, "StaticImplicitSolver");
+
         /// Constructs the static solver with the specified increment limits.
         ///
         /// @param[in] p_maximum_iteration Newton iteration limit per trial increment.

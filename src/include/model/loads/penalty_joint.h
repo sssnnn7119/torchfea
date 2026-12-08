@@ -11,6 +11,9 @@ namespace torchfea
     class PenaltyJoint : public BaseLoad
     {
     public:
+        /// Stable Python-compatible name used by model archives.
+        static constexpr auto m_archive_name = archive_name(BaseLoad::m_archive_name, "_PenaltyJoint");
+
         /// Constructs a joint between two reference points.
         ///
         /// @param[in] p_rp_name1 First reference point name.
@@ -20,13 +23,6 @@ namespace torchfea
         PenaltyJoint(std::string p_rp_name1, std::string p_rp_name2, const torch::Tensor &p_connection_point,
                      double p_k);
 
-        /// Returns the Python class name for registration.
-        ///
-        /// @return Class name with static storage duration.
-        std::string_view class_name() const noexcept override
-        {
-            return "_PenaltyJoint";
-        }
         /// Reads penalty stiffness.
         ///
         /// @return View of the stored penalty stiffness.

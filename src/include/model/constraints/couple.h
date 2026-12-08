@@ -8,19 +8,15 @@ namespace torchfea
     class Couple : public BaseConstraint
     {
       public:
+        /// Stable Python-compatible name used by model archives.
+        static constexpr auto m_archive_name = archive_name(BaseConstraint::m_archive_name, "Couple");
+
         /// Constructs the Couple from the supplied model data.
         ///
         /// @param[in] p_instance_name Name of the instance containing the selected geometry.
         /// @param[in] p_set_nodes_name Name of the node set in the instance's part.
         /// @param[in] p_rp_name Name of the reference point in the assembly.
         Couple(std::string p_instance_name, std::string p_set_nodes_name, std::string p_rp_name);
-        /// Reports the Python class name used for automatic registry keys.
-        ///
-        /// @return Original class name, with static storage duration.
-        std::string_view class_name() const noexcept override
-        {
-            return "Couple";
-        }
         /// Binds the object to its model and initializes its coordinate indices.
         ///
         /// @param[in] p_assembly Assembly that owns the model registries and coordinate layout.

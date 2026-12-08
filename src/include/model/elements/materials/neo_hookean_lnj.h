@@ -8,6 +8,9 @@ namespace torchfea
     class NeoHookeanLnJ : public NeoHookean
     {
       public:
+        /// Stable Python-compatible name used by model archives.
+        static constexpr auto m_archive_name = archive_name(NeoHookean::m_archive_name, "NeoHookeanLnJ");
+
         using NeoHookean::NeoHookean;
         /// Returns the energy density for the supplied deformation gradients.
         ///

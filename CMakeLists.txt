@@ -4,8 +4,6 @@ project(TorchFEA LANGUAGES C CXX)
 include(cmake/find_libtorch.cmake)
 add_subdirectory(thirdparty EXCLUDE_FROM_ALL)
 
-include(cmake/model_sources.cmake)
-
 add_library(torchfea_kernel STATIC
     src/kernel/inp/records.cpp
     src/kernel/inp/parse.cpp
@@ -87,7 +85,6 @@ target_compile_features(torchfea_kernel PUBLIC cxx_std_20)
 target_include_directories(torchfea_kernel PUBLIC
     "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/include>"
 )
-target_include_directories(torchfea_kernel PRIVATE "${model_source_dir}")
 if(MSVC)
     target_compile_options(torchfea_kernel PRIVATE /utf-8 /bigobj)
 endif()

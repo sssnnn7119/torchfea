@@ -14,6 +14,9 @@ namespace torchfea
     class WorkCondition : public Serializable
     {
       public:
+        /// Stable Python-compatible name used by model archives.
+        static constexpr auto m_archive_name = archive_name(Serializable::m_archive_name, "WorkCondition");
+
         /// Detaches this object's tensor attributes for the solver cleanup traversal.
         ///
         /// @param[in,out] p_graph Traversal retaining object identities and shared storage.

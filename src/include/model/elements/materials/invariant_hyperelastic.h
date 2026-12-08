@@ -13,6 +13,9 @@ namespace torchfea
     class InvariantHyperelastic : public Materials_Base
     {
       public:
+        /// Stable Python-compatible name used by model archives.
+        static constexpr auto m_archive_name = archive_name(Materials_Base::m_archive_name, "_InvariantHyperelastic");
+
         /// Python constitutive model type code.
         static constexpr int m_type = 1;
         /// Evaluates energy using invariants computed from F.

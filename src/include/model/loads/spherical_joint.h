@@ -8,6 +8,9 @@ namespace torchfea
     class SphericalJoint : public PenaltyJoint
     {
     public:
+        /// Stable Python-compatible name used by model archives.
+        static constexpr auto m_archive_name = archive_name(PenaltyJoint::m_archive_name, "SphericalJoint");
+
         /// Constructs a joint between two reference points.
         ///
         /// @param[in] p_rp_name1 First reference point name.
@@ -15,14 +18,6 @@ namespace torchfea
         /// @param[in] p_connection_point Initial global anchor coordinates [3].
         /// @param[in] p_k Finite positive penalty stiffness.
         using PenaltyJoint::PenaltyJoint;
-
-        /// Returns the Python class name for registration.
-        ///
-        /// @return Class name with static storage duration.
-        std::string_view class_name() const noexcept override
-        {
-            return "SphericalJoint";
-        }
 
     private:
         /// Projects motion onto the penalized components.

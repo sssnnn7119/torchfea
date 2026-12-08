@@ -9,6 +9,9 @@ namespace torchfea
     class BaseSolver : public Serializable
     {
       public:
+        /// Stable Python-compatible name used by model archives.
+        static constexpr auto m_archive_name = archive_name(Serializable::m_archive_name, "BaseSolver");
+
         /// Retains the assembly used by subsequent solves.
         ///
         /// @param[in] p_assembly Assembly that owns the model registries and coordinate layout.

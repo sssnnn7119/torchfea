@@ -48,6 +48,7 @@ def reference(directory, executable):
     c.solver = fe.solver.StaticImplicitSolver()
     c.save_model(directory / "python-model.npz")
     with np.load(directory / "python-model.npz", allow_pickle=True) as archive:
+        assert "source_code" in archive.files
         data = archive["data"]
         solver = data[0]["solver"][0]
         for field in ("initial_increment", "maximum_increment", "minimum_increment",
@@ -87,7 +88,32 @@ def reference(directory, executable):
         np.savez_compressed(directory / "old-result.npz", **{k: data[k] for k in data if k != "compatibility_hash"})
         np.savez_compressed(directory / "no-condition.npz", **{k: data[k] for k in data if k != "work_conditions"},
                             work_conditions=np.array(None, dtype=object))
+    class ScaledPressure(fe.loads.Pressure):
+        _serialized_attributes = [*fe.loads.Pressure._serialized_attributes, "scale"]
+
+        def get_stiffness(self, *args, **kwargs):
+            entries = super().get_stiffness(*args, **kwargs)
+            return tuple(v * self.scale if i % 2 else v for i, v in enumerate(entries))
+
+        def get_potential_energy(self, RGC):
+            return self.scale * super().get_potential_energy(RGC)
+
+    custom = fe.load_model(directory / "python-model.npz")
+    pressure = ScaledPressure("instance", "top", .025)
+    pressure.scale = 2.
+    custom.assembly._loads["pressure"] = pressure
+    custom.save_model(directory / "custom-python.npz")
+    custom = fe.load_model(directory / "custom-python.npz")
+    expected = custom.solve(if_initialize=False)
+    assert expected.converged
+    (directory / "custom-hash").write_text(custom.get_model_hash())
+    np.savetxt(directory / "custom-displacement", expected.GC.detach().numpy())
     subprocess.run([executable, directory], check=True)
+    restored = fe.load_model(directory / "custom-cpp.npz")
+    assert type(restored.assembly._loads["pressure"]) is ScaledPressure
+    assert restored.assembly._loads["pressure"].scale == 2.
+    assert restored.get_model_hash() == custom.get_model_hash()
+    assert torch.allclose(restored.solve(if_initialize=False).GC, expected.GC, atol=1e-10, rtol=1e-9)
     with np.load(directory / "native-materials.npz", allow_pickle=True) as archive:
         for material in materials:
             restored = type(material)._deserialize(archive[type(material).__name__].item())
@@ -103,8 +129,17 @@ def reference(directory, executable):
     assert loaded_result.work_conditions.load_enabled == condition.load_enabled
     assert torch.equal(loaded_result.work_conditions.load_info["pressure"], condition.load_info["pressure"])
     assert not loaded_result.if_factorized and not loaded_result.jacobian
-    with np.load(directory / "cpp-model.npz", allow_pickle=True) as model:
-        assert "class FEAController" in model["source_code"].item()["Serializable.FEAController"]
+    for name in ("cpp-model.npz", "custom-cpp.npz"):
+        with np.load(directory / name) as archive:
+            assert set(archive.files) == {"data", "model_hash"}
+
+    expected_names = {"Serializable"}
+    expected_names.update(
+        name for name, cls in fe.Serializable._subclasses.items()
+        if cls.__module__.startswith(("torchfea.model.", "torchfea.solver.", "torchfea.controller"))
+        and not cls.__module__.startswith("torchfea.solver.dynamic.")
+    )
+    assert set((directory / "builtin-names").read_text().splitlines()) == expected_names
 
 
 if __name__ == "__main__":

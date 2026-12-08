@@ -10,6 +10,9 @@ namespace torchfea
     class Yeoh : public InvariantHyperelastic
     {
       public:
+        /// Stable Python-compatible name used by model archives.
+        static constexpr auto m_archive_name = archive_name(InvariantHyperelastic::m_archive_name, "Yeoh");
+
         /// Initializes the material parameters.
         ///
         /// @param[in] p_c1 Linear Yeoh coefficient in stress units.

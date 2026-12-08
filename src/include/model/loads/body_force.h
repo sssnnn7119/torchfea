@@ -8,6 +8,9 @@ namespace torchfea
     class BodyForce : public ContinuousLoad
     {
     public:
+        /// Stable Python-compatible name used by model archives.
+        static constexpr auto m_archive_name = archive_name(ContinuousLoad::m_archive_name, "BodyForce");
+
         /// Constructs the BodyForce from the supplied model data.
         ///
         /// @param[in] p_instance_name Name of the instance containing the selected geometry.
@@ -15,13 +18,6 @@ namespace torchfea
         /// @param[in] p_force_density Global force per unit reference volume, in xyz order.
         BodyForce(std::string p_instance_name, std::string p_element_name,
                   const std::vector<double> &p_force_density = {0., 0., -9.81e-6});
-        /// Reports the Python class name used for automatic registry keys.
-        ///
-        /// @return Original class name, with static storage duration.
-        std::string_view class_name() const noexcept override
-        {
-            return "BodyForce";
-        }
         /// Binds the object to its model and initializes its coordinate indices.
         ///
         /// @param[in] p_assembly Assembly that owns the model registries and coordinate layout.

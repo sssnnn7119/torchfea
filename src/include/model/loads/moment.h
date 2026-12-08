@@ -8,18 +8,14 @@ namespace torchfea
     class Moment : public ContinuousLoad
     {
       public:
+        /// Stable Python-compatible name used by model archives.
+        static constexpr auto m_archive_name = archive_name(ContinuousLoad::m_archive_name, "Moment");
+
         /// Constructs the Moment from the supplied model data.
         ///
         /// @param[in] p_rp_name Name of the reference point in the assembly.
         /// @param[in] p_moment Three generalized moments conjugate to reference-point rotation.
         Moment(std::string p_rp_name, const std::vector<double> &p_moment);
-        /// Reports the Python class name used for automatic registry keys.
-        ///
-        /// @return Original class name, with static storage duration.
-        std::string_view class_name() const noexcept override
-        {
-            return "Moment";
-        }
         /// Accesses the generalized reference-point moment.
         ///
         /// @return Three generalized moments conjugate to reference-point rotation.

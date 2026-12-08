@@ -11,6 +11,9 @@ namespace torchfea
     class NeoHookean : public Materials_Base
     {
       public:
+        /// Stable Python-compatible name used by model archives.
+        static constexpr auto m_archive_name = archive_name(Materials_Base::m_archive_name, "NeoHookean");
+
         /// Initializes the material parameters.
         ///
         /// @param[in] p_mu Shear modulus or Ogden shear coefficients, in stress units.

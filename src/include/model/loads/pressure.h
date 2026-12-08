@@ -9,6 +9,9 @@ namespace torchfea
     class Pressure : public ContinuousLoad
     {
     public:
+        /// Stable Python-compatible name used by model archives.
+        static constexpr auto m_archive_name = archive_name(ContinuousLoad::m_archive_name, "Pressure");
+
         /// Creates a uniform pressure load on a named surface set.
         ///
         /// @param[in] p_instance_name Name of the loaded instance.
@@ -16,13 +19,6 @@ namespace torchfea
         /// @param[in] p_pressure Pressure in force per unit deformed area.
         Pressure(std::string p_instance_name, std::string p_surface_set, double p_pressure);
 
-        /// Returns the Python class name for registration.
-        ///
-        /// @return Class name with static storage duration.
-        std::string_view class_name() const noexcept override
-        {
-            return "Pressure";
-        }
         /// Reads pressure magnitude.
         ///
         /// @return View of the stored pressure magnitude.

@@ -8,18 +8,14 @@ namespace torchfea
     class Concentrate_Force : public ContinuousLoad
     {
     public:
+        /// Stable Python-compatible name used by model archives.
+        static constexpr auto m_archive_name = archive_name(ContinuousLoad::m_archive_name, "Concentrate_Force");
+
         /// Constructs the Concentrate_Force from the supplied model data.
         ///
         /// @param[in] p_rp_name Name of the reference point in the assembly.
         /// @param[in] p_force Three global Cartesian force components.
         Concentrate_Force(std::string p_rp_name, const std::vector<double> &p_force);
-        /// Reports the Python class name used for automatic registry keys.
-        ///
-        /// @return Original class name, with static storage duration.
-        std::string_view class_name() const noexcept override
-        {
-            return "Concentrate_Force";
-        }
         /// Accesses the global reference-point force.
         ///
         /// @return Three global Cartesian force components.

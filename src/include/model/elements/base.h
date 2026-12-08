@@ -37,6 +37,9 @@ namespace torchfea
     class BaseElement : public Serializable
     {
       public:
+        /// Stable Python-compatible name used by model archives.
+        static constexpr auto m_archive_name = archive_name(Serializable::m_archive_name, "BaseElement");
+
 
         /// Returns the assigned density tensor with its autograd history.
         ///

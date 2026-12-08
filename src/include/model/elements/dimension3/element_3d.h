@@ -13,6 +13,9 @@ namespace torchfea
     class Element_3D : public BaseElement
     {
       public:
+        /// Stable Python-compatible name used by model archives.
+        static constexpr auto m_archive_name = archive_name(BaseElement::m_archive_name, "Element_3D");
+
         /// Initializes quadrature, shape derivatives and the sparse assembly maps.
         ///
         /// @param[in] p_nodes Nodal coordinates [node, xyz].

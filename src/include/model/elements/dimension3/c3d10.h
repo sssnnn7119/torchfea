@@ -6,6 +6,9 @@ namespace torchfea
     class C3D10 : public Element_3D
     {
       public:
+        /// Stable Python-compatible name used by model archives.
+        static constexpr auto m_archive_name = archive_name(Element_3D::m_archive_name, "C3D10");
+
         /// Constructs a C3D10 block from element tags and connectivity.
         ///
         /// @param[in] p_elems_index Element tags in connectivity row order.

@@ -8,6 +8,9 @@ namespace torchfea
     class Penalty_DoF : public ContinuousLoad
     {
       public:
+        /// Stable Python-compatible name used by model archives.
+        static constexpr auto m_archive_name = archive_name(ContinuousLoad::m_archive_name, "Penalty_DoF");
+
         /// Constructs the Penalty_DoF from the supplied model data.
         ///
         /// @param[in] p_obj_name Name of the object whose local coordinate is selected.
@@ -18,13 +21,6 @@ namespace torchfea
         ///     registries.
         Penalty_DoF(std::string p_obj_name, int64_t p_s, double p_target, double p_k,
                     std::string p_obj_type = "auto");
-        /// Reports the Python class name used for automatic registry keys.
-        ///
-        /// @return Original class name, with static storage duration.
-        std::string_view class_name() const noexcept override
-        {
-            return "Penalty_DoF";
-        }
         /// Binds the object to its model and initializes its coordinate indices.
         ///
         /// @param[in] p_assembly Assembly that owns the model registries and coordinate layout.

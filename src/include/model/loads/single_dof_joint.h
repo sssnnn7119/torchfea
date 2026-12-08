@@ -8,6 +8,9 @@ namespace torchfea
     class SingleDoFJoint : public PenaltyJoint
     {
     public:
+        /// Stable Python-compatible name used by model archives.
+        static constexpr auto m_archive_name = archive_name(PenaltyJoint::m_archive_name, "SingleDoFJoint");
+
         /// Constructs a joint between two reference points.
         ///
         /// @param[in] p_rp_name1 First reference point name.
@@ -19,13 +22,6 @@ namespace torchfea
                        const torch::Tensor &p_connection_point, const torch::Tensor &p_free_direction,
                        double p_k);
 
-        /// Returns the Python class name for registration.
-        ///
-        /// @return Class name with static storage duration.
-        std::string_view class_name() const noexcept override
-        {
-            return "SingleDoFJoint";
-        }
         /// Reads allowed relative-motion direction.
         ///
         /// @return View of the stored allowed relative-motion direction.

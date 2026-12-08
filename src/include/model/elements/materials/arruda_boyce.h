@@ -10,6 +10,9 @@ namespace torchfea
     class ArrudaBoyce : public InvariantHyperelastic
     {
       public:
+        /// Stable Python-compatible name used by model archives.
+        static constexpr auto m_archive_name = archive_name(InvariantHyperelastic::m_archive_name, "ArrudaBoyce");
+
         /// Initializes the material parameters.
         ///
         /// @param[in] p_mu Shear modulus or Ogden shear coefficients, in stress units.

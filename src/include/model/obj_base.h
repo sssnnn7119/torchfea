@@ -12,13 +12,9 @@ namespace torchfea
     class BaseObj : public Serializable
     {
       public:
-        /// Reports the Python class name used for automatic registry keys.
-        ///
-        /// @return Original class name, with static storage duration.
-        virtual std::string_view class_name() const noexcept
-        {
-            return "BaseObj";
-        }
+        /// Stable Python-compatible name used by model archives.
+        static constexpr auto m_archive_name = archive_name(Serializable::m_archive_name, "BaseObj");
+
         /// Records the full-coordinate block allocated to this object.
         ///
         /// @param[in] p_index Zero-based index allocated to this object's coordinate block.

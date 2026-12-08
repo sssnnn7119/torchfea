@@ -5,8 +5,6 @@
 #include "detail/tensor_graph.h"
 #include "detail/serialization.h"
 
-#include <fstream>
-
 #include <stdexcept>
 
 namespace torchfea
@@ -115,17 +113,10 @@ namespace torchfea
             this->m_solver->m_assembly->m_device = p_device;
         }
     }
-    void FEAController::save_model(const std::filesystem::path &p_path,
-                                   const bool p_if_save_source_code) const
+    void FEAController::save_model(const std::filesystem::path &p_path) const
     {
         const auto model_hash = this->get_model_hash();
-        std::map<std::string, c10::IValue> save_data{{"data", this->_serialize()},
-                                                     {"model_hash", model_hash}};
-        if (p_if_save_source_code)
-        {
-            save_data["source_code"] = Serializable::_subclass_source_code();
-        }
-        detail::savez_compressed(p_path, save_data);
+        detail::savez_compressed(p_path, {{"data", this->_serialize()}, {"model_hash", model_hash}});
     }
     std::shared_ptr<FEAController> load_model(const std::filesystem::path &p_path)
     {
@@ -170,26 +161,6 @@ namespace torchfea
             throw std::invalid_argument("The model archive contains an empty model hash.");
         }
         return controller;
-    }
-    void retrieve_source_code(const std::filesystem::path &p_path, const std::filesystem::path &p_path_out)
-    {
-        const auto loaded = detail::load_npz(p_path);
-        if (!loaded.contains("source_code"))
-        {
-            throw std::invalid_argument("The .npz file does not contain 'source_code' key.");
-        }
-        const auto source_code = loaded.at("source_code").toGenericDict();
-        std::string result;
-        for (const auto &item : source_code)
-        {
-            result += "#========= Source code for " + item.key().toStringRef() + " =========#\n";
-            result += item.value().toStringRef() + "\n\n";
-        }
-        std::ofstream f;
-        f.exceptions(std::ios::badbit | std::ios::failbit);
-        f.open(p_path_out, std::ios::binary);
-        f << result;
-        f.close();
     }
     inp::FEA_INP FEAController::to_inp(const bool p_nlgeom, const double p_initial_increment,
                                        const double p_minimum_increment, const double p_maximum_increment,

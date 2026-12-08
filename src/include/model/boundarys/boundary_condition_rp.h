@@ -8,18 +8,14 @@ namespace torchfea
     class Boundary_Condition_RP : public BaseBoundary
     {
       public:
+        /// Stable Python-compatible name used by model archives.
+        static constexpr auto m_archive_name = archive_name(BaseBoundary::m_archive_name, "Boundary_Condition_RP");
+
         /// Constructs the Boundary_Condition_RP from the supplied model data.
         ///
         /// @param[in] p_rp_name Name of the reference point in the assembly.
         /// @param[in] p_indexDoF Zero-based local component indices to prescribe.
         Boundary_Condition_RP(std::string p_rp_name, std::vector<int64_t> p_indexDoF = {0, 1, 2, 3, 4, 5});
-        /// Reports the Python class name used for automatic registry keys.
-        ///
-        /// @return Original class name, with static storage duration.
-        std::string_view class_name() const noexcept override
-        {
-            return "Boundary_Condition_RP";
-        }
         /// Binds the object to its model and initializes its coordinate indices.
         ///
         /// @param[in] p_assembly Assembly that owns the model registries and coordinate layout.

@@ -8,6 +8,9 @@ namespace torchfea
     class ContactSelf : public ContactBase
     {
     public:
+        /// Stable Python-compatible name used by model archives.
+        static constexpr auto m_archive_name = archive_name(ContactBase::m_archive_name, "ContactSelf");
+
         /// Configures the contact search and penalty potential.
         ///
         /// @param[in] p_instance_name Instance containing the self-contact faces.
@@ -29,14 +32,6 @@ namespace torchfea
                     double p_penalty_start_g = -0.8, double p_penalty_end_g = -0.85,
                     double p_penalty_threshold_h = 1.5, double p_penalty_ratio_h = 0.9,
                     double p_mesh_size = 1.0, int64_t p_pair_batch_size = 256);
-
-        /// Returns the Python class name for registration.
-        ///
-        /// @return Class name with static storage duration.
-        std::string_view class_name() const noexcept override
-        {
-            return "ContactSelf";
-        }
 
         /// Resolves model references and prepares global coordinate indices.
         ///

@@ -10,6 +10,9 @@ namespace torchfea
     class Spring_RP_RP : public BaseLoad
     {
     public:
+        /// Stable Python-compatible name used by model archives.
+        static constexpr auto m_archive_name = archive_name(BaseLoad::m_archive_name, "Spring_RP_RP");
+
         /// Creates an axial spring between two reference points.
         ///
         /// @param[in] p_rp_name1 First reference point name.
@@ -19,13 +22,6 @@ namespace torchfea
         Spring_RP_RP(std::string p_rp_name1, std::string p_rp_name2, double p_k,
                      std::optional<double> p_rest_length = {});
 
-        /// Returns the Python class name for registration.
-        ///
-        /// @return Class name with static storage duration.
-        std::string_view class_name() const noexcept override
-        {
-            return "Spring_RP_RP";
-        }
         /// Reads axial stiffness.
         ///
         /// @return View of the stored axial stiffness.

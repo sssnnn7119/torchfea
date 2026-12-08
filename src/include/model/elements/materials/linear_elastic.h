@@ -11,6 +11,9 @@ namespace torchfea
     class LinearElastic : public Materials_Base
     {
       public:
+        /// Stable Python-compatible name used by model archives.
+        static constexpr auto m_archive_name = archive_name(Materials_Base::m_archive_name, "LinearElastic");
+
         /// Initialize a linear elastic material for large deformation.
         ///
         /// @param[in] p_E Young's modulus in stress units.

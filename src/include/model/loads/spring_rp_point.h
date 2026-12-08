@@ -10,6 +10,9 @@ namespace torchfea
     class Spring_RP_Point : public BaseLoad
     {
     public:
+        /// Stable Python-compatible name used by model archives.
+        static constexpr auto m_archive_name = archive_name(BaseLoad::m_archive_name, "Spring_RP_Point");
+
         /// Creates a spring attached to a fixed point.
         ///
         /// @param[in] p_rp_name Name of the moving reference point.
@@ -18,14 +21,6 @@ namespace torchfea
         /// @param[in] p_rest_length Unstretched length. Omission uses the initial separation.
         Spring_RP_Point(std::string p_rp_name, const std::vector<double> &p_point, double p_k,
                         std::optional<double> p_rest_length = {});
-
-        /// Returns the Python class name for registration.
-        ///
-        /// @return Class name with static storage duration.
-        std::string_view class_name() const noexcept override
-        {
-            return "Spring_RP_Point";
-        }
 
         /// Resolves model references and prepares global coordinate indices.
         ///

@@ -11,6 +11,9 @@ namespace torchfea
     class ContactBase : public BaseLoad
     {
     public:
+        /// Stable Python-compatible name used by model archives.
+        static constexpr auto m_archive_name = archive_name(BaseLoad::m_archive_name, "ContactBase");
+
         /// Configures the contact search and penalty potential.
         ///
         /// @param[in] p_penalty_distance_f Exponential penalty amplitude.
@@ -26,13 +29,6 @@ namespace torchfea
                     double p_penalty_threshold_h = 1.5, double p_penalty_ratio_h = 0.9,
                     double p_mesh_size = 1.0, int64_t p_pair_batch_size = 256);
 
-        /// Returns the Python class name for registration.
-        ///
-        /// @return Class name with static storage duration.
-        std::string_view class_name() const noexcept override
-        {
-            return "ContactBase";
-        }
         /// Reads the exponential penalty amplitude.
         ///
         /// @return Scalar view into the parameter vector.

@@ -14,6 +14,9 @@ namespace torchfea
     class Instance : public BaseObj
     {
       public:
+        /// Stable Python-compatible name used by model archives.
+        static constexpr auto m_archive_name = archive_name(BaseObj::m_archive_name, "Instance");
+
         /// Constructs the Instance from the supplied model data.
         ///
         /// @param[in] p_part_name Name of the shared part referenced by the instance.
@@ -21,13 +24,6 @@ namespace torchfea
         /// @param[in] p_rotation Rotation vector [3] in radians. When omitted, the rotation is zero.
         explicit Instance(std::string p_part_name, const torch::Tensor &p_translation = {},
                           const torch::Tensor &p_rotation = {});
-        /// Reports the Python class name used for automatic registry keys.
-        ///
-        /// @return Original class name, with static storage duration.
-        std::string_view class_name() const noexcept override
-        {
-            return "Instance";
-        }
         /// Accesses the name of the part's exterior surface.
         ///
         /// @return Name of the linked part's exterior surface.

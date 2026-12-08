@@ -18,6 +18,9 @@ namespace torchfea
     class Assembly : public Serializable
     {
       public:
+        /// Stable Python-compatible name used by model archives.
+        static constexpr auto m_archive_name = archive_name(Serializable::m_archive_name, "Assembly");
+
         /// Constructs the Assembly from the supplied model data.
         ///
         /// @param[in] p_device LibTorch device for assembly coordinates and assembled residuals.

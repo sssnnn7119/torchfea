@@ -43,6 +43,9 @@ namespace torchfea
     class Part : public Serializable
     {
       public:
+        /// Stable Python-compatible name used by model archives.
+        static constexpr auto m_archive_name = archive_name(Serializable::m_archive_name, "Part");
+
         /// Constructs a part with its original node tensor.
         ///
         /// @param[in] p_nodes Nodal coordinates [node, xyz].

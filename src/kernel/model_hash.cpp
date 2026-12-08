@@ -339,10 +339,22 @@ namespace torchfea
             }
             return result;
         }
+        bool has_class(const std::string &p_chain, const std::string_view p_name)
+        {
+            for (auto pos = p_chain.find(p_name); pos != p_chain.npos; pos = p_chain.find(p_name, pos + 1))
+            {
+                const auto end = pos + p_name.size();
+                if (end == p_chain.size() || p_chain[end] == '.')
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
         bool skips_enabled(const std::string &p_class)
         {
-            return p_class.ends_with(".Couple") || p_class.ends_with(".Pressure") ||
-                   p_class.ends_with(".Penalty_DoF") || p_class.find("._PenaltyJoint.") != p_class.npos ||
+            return has_class(p_class, ".Couple") || has_class(p_class, ".Pressure") ||
+                   has_class(p_class, ".Penalty_DoF") || p_class.find("._PenaltyJoint.") != p_class.npos ||
                    p_class.find(".ContactBase.") != p_class.npos;
         }
         c10::IValue _canonical_serialized(const c10::IValue &p_value, const std::string &p_key,
@@ -384,7 +396,8 @@ namespace torchfea
                     {
                         const auto &item_key = field.key().toStringRef();
                         const auto item = field.value();
-                        if (item_key == "_RGC_requirements" || (item_key == "enabled" && skips_enabled(tag)))
+                        if (item_key == "_RGC_requirements" ||
+                            (item_key == "enabled" && detail::tag(item) == "NoneType" && skips_enabled(tag)))
                         {
                             continue;
                         }
@@ -396,7 +409,7 @@ namespace torchfea
                             }
                             continue;
                         }
-                        if (tag.ends_with(".LinearElastic") && (item_key == "lambda_" || item_key == "mu"))
+                        if (has_class(tag, ".LinearElastic") && (item_key == "lambda_" || item_key == "mu"))
                         {
                             continue;
                         }
@@ -405,7 +418,7 @@ namespace torchfea
                         {
                             continue;
                         }
-                        if (tag.ends_with(".FEAController") && item_key == "cad")
+                        if (has_class(tag, ".FEAController") && item_key == "cad")
                         {
                             auto cad_parts = _tagged_payload(item, "dict");
                             if (cad_parts.isNone() && detail::payload(item).isGenericDict())

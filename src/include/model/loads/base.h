@@ -8,16 +8,12 @@ namespace torchfea
     class BaseLoad : public BaseObj
     {
       public:
+        /// Stable Python-compatible name used by model archives.
+        static constexpr auto m_archive_name = archive_name(BaseObj::m_archive_name, "BaseLoad");
+
         /// Initializes empty global load entries and a float64 parameter vector.
         BaseLoad();
 
-        /// Reports the Python class name used for automatic registry keys.
-        ///
-        /// @return Original class name, with static storage duration.
-        std::string_view class_name() const noexcept override
-        {
-            return "BaseLoad";
-        }
         /// Binds the object to its model and initializes its coordinate indices.
         ///
         /// @param[in] p_assembly Assembly that owns the model registries and coordinate layout.
