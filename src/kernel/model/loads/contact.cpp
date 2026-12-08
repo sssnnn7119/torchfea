@@ -35,12 +35,10 @@ namespace torchfea
     {
         const auto first = this->assembly()->get_instance(this->m_instance_name1);
         const auto second = this->assembly()->get_instance(this->m_instance_name2);
-        p_RGC_remain_index.at(first->m_RGC_index)
-            .index_put_({std::get<0>(torch::_unique(this->m_surface_element1->m_elems.flatten())).cpu()},
-                        true);
-        p_RGC_remain_index.at(second->m_RGC_index)
-            .index_put_({std::get<0>(torch::_unique(this->m_surface_element2->m_elems.flatten())).cpu()},
-                        true);
+        auto &first_mask = p_RGC_remain_index.at(first->m_RGC_index);
+        first_mask.index_fill_(0, this->m_surface_element1->m_elems.flatten().to(first_mask.device(), torch::kLong), true);
+        auto &second_mask = p_RGC_remain_index.at(second->m_RGC_index);
+        second_mask.index_fill_(0, this->m_surface_element2->m_elems.flatten().to(second_mask.device(), torch::kLong), true);
         return p_RGC_remain_index;
     }
 } // namespace torchfea

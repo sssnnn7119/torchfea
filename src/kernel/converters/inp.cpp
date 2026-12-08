@@ -3,6 +3,7 @@
 #include "model/elements/elements.h"
 #include "model/elements/materials/linear_elastic.h"
 #include "model/elements/materials/neo_hookean.h"
+#include "detail/element_label_rows.h"
 #include "detail/inp_text.h"
 
 #include <algorithm>
@@ -86,9 +87,7 @@ namespace torchfea
                 {
                     const auto &section = source.m_sections[region];
                     const auto indices =
-                        torch::nonzero(
-                            torch::isin(element_labels, source.element_set_labels(section->m_element_set)))
-                            .ravel();
+                        detail::element_label_rows(element_labels, source.element_set_labels(section->m_element_set));
                     if (!indices.numel())
                     {
                         continue;

@@ -1,9 +1,11 @@
 #include "model/elements/dimension3/element_3d.h"
 
+#include "detail/element_label_rows.h"
 #include "detail/tensor_graph.h"
 
 #include <algorithm>
-#include <map>
+#include <c10/util/hash.h>
+#include <unordered_map>
 
 namespace torchfea
 {
@@ -269,54 +271,97 @@ namespace torchfea
     {
         this->BaseElement::initialize(p_nodes);
         this->_pre_load_gaussian(p_nodes);
-        const auto index0_ =
-            torch::stack({this->m_elems.cpu()
-                              .t()
-                              .reshape({this->m_cls.m_num_nodes_per_elem, 1, 1, 1, -1})
-                              .repeat({1, 3, this->m_cls.m_num_nodes_per_elem, 3, 1}),
-                          torch::arange(3, torch::kCPU)
-                              .reshape({1, 3, 1, 1, 1})
-                              .repeat({this->m_cls.m_num_nodes_per_elem, 1, this->m_cls.m_num_nodes_per_elem,
-                                       3, this->m_elems.size(0)}),
-                          this->m_elems.cpu()
-                              .t()
-                              .reshape({1, 1, this->m_cls.m_num_nodes_per_elem, 1, -1})
-                              .repeat({this->m_cls.m_num_nodes_per_elem, 3, 1, 3, 1}),
-                          torch::arange(3, torch::kCPU)
-                              .reshape({1, 1, 1, 3, 1})
-                              .repeat({this->m_cls.m_num_nodes_per_elem, 3, this->m_cls.m_num_nodes_per_elem,
-                                       1, this->m_elems.size(0)})},
-                         0)
-                .reshape({4, -1});
-        auto index0 = torch::zeros({2, index0_.size(1)}, torch::kLong);
-        index0[0] = index0_[0] * 3 + index0_[1];
-        index0[1] = index0_[2] * 3 + index0_[3];
-        const auto scaler = index0.max() + 1;
-        const auto index1 = index0[0] * scaler + index0[1];
-        const auto index_sorted_matrix = index1.argsort();
-        const auto index2 = index1.index({index_sorted_matrix});
-        torch::Tensor index_unique;
-        std::tie(index_unique, this->m_index_matrix_coalesce, std::ignore) =
-            torch::unique_consecutive(index2, true);
-        auto inverse_index = torch::zeros_like(index_sorted_matrix, torch::kLong);
-        inverse_index.index_put_(
-            {index_sorted_matrix},
-            torch::arange(0, index_sorted_matrix.max().item<int64_t>() + 1, torch::kLong));
-        this->m_index_matrix_coalesce =
-            this->m_index_matrix_coalesce.index({inverse_index}).to(p_nodes.device());
-        this->m_indices_matrix = torch::zeros({2, index_unique.size(0)}, torch::kLong);
-        this->m_indices_matrix[1] = index_unique % scaler;
-        this->m_indices_matrix[0] = torch::floor_divide(index_unique, scaler);
-        this->m_indices_matrix = this->m_indices_matrix.to(p_nodes.device());
-        this->m_indices_force = this->m_elems.cpu()
-                                    .index({Slice(), Slice(0, this->m_cls.m_num_nodes_per_elem)})
-                                    .transpose(0, 1)
-                                    .unsqueeze(1)
-                                    .repeat({1, 3, 1});
-        this->m_indices_force *= 3;
-        this->m_indices_force.index({Slice(), 1, Slice()}) += 1;
-        this->m_indices_force.index({Slice(), 2, Slice()}) += 2;
-        this->m_indices_force = this->m_indices_force.flatten().to(p_nodes.device());
+        this->_initialize_assembly_indices(p_nodes);
+    }
+
+    void Element_3D::_initialize_assembly_indices(const torch::Tensor &p_nodes)
+    {
+        constexpr int64_t dim = 3;
+        const auto elems = this->m_elems.to(torch::kCPU, torch::kLong).resolve_neg().contiguous();
+        const auto num_local = this->m_cls.m_num_nodes_per_elem;
+        TORCH_CHECK(elems.dim() == 2 && elems.size(1) == num_local, "Unexpected solid element connectivity shape");
+        const auto num_elems = elems.size(0);
+        const auto num_nodes = p_nodes.size(0);
+        const auto connectivity = elems.const_data_ptr<int64_t>();
+
+        // Each connected node pair contributes a dense 3 x 3 block.
+        std::vector<std::vector<int64_t>> neighbors(num_nodes);
+        for (int64_t e = 0; e < num_elems; ++e)
+        {
+            const auto cell = connectivity + e * num_local;
+            for (int64_t a = 0; a < num_local; ++a)
+            {
+                TORCH_CHECK(cell[a] >= 0 && cell[a] < num_nodes, "Solid element node index out of range");
+                auto &row = neighbors[cell[a]];
+                row.insert(row.end(), cell, cell + num_local);
+            }
+        }
+
+        std::vector<int64_t> row_start(num_nodes + 1, 0);
+        for (int64_t node = 0; node < num_nodes; ++node)
+        {
+            auto &row = neighbors[node];
+            std::sort(row.begin(), row.end());
+            row.erase(std::unique(row.begin(), row.end()), row.end());
+            row_start[node + 1] = row_start[node] + dim * dim * static_cast<int64_t>(row.size());
+        }
+
+        const auto indices_matrix = torch::empty({2, row_start.back()}, elems.options());
+        const auto matrix_rows = indices_matrix[0].mutable_data_ptr<int64_t>();
+        const auto matrix_cols = indices_matrix[1].mutable_data_ptr<int64_t>();
+        for (int64_t node = 0; node < num_nodes; ++node)
+        {
+            auto slot = row_start[node];
+            for (int64_t i = 0; i < dim; ++i)
+            {
+                for (const auto neighbor : neighbors[node])
+                {
+                    for (int64_t j = 0; j < dim; ++j, ++slot)
+                    {
+                        matrix_rows[slot] = dim * node + i;
+                        matrix_cols[slot] = dim * neighbor + j;
+                    }
+                }
+            }
+        }
+
+        // Match Relement[a,i,e] and Ka_element[a,i,b,j,e] before scatter_add.
+        const auto indices_force = torch::empty({num_local, dim, num_elems}, elems.options());
+        const auto local_dofs = dim * num_local;
+        const auto index_matrix_coalesce = torch::empty({local_dofs, local_dofs, num_elems}, elems.options());
+        const auto force = indices_force.mutable_data_ptr<int64_t>();
+        const auto coalesce = index_matrix_coalesce.mutable_data_ptr<int64_t>();
+        for (int64_t a = 0; a < num_local; ++a)
+        {
+            for (int64_t e = 0; e < num_elems; ++e)
+            {
+                const auto cell = connectivity + e * num_local;
+                const auto node = cell[a];
+                const auto &row = neighbors[node];
+                const auto row_stride = dim * static_cast<int64_t>(row.size());
+                for (int64_t i = 0; i < dim; ++i)
+                {
+                    force[(dim * a + i) * num_elems + e] = dim * node + i;
+                }
+                for (int64_t b = 0; b < num_local; ++b)
+                {
+                    const auto column = std::lower_bound(row.begin(), row.end(), cell[b]) - row.begin();
+                    const auto first = row_start[node] + dim * column;
+                    for (int64_t i = 0; i < dim; ++i)
+                    {
+                        const auto local_pair = (dim * a + i) * local_dofs + dim * b;
+                        const auto entries = coalesce + local_pair * num_elems + e;
+                        for (int64_t j = 0; j < dim; ++j)
+                        {
+                            entries[j * num_elems] = first + i * row_stride + j;
+                        }
+                    }
+                }
+            }
+        }
+        this->m_indices_matrix = indices_matrix.to(p_nodes.device());
+        this->m_index_matrix_coalesce = index_matrix_coalesce.flatten().to(p_nodes.device());
+        this->m_indices_force = indices_force.flatten().to(p_nodes.device(), this->m_elems.scalar_type());
     }
 
     torch::Tensor Element_3D::get_potential_energy_density(const torch::Tensor &p_U) const
@@ -446,56 +491,41 @@ namespace torchfea
 
     torch::Tensor Element_3D::set_required_DoFs(torch::Tensor p_RGC_remain_index) const
     {
-        p_RGC_remain_index.index_put_({std::get<0>(torch::_unique(this->m_elems)).cpu()}, true);
+        p_RGC_remain_index.index_fill_(0, this->m_elems.flatten().to(p_RGC_remain_index.device(), torch::kLong), true);
         return p_RGC_remain_index;
     }
 
-    namespace
-    {
-        /// Builds the sorted node tuple used to count coincident faces.
-        std::vector<int64_t> sorted_face_nodes(const torch::Tensor &p_face)
-        {
-            const auto face = p_face.to(torch::kCPU, torch::kLong).contiguous();
-            const auto *nodes = static_cast<const int64_t *>(face.const_data_ptr());
-            std::vector<int64_t> result(nodes, nodes + face.numel());
-            std::sort(result.begin(), result.end());
-            return result;
-        }
-    } // namespace
-
     std::vector<std::pair<torch::Tensor, int64_t>> Element_3D::extract_boundary_surface_set() const
     {
+        const auto elems = this->m_elems.to(torch::kCPU, torch::kLong);
         const auto &face_defs = this->m_cls.m_surfaceid_map;
         const auto num_surfaces = this->m_cls.m_num_surfaces;
-        std::map<std::vector<int64_t>, int64_t> surface_counter;
+        const auto num_elems = elems.size(0);
+        auto exterior = torch::zeros({num_surfaces, num_elems}, torch::kBool);
+        auto *exterior_data = exterior.data_ptr<bool>();
+        std::unordered_map<std::vector<int64_t>, int64_t, c10::hash<std::vector<int64_t>>> first_face;
         for (int64_t sfidx = 0; sfidx < num_surfaces; ++sfidx)
         {
-            const auto face_nodes =
-                this->m_elems.index({Slice(), torch::tensor(face_defs.at(sfidx), torch::kLong)});
-            for (const auto &face : face_nodes.unbind())
+            const auto &columns = face_defs.at(sfidx);
+            const auto face_nodes = elems.index({Slice(), torch::tensor(columns, torch::kLong)}).contiguous();
+            const auto *nodes = face_nodes.const_data_ptr<int64_t>();
+            std::vector<int64_t> key(columns.size());
+            for (int64_t elemidx = 0; elemidx < num_elems; ++elemidx)
             {
-                const auto sorted_face = sorted_face_nodes(face);
-                surface_counter[sorted_face] += 1;
+                std::copy_n(nodes + elemidx * key.size(), key.size(), key.begin());
+                std::sort(key.begin(), key.end());
+                const auto [first, inserted] = first_face.try_emplace(key, sfidx * num_elems + elemidx);
+                // The first occurrence is exterior only until another element shares the face.
+                exterior_data[first->second] = inserted;
             }
         }
         std::vector<std::pair<torch::Tensor, int64_t>> surface_sets;
         for (int64_t sfidx = 0; sfidx < num_surfaces; ++sfidx)
         {
-            const auto face_nodes =
-                this->m_elems.index({Slice(), torch::tensor(face_defs.at(sfidx), torch::kLong)});
-            std::vector<int64_t> surf_now;
-            for (int64_t elemidx = 0; elemidx < face_nodes.size(0); ++elemidx)
+            const auto surf_now = torch::nonzero(exterior[sfidx]).flatten();
+            if (surf_now.numel())
             {
-                const auto face = face_nodes[elemidx];
-                const auto sorted_face = sorted_face_nodes(face);
-                if (surface_counter.at(sorted_face) == 1)
-                {
-                    surf_now.push_back(elemidx);
-                }
-            }
-            if (!surf_now.empty())
-            {
-                surface_sets.emplace_back(torch::tensor(surf_now, torch::kLong), sfidx);
+                surface_sets.emplace_back(surf_now, sfidx);
             }
         }
         return surface_sets;
@@ -503,8 +533,7 @@ namespace torchfea
     std::vector<std::shared_ptr<BaseSurface>> Element_3D::extract_surface(
         const int64_t p_surface_ind, const torch::Tensor &p_elems_ind) const
     {
-        const auto index_now =
-            torch::nonzero(torch::isin(this->m_elems_index.cpu(), p_elems_ind.cpu())).select(1, 0);
+        const auto index_now = detail::element_label_rows(this->m_elems_index, p_elems_ind);
         if (index_now.size(0) == 0)
         {
             return {};
@@ -512,9 +541,8 @@ namespace torchfea
         if (p_surface_ind >= 0 && p_surface_ind < this->m_cls.m_num_surfaces)
         {
             const auto face_elems =
-                this->m_elems.index({index_now})
-                    .index({Slice(),
-                            torch::tensor(this->m_cls.m_surfaceid_map.at(p_surface_ind), torch::kLong)});
+                this->m_elems.index({index_now.unsqueeze(1),
+                                     torch::tensor(this->m_cls.m_surfaceid_map.at(p_surface_ind), torch::kLong)});
             return {initialize_surfaces(face_elems)};
         }
         else

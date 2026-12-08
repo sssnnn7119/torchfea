@@ -49,13 +49,11 @@ namespace torchfea
         const auto shapeFun0 = torch::einsum("ab, gb->ga", {this->m_shape_function[0], pp});
         const auto shapeFun1 = torch::einsum("mab, gb->gma", {this->m_shape_function[1], pp});
         this->m_shape_function_gaussian = {shapeFun0, shapeFun1};
-        auto Jacobian = torch::zeros({this->m_num_gaussian, this->m_elems.size(0), 3, 2},
-                                     torch::TensorOptions().device(p_nodes.device()));
-        const auto shape_now = this->m_shape_function[1];
+        auto Jacobian = torch::zeros({this->m_num_gaussian, this->m_elems.size(0), 3, 2}, shapeFun1.options());
         for (int64_t i = 0; i < this->m_num_nodes_per_elem; ++i)
         {
-            Jacobian += torch::einsum("gb,mb,ei->geim", {pp, shape_now.index({Slice(), i}),
-                                                         p_nodes.index({this->m_elems.index({Slice(), i})})});
+            const auto nodes = p_nodes.index({this->m_elems.select(1, i)});
+            Jacobian += torch::einsum("gm,ei->geim", {shapeFun1.select(2, i), nodes});
         }
         this->m_det_Jacobian = torch::einsum("geim, gein->gemn", {Jacobian, Jacobian}).det().sqrt();
     }

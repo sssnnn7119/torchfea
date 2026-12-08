@@ -128,6 +128,10 @@ namespace torchfea
         ///
         /// @param[in] p_nodes Nodal coordinates [node, xyz].
         void _pre_load_gaussian(const torch::Tensor &p_nodes);
+        /// Builds the force indices, sorted stiffness coordinates and local-to-global scatter map.
+        ///
+        /// @param[in] p_nodes Nodal coordinates defining the global node count and destination device.
+        void _initialize_assembly_indices(const torch::Tensor &p_nodes);
         /// Differentiates the reference polynomial coefficients along one coordinate.
         ///
         /// @param[in] p_shape_function Coefficients of the reference interpolation polynomials.

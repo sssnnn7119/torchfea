@@ -41,9 +41,8 @@ namespace torchfea
         std::vector<torch::Tensor> &p_RGC_remain_index) const
     {
         const auto instance = this->assembly()->get_instance(this->m_instance_name);
-        p_RGC_remain_index.at(instance->m_RGC_index)
-            .index_put_({std::get<0>(torch::_unique(this->m_surface_element->m_elems.flatten())).cpu()},
-                        true);
+        auto &mask = p_RGC_remain_index.at(instance->m_RGC_index);
+        mask.index_fill_(0, this->m_surface_element->m_elems.flatten().to(mask.device(), torch::kLong), true);
         return p_RGC_remain_index;
     }
 

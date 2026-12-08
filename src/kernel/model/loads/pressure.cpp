@@ -29,50 +29,22 @@ namespace torchfea
         this->m_surface_element =
             p_assembly.get_instance(this->m_instance_name)->surfaces().get_elements(this->m_surface_set);
         std::vector<torch::Tensor> _Vdot_indices;
-        std::vector<torch::Tensor> _Vdot_2_indices;
-
-        for (size_t surf_ind = 0; surf_ind < this->m_surface_element.size(); ++surf_ind)
+        for (const auto &surf_elem : this->m_surface_element)
         {
-            const auto &surf_elem = this->m_surface_element[surf_ind];
             if (surf_elem->m_elems.size(0) == 0)
             {
                 continue;
             }
-
-            const auto Vdot_indices =
-                torch::stack({surf_elem->m_elems * 3, surf_elem->m_elems * 3 + 1, surf_elem->m_elems * 3 + 2},
-                             1)
-                    .to(torch::kLong);
-            auto Vdot_2_indices =
-                torch::stack({surf_elem->m_elems
-                                  .reshape({surf_elem->m_elems.size(0), 1, surf_elem->m_elems.size(1), 1, 1})
-                                  .repeat({1, 3, 1, 3, surf_elem->m_elems.size(1)})
-                                  .flatten(),
-                              torch::arange(3, surf_elem->m_elems.device())
-                                  .reshape({1, 3, 1, 1, 1})
-                                  .repeat({surf_elem->m_elems.size(0), 1, surf_elem->m_elems.size(1), 3,
-                                           surf_elem->m_elems.size(1)})
-                                  .flatten(),
-                              surf_elem->m_elems
-                                  .reshape({surf_elem->m_elems.size(0), 1, 1, 1, surf_elem->m_elems.size(1)})
-                                  .repeat({1, 3, surf_elem->m_elems.size(1), 3, 1})
-                                  .flatten(),
-                              torch::arange(3, surf_elem->m_elems.device())
-                                  .reshape({1, 1, 1, 3, 1})
-                                  .repeat({surf_elem->m_elems.size(0), 3, surf_elem->m_elems.size(1), 1,
-                                           surf_elem->m_elems.size(1)})
-                                  .flatten()},
-                             0)
-                    .to(torch::kLong);
-            Vdot_2_indices =
-                torch::stack(
-                    {Vdot_2_indices[0] * 3 + Vdot_2_indices[1], Vdot_2_indices[2] * 3 + Vdot_2_indices[3]}, 0)
-                    .to(torch::kLong);
-            _Vdot_indices.push_back(Vdot_indices);
-            _Vdot_2_indices.push_back(Vdot_2_indices);
+            const auto nodes = surf_elem->m_elems.to(torch::kLong);
+            const auto components = torch::arange(3, nodes.options()).view({1, 3, 1});
+            _Vdot_indices.push_back(nodes.unsqueeze(1) * 3 + components + index_offset);
         }
-        this->m_Vdot_indices = torch::cat(_Vdot_indices, 0) + index_offset;
-        this->m_Vdot_2_indices = torch::cat(_Vdot_2_indices, 1) + index_offset;
+        this->m_Vdot_indices = _Vdot_indices.size() == 1 ? _Vdot_indices.front() : torch::cat(_Vdot_indices);
+        const auto dofs = this->m_Vdot_indices.flatten(1);
+        auto pairs = torch::empty({2, dofs.size(0), dofs.size(1), dofs.size(1)}, dofs.options());
+        pairs[0].copy_(dofs.unsqueeze(2));
+        pairs[1].copy_(dofs.unsqueeze(1));
+        this->m_Vdot_2_indices = pairs.view({2, -1});
     }
     std::vector<torch::Tensor> Pressure::_get_stiffness(const std::vector<torch::Tensor> &p_RGC,
                                                         const bool p_if_onlyforce) const
@@ -159,12 +131,10 @@ namespace torchfea
     std::vector<torch::Tensor> &Pressure::set_required_DoFs(
         std::vector<torch::Tensor> &p_RGC_remain_index) const
     {
-        for (size_t surf_ind = 0; surf_ind < this->m_surface_element.size(); ++surf_ind)
+        auto &mask = p_RGC_remain_index.at(this->m_load_index);
+        for (const auto &surf_elem : this->m_surface_element)
         {
-            p_RGC_remain_index.at(this->m_load_index)
-                .index_put_(
-                    {std::get<0>(torch::_unique(this->m_surface_element[surf_ind]->m_elems.flatten())).cpu()},
-                    true);
+            mask.index_fill_(0, surf_elem->m_elems.flatten().to(mask.device(), torch::kLong), true);
         }
         return p_RGC_remain_index;
     }

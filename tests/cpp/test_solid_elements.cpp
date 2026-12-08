@@ -51,6 +51,27 @@ namespace
         TORCH_CHECK(torch::equal(part.structural_force(U)[1], torch::cat({second_force, first_force})));
     }
 
+    /// Checks face multiplicity, midside nodes and selection in connectivity order.
+    void check_surface_selection()
+    {
+        const auto elems = torch::tensor({{0, 1, 2, 3}, {3, 2, 1, 4}, {1, 2, 3, 5}});
+        const auto block = std::make_shared<torchfea::C3D4>(torch::tensor({9, 7, 7}), elems);
+        const auto boundary = block->extract_boundary_surface_set();
+        TORCH_CHECK(boundary.size() == 4);
+        TORCH_CHECK(boundary[0].second == 0 && torch::equal(boundary[0].first, torch::tensor({0})));
+        TORCH_CHECK(boundary[2].second == 2 && torch::equal(boundary[2].first, torch::tensor({1, 2})));
+        const auto selected = block->extract_surface(0, torch::tensor({8, 7, 7}));
+        TORCH_CHECK(selected.size() == 1);
+        TORCH_CHECK(torch::equal(selected.front()->m_elems, torch::tensor({{3, 1, 2}, {1, 3, 2}})));
+        TORCH_CHECK(block->extract_surface(0, torch::empty({0}, torch::kLong)).empty());
+
+        const auto quadratic = std::dynamic_pointer_cast<torchfea::Element_3D>(torchfea::initialize_element(
+            "C3D10", torch::tensor({1, 2}),
+            torch::tensor({{0, 1, 2, 3, 4, 5, 6, 7, 8, 9}, {0, 1, 2, 10, 11, 5, 6, 12, 13, 14}})));
+        const auto faces = quadratic->extract_boundary_surface_set();
+        TORCH_CHECK(faces.size() == 4 && torch::equal(faces.front().first, torch::tensor({0, 1})));
+    }
+
     /// Checks energy, force and tangent for two contributions sharing nodal degrees of freedom.
     void check_block(const std::string &p_type, const torch::Tensor &p_nodes)
     {
@@ -134,6 +155,7 @@ int main()
 {
     c10::set_default_dtype(c10::scalarTypeToTypeMeta(at::kDouble));
     const auto tet = torch::tensor({{0., 0., 0.}, {1., 0., 0.}, {0., 1., 0.}, {0., 0., 1.}});
+    check_surface_selection();
     check_registration_order(tet);
     const auto wedge = torch::tensor(
         {{0., 0., -1.}, {1., 0., -1.}, {0., 1., -1.}, {0., 0., 1.}, {1., 0., 1.}, {0., 1., 1.}});
