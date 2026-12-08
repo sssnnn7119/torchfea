@@ -6,7 +6,8 @@ namespace torchfea
 {
     using torch::indexing::Slice;
 
-    NeoHookean::NeoHookean(MaterialParameter p_mu, MaterialParameter p_kappa)
+    NeoHookean::NeoHookean(std::variant<double, torch::Tensor> p_mu,
+                           std::variant<double, torch::Tensor> p_kappa)
     {
         this->m_type = 1;
         if (std::holds_alternative<double>(p_mu))
@@ -26,7 +27,7 @@ namespace torchfea
         return this->m_mu;
     }
 
-    void NeoHookean::mu(MaterialParameter p_value)
+    void NeoHookean::mu(std::variant<double, torch::Tensor> p_value)
     {
         if (std::holds_alternative<double>(p_value))
         {
@@ -40,7 +41,7 @@ namespace torchfea
         return this->m_kappa;
     }
 
-    void NeoHookean::kappa(MaterialParameter p_value)
+    void NeoHookean::kappa(std::variant<double, torch::Tensor> p_value)
     {
         if (std::holds_alternative<double>(p_value))
         {

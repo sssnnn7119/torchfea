@@ -3,6 +3,11 @@
 #include "solver/static/result.h"
 
 #include <functional>
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
 namespace torchfea
 {
     /// Solves static equilibrium by Newton iteration, line search and load cutback.
@@ -43,8 +48,8 @@ namespace torchfea
         /// @param[in] p_load_names Ordered names of loads to differentiate. Omission selects all
         ///     registered loads.
         /// @return Load name to displacement derivative [n_free, load_parameter_count].
-        LoadJacobian get_jacobian(StaticResult &p_result,
-                                  std::optional<std::vector<std::string>> p_load_names = {});
+        std::map<std::string, torch::Tensor> get_jacobian(
+            StaticResult &p_result, std::optional<std::vector<std::string>> p_load_names = {});
         /// Evaluates total potential energy at a reduced coordinate vector.
         ///
         /// @param[in] p_GC_now Reduced coordinates [n_free] at which to evaluate equilibrium.
@@ -133,8 +138,8 @@ namespace torchfea
         ///     correction.
         /// @return GC_accepted, elapsed seconds, last accepted time_items, convergence flag and
         ///     accepted_factor.
-        std::tuple<torch::Tensor, double, TimeItems, bool, double> _solve_with_cutback(
-            const torch::Tensor &p_GC, double p_tol_error);
+        std::tuple<torch::Tensor, double, std::map<std::string, std::vector<double>>, bool, double>
+        _solve_with_cutback(const torch::Tensor &p_GC, double p_tol_error);
         /// Backtracks along a Newton direction until the sufficient-decrease condition holds.
         ///
         /// @param[in] p_GC0 Initial reduced coordinates [n_free]. An undefined tensor selects the
@@ -153,8 +158,8 @@ namespace torchfea
         /// @param[in] p_tol_error Absolute tolerance used for the equilibrium residual and displacement
         ///     correction.
         /// @return Final GC, elapsed seconds, per-iteration time_items and trial convergence flag.
-        std::tuple<torch::Tensor, double, TimeItems, bool> _solve_iteration(torch::Tensor p_GC,
-                                                                            double p_tol_error);
+        std::tuple<torch::Tensor, double, std::map<std::string, std::vector<double>>, bool> _solve_iteration(
+            torch::Tensor p_GC, double p_tol_error);
         /// Scales the tangent system and solves for a displacement correction.
         ///
         /// @param[in] p_K_indices Zero-based COO row and column indices [2, nnz] of the tangent.

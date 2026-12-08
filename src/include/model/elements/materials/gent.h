@@ -2,6 +2,8 @@
 
 #include "model/elements/materials/invariant_hyperelastic.h"
 
+#include <variant>
+
 namespace torchfea
 {
     /// Gent hyperelastic material with limiting chain extensibility.
@@ -13,7 +15,8 @@ namespace torchfea
         /// @param[in] p_mu Shear modulus or Ogden shear coefficients, in stress units.
         /// @param[in] p_Jm Limiting value of the first isochoric invariant minus three.
         /// @param[in] p_kappa Bulk modulus in stress units.
-        Gent(MaterialParameter p_mu, MaterialParameter p_Jm, MaterialParameter p_kappa);
+        Gent(std::variant<double, torch::Tensor> p_mu, std::variant<double, torch::Tensor> p_Jm,
+             std::variant<double, torch::Tensor> p_kappa);
         /// Detaches this object's tensor attributes for the solver cleanup traversal.
         ///
         /// @param[in,out] p_graph Traversal retaining object identities and shared storage.

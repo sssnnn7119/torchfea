@@ -4,6 +4,8 @@
 
 #include <torch/autograd.h>
 
+#include <map>
+
 namespace torchfea
 {
     namespace
@@ -29,18 +31,22 @@ namespace torchfea
             return col.defined() ? col.detach() : torch::zeros_like(output);
         }
     } // namespace
-    LoadJacobian StaticImplicitSolver::get_jacobian(StaticResult &p_result,
-                                                    std::optional<std::vector<std::string>> p_load_names)
+    std::map<std::string, torch::Tensor> StaticImplicitSolver::get_jacobian(
+        StaticResult &p_result, std::optional<std::vector<std::string>> p_load_names)
     {
         this->m_assembly->set_work_conditions(p_result.m_work_conditions);
         if (!p_load_names)
         {
-            p_load_names = this->m_assembly->m_loads.keys();
+            p_load_names.emplace();
+            for (const auto &[name, load] : this->m_assembly->m_loads)
+            {
+                p_load_names->push_back(name);
+            }
         }
         std::vector<torch::Tensor> total_params_list;
         for (const auto &load_name : *p_load_names)
         {
-            const auto load = this->m_assembly->m_loads[load_name];
+            const auto load = this->m_assembly->m_loads.at(load_name);
             total_params_list.push_back(load->m_parameters.flatten());
         }
         const auto total_params = torch::cat(total_params_list, 0);
@@ -48,7 +54,7 @@ namespace torchfea
             int64_t index_now = 0;
             for (const auto &load_name : *p_load_names)
             {
-                const auto load = this->m_assembly->m_loads[load_name];
+                const auto load = this->m_assembly->m_loads.at(load_name);
                 const auto param_len = load->m_parameters.numel();
                 load->m_parameters = p_total_params.slice(0, index_now, index_now + param_len)
                                          .reshape(load->m_parameters.sizes());
@@ -57,7 +63,7 @@ namespace torchfea
             const auto R = this->m_assembly->assemble_force({}, p_result.m_GC.to(this->m_assembly->m_device));
             for (const auto &load_name : *p_load_names)
             {
-                const auto load = this->m_assembly->m_loads[load_name];
+                const auto load = this->m_assembly->m_loads.at(load_name);
                 load->m_parameters = load->m_parameters.detach();
             }
             return R;
@@ -86,14 +92,14 @@ namespace torchfea
             p_result.factorize_stiffness_matrix(*this->m_assembly);
         }
         const auto jacobian = -p_result.m_K_solver->solve(Rdp);
-        LoadJacobian jacobian_output;
+        std::map<std::string, torch::Tensor> jacobian_output;
         int64_t index_now = 0;
         for (const auto &load_name : *p_load_names)
         {
-            const auto load = this->m_assembly->m_loads[load_name];
+            const auto load = this->m_assembly->m_loads.at(load_name);
             const auto param_len = load->m_parameters.numel();
-            jacobian_output.insert(load_name,
-                                   jacobian.slice(1, index_now, index_now + param_len).to(p_result.m_GC));
+            jacobian_output.insert_or_assign(
+                load_name, jacobian.slice(1, index_now, index_now + param_len).to(p_result.m_GC));
             index_now += param_len;
         }
         return jacobian_output;
@@ -192,10 +198,10 @@ namespace torchfea
                         ? fe_result.m_jacobian
                         : this->get_jacobian(fe_result, p_load_names);
                 const auto GC_grad = fe_result.m_GC.clone().detach().requires_grad_(true);
-                LoadJacobian jacobian_grad;
+                std::map<std::string, torch::Tensor> jacobian_grad;
                 for (const auto &item : jacobian_dict)
                 {
-                    jacobian_grad.insert(item.key(), item.value().detach().clone().requires_grad_(true));
+                    jacobian_grad.emplace(item.first, item.second.detach().clone().requires_grad_(true));
                 }
                 fe_result.m_GC = GC_grad;
                 fe_result.m_jacobian = jacobian_grad;
@@ -213,7 +219,7 @@ namespace torchfea
                     std::vector<torch::Tensor> columns;
                     for (const auto &load_name : p_load_names)
                     {
-                        columns.push_back(fe_result.m_jacobian[load_name]);
+                        columns.push_back(fe_result.m_jacobian.at(load_name));
                     }
                     jacobian = torch::cat(columns, 1).detach();
                 }
@@ -226,17 +232,17 @@ namespace torchfea
                 torch::Tensor Ldy;
                 if (!p_load_names.empty())
                 {
-                    LoadJacobian Ldy_dict;
+                    std::map<std::string, torch::Tensor> Ldy_dict;
                     for (const auto &item : fe_result.m_jacobian)
                     {
-                        const auto &v = item.value();
-                        Ldy_dict.insert(item.key(), v.grad().defined() ? v.grad().clone().detach()
-                                                                       : torch::zeros_like(v));
+                        const auto &v = item.second;
+                        Ldy_dict.emplace(item.first, v.grad().defined() ? v.grad().clone().detach()
+                                                                        : torch::zeros_like(v));
                     }
                     std::vector<torch::Tensor> columns;
                     for (const auto &load_name : p_load_names)
                     {
-                        columns.push_back(Ldy_dict[load_name]);
+                        columns.push_back(Ldy_dict.at(load_name));
                     }
                     Ldy = torch::cat(columns, 1).detach();
                 }
@@ -248,7 +254,7 @@ namespace torchfea
                 std::vector<torch::Tensor> total_load_params_list;
                 for (const auto &load_name : p_load_names)
                 {
-                    const auto load = this->m_assembly->m_loads[load_name];
+                    const auto load = this->m_assembly->m_loads.at(load_name);
                     total_load_params_list.push_back(load->m_parameters.flatten());
                 }
                 const auto total_load_params = total_load_params_list.empty()
@@ -272,7 +278,7 @@ namespace torchfea
                         int64_t index_now = 0;
                         for (const auto &load_name : p_load_names)
                         {
-                            const auto load = this->m_assembly->m_loads[load_name];
+                            const auto load = this->m_assembly->m_loads.at(load_name);
                             const auto param_len = load->m_parameters.numel();
                             const auto idx_now = para_idx - index_now;
                             if (0 <= idx_now && idx_now < param_len)
@@ -296,7 +302,7 @@ namespace torchfea
                         int64_t index_now = 0;
                         for (const auto &load_name : p_load_names)
                         {
-                            const auto load = this->m_assembly->m_loads[load_name];
+                            const auto load = this->m_assembly->m_loads.at(load_name);
                             const auto param_len = load->m_parameters.numel();
                             const auto idx_now = para_idx - index_now;
                             if (0 <= idx_now && idx_now < param_len)

@@ -2,6 +2,8 @@
 
 #include "model/elements/materials/invariant_hyperelastic.h"
 
+#include <variant>
+
 namespace torchfea
 {
     /// Eight-chain Arruda–Boyce hyperelastic material.
@@ -13,7 +15,8 @@ namespace torchfea
         /// @param[in] p_mu Shear modulus or Ogden shear coefficients, in stress units.
         /// @param[in] p_N Number of statistical segments per chain.
         /// @param[in] p_kappa Bulk modulus in stress units.
-        ArrudaBoyce(MaterialParameter p_mu, MaterialParameter p_N, MaterialParameter p_kappa);
+        ArrudaBoyce(std::variant<double, torch::Tensor> p_mu, std::variant<double, torch::Tensor> p_N,
+                    std::variant<double, torch::Tensor> p_kappa);
         /// Detaches this object's tensor attributes for the solver cleanup traversal.
         ///
         /// @param[in,out] p_graph Traversal retaining object identities and shared storage.

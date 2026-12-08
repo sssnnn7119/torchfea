@@ -3,6 +3,11 @@
 #include "model/obj_base.h"
 #include "model/part.h"
 
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
 namespace torchfea
 {
     /// Places a shared part in the assembly and offsets its local degrees of freedom.
@@ -34,7 +39,7 @@ namespace torchfea
         /// Accesses the element blocks of the shared part.
         ///
         /// @return The part's element registry, borrowed from the shared part.
-        const decltype(Part::m_elems) &elems() const;
+        const std::map<std::string, std::shared_ptr<BaseElement>> &elems() const;
         /// Evaluates the translated and rotated nodal coordinates.
         ///
         /// @return Global nodal positions [n, 3] in the instance frame transformed to assembly
@@ -47,7 +52,7 @@ namespace torchfea
         /// Accesses the node sets of the shared part.
         ///
         /// @return The part's node-set registry with zero-based local node indices.
-        const decltype(Part::m_set_nodes) &set_nodes() const;
+        const std::map<std::string, torch::Tensor> &set_nodes() const;
         /// Records the full-coordinate block allocated to this object.
         ///
         /// @param[in] p_index Zero-based index allocated to this object's coordinate block.
@@ -89,7 +94,7 @@ namespace torchfea
         ///
         /// @param[in] p_name Registry key identifying the selected object.
         /// @return Surface element groups in the named selection.
-        SurfaceList extract_surfaces(const std::string &p_name) const;
+        std::vector<std::shared_ptr<BaseSurface>> extract_surfaces(const std::string &p_name) const;
         /// Detaches this object's tensor attributes for the solver cleanup traversal.
         ///
         /// @param[in,out] p_graph Traversal retaining object identities and shared storage.

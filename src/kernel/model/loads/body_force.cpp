@@ -22,7 +22,7 @@ namespace torchfea
     {
         this->ContinuousLoad::initialize(p_assembly);
         this->m_element = std::dynamic_pointer_cast<Element_3D>(
-            p_assembly.get_instance(this->m_instance_name)->elems()[this->m_element_name]);
+            p_assembly.get_instance(this->m_instance_name)->elems().at(this->m_element_name));
         TORCH_CHECK(this->m_element);
         const auto instance = p_assembly.get_instance(this->m_instance_name);
         this->m_pdU_indices = torch::stack({this->m_element->m_elems * 3, this->m_element->m_elems * 3 + 1,

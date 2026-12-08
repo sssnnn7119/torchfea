@@ -7,7 +7,8 @@ namespace torchfea
     using torch::indexing::Ellipsis;
     using torch::indexing::None;
 
-    Gent::Gent(MaterialParameter p_mu, MaterialParameter p_Jm, MaterialParameter p_kappa)
+    Gent::Gent(std::variant<double, torch::Tensor> p_mu, std::variant<double, torch::Tensor> p_Jm,
+               std::variant<double, torch::Tensor> p_kappa)
     {
         this->m_mu = InvariantHyperelastic::_as_parameter(p_mu);
         this->m_Jm = InvariantHyperelastic::_as_parameter(p_Jm);

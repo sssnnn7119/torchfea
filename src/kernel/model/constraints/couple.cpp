@@ -21,7 +21,8 @@ namespace torchfea
         this->m_node_lookup = torch::Tensor{};
         this->m_indexNodes = std::get<0>(this->assembly()
                                              ->get_instance(this->m_instance_name)
-                                             ->set_nodes()[this->m_set_nodes_name]
+                                             ->set_nodes()
+                                             .at(this->m_set_nodes_name)
                                              .sort());
         this->m_rp_index = this->assembly()->get_reference_point(this->m_rp_name)->m_RGC_index;
         this->m_couple_index = this->assembly()->get_instance(this->m_instance_name)->m_RGC_index;

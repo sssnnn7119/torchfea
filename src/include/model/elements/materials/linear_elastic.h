@@ -2,6 +2,9 @@
 
 #include "model/elements/materials/base.h"
 
+#include <utility>
+#include <variant>
+
 namespace torchfea
 {
     /// Large-deformation elastic material parameterized by Young's modulus and Poisson's ratio.
@@ -12,7 +15,7 @@ namespace torchfea
         ///
         /// @param[in] p_E Young's modulus in stress units.
         /// @param[in] p_nu Poisson's ratio.
-        LinearElastic(MaterialParameter p_E, MaterialParameter p_nu);
+        LinearElastic(std::variant<double, torch::Tensor> p_E, std::variant<double, torch::Tensor> p_nu);
         /// Evaluates energy using invariants computed from F.
         ///
         /// @param[in] p_F Deformation gradients [quadrature point, element, 3, 3].

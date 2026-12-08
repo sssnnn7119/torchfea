@@ -2,7 +2,6 @@ cmake_minimum_required(VERSION 3.20)
 project(TorchFEA LANGUAGES CXX)
 
 find_package(Torch CONFIG REQUIRED)
-find_package(Eigen3 CONFIG REQUIRED)
 find_package(superlu CONFIG REQUIRED)
 
 add_library(torchfea_kernel STATIC
@@ -60,7 +59,8 @@ target_compile_features(torchfea_kernel PUBLIC cxx_std_20)
 target_include_directories(torchfea_kernel PUBLIC
     "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/include>"
 )
-target_link_libraries(torchfea_kernel PUBLIC torch PRIVATE Eigen3::Eigen superlu::superlu)
+target_include_directories(torchfea_kernel SYSTEM PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/eigen")
+target_link_libraries(torchfea_kernel PUBLIC torch PRIVATE superlu::superlu)
 option(TORCHFEA_ENABLE_PARDISO "Try the native PARDISO runtime on x86 before SuperLU" ON)
 if(TORCHFEA_ENABLE_PARDISO)
     target_compile_definitions(torchfea_kernel PRIVATE TORCHFEA_ENABLE_PARDISO)

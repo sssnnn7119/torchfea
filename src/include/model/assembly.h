@@ -1,11 +1,16 @@
 #pragma once
 
-#include "model/instance.h"
-#include "model/reference_point.h"
-#include "model/loads/base.h"
-#include "model/constraints/base.h"
 #include "model/boundarys/base.h"
+#include "model/constraints/base.h"
+#include "model/instance.h"
+#include "model/loads/base.h"
+#include "model/reference_point.h"
 #include "model/work_condition.h"
+
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
 
 namespace torchfea
 {
@@ -194,7 +199,7 @@ namespace torchfea
         /// Registers each load under its supplied name.
         ///
         /// @param[in] p_loads_dict Load objects keyed by their intended registry names.
-        void add_loads(const torch::OrderedDict<std::string, std::shared_ptr<BaseLoad>> &p_loads_dict);
+        void add_loads(const std::map<std::string, std::shared_ptr<BaseLoad>> &p_loads_dict);
         /// Removes all named loads from the registry.
         void delete_all_loads();
         /// Resolves a name in one registry or searches for a unique object across registries.
@@ -224,17 +229,17 @@ namespace torchfea
         /// LibTorch device for assembly coordinates and assembled residuals.
         torch::Device m_device;
         /// Named parts shared by instances.
-        torch::OrderedDict<std::string, std::shared_ptr<Part>> m_parts;
+        std::map<std::string, std::shared_ptr<Part>> m_parts;
         /// Named placements of parts in the assembly.
-        torch::OrderedDict<std::string, std::shared_ptr<Instance>> m_instances;
+        std::map<std::string, std::shared_ptr<Instance>> m_instances;
         /// Named reference points in the assembly.
-        torch::OrderedDict<std::string, std::shared_ptr<ReferencePoint>> m_reference_points;
+        std::map<std::string, std::shared_ptr<ReferencePoint>> m_reference_points;
         /// Named external loads, including disabled loads.
-        torch::OrderedDict<std::string, std::shared_ptr<BaseLoad>> m_loads;
+        std::map<std::string, std::shared_ptr<BaseLoad>> m_loads;
         /// Named kinematic constraints, including disabled constraints.
-        torch::OrderedDict<std::string, std::shared_ptr<BaseConstraint>> m_constraints;
+        std::map<std::string, std::shared_ptr<BaseConstraint>> m_constraints;
         /// Named boundary conditions, including disabled boundary conditions.
-        torch::OrderedDict<std::string, std::shared_ptr<BaseBoundary>> m_boundarys;
+        std::map<std::string, std::shared_ptr<BaseBoundary>> m_boundarys;
         /// Instances contributing to the active residual and tangent.
         std::vector<std::shared_ptr<Instance>> m_instances_enabled;
         /// Loads contributing to the active residual and tangent.
@@ -267,10 +272,10 @@ namespace torchfea
         /// Python _Initializer, renamed to avoid a reserved C++ identifier.
         struct Initializer
         {
-            /// Sorts all persistent registries by name before allocating indices.
+            /// Preserves the Python initialization step for registries already ordered by key.
             ///
-            /// @param[in,out] p_assembly Assembly that owns the model registries and coordinate layout.
-            static void _sort_objects(Assembly &p_assembly);
+            /// @param[in] p_assembly Assembly whose named registries determine the allocation order.
+            static void _sort_objects(const Assembly &p_assembly);
             /// Links each instance to its part and records its nodal coordinate shape.
             ///
             /// @param[in,out] p_assembly Assembly that owns the model registries and coordinate layout.

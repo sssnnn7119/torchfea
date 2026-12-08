@@ -2,13 +2,11 @@
 
 #include "model/elements/material_contributions.h"
 
-#include <torch/ordered_dict.h>
-
+#include <map>
 #include <memory>
 #include <mutex>
-#include <shared_mutex>
 #include <optional>
-#include <ranges>
+#include <shared_mutex>
 #include <string>
 #include <vector>
 
@@ -39,8 +37,6 @@ namespace torchfea
     class BaseElement : public Serializable
     {
       public:
-        /// Named material handles in their original assignment order.
-        using MaterialMap = torch::OrderedDict<std::string, std::shared_ptr<Materials_Base>>;
 
         /// Returns the assigned density tensor with its autograd history.
         ///
@@ -58,12 +54,13 @@ namespace torchfea
         /// @param[in] p_element_indices Indices of the selected elements.
         void set_materials(std::shared_ptr<Materials_Base> p_mat, std::optional<std::string> p_name = {},
                            const torch::Tensor &p_element_indices = {});
-        /// Replaces all named materials in insertion order.
+        /// Replaces all named materials in the input map's key order.
         ///
         /// @param[in] p_mat Complete ordered registry of named materials.
         /// @param[in] p_name Optional registry key for a single assignment.
         /// @param[in] p_element_indices Must be undefined when replacing the entire registry.
-        void set_materials(const MaterialMap &p_mat, std::optional<std::string> p_name = {},
+        void set_materials(const std::map<std::string, std::shared_ptr<Materials_Base>> &p_mat,
+                           std::optional<std::string> p_name = {},
                            const torch::Tensor &p_element_indices = {});
         /// Deletes one named material, or all materials when the name is omitted.
         ///
@@ -116,10 +113,10 @@ namespace torchfea
         /// @param[in,out] p_graph Traversal retaining object identities and shared storage.
         void detach_tensor_attributes(detail::TensorGraph &p_graph) override;
 
-        /// Materials keyed by assignment name, in insertion order.
-        MaterialMap m_materials;
+        /// Materials keyed by assignment name.
+        std::map<std::string, std::shared_ptr<Materials_Base>> m_materials;
         /// Named material selections of local element rows.
-        torch::OrderedDict<std::string, torch::Tensor> m_material_element_indices;
+        std::map<std::string, torch::Tensor> m_material_element_indices;
         /// Shape function values and derivatives evaluated at quadrature points.
         std::vector<torch::Tensor> m_shape_function_gaussian;
         /// Quadrature weights used for integration.
@@ -136,12 +133,8 @@ namespace torchfea
 
         /// Iterates the materials in their original assignment order.
         ///
-        /// @return View of the material handles in assignment order.
-        auto _iter_material_values() const
-        {
-            return this->m_materials |
-                   std::views::transform([](const auto &p_item) { return p_item.value(); });
-        }
+        /// @return Shared material handles in assignment order.
+        std::vector<std::shared_ptr<Materials_Base>> _iter_material_values() const;
 
         /// Yields materials and their optional local indices in assignment order.
         ///
@@ -158,5 +151,7 @@ namespace torchfea
       private:
         /// Assigned mass density tensor.
         torch::Tensor m_density;
+        /// Material registration order for stress, tangent and energy accumulation.
+        std::vector<std::string> m_material_order;
     };
 } // namespace torchfea

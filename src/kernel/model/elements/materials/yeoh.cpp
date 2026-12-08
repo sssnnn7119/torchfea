@@ -7,8 +7,8 @@ namespace torchfea
     using torch::indexing::Ellipsis;
     using torch::indexing::None;
 
-    Yeoh::Yeoh(MaterialParameter p_c1, MaterialParameter p_c2, MaterialParameter p_c3,
-               MaterialParameter p_kappa)
+    Yeoh::Yeoh(std::variant<double, torch::Tensor> p_c1, std::variant<double, torch::Tensor> p_c2,
+               std::variant<double, torch::Tensor> p_c3, std::variant<double, torch::Tensor> p_kappa)
     {
         this->m_c1 = InvariantHyperelastic::_as_parameter(p_c1);
         this->m_c2 = InvariantHyperelastic::_as_parameter(p_c2);

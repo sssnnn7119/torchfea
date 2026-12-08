@@ -37,7 +37,8 @@ namespace torchfea
         return surfaces;
     }
 
-    SurfaceList merge_surfaces(const SurfaceList &p_surfaces)
+    std::vector<std::shared_ptr<BaseSurface>> merge_surfaces(
+        const std::vector<std::shared_ptr<BaseSurface>> &p_surfaces)
     {
         if (p_surfaces.size() <= 1)
         {
@@ -83,7 +84,7 @@ namespace torchfea
         merged_elems_Q8 = merged_elems_Q8.toTensorList().empty()
                               ? torch::empty({0, 8}, torch::kLong)
                               : torch::cat(merged_elems_Q8.toTensorVector(), 0);
-        SurfaceList surfaces;
+        std::vector<std::shared_ptr<BaseSurface>> surfaces;
         if (merged_elems_T3.toTensor().numel() > 0)
         {
             surfaces.push_back(std::make_shared<T3>(merged_elems_T3.toTensor()));

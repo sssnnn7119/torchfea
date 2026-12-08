@@ -3,6 +3,10 @@
 #include "model/elements/base.h"
 #include "model/elements/dimension3/surfaces/surfaces.h"
 
+#include <memory>
+#include <utility>
+#include <vector>
+
 namespace torchfea
 {
     /// Volume element integrating constitutive responses over a solid mesh block.
@@ -72,7 +76,8 @@ namespace torchfea
         /// @param[in] p_surface_ind Zero-based local face number.
         /// @param[in] p_elems_ind Element tags whose faces are requested.
         /// @return Surface blocks containing the selected faces in connectivity order.
-        SurfaceList extract_surface(int64_t p_surface_ind, const torch::Tensor &p_elems_ind) const;
+        std::vector<std::shared_ptr<BaseSurface>> extract_surface(int64_t p_surface_ind,
+                                                                  const torch::Tensor &p_elems_ind) const;
 
         /// Detaches this object's tensor attributes for the solver cleanup traversal.
         ///

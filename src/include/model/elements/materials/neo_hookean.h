@@ -2,6 +2,9 @@
 
 #include "model/elements/materials/base.h"
 
+#include <utility>
+#include <variant>
+
 namespace torchfea
 {
     /// Compressible neo-Hookean solid parameterized by shear and bulk moduli.
@@ -12,7 +15,7 @@ namespace torchfea
         ///
         /// @param[in] p_mu Shear modulus or Ogden shear coefficients, in stress units.
         /// @param[in] p_kappa Bulk modulus in stress units.
-        NeoHookean(MaterialParameter p_mu, MaterialParameter p_kappa);
+        NeoHookean(std::variant<double, torch::Tensor> p_mu, std::variant<double, torch::Tensor> p_kappa);
         /// Accesses the material parameter.
         ///
         /// @return The stored shear modulus tensor.
@@ -20,7 +23,7 @@ namespace torchfea
         /// Accesses the material parameter.
         ///
         /// @param[in] p_value Shear modulus or Ogden shear coefficients, in stress units.
-        void mu(MaterialParameter p_value);
+        void mu(std::variant<double, torch::Tensor> p_value);
         /// Accesses the material parameter.
         ///
         /// @return The stored bulk modulus tensor.
@@ -28,7 +31,7 @@ namespace torchfea
         /// Accesses the material parameter.
         ///
         /// @param[in] p_value Bulk modulus in stress units.
-        void kappa(MaterialParameter p_value);
+        void kappa(std::variant<double, torch::Tensor> p_value);
         /// Returns the energy density for the supplied deformation gradients.
         ///
         /// @param[in] p_F Deformation gradients [quadrature point, element, 3, 3].

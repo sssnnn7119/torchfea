@@ -2,6 +2,8 @@
 
 #include "model/elements/materials/invariant_hyperelastic.h"
 
+#include <variant>
+
 namespace torchfea
 {
     /// Third-order Yeoh hyperelastic material.
@@ -14,7 +16,8 @@ namespace torchfea
         /// @param[in] p_c2 Quadratic Yeoh coefficient in stress units.
         /// @param[in] p_c3 Cubic Yeoh coefficient in stress units.
         /// @param[in] p_kappa Bulk modulus in stress units.
-        Yeoh(MaterialParameter p_c1, MaterialParameter p_c2, MaterialParameter p_c3, MaterialParameter p_kappa);
+        Yeoh(std::variant<double, torch::Tensor> p_c1, std::variant<double, torch::Tensor> p_c2,
+             std::variant<double, torch::Tensor> p_c3, std::variant<double, torch::Tensor> p_kappa);
         /// Detaches this object's tensor attributes for the solver cleanup traversal.
         ///
         /// @param[in,out] p_graph Traversal retaining object identities and shared storage.

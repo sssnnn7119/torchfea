@@ -1,4 +1,5 @@
 #include "model/elements/elements.h"
+#include "model/elements/dimension3/c3d4.h"
 #include "model/part.h"
 #include "model/elements/materials/linear_elastic.h"
 
@@ -6,6 +7,50 @@
 
 namespace
 {
+    /// Verifies that keyed lookups and registration-order traversal agree after mutations.
+    void check_registration_order(const torch::Tensor &p_nodes)
+    {
+        class Block : public torchfea::C3D4
+        {
+          public:
+            using BaseElement::_iter_material_values;
+            using C3D4::C3D4;
+        };
+        const auto connectivity = torch::tensor({{0, 1, 2, 3}});
+        const auto block = std::make_shared<Block>(torch::tensor({1}), connectivity);
+        const auto first = std::make_shared<torchfea::LinearElastic>(1., .3);
+        const auto second = std::make_shared<torchfea::LinearElastic>(2., .3);
+        block->set_materials(first, "z");
+        block->set_materials(second, "a");
+        TORCH_CHECK(block->_iter_material_values().front() == first);
+        block->set_materials(second, "z");
+        block->delete_material("z");
+        block->set_materials(first, "z");
+        TORCH_CHECK(block->_iter_material_values().front() == second);
+        block->set_materials({{"z", second}, {"a", first}});
+        TORCH_CHECK(block->_iter_material_values().front() == first);
+
+        const auto other = std::make_shared<Block>(torch::tensor({2}), connectivity);
+        other->set_materials(first);
+        torchfea::Part part(p_nodes);
+        part.add_element(block, "z");
+        part.add_element(other, "a");
+        part.add_element(block, "z");
+        part.add_surface_set("z", {{torch::tensor({1}), 0}});
+        part.add_surface_set("a", {{torch::tensor({2}), 1}});
+        part.add_surface_set("z", {{torch::tensor({1}), 2}});
+        part.initialize();
+        TORCH_CHECK(part.m_surfaces.keys() == std::vector<std::string>({"z", "a"}));
+        const auto U = p_nodes * 0.03;
+        const auto first_force = block->structural_Force(U, {}, true)[1];
+        const auto second_force = other->structural_Force(U, {}, true)[1];
+        TORCH_CHECK(!torch::allclose(first_force, second_force));
+        TORCH_CHECK(torch::equal(part.structural_force(U)[1], torch::cat({first_force, second_force})));
+        part.delete_element("z");
+        part.add_element(block, "z");
+        TORCH_CHECK(torch::equal(part.structural_force(U)[1], torch::cat({second_force, first_force})));
+    }
+
     /// Checks energy, force and tangent for two contributions sharing nodal degrees of freedom.
     void check_block(const std::string &p_type, const torch::Tensor &p_nodes)
     {
@@ -89,6 +134,7 @@ int main()
 {
     c10::set_default_dtype(c10::scalarTypeToTypeMeta(at::kDouble));
     const auto tet = torch::tensor({{0., 0., 0.}, {1., 0., 0.}, {0., 1., 0.}, {0., 0., 1.}});
+    check_registration_order(tet);
     const auto wedge = torch::tensor(
         {{0., 0., -1.}, {1., 0., -1.}, {0., 1., -1.}, {0., 0., 1.}, {1., 0., 1.}, {0., 1., 1.}});
     const auto brick = torch::tensor({{-1., -1., -1.},

@@ -6,62 +6,30 @@
 #include <iostream>
 #include <map>
 #include <numeric>
+#include <ranges>
 #include <set>
 
 namespace torchfea
 {
     using torch::indexing::Slice;
-    namespace
-    {
-        /// Copies a Python dictionary in sorted key order.
-        template <class T> void sort_objects(torch::OrderedDict<std::string, T> &p_objects)
-        {
-            auto names = p_objects.keys();
-            std::sort(names.begin(), names.end());
-            torch::OrderedDict<std::string, T> sorted;
-            for (const auto &name : names)
-            {
-                sorted.insert(name, p_objects[name]);
-            }
-            p_objects = std::move(sorted);
-        }
-        /// Preserves insertion order when Python assigns an existing dictionary entry.
-        template <class T>
-        void assign(torch::OrderedDict<std::string, T> &p_objects, const std::string &p_name, T p_value)
-        {
-            if (auto *value = p_objects.find(p_name))
-            {
-                *value = std::move(p_value);
-            }
-            else
-            {
-                p_objects.insert(p_name, std::move(p_value));
-            }
-        }
-    } // namespace
     Assembly::Assembly(torch::Device p_device)
         : m_device(torch::zeros({1}, p_device).device()), m_self(this, [](Assembly *) {})
     {
     }
-    void Assembly::Initializer::_sort_objects(Assembly &p_assembly)
+    void Assembly::Initializer::_sort_objects([[maybe_unused]] const Assembly &p_assembly)
     {
-        sort_objects(p_assembly.m_parts);
-        sort_objects(p_assembly.m_instances);
-        sort_objects(p_assembly.m_loads);
-        sort_objects(p_assembly.m_constraints);
-        sort_objects(p_assembly.m_boundarys);
-        sort_objects(p_assembly.m_reference_points);
+        // The registries already iterate in the lexical order requested by Python.
     }
     void Assembly::Initializer::_initialize_instance_with_part(Assembly &p_assembly)
     {
-        for (const auto &ins : p_assembly.m_instances.values())
+        for (const auto &ins : p_assembly.m_instances | std::views::values)
         {
             const auto &part_name = ins->m_part_name;
             if (!p_assembly.m_parts.contains(part_name))
             {
                 throw std::invalid_argument("Part '" + part_name + "' not found for instance.");
             }
-            ins->m_part = p_assembly.m_parts[part_name];
+            ins->m_part = p_assembly.m_parts.at(part_name);
             ins->m_RGC_requirements = ins->m_part->m_nodes.sizes().vec();
         }
     }
@@ -71,28 +39,28 @@ namespace torchfea
         p_assembly.m_RGC_remain_index.clear();
         p_assembly.m_RGC_list_indexStart = {0};
         p_assembly.m_RGC_size.clear();
-        for (const auto &ins : p_assembly.m_instances.values())
+        for (const auto &ins : p_assembly.m_instances | std::views::values)
         {
             const auto RGC_index = p_assembly._allocate_RGC(ins->m_RGC_requirements);
             ins->set_RGC_index(RGC_index);
         }
-        for (const auto &rp : p_assembly.m_reference_points.values())
+        for (const auto &rp : p_assembly.m_reference_points | std::views::values)
         {
             const auto RGC_index = p_assembly._allocate_RGC(rp->m_RGC_requirements);
             rp->set_RGC_index(RGC_index);
             p_assembly.m_RGC[RGC_index][-1] = 1e-5;
         }
-        for (const auto &f : p_assembly.m_loads.values())
+        for (const auto &f : p_assembly.m_loads | std::views::values)
         {
             const auto RGC_index = p_assembly._allocate_RGC(f->m_RGC_requirements);
             f->set_RGC_index(RGC_index);
         }
-        for (const auto &c : p_assembly.m_constraints.values())
+        for (const auto &c : p_assembly.m_constraints | std::views::values)
         {
             const auto RGC_index = p_assembly._allocate_RGC(c->m_RGC_requirements);
             c->set_RGC_index(RGC_index);
         }
-        for (const auto &b : p_assembly.m_boundarys.values())
+        for (const auto &b : p_assembly.m_boundarys | std::views::values)
         {
             const auto RGC_index = p_assembly._allocate_RGC(b->m_RGC_requirements);
             b->set_RGC_index(RGC_index);
@@ -100,23 +68,23 @@ namespace torchfea
     }
     void Assembly::Initializer::_initialize_objects(Assembly &p_assembly)
     {
-        for (const auto &part : p_assembly.m_parts.values())
+        for (const auto &part : p_assembly.m_parts | std::views::values)
         {
             part->initialize();
         }
-        for (const auto &ins : p_assembly.m_instances.values())
+        for (const auto &ins : p_assembly.m_instances | std::views::values)
         {
             ins->initialize(p_assembly);
         }
-        for (const auto &f : p_assembly.m_loads.values())
+        for (const auto &f : p_assembly.m_loads | std::views::values)
         {
             f->initialize(p_assembly);
         }
-        for (const auto &c : p_assembly.m_constraints.values())
+        for (const auto &c : p_assembly.m_constraints | std::views::values)
         {
             c->initialize(p_assembly);
         }
-        for (const auto &b : p_assembly.m_boundarys.values())
+        for (const auto &b : p_assembly.m_boundarys | std::views::values)
         {
             b->initialize(p_assembly);
         }
@@ -124,7 +92,7 @@ namespace torchfea
     void Assembly::Initializer::_initialize_enabled_objects(Assembly &p_assembly)
     {
         p_assembly.m_instances_enabled.clear();
-        for (const auto &ins : p_assembly.m_instances.values())
+        for (const auto &ins : p_assembly.m_instances | std::views::values)
         {
             if (ins->m_enabled.value_or(true))
             {
@@ -133,7 +101,7 @@ namespace torchfea
             }
         }
         p_assembly.m_loads_enabled.clear();
-        for (const auto &f : p_assembly.m_loads.values())
+        for (const auto &f : p_assembly.m_loads | std::views::values)
         {
             if (f->m_enabled.value_or(true))
             {
@@ -141,7 +109,7 @@ namespace torchfea
                 f->m_enabled = true;
             }
         }
-        for (const auto &c : p_assembly.m_constraints.values())
+        for (const auto &c : p_assembly.m_constraints | std::views::values)
         {
             if (!c->m_enabled.has_value())
             {
@@ -149,7 +117,7 @@ namespace torchfea
             }
         }
         p_assembly.m_boundarys_enabled.clear();
-        for (const auto &b : p_assembly.m_boundarys.values())
+        for (const auto &b : p_assembly.m_boundarys | std::views::values)
         {
             if (b->m_enabled.value_or(true))
             {
@@ -184,15 +152,19 @@ namespace torchfea
     }
     void Assembly::_build_constraint_execution_plan()
     {
-        decltype(this->m_constraints) enabled;
+        std::map<std::string, std::shared_ptr<BaseConstraint>> enabled;
         for (const auto &item : this->m_constraints)
         {
-            if (item.value()->m_enabled.value_or(false))
+            if (item.second->m_enabled.value_or(false))
             {
-                enabled.insert(item.key(), item.value());
+                enabled.emplace(item.first, item.second);
             }
         }
-        const auto names = enabled.keys();
+        std::vector<std::string> names;
+        for (const auto &name : enabled | std::views::keys)
+        {
+            names.push_back(name);
+        }
         std::map<std::string, std::set<std::string>> graph;
         std::map<std::string, int64_t> indegree;
         for (const auto &name : names)
@@ -201,7 +173,7 @@ namespace torchfea
             indegree[name] = 0;
         }
         std::vector<torch::Tensor> output_dofs;
-        for (const auto &constraint : enabled.values())
+        for (const auto &constraint : enabled | std::views::values)
         {
             output_dofs.push_back(constraint->get_output_dofs());
         }
@@ -230,8 +202,8 @@ namespace torchfea
         }
         for (const auto &item : enabled)
         {
-            const auto &consumer = item.key();
-            const auto &constraint = item.value();
+            const auto &consumer = item.first;
+            const auto &constraint = item.second;
             auto dofs = constraint->get_input_dofs();
             if (!dofs.numel() || !written.numel())
             {
@@ -297,7 +269,7 @@ namespace torchfea
         this->m_constraints_forward.clear();
         for (const auto &name : order)
         {
-            this->m_constraints_forward.push_back(enabled[name]);
+            this->m_constraints_forward.push_back(enabled.at(name));
         }
         this->m_constraints_backward.assign(this->m_constraints_forward.rbegin(),
                                             this->m_constraints_forward.rend());
@@ -397,7 +369,7 @@ namespace torchfea
         {
             RGC_out.push_back(value.clone().detach());
         }
-        for (const auto &instance : this->m_instances.values())
+        for (const auto &instance : this->m_instances | std::views::values)
         {
             RGC_out = instance->refine_RGC(RGC_out);
         }
@@ -578,7 +550,7 @@ namespace torchfea
         {
             throw std::invalid_argument("Part with name " + *p_name + " already exists in the assembly.");
         }
-        assign(this->m_parts, *p_name, std::move(p_part));
+        this->m_parts.insert_or_assign(*p_name, std::move(p_part));
     }
     std::shared_ptr<Part> Assembly::get_part(const std::string &p_name) const
     {
@@ -586,7 +558,7 @@ namespace torchfea
         {
             throw std::invalid_argument("Part with name " + p_name + " does not exist in the assembly.");
         }
-        return this->m_parts[p_name];
+        return this->m_parts.at(p_name);
     }
     void Assembly::delete_part(const std::string &p_name)
     {
@@ -618,9 +590,9 @@ namespace torchfea
         }
         if (this->m_parts.contains(p_instance->m_part_name))
         {
-            p_instance->m_part = this->m_parts[p_instance->m_part_name];
+            p_instance->m_part = this->m_parts.at(p_instance->m_part_name);
         }
-        assign(this->m_instances, *p_name, std::move(p_instance));
+        this->m_instances.insert_or_assign(*p_name, std::move(p_instance));
     }
     std::shared_ptr<Instance> Assembly::get_instance(const std::string &p_name) const
     {
@@ -628,7 +600,7 @@ namespace torchfea
         {
             throw std::invalid_argument("Instance with name " + p_name + " does not exist in the assembly.");
         }
-        return this->m_instances[p_name];
+        return this->m_instances.at(p_name);
     }
     void Assembly::delete_instance(const std::string &p_name)
     {
@@ -655,7 +627,7 @@ namespace torchfea
             }
             p_name = name + "-" + std::to_string(number);
         }
-        assign(this->m_reference_points, *p_name, std::move(p_rp));
+        this->m_reference_points.insert_or_assign(*p_name, std::move(p_rp));
         return *p_name;
     }
     std::shared_ptr<ReferencePoint> Assembly::get_reference_point(const std::string &p_name) const
@@ -664,7 +636,7 @@ namespace torchfea
         {
             throw std::invalid_argument("Reference point '" + p_name + "' not found in the model.");
         }
-        return this->m_reference_points[p_name];
+        return this->m_reference_points.at(p_name);
     }
     void Assembly::delete_reference_point(const std::string &p_name)
     {
@@ -690,7 +662,7 @@ namespace torchfea
             }
             p_name = name + "-" + std::to_string(number);
         }
-        assign(this->m_loads, *p_name, std::move(p_load));
+        this->m_loads.insert_or_assign(*p_name, std::move(p_load));
         return *p_name;
     }
     std::shared_ptr<BaseLoad> Assembly::get_load(const std::string &p_name) const
@@ -699,7 +671,7 @@ namespace torchfea
         {
             throw std::invalid_argument("Load '" + p_name + "' not found in the model.");
         }
-        return this->m_loads[p_name];
+        return this->m_loads.at(p_name);
     }
     void Assembly::delete_load(const std::string &p_name)
     {
@@ -726,7 +698,7 @@ namespace torchfea
             }
             p_name = name + "-" + std::to_string(number);
         }
-        assign(this->m_constraints, *p_name, std::move(p_constraint));
+        this->m_constraints.insert_or_assign(*p_name, std::move(p_constraint));
         return *p_name;
     }
     std::shared_ptr<BaseConstraint> Assembly::get_constraint(const std::string &p_name) const
@@ -735,7 +707,7 @@ namespace torchfea
         {
             throw std::invalid_argument("Constraint '" + p_name + "' not found in the model.");
         }
-        return this->m_constraints[p_name];
+        return this->m_constraints.at(p_name);
     }
     void Assembly::delete_constraint(const std::string &p_name)
     {
@@ -762,7 +734,7 @@ namespace torchfea
             }
             p_name = name + "-" + std::to_string(number);
         }
-        assign(this->m_boundarys, *p_name, std::move(p_boundary));
+        this->m_boundarys.insert_or_assign(*p_name, std::move(p_boundary));
         return *p_name;
     }
     std::shared_ptr<BaseBoundary> Assembly::get_boundary(const std::string &p_name) const
@@ -771,7 +743,7 @@ namespace torchfea
         {
             throw std::invalid_argument("Boundary '" + p_name + "' not found in the model.");
         }
-        return this->m_boundarys[p_name];
+        return this->m_boundarys.at(p_name);
     }
     void Assembly::delete_boundary(const std::string &p_name)
     {
@@ -784,11 +756,11 @@ namespace torchfea
             throw std::invalid_argument("Boundary '" + p_name + "' not found in the model.");
         }
     }
-    void Assembly::add_loads(const torch::OrderedDict<std::string, std::shared_ptr<BaseLoad>> &p_loads_dict)
+    void Assembly::add_loads(const std::map<std::string, std::shared_ptr<BaseLoad>> &p_loads_dict)
     {
         for (const auto &item : p_loads_dict)
         {
-            this->add_load(item.value(), item.key());
+            this->add_load(item.second, item.first);
         }
     }
     void Assembly::delete_all_loads()
@@ -805,7 +777,7 @@ namespace torchfea
             valid = true;
             if (this->m_instances.contains(p_name))
             {
-                found.emplace_back("instance", this->m_instances[p_name]);
+                found.emplace_back("instance", this->m_instances.at(p_name));
             }
         }
         if (p_obj_type == "auto" || p_obj_type == "rp")
@@ -813,7 +785,7 @@ namespace torchfea
             valid = true;
             if (this->m_reference_points.contains(p_name))
             {
-                found.emplace_back("rp", this->m_reference_points[p_name]);
+                found.emplace_back("rp", this->m_reference_points.at(p_name));
             }
         }
         if (p_obj_type == "auto" || p_obj_type == "load")
@@ -821,7 +793,7 @@ namespace torchfea
             valid = true;
             if (this->m_loads.contains(p_name))
             {
-                found.emplace_back("load", this->m_loads[p_name]);
+                found.emplace_back("load", this->m_loads.at(p_name));
             }
         }
         if (p_obj_type == "auto" || p_obj_type == "constraint")
@@ -829,7 +801,7 @@ namespace torchfea
             valid = true;
             if (this->m_constraints.contains(p_name))
             {
-                found.emplace_back("constraint", this->m_constraints[p_name]);
+                found.emplace_back("constraint", this->m_constraints.at(p_name));
             }
         }
         if (p_obj_type == "auto" || p_obj_type == "boundary")
@@ -837,7 +809,7 @@ namespace torchfea
             valid = true;
             if (this->m_boundarys.contains(p_name))
             {
-                found.emplace_back("boundary", this->m_boundarys[p_name]);
+                found.emplace_back("boundary", this->m_boundarys.at(p_name));
             }
         }
         if (!valid)
@@ -860,23 +832,23 @@ namespace torchfea
         WorkCondition workcondition;
         for (const auto &load : this->m_loads)
         {
-            workcondition.m_load_info.insert(load.key(), load.value()->m_parameters);
+            workcondition.m_load_info.emplace(load.first, load.second->m_parameters);
         }
         for (const auto &item : this->m_instances)
         {
-            workcondition.m_ins_enabled.insert(item.key(), item.value()->m_enabled);
+            workcondition.m_ins_enabled.emplace(item.first, item.second->m_enabled);
         }
         for (const auto &item : this->m_loads)
         {
-            workcondition.m_load_enabled.insert(item.key(), item.value()->m_enabled);
+            workcondition.m_load_enabled.emplace(item.first, item.second->m_enabled);
         }
         for (const auto &item : this->m_constraints)
         {
-            workcondition.m_constraint_enabled.insert(item.key(), item.value()->m_enabled);
+            workcondition.m_constraint_enabled.emplace(item.first, item.second->m_enabled);
         }
         for (const auto &item : this->m_boundarys)
         {
-            workcondition.m_boundary_enabled.insert(item.key(), item.value()->m_enabled);
+            workcondition.m_boundary_enabled.emplace(item.first, item.second->m_enabled);
         }
         return workcondition;
     }
@@ -885,10 +857,10 @@ namespace torchfea
         const auto &load_info = p_workcondition.m_load_info;
         for (const auto &item : load_info)
         {
-            const auto &name = item.key();
+            const auto &name = item.first;
             if (this->m_loads.contains(name))
             {
-                this->m_loads[name]->m_parameters = item.value();
+                this->m_loads.at(name)->m_parameters = item.second;
             }
             else
             {
@@ -898,10 +870,10 @@ namespace torchfea
         }
         for (const auto &item : p_workcondition.m_ins_enabled)
         {
-            const auto &name = item.key();
+            const auto &name = item.first;
             if (this->m_instances.contains(name))
             {
-                this->m_instances[name]->m_enabled = item.value();
+                this->m_instances.at(name)->m_enabled = item.second;
             }
             else
             {
@@ -911,10 +883,10 @@ namespace torchfea
         }
         for (const auto &item : p_workcondition.m_load_enabled)
         {
-            const auto &name = item.key();
+            const auto &name = item.first;
             if (this->m_loads.contains(name))
             {
-                this->m_loads[name]->m_enabled = item.value();
+                this->m_loads.at(name)->m_enabled = item.second;
             }
             else
             {
@@ -924,10 +896,10 @@ namespace torchfea
         }
         for (const auto &item : p_workcondition.m_constraint_enabled)
         {
-            const auto &name = item.key();
+            const auto &name = item.first;
             if (this->m_constraints.contains(name))
             {
-                this->m_constraints[name]->m_enabled = item.value();
+                this->m_constraints.at(name)->m_enabled = item.second;
             }
             else
             {
@@ -937,10 +909,10 @@ namespace torchfea
         }
         for (const auto &item : p_workcondition.m_boundary_enabled)
         {
-            const auto &name = item.key();
+            const auto &name = item.first;
             if (this->m_boundarys.contains(name))
             {
-                this->m_boundarys[name]->m_enabled = item.value();
+                this->m_boundarys.at(name)->m_enabled = item.second;
             }
             else
             {

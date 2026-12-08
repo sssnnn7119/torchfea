@@ -10,7 +10,9 @@ namespace torchfea
     using torch::indexing::Ellipsis;
     using torch::indexing::None;
 
-    ArrudaBoyce::ArrudaBoyce(MaterialParameter p_mu, MaterialParameter p_N, MaterialParameter p_kappa)
+    ArrudaBoyce::ArrudaBoyce(std::variant<double, torch::Tensor> p_mu,
+                             std::variant<double, torch::Tensor> p_N,
+                             std::variant<double, torch::Tensor> p_kappa)
     {
         this->m_mu = InvariantHyperelastic::_as_parameter(p_mu);
         this->m_N = InvariantHyperelastic::_as_parameter(p_N);

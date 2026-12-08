@@ -14,18 +14,13 @@ namespace torchfea
     class MaterialContributions
     {
       public:
-        /// A material and its local element rows. An undefined index tensor selects the whole block.
-        using Value = std::pair<std::shared_ptr<Materials_Base>, torch::Tensor>;
-        struct promise_type;
-        /// Coroutine frame producing successive material assignments.
-        using Handle = std::coroutine_handle<promise_type>;
 
         // The C++ coroutine protocol prescribes these method and type names.
         /// Retains the currently yielded assignment and propagates coroutine failures.
         struct promise_type
         {
             /// Borrowed assignment valid until iteration resumes.
-            const Value *m_value = nullptr;
+            const std::pair<std::shared_ptr<Materials_Base>, torch::Tensor> *m_value = nullptr;
             /// Exception caught while producing the next assignment.
             std::exception_ptr m_error;
 
@@ -34,7 +29,7 @@ namespace torchfea
             /// @return Range starting before the first assignment.
             MaterialContributions get_return_object() noexcept
             {
-                return MaterialContributions(Handle::from_promise(*this));
+                return MaterialContributions(std::coroutine_handle<promise_type>::from_promise(*this));
             }
             /// Defers iteration until the first advance.
             ///
@@ -54,7 +49,8 @@ namespace torchfea
             ///
             /// @param[in] p_value Material and optional local element indices.
             /// @return Suspension point at the current assignment.
-            std::suspend_always yield_value(const Value &p_value) noexcept
+            std::suspend_always yield_value(
+                const std::pair<std::shared_ptr<Materials_Base>, torch::Tensor> &p_value) noexcept
             {
                 this->m_value = &p_value;
                 return {};
@@ -77,13 +73,11 @@ namespace torchfea
             /// Creates an iterator borrowing an existing coroutine frame.
             ///
             /// @param[in] p_handle Frame owned by the material contribution range.
-            explicit Iterator(Handle p_handle) : m_handle(p_handle)
-            {
-            }
+            explicit Iterator(std::coroutine_handle<promise_type> p_handle) : m_handle(p_handle) {}
             /// Reads the current material assignment.
             ///
             /// @return Borrowed pair valid until the next advance.
-            const Value &operator*() const
+            const std::pair<std::shared_ptr<Materials_Base>, torch::Tensor> &operator*() const
             {
                 return *this->m_handle.promise().m_value;
             }
@@ -109,7 +103,7 @@ namespace torchfea
 
           private:
             /// Handle to the coroutine frame used for iteration.
-            Handle m_handle;
+            std::coroutine_handle<promise_type> m_handle;
         };
 
         MaterialContributions(const MaterialContributions &) = delete;
@@ -139,13 +133,11 @@ namespace torchfea
 
       private:
         /// Handle to the coroutine frame used for iteration.
-        Handle m_handle;
+        std::coroutine_handle<promise_type> m_handle;
 
         /// Takes ownership of a suspended coroutine.
         ///
         /// @param[in] p_handle Coroutine frame destroyed with this range.
-        explicit MaterialContributions(Handle p_handle) : m_handle(p_handle)
-        {
-        }
+        explicit MaterialContributions(std::coroutine_handle<promise_type> p_handle) : m_handle(p_handle) {}
     };
 } // namespace torchfea

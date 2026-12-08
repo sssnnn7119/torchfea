@@ -2,6 +2,9 @@
 
 #include "model/elements/materials/invariant_hyperelastic.h"
 
+#include <utility>
+#include <variant>
+
 namespace torchfea
 {
     /// Ogden hyperelastic material based on principal stretches.
@@ -13,7 +16,8 @@ namespace torchfea
         /// @param[in] p_mu Shear modulus or Ogden shear coefficients, in stress units.
         /// @param[in] p_alpha Dimensionless Ogden exponents paired with the shear coefficients.
         /// @param[in] p_kappa Bulk modulus in stress units.
-        Ogden(MaterialParameter p_mu, MaterialParameter p_alpha, MaterialParameter p_kappa);
+        Ogden(std::variant<double, torch::Tensor> p_mu, std::variant<double, torch::Tensor> p_alpha,
+              std::variant<double, torch::Tensor> p_kappa);
         using InvariantHyperelastic::strain_energy_density_C3;
         /// Returns the energy density for the supplied deformation gradients.
         ///

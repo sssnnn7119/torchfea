@@ -5,7 +5,11 @@
 #include "model/surfaces.h"
 
 #include <map>
+#include <memory>
 #include <mutex>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace torchfea
 {
@@ -45,6 +49,11 @@ namespace torchfea
         /// Retains the last node coordinates for surfaces that outlive this part.
         ~Part() override;
 
+        /// Lists the element blocks in the order used for integration and assembly.
+        ///
+        /// @return Element names in registration order.
+        std::vector<std::string> element_names() const;
+
         /// Initializes the element blocks, then the named surfaces.
         void initialize();
         /// Adds or replaces one named block and returns its name.
@@ -83,7 +92,8 @@ namespace torchfea
         /// @param[in] p_name Name of the requested registry entry.
         /// @param[in] p_elements Element selections paired with local face numbers.
         /// @return Registry key for the added selection or block.
-        std::string add_surface_set(const std::string &p_name, SurfaceSet p_elements);
+        std::string add_surface_set(const std::string &p_name,
+                                    std::vector<std::pair<torch::Tensor, int64_t>> p_elements);
         /// Handles the Python surface-set deletion request.
         ///
         /// @throws std::invalid_argument For the protected exterior set.
@@ -102,7 +112,7 @@ namespace torchfea
         ///
         /// @param[in] p_name Name of the requested registry entry.
         /// @return Merged surface blocks for the named selection.
-        SurfaceList extract_surfaces(const std::string &p_name) const;
+        std::vector<std::shared_ptr<BaseSurface>> extract_surfaces(const std::string &p_name) const;
         /// Sums block energies in insertion order.
         ///
         /// @param[in] p_RGC Instance nodal displacement coordinates, with xyz components in the last
@@ -135,12 +145,12 @@ namespace torchfea
 
         /// Nodal coordinates [node, xyz].
         torch::Tensor m_nodes;
-        /// Named element blocks in registration order.
-        torch::OrderedDict<std::string, std::shared_ptr<BaseElement>> m_elems;
+        /// Element blocks indexed by name.
+        std::map<std::string, std::shared_ptr<BaseElement>> m_elems;
         /// Named node selections.
-        torch::OrderedDict<std::string, torch::Tensor> m_set_nodes;
+        std::map<std::string, torch::Tensor> m_set_nodes;
         /// Named element selections.
-        torch::OrderedDict<std::string, torch::Tensor> m_set_elements;
+        std::map<std::string, torch::Tensor> m_set_elements;
         /// Named surface selections and their initialized face blocks.
         Surfaces m_surfaces;
         /// Registry key of the exterior surface.
@@ -152,6 +162,8 @@ namespace torchfea
 
       private:
         friend class BaseSurface;
+        /// Registration order used to concatenate block forces and stiffness entries.
+        std::vector<std::string> m_element_order;
         /// Lifetime-managed node access shared by this part's surface elements.
         std::shared_ptr<SurfacePartReference> m_surface_reference;
     };

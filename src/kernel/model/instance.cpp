@@ -44,7 +44,7 @@ namespace torchfea
             first == std::string::npos ? ""
                                        : p_name.substr(first, p_name.find_last_not_of(" \t\r\n") - first + 1);
     }
-    const decltype(Part::m_elems) &Instance::elems() const
+    const std::map<std::string, std::shared_ptr<BaseElement>> &Instance::elems() const
     {
         TORCH_CHECK(this->m_part);
         return this->m_part->m_elems;
@@ -59,7 +59,7 @@ namespace torchfea
         TORCH_CHECK(this->m_part);
         return this->m_part->m_surfaces;
     }
-    const decltype(Part::m_set_nodes) &Instance::set_nodes() const
+    const std::map<std::string, torch::Tensor> &Instance::set_nodes() const
     {
         TORCH_CHECK(this->m_part);
         return this->m_part->m_set_nodes;
@@ -76,10 +76,11 @@ namespace torchfea
     std::vector<torch::Tensor> &Instance::set_required_DoFs(
         std::vector<torch::Tensor> &p_RGC_remain_index) const
     {
-        for (const auto &e : this->m_part->m_elems)
+        for (const auto &name : this->m_part->element_names())
         {
+            const auto &e = this->m_part->m_elems.at(name);
             p_RGC_remain_index.at(this->m_RGC_index) =
-                e.value()->set_required_DoFs(p_RGC_remain_index.at(this->m_RGC_index));
+                e->set_required_DoFs(p_RGC_remain_index.at(this->m_RGC_index));
         }
         return p_RGC_remain_index;
     }
@@ -114,7 +115,7 @@ namespace torchfea
             this->m_part->structural_stiffness(p_RGC.at(this->m_RGC_index), this->m_rotation_matrix);
         return {R_indices + this->m_index_start, R_values, K_indices + this->m_index_start, K_values};
     }
-    SurfaceList Instance::extract_surfaces(const std::string &p_name) const
+    std::vector<std::shared_ptr<BaseSurface>> Instance::extract_surfaces(const std::string &p_name) const
     {
         const auto surfaces = this->m_part->extract_surfaces(p_name);
         return surfaces;

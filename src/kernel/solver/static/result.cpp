@@ -5,9 +5,10 @@
 namespace torchfea
 {
     StaticResult::StaticResult(const torch::Tensor &p_GC, WorkCondition p_work_conditions,
-                               const LoadJacobian &p_jacobian, const double p_total_time,
-                               TimeItems p_time_items, const bool p_converged,
-                               std::optional<std::string> p_model_hash,
+                               const std::map<std::string, torch::Tensor> &p_jacobian,
+                               const double p_total_time,
+                               std::map<std::string, std::vector<double>> p_time_items,
+                               const bool p_converged, std::optional<std::string> p_model_hash,
                                std::optional<std::string> p_compatibility_hash)
     {
         this->m_GC = p_GC.detach().clone();
@@ -16,7 +17,7 @@ namespace torchfea
         this->m_compatibility_hash = std::move(p_compatibility_hash);
         for (const auto &item : p_jacobian)
         {
-            this->m_jacobian.insert(item.key(), item.value().detach().clone());
+            this->m_jacobian.emplace(item.first, item.second.detach().clone());
         }
         this->m_work_conditions = std::move(p_work_conditions);
         this->m_total_time = p_total_time;

@@ -57,7 +57,8 @@ namespace torchfea
             return p_value.expand(shape);
         }
     } // namespace
-    Ogden::Ogden(MaterialParameter p_mu, MaterialParameter p_alpha, MaterialParameter p_kappa)
+    Ogden::Ogden(std::variant<double, torch::Tensor> p_mu, std::variant<double, torch::Tensor> p_alpha,
+                 std::variant<double, torch::Tensor> p_kappa)
     {
         this->m_mu = InvariantHyperelastic::_as_parameter(p_mu).reshape({-1});
         this->m_alpha = InvariantHyperelastic::_as_parameter(p_alpha).reshape({-1});

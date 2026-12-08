@@ -3,13 +3,15 @@
 #include "interfaces.h"
 #include "model/elements/dimension3/surfaces/surfaces.h"
 
-#include <torch/ordered_dict.h>
+#include <map>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace torchfea
 {
     class Part;
-    /// Element tag selections paired with zero-based local face numbers.
-    using SurfaceSet = std::vector<std::pair<torch::Tensor, int64_t>>;
 
     /// Python _Surfaces, adapted because an underscore followed by a capital is reserved in C++.
     class Surfaces : public Serializable
@@ -19,7 +21,7 @@ namespace torchfea
         ///
         /// @param[in] p_name Name of the requested registry entry.
         /// @return Initialized surface blocks for the selected key.
-        SurfaceList get_elements(const std::string &p_name) const;
+        std::vector<std::shared_ptr<BaseSurface>> get_elements(const std::string &p_name) const;
         /// Returns the triangulated connectivity of a named set.
         ///
         /// @param[in] p_name Name of the requested registry entry.
@@ -29,12 +31,12 @@ namespace torchfea
         ///
         /// @param[in] p_key Named surface-set key.
         /// @return Borrowed face selections belonging to the named set.
-        const SurfaceSet &operator[](const std::string &p_key) const;
+        const std::vector<std::pair<torch::Tensor, int64_t>> &operator[](const std::string &p_key) const;
         /// Assigns face groups to a named set.
         ///
         /// @param[in] p_key Named surface-set key.
         /// @param[in] p_value Element selections paired with local face numbers.
-        void setitem(const std::string &p_key, SurfaceSet p_value);
+        void setitem(const std::string &p_key, std::vector<std::pair<torch::Tensor, int64_t>> p_value);
         /// Implements Python membership and keys in insertion order.
         ///
         /// @param[in] p_key Named surface-set key.
@@ -54,12 +56,16 @@ namespace torchfea
         /// @param[in,out] p_graph Traversal retaining object identities and shared storage.
         void detach_tensor_attributes(detail::TensorGraph &p_graph) override;
 
-        /// Face selections in registration order.
-        torch::OrderedDict<std::string, SurfaceSet> m_surface_dict;
+        /// Face selections indexed by surface name.
+        std::map<std::string, std::vector<std::pair<torch::Tensor, int64_t>>> m_surface_dict;
         /// Surface blocks built from each named face selection.
-        torch::OrderedDict<std::string, SurfaceList> m_surface_elements;
+        std::map<std::string, std::vector<std::shared_ptr<BaseSurface>>> m_surface_elements;
         /// Whether the named surface blocks have been initialized.
         bool m_initialized = false;
+
+      private:
+        /// Face-set registration order used by keys() and initialize().
+        std::vector<std::string> m_surface_order;
     };
 
 } // namespace torchfea

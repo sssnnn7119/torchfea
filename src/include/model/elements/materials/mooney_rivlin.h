@@ -2,6 +2,8 @@
 
 #include "model/elements/materials/invariant_hyperelastic.h"
 
+#include <variant>
+
 namespace torchfea
 {
     /// Two-invariant Mooney–Rivlin hyperelastic material.
@@ -13,7 +15,8 @@ namespace torchfea
         /// @param[in] p_c10 Coefficient of the first isochoric invariant term.
         /// @param[in] p_c01 Coefficient of the second isochoric invariant term.
         /// @param[in] p_kappa Bulk modulus in stress units.
-        MooneyRivlin(MaterialParameter p_c10, MaterialParameter p_c01, MaterialParameter p_kappa);
+        MooneyRivlin(std::variant<double, torch::Tensor> p_c10, std::variant<double, torch::Tensor> p_c01,
+                     std::variant<double, torch::Tensor> p_kappa);
         /// Detaches this object's tensor attributes for the solver cleanup traversal.
         ///
         /// @param[in,out] p_graph Traversal retaining object identities and shared storage.

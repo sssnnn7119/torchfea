@@ -80,7 +80,7 @@ int main(int p_argc, char **p_argv)
         }
         torchfea::Part part(nodes);
         part.add_element(block);
-        torchfea::SurfaceSet faces;
+        std::vector<std::pair<torch::Tensor, int64_t>> faces;
         for (int k = 0; k < (n == 4 || n == 10 ? 4 : n == 6 || n == 15 ? 5 : 6); ++k)
         {
             faces.emplace_back(input("tags"), k);

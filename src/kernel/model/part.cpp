@@ -1,29 +1,12 @@
 #include "model/part.h"
 
+#include "detail/registered_names.h"
 #include "detail/tensor_graph.h"
 
 #include <stdexcept>
 
 namespace torchfea
 {
-    namespace
-    {
-        /// Implements Python dictionary assignment while retaining insertion order.
-        template <class Value>
-        void assign_item(torch::OrderedDict<std::string, Value> &p_dict, const std::string &p_key,
-                         Value p_value)
-        {
-            if (auto *value = p_dict.find(p_key))
-            {
-                *value = std::move(p_value);
-            }
-            else
-            {
-                p_dict.insert(p_key, std::move(p_value));
-            }
-        }
-    } // namespace
-
     SurfacePartReference::SurfacePartReference(const Part &p_part) : m_part(&p_part)
     {
     }
@@ -47,11 +30,17 @@ namespace torchfea
         this->m_surface_reference->m_part = nullptr;
     }
 
+    std::vector<std::string> Part::element_names() const
+    {
+        return detail::registered_names(this->m_elems, this->m_element_order);
+    }
+
     void Part::initialize()
     {
-        for (const auto &e : this->m_elems)
+        for (const auto &name : this->element_names())
         {
-            e.value()->initialize(this->m_nodes);
+            const auto &e = this->m_elems.at(name);
+            e->initialize(this->m_nodes);
         }
         this->m_surfaces.initialize(*this);
     }
@@ -66,7 +55,11 @@ namespace torchfea
             }
             p_name = "element-" + std::to_string(number);
         }
-        assign_item(this->m_elems, *p_name, std::move(p_element));
+        if (this->m_elems.insert_or_assign(*p_name, std::move(p_element)).second)
+        {
+            std::erase(this->m_element_order, *p_name);
+            this->m_element_order.push_back(*p_name);
+        }
         return *p_name;
     }
     void Part::delete_element(const std::string &p_name)
@@ -74,6 +67,7 @@ namespace torchfea
         if (this->m_elems.contains(p_name))
         {
             this->m_elems.erase(p_name);
+            std::erase(this->m_element_order, p_name);
         }
         else
         {
@@ -83,7 +77,7 @@ namespace torchfea
     std::string Part::add_node_set(const std::string &p_name, torch::Tensor p_node_indices)
     {
         p_node_indices = p_node_indices.cpu();
-        assign_item(this->m_set_nodes, p_name, p_node_indices);
+        this->m_set_nodes.insert_or_assign(p_name, p_node_indices);
         return p_name;
     }
     void Part::delete_node_set(const std::string &p_name)
@@ -100,7 +94,7 @@ namespace torchfea
     std::string Part::add_element_set(const std::string &p_name, const torch::Tensor &p_element_indices)
     {
         const auto element_indices = p_element_indices.detach().cpu();
-        assign_item(this->m_set_elements, p_name, element_indices.to(torch::kLong).ravel());
+        this->m_set_elements.insert_or_assign(p_name, element_indices.to(torch::kLong).ravel());
         return p_name;
     }
     void Part::delete_element_set(const std::string &p_name)
@@ -111,7 +105,8 @@ namespace torchfea
         }
         this->m_set_elements.erase(p_name);
     }
-    std::string Part::add_surface_set(const std::string &p_name, SurfaceSet p_elements)
+    std::string Part::add_surface_set(const std::string &p_name,
+                                      std::vector<std::pair<torch::Tensor, int64_t>> p_elements)
     {
         if (p_name == this->m_exterior_surface && this->m_surfaces.contains(p_name))
         {
@@ -140,23 +135,25 @@ namespace torchfea
     torch::Tensor Part::refine_RGC(const torch::Tensor &p_RGC) const
     {
         auto RGC_out = p_RGC;
-        for (const auto &e : this->m_elems)
+        for (const auto &name : this->element_names())
         {
-            RGC_out = e.value()->refine_RGC(RGC_out, this->m_nodes);
+            const auto &e = this->m_elems.at(name);
+            RGC_out = e->refine_RGC(RGC_out, this->m_nodes);
         }
         return RGC_out;
     }
-    SurfaceList Part::extract_surfaces(const std::string &p_name) const
+    std::vector<std::shared_ptr<BaseSurface>> Part::extract_surfaces(const std::string &p_name) const
     {
-        SurfaceList surface;
+        std::vector<std::shared_ptr<BaseSurface>> surface;
         std::optional<int64_t> surf_ind;
         for (const auto &surf_index : this->m_surfaces[p_name])
         {
             const auto &elem_ind = surf_index.first;
             surf_ind = surf_index.second;
-            for (const auto &e : this->m_elems)
+            for (const auto &name : this->element_names())
             {
-                const auto &block = dynamic_cast<const Element_3D &>(*e.value());
+                const auto &e = this->m_elems.at(name);
+                const auto &block = dynamic_cast<const Element_3D &>(*e);
                 const auto s_now = block.extract_surface(*surf_ind, elem_ind);
                 surface.insert(surface.end(), s_now.begin(), s_now.end());
             }
@@ -178,9 +175,10 @@ namespace torchfea
                                          const torch::Tensor &p_rotation_matrix) const
     {
         auto p = torch::tensor(0., torch::TensorOptions().device(p_RGC.device()));
-        for (const auto &e : this->m_elems)
+        for (const auto &name : this->element_names())
         {
-            p = p + e.value()->potential_Energy(p_RGC, p_rotation_matrix);
+            const auto &e = this->m_elems.at(name);
+            p = p + e->potential_Energy(p_RGC, p_rotation_matrix);
         }
         return p;
     }
@@ -191,9 +189,10 @@ namespace torchfea
         c10::IValue K_indices(c10::List<torch::Tensor>{});
         c10::IValue R_values(c10::List<torch::Tensor>{});
         c10::IValue R_indices(c10::List<torch::Tensor>{});
-        for (const auto &e : this->m_elems)
+        for (const auto &name : this->element_names())
         {
-            const auto result = e.value()->structural_Force(p_RGC, p_rotation_matrix);
+            const auto &e = this->m_elems.at(name);
+            const auto result = e->structural_Force(p_RGC, p_rotation_matrix);
             const auto &Ra_indice = result[0];
             const auto &Ra_values = result[1];
             const auto &Ka_indice = result[2];
@@ -214,9 +213,10 @@ namespace torchfea
     {
         c10::IValue R_values(c10::List<torch::Tensor>{});
         c10::IValue R_indices(c10::List<torch::Tensor>{});
-        for (const auto &e : this->m_elems)
+        for (const auto &name : this->element_names())
         {
-            const auto result = e.value()->structural_Force(p_RGC, p_rotation_matrix, true);
+            const auto &e = this->m_elems.at(name);
+            const auto result = e->structural_Force(p_RGC, p_rotation_matrix, true);
             const auto &Ra_indice = result[0];
             const auto &Ra_values = result[1];
             R_values.toTensorList().push_back(Ra_values);

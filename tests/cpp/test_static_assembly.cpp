@@ -95,10 +95,10 @@ int main(int p_argc, char **p_argv)
         check("rgc" + std::to_string(i), rgc[i]);
     }
     auto wc = a->get_work_conditions();
-    wc.m_load_enabled["moment"] = false;
+    wc.m_load_enabled.at("moment") = false;
     a->set_work_conditions(wc);
     check("disabled", a->assemble_force({}, gc));
-    wc.m_load_enabled["moment"] = true;
+    wc.m_load_enabled.at("moment") = true;
     a->set_work_conditions(wc);
     StaticImplicitSolver solver(10000, 1e-5, .5);
     solver.initialize(a);
@@ -108,17 +108,23 @@ int main(int p_argc, char **p_argv)
     check("solution", result->m_GC);
     for (const auto &item : result->m_jacobian)
     {
-        check("jac_" + item.key(), item.value());
+        check("jac_" + item.first, item.second);
+    }
+    const auto reordered = solver.get_jacobian(*result, std::vector<std::string>{"moment", "force"});
+    TORCH_CHECK(reordered.size() == 2);
+    for (const auto &[name, values] : reordered)
+    {
+        TORCH_CHECK(torch::allclose(values, result->m_jacobian.at(name), 1e-9, 1e-11));
     }
     const auto design = torch::tensor({0.6}).sqrt();
     const auto apply = [](Assembly &p_assembly, const torch::Tensor &p_design_leaf) {
         const auto material = std::dynamic_pointer_cast<MooneyRivlin>(
-            p_assembly.get_part("solid")->m_elems["tet"]->m_materials["material-0"]);
+            p_assembly.get_part("solid")->m_elems.at("tet")->m_materials.at("material-0"));
         material->m_c10 = p_design_leaf.square();
     };
     const auto objective = [](StaticResult &p_state, Assembly &p_assembly) {
         const auto material = std::dynamic_pointer_cast<MooneyRivlin>(
-            p_assembly.get_part("solid")->m_elems["tet"]->m_materials["material-0"]);
+            p_assembly.get_part("solid")->m_elems.at("tet")->m_materials.at("material-0"));
         return p_state.m_GC.square().sum() + 0.2 * material->m_c10.sum();
     };
     check("sensitivity", solver.get_sensitivity(*result, design, apply, objective));
@@ -126,10 +132,10 @@ int main(int p_argc, char **p_argv)
     check("jac_sensitivity",
           solver.get_jacobian_sensitivity(
               *result, design, {"force"}, apply, [&](StaticResult &p_state, Assembly &p_assembly) {
-                  return objective(p_state, p_assembly) + p_state.m_jacobian["force"].square().sum();
+                  return objective(p_state, p_assembly) + p_state.m_jacobian.at("force").square().sum();
               }));
     auto second_condition = a->get_work_conditions();
-    second_condition.m_load_info["force"] = torch::tensor({0., 0., 0.008});
+    second_condition.m_load_info.at("force") = torch::tensor({0., 0., 0.008});
     a->set_work_conditions(second_condition);
     const auto second = std::dynamic_pointer_cast<StaticResult>(solver.solve({}, true));
     check("multistep",
@@ -138,7 +144,7 @@ int main(int p_argc, char **p_argv)
               [](const std::vector<std::reference_wrapper<StaticResult>> &p_states, Assembly &p_assembly) {
                   const auto &first = p_states[0].get();
                   const auto &last = p_states[1].get();
-                  return (first.m_jacobian["force"] - .4 * last.m_jacobian["force"]).square().sum() +
+                  return (first.m_jacobian.at("force") - .4 * last.m_jacobian.at("force")).square().sum() +
                          first.m_GC.sum() + .3 * last.m_GC.square().sum();
               }));
     StaticImplicitSolver stopped_solver(0, 1e-5, .5, 1., 1e-4, .5, 1.5, 2);

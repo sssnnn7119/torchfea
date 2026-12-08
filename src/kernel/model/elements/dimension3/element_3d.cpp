@@ -500,8 +500,8 @@ namespace torchfea
         }
         return surface_sets;
     }
-    SurfaceList Element_3D::extract_surface(const int64_t p_surface_ind,
-                                            const torch::Tensor &p_elems_ind) const
+    std::vector<std::shared_ptr<BaseSurface>> Element_3D::extract_surface(
+        const int64_t p_surface_ind, const torch::Tensor &p_elems_ind) const
     {
         const auto index_now =
             torch::nonzero(torch::isin(this->m_elems_index.cpu(), p_elems_ind.cpu())).select(1, 0);

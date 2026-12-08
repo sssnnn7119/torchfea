@@ -8,7 +8,7 @@ namespace torchfea
     using torch::indexing::None;
     using torch::indexing::Slice;
 
-    torch::Tensor InvariantHyperelastic::_as_parameter(MaterialParameter p_value)
+    torch::Tensor InvariantHyperelastic::_as_parameter(std::variant<double, torch::Tensor> p_value)
     {
         if (std::holds_alternative<torch::Tensor>(p_value))
         {

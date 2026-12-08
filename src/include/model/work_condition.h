@@ -1,9 +1,12 @@
 #pragma once
 
 #include "interfaces.h"
+
 #include <torch/types.h>
-#include <torch/ordered_dict.h>
+
+#include <map>
 #include <optional>
+#include <string>
 
 namespace torchfea
 {
@@ -17,14 +20,14 @@ namespace torchfea
         void detach_tensor_attributes(detail::TensorGraph &p_graph) override;
 
         /// Load parameter tensors keyed by load name; tensor handles retain their graph.
-        torch::OrderedDict<std::string, torch::Tensor> m_load_info;
+        std::map<std::string, torch::Tensor> m_load_info;
         /// Instance activation flags keyed by instance name.
-        torch::OrderedDict<std::string, std::optional<bool>> m_ins_enabled;
+        std::map<std::string, std::optional<bool>> m_ins_enabled;
         /// Load activation flags keyed by load name.
-        torch::OrderedDict<std::string, std::optional<bool>> m_load_enabled;
+        std::map<std::string, std::optional<bool>> m_load_enabled;
         /// Constraint activation flags keyed by constraint name.
-        torch::OrderedDict<std::string, std::optional<bool>> m_constraint_enabled;
+        std::map<std::string, std::optional<bool>> m_constraint_enabled;
         /// Boundary activation flags keyed by boundary name.
-        torch::OrderedDict<std::string, std::optional<bool>> m_boundary_enabled;
+        std::map<std::string, std::optional<bool>> m_boundary_enabled;
     };
 } // namespace torchfea

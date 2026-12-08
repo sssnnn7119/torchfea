@@ -1,14 +1,16 @@
 #pragma once
+
 #include "model/assembly.h"
 #include "solver/base_result.h"
 #include "solver/sparse_solver.h"
+
 #include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
 namespace torchfea
 {
-    /// Elapsed times in seconds for each Newton phase, indexed by phase name.
-    using TimeItems = std::map<std::string, std::vector<double>>;
-    /// Displacement Jacobians indexed by load name, with load parameters in columns.
-    using LoadJacobian = torch::OrderedDict<std::string, torch::Tensor>;
     /// Stores a detached equilibrium state, work conditions and optional load derivatives.
     class StaticResult : public BaseResult
     {
@@ -24,11 +26,12 @@ namespace torchfea
         /// @param[in] p_converged Whether the requested final load factor was reached.
         /// @param[in] p_model_hash Optional model identity associated with the result.
         /// @param[in] p_compatibility_hash Optional identity for checking result compatibility.
-        StaticResult(const torch::Tensor &p_GC, WorkCondition p_work_conditions,
-                     const LoadJacobian &p_jacobian = LoadJacobian{}, double p_total_time = 0.,
-                     TimeItems p_time_items = {}, bool p_converged = true,
-                     std::optional<std::string> p_model_hash = {},
-                     std::optional<std::string> p_compatibility_hash = {});
+        StaticResult(
+            const torch::Tensor &p_GC, WorkCondition p_work_conditions,
+            const std::map<std::string, torch::Tensor> &p_jacobian = {},
+            double p_total_time = 0., std::map<std::string, std::vector<double>> p_time_items = {},
+            bool p_converged = true, std::optional<std::string> p_model_hash = {},
+            std::optional<std::string> p_compatibility_hash = {});
         /// Restores the result work condition and factorizes its reduced tangent.
         ///
         /// @param[in,out] p_assembly Assembly that owns the model registries and coordinate layout.
@@ -49,7 +52,7 @@ namespace torchfea
         /// Optional identity for checking result compatibility.
         std::optional<std::string> m_compatibility_hash;
         /// Load name to detached displacement Jacobian [n_free, n_parameters].
-        LoadJacobian m_jacobian;
+        std::map<std::string, torch::Tensor> m_jacobian;
         /// Load parameters and enabled flags for the computation.
         WorkCondition m_work_conditions;
         /// Sparse solver holding the cached factors at the result coordinates.
@@ -61,6 +64,6 @@ namespace torchfea
         /// Elapsed solver time in seconds.
         double m_total_time;
         /// Per-iteration times in seconds for assembly, linear solve, line search and full step.
-        TimeItems m_time_items;
+        std::map<std::string, std::vector<double>> m_time_items;
     };
 } // namespace torchfea

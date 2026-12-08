@@ -7,7 +7,9 @@ namespace torchfea
     using torch::indexing::Ellipsis;
     using torch::indexing::None;
 
-    MooneyRivlin::MooneyRivlin(MaterialParameter p_c10, MaterialParameter p_c01, MaterialParameter p_kappa)
+    MooneyRivlin::MooneyRivlin(std::variant<double, torch::Tensor> p_c10,
+                               std::variant<double, torch::Tensor> p_c01,
+                               std::variant<double, torch::Tensor> p_kappa)
     {
         this->m_c10 = InvariantHyperelastic::_as_parameter(p_c10);
         this->m_c01 = InvariantHyperelastic::_as_parameter(p_c01);

@@ -8,6 +8,8 @@
 #include <iostream>
 #include <limits>
 
+#include <ranges>
+
 namespace torchfea
 {
     namespace
@@ -72,9 +74,9 @@ namespace torchfea
         std::clog << "total_iter: " << this->m_iter_now << ", total_time: " << t2 - t0 << '\n';
         const auto R = this->get_stiffness_matrix(GC_final)[0];
         std::clog << "max_error: " << R.abs().max().item<double>() << '\n';
-        auto fe_result =
-            std::make_shared<StaticResult>(GC_final, this->m_assembly->get_work_conditions(), LoadJacobian{},
-                                           total_time_iter, time_items, converged);
+        auto fe_result = std::make_shared<StaticResult>(GC_final, this->m_assembly->get_work_conditions(),
+                                                        std::map<std::string, torch::Tensor>{},
+                                                        total_time_iter, time_items, converged);
         if (p_need_jacobian)
         {
             const auto jacobian = this->get_jacobian(*fe_result);
@@ -95,7 +97,7 @@ namespace torchfea
     }
     void StaticImplicitSolver::_set_continuation_factor(const double p_factor)
     {
-        for (const auto &load : this->m_assembly->m_loads.values())
+        for (const auto &load : this->m_assembly->m_loads | std::views::values)
         {
             if (const auto continuous = std::dynamic_pointer_cast<ContinuousLoad>(load))
             {
@@ -103,15 +105,15 @@ namespace torchfea
             }
         }
     }
-    std::tuple<torch::Tensor, double, TimeItems, bool, double> StaticImplicitSolver::_solve_with_cutback(
-        const torch::Tensor &p_GC, const double p_tol_error)
+    std::tuple<torch::Tensor, double, std::map<std::string, std::vector<double>>, bool, double>
+    StaticImplicitSolver::_solve_with_cutback(const torch::Tensor &p_GC, const double p_tol_error)
     {
         const auto t00 = seconds();
         auto GC_accepted = p_GC.detach().clone();
         double accepted_factor = 0.;
         auto increment = std::min(this->m_initial_increment, this->m_maximum_increment);
         int64_t cutback_count = 0;
-        TimeItems last_accepted_time_items{
+        std::map<std::string, std::vector<double>> last_accepted_time_items{
             {"assemble", {}}, {"linear", {}}, {"line_search", {}}, {"step", {}}};
         this->_set_continuation_factor(accepted_factor);
         while (accepted_factor < 1. - 1e-14)
@@ -121,7 +123,7 @@ namespace torchfea
             this->_set_continuation_factor(trial_factor);
             torch::Tensor GC_trial;
             double _trial_total_time;
-            TimeItems trial_items;
+            std::map<std::string, std::vector<double>> trial_items;
             bool trial_converged;
             bool failure;
             try
@@ -214,11 +216,12 @@ namespace torchfea
         }
         return {alpha, GCnew.detach(), energy_new.detach()};
     }
-    std::tuple<torch::Tensor, double, TimeItems, bool> StaticImplicitSolver::_solve_iteration(
-        torch::Tensor p_GC, const double p_tol_error)
+    std::tuple<torch::Tensor, double, std::map<std::string, std::vector<double>>, bool> StaticImplicitSolver::
+        _solve_iteration(torch::Tensor p_GC, const double p_tol_error)
     {
         double total_time = 0.;
-        TimeItems time_items{{"assemble", {}}, {"linear", {}}, {"line_search", {}}, {"step", {}}};
+        std::map<std::string, std::vector<double>> time_items{
+            {"assemble", {}}, {"linear", {}}, {"line_search", {}}, {"step", {}}};
         this->m_iter_now = 0;
         const auto t00 = seconds();
         std::vector<torch::Tensor> energy{this->get_total_energy(p_GC)};

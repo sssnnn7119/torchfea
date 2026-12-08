@@ -9,8 +9,6 @@
 
 namespace torchfea
 {
-    /// A scalar coefficient or an existing tensor whose autograd history can be retained.
-    using MaterialParameter = std::variant<double, torch::Tensor>;
 
     /// Constitutive interface for strain energy, stress and tangent evaluation.
     class Materials_Base : public Serializable

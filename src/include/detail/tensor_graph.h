@@ -1,9 +1,10 @@
 #pragma once
 
-#include <torch/ordered_dict.h>
 #include <torch/types.h>
 
+#include <map>
 #include <memory>
+#include <string>
 #include <unordered_set>
 #include <variant>
 #include <vector>
@@ -63,15 +64,15 @@ namespace torchfea::detail
             }
         }
 
-        /// Visits each value in a named registry in insertion order.
+        /// Visits each value in a named registry.
         ///
         /// @tparam T Dictionary value type.
         /// @param[in,out] p_items Registry of model objects or tensor fields.
-        template <class T> void detach(torch::OrderedDict<std::string, T> &p_items)
+        template <class T> void detach(std::map<std::string, T> &p_items)
         {
             for (auto &item : p_items)
             {
-                this->detach(item.value());
+                this->detach(item.second);
             }
         }
 

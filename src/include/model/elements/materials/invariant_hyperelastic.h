@@ -3,6 +3,8 @@
 #include "model/elements/materials/base.h"
 
 #include <array>
+#include <utility>
+#include <variant>
 
 namespace torchfea
 {
@@ -44,7 +46,7 @@ namespace torchfea
         ///
         /// @param[in] p_value Material coefficient supplied as a scalar or differentiable tensor.
         /// @return The supplied tensor handle or a one-element tensor in the default floating dtype.
-        static torch::Tensor _as_parameter(MaterialParameter p_value);
+        static torch::Tensor _as_parameter(std::variant<double, torch::Tensor> p_value);
         /// Broadcast a scalar, Gaussian-wise, or element-wise parameter.
         ///
         /// @param[in] p_value Material coefficient supplied as a scalar or differentiable tensor.

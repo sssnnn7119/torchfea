@@ -6,7 +6,8 @@
 
 namespace torchfea
 {
-    LinearElastic::LinearElastic(MaterialParameter p_E, MaterialParameter p_nu)
+    LinearElastic::LinearElastic(std::variant<double, torch::Tensor> p_E,
+                                 std::variant<double, torch::Tensor> p_nu)
     {
         this->m_type = 2;
         if (std::holds_alternative<double>(p_E))

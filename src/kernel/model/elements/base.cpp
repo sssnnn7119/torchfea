@@ -1,5 +1,6 @@
 #include "model/elements/base.h"
 
+#include "detail/registered_names.h"
 #include "detail/tensor_graph.h"
 
 #include <stdexcept>
@@ -43,33 +44,48 @@ namespace torchfea
         return p_RGC;
     }
 
+    std::vector<std::shared_ptr<Materials_Base>> BaseElement::_iter_material_values() const
+    {
+        std::vector<std::shared_ptr<Materials_Base>> materials;
+        materials.reserve(this->m_materials.size());
+        for (const auto &name : detail::registered_names(this->m_materials, this->m_material_order))
+        {
+            materials.push_back(this->m_materials.at(name));
+        }
+        return materials;
+    }
+
     MaterialContributions BaseElement::_iter_material_contributions() const
     {
         const auto &assignments = this->m_material_element_indices;
-        if (assignments.is_empty())
+        if (assignments.empty())
         {
             for (const auto &material : this->_iter_material_values())
             {
-                co_yield MaterialContributions::Value(material, torch::Tensor{});
+                co_yield std::make_pair(material, torch::Tensor{});
             }
             co_return;
         }
-        for (const auto &item : this->m_materials)
+        for (const auto &name : detail::registered_names(this->m_materials, this->m_material_order))
         {
-            const auto &name = item.key();
-            const auto &material = item.value();
-            const auto indices = assignments[name].to(torch::kCPU, torch::kLong).ravel();
+            const auto &material = this->m_materials.at(name);
+            const auto indices = assignments.at(name).to(torch::kCPU, torch::kLong).ravel();
             if (indices.numel())
             {
-                co_yield MaterialContributions::Value(material, indices);
+                co_yield std::make_pair(material, indices);
             }
         }
     }
 
-    void BaseElement::set_materials(const MaterialMap &p_mat, std::optional<std::string> p_name,
-                                    const torch::Tensor &p_element_indices)
+    void BaseElement::set_materials(const std::map<std::string, std::shared_ptr<Materials_Base>> &p_mat,
+                                    std::optional<std::string> p_name, const torch::Tensor &p_element_indices)
     {
         this->m_materials = p_mat;
+        this->m_material_order.clear();
+        for (const auto &[name, material] : p_mat)
+        {
+            this->m_material_order.push_back(name);
+        }
         this->m_material_element_indices.clear();
         if (p_element_indices.defined())
         {
@@ -88,13 +104,10 @@ namespace torchfea
         {
             p_name = "material-" + std::to_string(this->m_materials.size());
         }
-        if (this->m_materials.contains(*p_name))
+        if (this->m_materials.insert_or_assign(*p_name, p_mat).second)
         {
-            this->m_materials[*p_name] = p_mat;
-        }
-        else
-        {
-            this->m_materials.insert(*p_name, p_mat);
+            std::erase(this->m_material_order, *p_name);
+            this->m_material_order.push_back(*p_name);
         }
         if (p_element_indices.defined())
         {
@@ -104,14 +117,8 @@ namespace torchfea
                 throw std::invalid_argument("Material '" + *p_name +
                                             "' contains an out-of-range element index.");
             }
-            if (this->m_material_element_indices.contains(*p_name))
-            {
-                this->m_material_element_indices[*p_name] = std::get<0>(torch::_unique(indices, true));
-            }
-            else
-            {
-                this->m_material_element_indices.insert(*p_name, std::get<0>(torch::_unique(indices, true)));
-            }
+            this->m_material_element_indices.insert_or_assign(*p_name,
+                                                              std::get<0>(torch::_unique(indices, true)));
         }
     }
 
@@ -121,6 +128,7 @@ namespace torchfea
         if (!p_name)
         {
             mats.clear();
+            this->m_material_order.clear();
             this->m_material_element_indices.clear();
             return;
         }
@@ -129,6 +137,7 @@ namespace torchfea
             throw std::invalid_argument("Material '" + *p_name + "' not found in this element");
         }
         mats.erase(*p_name);
+        std::erase(this->m_material_order, *p_name);
         if (this->m_material_element_indices.contains(*p_name))
         {
             this->m_material_element_indices.erase(*p_name);

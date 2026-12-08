@@ -1,11 +1,11 @@
 #pragma once
 #include "model/elements/dimension3/surfaces/base_surface.h"
+
 #include <memory>
+#include <vector>
 
 namespace torchfea
 {
-    /// Ordered collection of shared surface element blocks.
-    using SurfaceList = std::vector<std::shared_ptr<BaseSurface>>;
     /// Creates the surface class corresponding to the number of local nodes.
     ///
     /// @param[in] p_surface_elems Zero-based connectivity [face, local node].
@@ -15,5 +15,6 @@ namespace torchfea
     ///
     /// @param[in] p_surfaces Ordered surface blocks to group by element family.
     /// @return Concatenated surface blocks grouped by family.
-    SurfaceList merge_surfaces(const SurfaceList &p_surfaces);
+    std::vector<std::shared_ptr<BaseSurface>> merge_surfaces(
+        const std::vector<std::shared_ptr<BaseSurface>> &p_surfaces);
 } // namespace torchfea
