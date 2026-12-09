@@ -117,7 +117,7 @@ namespace torchfea
     {
         torch::Tensor design_vars_grad;
         const auto cleanup = [&] {
-            this->_detach_recursive(*this->m_assembly);
+            this->_detach_recursive(*this);
             this->_detach_recursive(p_fe_result);
             p_fe_result.remove_stored_factorization();
         };
@@ -416,10 +416,10 @@ namespace torchfea
                 state.get().remove_stored_factorization();
                 this->_detach_recursive(state.get());
             }
-            this->_detach_recursive(*this->m_assembly);
+            this->_detach_recursive(*this);
             throw;
         }
-        this->_detach_recursive(*this->m_assembly);
+        this->_detach_recursive(*this);
         return sensitivity;
     }
 } // namespace torchfea

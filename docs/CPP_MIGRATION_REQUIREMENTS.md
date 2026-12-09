@@ -10,7 +10,11 @@
 
 已确认的 C++ 基础冗余清理例外：`FEAController` 的 `model_hash` 属性适配只保留等价的 `get_model_hash()` 入口，设备转移实现合入 `change_device()`。`BaseBoundary`、`BaseConstraint`、`BaseLoad` 和 `Instance` 中仅调用父类的覆写，以及 `BaseBoundary` 与父类实现相同的默认覆写，直接继承父类方法。`Instance::extract_surfaces`、`StaticImplicitSolver::get_total_energy` 和 `get_stiffness_matrix` 直接返回被调用函数的结果，省去临时变量或原样解包再组装。上述清理保持数值算法、直接继承关系、虚函数行为、对象共享关系和序列化字段不变。
 
-`Assembly` 的初始化辅助步骤直接作为本类的私有非静态成员函数，通过 `this->` 访问成员，不再保留 Python 的 `_Initializer` 嵌套类型。`initialize()` 按原顺序调用实例与部件关联、坐标分配、对象初始化、启用对象收集和自由度定义。命名注册表已由 `std::map` 按键排序，移除空的 `_sort_objects` 步骤。
+`Assembly` 的初始化辅助步骤直接作为本类的私有非静态成员函数，通过 `this->` 访问成员，不再保留 Python 的 `_Initializer` 嵌套类型。`initialize()` 按原顺序调用实例与部件关联、坐标布局建立、对象初始化、启用对象收集和自由度定义。命名注册表已由 `std::map` 按键排序，移除空的 `_sort_objects` 步骤。
+
+已确认的坐标状态归属调整：`Assembly` 只持有坐标块形状、自由度掩码和索引，`m_GC`、`m_RGC` 由 `BaseSolver` 持有。求解器绑定已初始化的装配时创建初始坐标，沿用零初值及参考点末分量 `1e-5`；省略求解初值时，按当前自由度掩码从自身保留的 `RGC` 提取 `GC`。求解后由求解器保存最后接受的 `GC` 和重建、细化后的 `RGC`，设备迁移与计算图清理一并遍历这些状态。坐标状态不加入模型序列化字段，结果继续独立保存坐标快照。
+
+Tensor 遍历协议统一声明在 `interfaces.h` 的 `TensorTraversable` 接口中，以纯虚函数 `detach_tensor_attributes()` 列举成员。`Serializable` 提供默认空实现；`BaseSurface` 实现该接口，`BaseResult` 由具体结果类实现该接口。`TensorGraph` 通过接口调用并共享访问记录，不再按同名方法探测类型。该接口属于 C++ 遍历设施，不加入 Python 存档类型标识和继承链。
 
 成员和形参按项目约定分别加 `m_`、`p_`，访问当前对象的非静态成员显式写 `this->`。例如，类型 `Element_3D`、方法 `potential_Energy` 和局部量 `R` 保留原拼写，形参 `GC_now` 写为 `p_GC_now`，`self.assembly` 写为 `this->m_assembly`。对原有私有字段以前缀替换前导私有标记，如 `self._RGC` 写为 `this->m_RGC`。序列化键和基于名称的查找仍使用基准中的原名。
 
@@ -47,10 +51,11 @@ Python 特殊方法映射为对应的 C++ 语法，例如 `__init__` 映射为�
 | `BaseSolver` | `StaticImplicitSolver` |
 | `BaseResult` | `StaticResult` |
 
-`BaseSurface`、`BaseResult` 和 `SparseSolver` 各自独立。`ContinuationLoad` 是 `ContinuousLoad` 的公开别名。序列化标识、子类注册和单元工厂依赖 Python 类型关系，迁移时一并对照。
+`BaseSurface`、`BaseResult` 和 `SparseSolver` 保持独立的业务类型层次，前两者通过 `TensorTraversable` 接口参与 Tensor 遍历。`ContinuationLoad` 是 `ContinuousLoad` 的公开别名。序列化标识、子类注册和单元工厂依赖 Python 类型关系，迁移时一并对照。
 
 - `FEAController` 持有装配和求解器。初始化顺序为先初始化装配，再将同一装配交给求解器。
 - `Assembly` 按名称管理部件、实例、参考点、载荷、边界和约束。`Instance` 通过 `part_name` 关联装配中的 `Part`。同一部件可供多个实例共享，各实例保有自己的变换和自由度映射。
+- `BaseSolver` 持有当前分析的 `GC`、`RGC`。装配负责坐标布局、映射和装配计算；多个求解器绑定同一装配时，各自维护坐标状态。
 - `Part` 持有节点、单元块与集合。材料分配在单元块上，保留对整个块或指定单元子集的赋值语义。`WorkCondition` 保留载荷数据和对象启停状态。
 - 静力 INP 读写继续区分格式对象和原生模型对象，由转换层负责映射。同名的 `inp.Instance` 与 `model.Instance` 各有自己的类型身份。
 

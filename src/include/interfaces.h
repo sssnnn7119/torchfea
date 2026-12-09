@@ -21,15 +21,28 @@ namespace torchfea::detail
 
 namespace torchfea
 {
+    /// Exposes retained tensors and child objects to a shared cleanup or device-transfer traversal.
+    class TensorTraversable
+    {
+      public:
+        /// Releases an object through its tensor-traversal interface.
+        virtual ~TensorTraversable() = default;
+        /// Enumerates this object's tensor attributes and traversable children.
+        ///
+        /// @param[in,out] p_graph Shared traversal selecting cleanup or device transfer and tracking
+        ///     visited objects.
+        virtual void detach_tensor_attributes(detail::TensorGraph &p_graph) = 0;
+    };
+
     /// Common polymorphic base of the Python model's Serializable hierarchy.
-    class Serializable
+    class Serializable : public TensorTraversable
     {
       public:
         /// Stable Python-compatible name used by model archives.
         static constexpr auto m_archive_name = std::to_array("Serializable");
 
         /// Releases a model object through its polymorphic base.
-        virtual ~Serializable() = default;
+        ~Serializable() override = default;
 
         /// Registers a compiled subclass before models using it are saved or loaded.
         ///
@@ -91,10 +104,10 @@ namespace torchfea
         /// @return Decoded member value.
         static c10::IValue _deserialize_obj(const c10::IValue &p_data);
 
-        /// Enumerates tensor-backed instance attributes during recursive solver cleanup.
+        /// Provides an empty traversal for serializable objects with no retained tensors or children.
         ///
-        /// @param[in,out] p_graph Traversal retaining the set of objects already visited.
-        virtual void detach_tensor_attributes(detail::TensorGraph &p_graph) {}
+        /// @param[in,out] p_graph Shared cleanup or device-transfer traversal.
+        void detach_tensor_attributes(detail::TensorGraph &p_graph) override {}
 
       protected:
         /// Builds the terminated archive identifier of a derived class at compile time.

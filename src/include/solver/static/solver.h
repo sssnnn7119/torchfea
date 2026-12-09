@@ -41,7 +41,7 @@ namespace torchfea
         /// Advances the static load and stores the last accepted equilibrium state.
         ///
         /// @param[in] p_GC0 Initial reduced coordinates [n_free]. An undefined tensor selects the
-        ///     assembly state.
+        ///     solver's retained full coordinates, projected through the assembly's current free masks.
         /// @param[in] p_need_jacobian Compute displacement derivatives with respect to load parameters
         ///     when true.
         /// @return Equilibrium result containing the last accepted coordinates and convergence flag.
@@ -151,8 +151,7 @@ namespace torchfea
         _solve_with_cutback(const torch::Tensor &p_GC, double p_tol_error);
         /// Backtracks along a Newton direction until the sufficient-decrease condition holds.
         ///
-        /// @param[in] p_GC0 Initial reduced coordinates [n_free]. An undefined tensor selects the
-        ///     assembly state.
+        /// @param[in] p_GC0 Initial reduced coordinates [n_free] for this line-search step.
         /// @param[in] p_dGC Proposed Newton displacement correction [n_free].
         /// @param[in] p_R Residual vector [n_free], or the signed right-hand side for the linear solve.
         /// @param[in] p_energy0 Potential energy at the initial line-search point.

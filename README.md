@@ -160,10 +160,19 @@ solver. Parts own mesh and element data; instances share parts while retaining
 their own transforms and coordinate mappings.
 
 The assembly maps full redundant generalized coordinates (`RGC`) to the reduced
-free coordinates (`GC`). Constraints reconstruct coordinates in dependency
+free coordinates (`GC`) using its block shapes, masks and indices. Each solver
+owns and maintains its `GC` and `RGC` tensors, creates their initial values when
+bound to an initialized assembly, and projects its retained `RGC` through the
+current masks when solving without an explicit initial guess. Results retain
+independent coordinate snapshots. Constraints reconstruct coordinates in dependency
 order and merge residual/tangent contributions in reverse order. Boundaries
 mask prescribed degrees of freedom. Elements and loads provide the energy,
 force and sparse tangent contributions.
+
+`TensorTraversable` in `interfaces.h` defines the common tensor-traversal
+interface used by models, surfaces and results. Their `detach_tensor_attributes`
+overrides enumerate retained tensors and child objects; `TensorGraph` applies
+graph cleanup or device transfer while tracking visited objects.
 
 `FEAController::save_model` and `load_model` persist and restore native models;
 `StaticResult::save/load` handle results separately. Archives store model

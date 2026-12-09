@@ -32,7 +32,6 @@ namespace torchfea
     }
     void Assembly::_initialize_RGC()
     {
-        this->m_RGC.clear();
         this->m_RGC_remain_index.clear();
         this->m_RGC_list_indexStart = {0};
         this->m_RGC_size.clear();
@@ -45,7 +44,6 @@ namespace torchfea
         {
             const auto RGC_index = this->_allocate_RGC(rp->m_RGC_requirements);
             rp->set_RGC_index(RGC_index);
-            this->m_RGC[RGC_index][-1] = 1e-5;
         }
         for (const auto &f : this->m_loads | std::views::values)
         {
@@ -133,8 +131,7 @@ namespace torchfea
     }
     int64_t Assembly::_allocate_RGC(const std::vector<int64_t> &p_size)
     {
-        const auto index_now = this->m_RGC.size();
-        this->m_RGC.push_back(torch::randn(p_size, this->m_device) * 0);
+        const auto index_now = this->m_RGC_size.size();
         this->m_RGC_remain_index.push_back(torch::zeros(p_size, torch::kBool));
         this->m_RGC_size.push_back(p_size);
         this->m_RGC_list_indexStart.push_back(
@@ -297,7 +294,6 @@ namespace torchfea
             flattened.push_back(index.reshape(-1));
         }
         this->m_RGC_remain_index_flatten = torch::cat(flattened).to(this->m_device, torch::kBool);
-        this->m_GC = this->_RGC2GC(this->m_RGC);
         this->m_GC_list_indexStart.clear();
         int64_t sum = 0;
         for (const auto &mask : this->m_RGC_remain_index)
@@ -309,8 +305,6 @@ namespace torchfea
     }
     void Assembly::reinitialize(const std::vector<torch::Tensor> &p_RGC)
     {
-        this->m_RGC = p_RGC;
-        this->m_GC = this->_RGC2GC(this->m_RGC);
         for (const auto &ins : this->m_instances_enabled)
         {
             ins->reinitialize(p_RGC);
@@ -928,9 +922,7 @@ namespace torchfea
         p_graph.detach(this->m_constraints_forward);
         p_graph.detach(this->m_constraints_backward);
         p_graph.detach(this->m_boundarys_enabled);
-        p_graph.detach(this->m_RGC);
         p_graph.detach_numpy(this->m_RGC_remain_index);
         p_graph.detach(this->m_RGC_remain_index_flatten);
-        p_graph.detach(this->m_GC);
     }
 } // namespace torchfea

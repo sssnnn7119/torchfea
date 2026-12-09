@@ -90,7 +90,7 @@ namespace torchfea
     {
         const auto t0 = seconds();
         TORCH_CHECK(this->m_assembly, "Solver must be initialized before solve.");
-        const auto GC0 = p_GC0.defined() ? p_GC0 : this->m_assembly->m_GC;
+        const auto GC0 = p_GC0.defined() ? p_GC0 : this->m_assembly->_RGC2GC(this->m_RGC);
         log_message(LogLevel::info, "------------------------ FEA Start ------------------------");
         auto solve_output = [&] {
             torch::NoGradGuard guard;
@@ -98,8 +98,8 @@ namespace torchfea
         }();
         const auto &[GC_final, total_time_iter, time_items, converged, load_factor] = solve_output;
         this->_set_continuation_factor(load_factor);
-        this->m_assembly->m_GC = GC_final;
-        this->m_assembly->m_RGC = this->m_assembly->refine_RGC(this->m_assembly->_GC2RGC(GC_final));
+        this->m_GC = GC_final;
+        this->m_RGC = this->m_assembly->refine_RGC(this->m_assembly->_GC2RGC(GC_final));
         const auto t2 = seconds();
         log_message(LogLevel::info, c10::str("total_iter:", this->m_iter_now, ", total_time:",
                                             std::fixed, std::setprecision(2), t2 - t0));

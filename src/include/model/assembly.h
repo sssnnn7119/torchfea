@@ -253,16 +253,12 @@ namespace torchfea
         std::vector<std::shared_ptr<BaseConstraint>> m_constraints_backward;
         /// Boundary conditions applied after kinematic reconstruction.
         std::vector<std::shared_ptr<BaseBoundary>> m_boundarys_enabled;
-        /// Full coordinate blocks in assembly order, with nodal blocks [n, 3] and reference blocks [6].
-        std::vector<torch::Tensor> m_RGC;
         /// Shape of each full coordinate block in allocation order.
         std::vector<std::vector<int64_t>> m_RGC_size;
         /// Per-block Boolean masks marking retained degrees of freedom.
         std::vector<torch::Tensor> m_RGC_remain_index;
         /// Concatenated Boolean mask selecting free coordinates from all blocks.
         torch::Tensor m_RGC_remain_index_flatten;
-        /// Reduced coordinate vector [n_free] in the order of the active masks.
-        torch::Tensor m_GC;
         /// Prefix sums of free coordinate counts, including the final total.
         std::vector<int64_t> m_GC_list_indexStart;
         /// Prefix sums of full coordinate counts, including the final total.
@@ -275,7 +271,7 @@ namespace torchfea
 
         /// Links each instance to its part and records its nodal coordinate shape.
         void _initialize_instance_with_part();
-        /// Allocates coordinate blocks in the baseline object order.
+        /// Builds coordinate block shapes and indices in the baseline object order.
         void _initialize_RGC();
         /// Initializes parts, instances, loads, constraints and boundaries in that order.
         void _initialize_objects();
@@ -283,7 +279,7 @@ namespace torchfea
         void _initialize_enabled_objects();
         /// Orders constraints by coordinate dependencies and rejects competing writers or cycles.
         void _build_constraint_execution_plan();
-        /// Appends a new full coordinate block and records its global offset.
+        /// Records a full coordinate block's shape, mask and global offset.
         ///
         /// @param[in] p_size Dimensions of the new coordinate block.
         /// @return Zero-based block index in the full coordinate list.

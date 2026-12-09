@@ -56,7 +56,7 @@ namespace torchfea
         /// Detaches this object's tensor attributes for the solver cleanup traversal.
         ///
         /// @param[in,out] p_graph Traversal retaining object identities and shared storage.
-        void detach_tensor_attributes(detail::TensorGraph &p_graph);
+        void detach_tensor_attributes(detail::TensorGraph &p_graph) override;
 
         /// Load name to detached displacement Jacobian [n_free, n_parameters].
         std::map<std::string, torch::Tensor> m_jacobian;

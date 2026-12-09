@@ -1,5 +1,7 @@
 #pragma once
 
+#include "interfaces.h"
+
 #include <torch/types.h>
 
 #include <filesystem>
@@ -9,12 +11,12 @@
 
 namespace torchfea
 {
-    /// Polymorphic base for finite element analysis results.
-    class BaseResult
+    /// Abstract result base whose concrete types enumerate their retained tensor attributes.
+    class BaseResult : public TensorTraversable
     {
       public:
         /// Releases a result through its polymorphic base.
-        virtual ~BaseResult() = default;
+        ~BaseResult() override = default;
         /// Saves a result when implemented by its concrete type.
         ///
         /// @param[in] p_path Destination file.

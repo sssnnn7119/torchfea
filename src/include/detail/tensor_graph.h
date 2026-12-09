@@ -1,5 +1,7 @@
 #pragma once
 
+#include "interfaces.h"
+
 #include <torch/types.h>
 
 #include <map>
@@ -47,13 +49,10 @@ namespace torchfea::detail
             }
         }
 
-        /// Detaches each tensor-bearing object once, including shared instances and parts.
+        /// Visits each object implementing the tensor-traversal interface once.
         ///
-        /// @tparam T Model or result type exposing detach_tensor_attributes.
         /// @param[in,out] p_obj Object whose tensor attributes are traversed.
-        template <class T>
-        void detach(T &p_obj)
-            requires requires(TensorGraph &p_graph) { p_obj.detach_tensor_attributes(p_graph); }
+        void detach(torchfea::TensorTraversable &p_obj)
         {
             if (this->m_visited.insert(std::addressof(p_obj)).second)
             {

@@ -148,6 +148,7 @@ int main(int p_argc, char **p_argv)
                          first.m_GC.sum() + .3 * last.m_GC.square().sum();
               }));
     StaticImplicitSolver stopped_solver(0, 1e-5, .5, 1., 1e-4, .5, 1.5, 2);
+    const auto retained_GC = solver.m_GC.clone();
     stopped_solver.initialize(a);
     const auto initial = torch::zeros_like(second->m_GC);
     const auto stopped = std::dynamic_pointer_cast<StaticResult>(stopped_solver.solve(initial));
@@ -157,5 +158,18 @@ int main(int p_argc, char **p_argv)
     TORCH_CHECK(factor == 0.);
     check("cutback_solution", stopped->m_GC);
     check("cutback_factor", torch::scalar_tensor(factor, initial.options()));
+
+    // A rejected trial retains its explicit initial state for the next solve.
+    const auto warm_start = torch::full_like(initial, .02);
+    const auto retained = stopped_solver.solve(warm_start);
+    TORCH_CHECK(!retained->m_converged && torch::equal(retained->m_GC, warm_start));
+    auto free_condition = a->get_work_conditions();
+    free_condition.m_boundary_enabled.at("guide") = false;
+    a->set_work_conditions(free_condition);
+    // Releasing four prescribed reference-point DoFs must preserve the other two coordinates.
+    const auto resumed = stopped_solver.solve();
+    TORCH_CHECK(!resumed->m_converged &&
+                torch::equal(resumed->m_GC, torch::tensor({0., 0., .02, 0., 0., .02})));
+    TORCH_CHECK(torch::equal(solver.m_GC, retained_GC));
     TORCH_CHECK(remaining.empty());
 }

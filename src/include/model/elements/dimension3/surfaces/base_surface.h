@@ -1,15 +1,12 @@
 #pragma once
 
+#include "interfaces.h"
+
 #include <torch/types.h>
 
 #include <array>
 #include <memory>
 #include <vector>
-
-namespace torchfea::detail
-{
-    class TensorGraph;
-}
 
 namespace torchfea
 {
@@ -17,7 +14,7 @@ namespace torchfea
     class SurfacePartReference;
 
     /// Surface connectivity, interpolation and quadrature on a part.
-    class BaseSurface
+    class BaseSurface : public TensorTraversable
     {
       public:
         /// Stores the surface node connectivity.
@@ -25,7 +22,7 @@ namespace torchfea
         /// @param[in] p_elems Zero-based node indices [element, local node].
         explicit BaseSurface(torch::Tensor p_elems);
         /// Releases a surface through its polymorphic base.
-        virtual ~BaseSurface() = default;
+        ~BaseSurface() override = default;
 
         /// Returns connectivity in perimeter order.
         ///
@@ -60,7 +57,7 @@ namespace torchfea
         /// Detaches this object's tensor attributes for the solver cleanup traversal.
         ///
         /// @param[in,out] p_graph Traversal retaining object identities and shared storage.
-        virtual void detach_tensor_attributes(detail::TensorGraph &p_graph);
+        void detach_tensor_attributes(detail::TensorGraph &p_graph) override;
 
         /// Zero-based node indices [element, local node].
         torch::Tensor m_elems;

@@ -57,7 +57,7 @@ int main(int p_argc, char **p_argv)
     TORCH_CHECK(deck.find("COUPLING").size() == 5 && deck.find("CONNECTOR SECTION").size() == 5);
     controller.initialize();
     std::vector<torch::Tensor> initial_rgc;
-    for (const auto &segment : a->m_RGC)
+    for (const auto &segment : controller.m_solver->m_RGC)
     {
         initial_rgc.push_back(torch::zeros_like(segment));
     }
