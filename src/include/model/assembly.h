@@ -272,34 +272,15 @@ namespace torchfea
         friend class BaseObj;
         /// Lifetime token used to invalidate object back-references when the assembly is destroyed.
         std::shared_ptr<Assembly> m_self;
-        /// Python _Initializer, renamed to avoid a reserved C++ identifier.
-        struct Initializer
-        {
-            /// Preserves the Python initialization step for registries already ordered by key.
-            ///
-            /// @param[in] p_assembly Assembly whose named registries determine the allocation order.
-            static void _sort_objects(const Assembly &p_assembly);
-            /// Links each instance to its part and records its nodal coordinate shape.
-            ///
-            /// @param[in,out] p_assembly Assembly that owns the model registries and coordinate layout.
-            static void _initialize_instance_with_part(Assembly &p_assembly);
-            /// Allocates coordinate blocks in the baseline object order.
-            ///
-            /// @param[in,out] p_assembly Assembly that owns the model registries and coordinate layout.
-            static void _initialize_RGC(Assembly &p_assembly);
-            /// Initializes parts, instances, loads, constraints and boundaries in that order.
-            ///
-            /// @param[in,out] p_assembly Assembly that owns the model registries and coordinate layout.
-            static void _initialize_objects(Assembly &p_assembly);
-            /// Collects active objects and normalizes unspecified activation flags.
-            ///
-            /// @param[in,out] p_assembly Assembly that owns the model registries and coordinate layout.
-            static void _initialize_enabled_objects(Assembly &p_assembly);
-            /// Initializes model objects and builds the full and reduced coordinate layouts.
-            ///
-            /// @param[in,out] p_assembly Assembly that owns the model registries and coordinate layout.
-            static void initialize(Assembly &p_assembly);
-        };
+
+        /// Links each instance to its part and records its nodal coordinate shape.
+        void _initialize_instance_with_part();
+        /// Allocates coordinate blocks in the baseline object order.
+        void _initialize_RGC();
+        /// Initializes parts, instances, loads, constraints and boundaries in that order.
+        void _initialize_objects();
+        /// Collects active objects and normalizes unspecified activation flags.
+        void _initialize_enabled_objects();
         /// Orders constraints by coordinate dependencies and rejects competing writers or cycles.
         void _build_constraint_execution_plan();
         /// Appends a new full coordinate block and records its global offset.

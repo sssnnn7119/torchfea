@@ -17,127 +17,118 @@ namespace torchfea
         : m_device(torch::zeros({1}, p_device).device()), m_self(this, [](Assembly *) {})
     {
     }
-    void Assembly::Initializer::_sort_objects([[maybe_unused]] const Assembly &p_assembly)
+    void Assembly::_initialize_instance_with_part()
     {
-        // The registries already iterate in the lexical order requested by Python.
-    }
-    void Assembly::Initializer::_initialize_instance_with_part(Assembly &p_assembly)
-    {
-        for (const auto &ins : p_assembly.m_instances | std::views::values)
+        for (const auto &ins : this->m_instances | std::views::values)
         {
             const auto &part_name = ins->m_part_name;
-            if (!p_assembly.m_parts.contains(part_name))
+            if (!this->m_parts.contains(part_name))
             {
                 throw std::invalid_argument("Part '" + part_name + "' not found for instance.");
             }
-            ins->m_part = p_assembly.m_parts.at(part_name);
+            ins->m_part = this->m_parts.at(part_name);
             ins->m_RGC_requirements = ins->m_part->m_nodes.sizes().vec();
         }
     }
-    void Assembly::Initializer::_initialize_RGC(Assembly &p_assembly)
+    void Assembly::_initialize_RGC()
     {
-        p_assembly.m_RGC.clear();
-        p_assembly.m_RGC_remain_index.clear();
-        p_assembly.m_RGC_list_indexStart = {0};
-        p_assembly.m_RGC_size.clear();
-        for (const auto &ins : p_assembly.m_instances | std::views::values)
+        this->m_RGC.clear();
+        this->m_RGC_remain_index.clear();
+        this->m_RGC_list_indexStart = {0};
+        this->m_RGC_size.clear();
+        for (const auto &ins : this->m_instances | std::views::values)
         {
-            const auto RGC_index = p_assembly._allocate_RGC(ins->m_RGC_requirements);
+            const auto RGC_index = this->_allocate_RGC(ins->m_RGC_requirements);
             ins->set_RGC_index(RGC_index);
         }
-        for (const auto &rp : p_assembly.m_reference_points | std::views::values)
+        for (const auto &rp : this->m_reference_points | std::views::values)
         {
-            const auto RGC_index = p_assembly._allocate_RGC(rp->m_RGC_requirements);
+            const auto RGC_index = this->_allocate_RGC(rp->m_RGC_requirements);
             rp->set_RGC_index(RGC_index);
-            p_assembly.m_RGC[RGC_index][-1] = 1e-5;
+            this->m_RGC[RGC_index][-1] = 1e-5;
         }
-        for (const auto &f : p_assembly.m_loads | std::views::values)
+        for (const auto &f : this->m_loads | std::views::values)
         {
-            const auto RGC_index = p_assembly._allocate_RGC(f->m_RGC_requirements);
+            const auto RGC_index = this->_allocate_RGC(f->m_RGC_requirements);
             f->set_RGC_index(RGC_index);
         }
-        for (const auto &c : p_assembly.m_constraints | std::views::values)
+        for (const auto &c : this->m_constraints | std::views::values)
         {
-            const auto RGC_index = p_assembly._allocate_RGC(c->m_RGC_requirements);
+            const auto RGC_index = this->_allocate_RGC(c->m_RGC_requirements);
             c->set_RGC_index(RGC_index);
         }
-        for (const auto &b : p_assembly.m_boundarys | std::views::values)
+        for (const auto &b : this->m_boundarys | std::views::values)
         {
-            const auto RGC_index = p_assembly._allocate_RGC(b->m_RGC_requirements);
+            const auto RGC_index = this->_allocate_RGC(b->m_RGC_requirements);
             b->set_RGC_index(RGC_index);
         }
     }
-    void Assembly::Initializer::_initialize_objects(Assembly &p_assembly)
+    void Assembly::_initialize_objects()
     {
-        for (const auto &part : p_assembly.m_parts | std::views::values)
+        for (const auto &part : this->m_parts | std::views::values)
         {
             part->initialize();
         }
-        for (const auto &ins : p_assembly.m_instances | std::views::values)
+        for (const auto &ins : this->m_instances | std::views::values)
         {
-            ins->initialize(p_assembly);
+            ins->initialize(*this);
         }
-        for (const auto &f : p_assembly.m_loads | std::views::values)
+        for (const auto &f : this->m_loads | std::views::values)
         {
-            f->initialize(p_assembly);
+            f->initialize(*this);
         }
-        for (const auto &c : p_assembly.m_constraints | std::views::values)
+        for (const auto &c : this->m_constraints | std::views::values)
         {
-            c->initialize(p_assembly);
+            c->initialize(*this);
         }
-        for (const auto &b : p_assembly.m_boundarys | std::views::values)
+        for (const auto &b : this->m_boundarys | std::views::values)
         {
-            b->initialize(p_assembly);
+            b->initialize(*this);
         }
     }
-    void Assembly::Initializer::_initialize_enabled_objects(Assembly &p_assembly)
+    void Assembly::_initialize_enabled_objects()
     {
-        p_assembly.m_instances_enabled.clear();
-        for (const auto &ins : p_assembly.m_instances | std::views::values)
+        this->m_instances_enabled.clear();
+        for (const auto &ins : this->m_instances | std::views::values)
         {
             if (ins->m_enabled.value_or(true))
             {
-                p_assembly.m_instances_enabled.push_back(ins);
+                this->m_instances_enabled.push_back(ins);
                 ins->m_enabled = true;
             }
         }
-        p_assembly.m_loads_enabled.clear();
-        for (const auto &f : p_assembly.m_loads | std::views::values)
+        this->m_loads_enabled.clear();
+        for (const auto &f : this->m_loads | std::views::values)
         {
             if (f->m_enabled.value_or(true))
             {
-                p_assembly.m_loads_enabled.push_back(f);
+                this->m_loads_enabled.push_back(f);
                 f->m_enabled = true;
             }
         }
-        for (const auto &c : p_assembly.m_constraints | std::views::values)
+        for (const auto &c : this->m_constraints | std::views::values)
         {
             if (!c->m_enabled.has_value())
             {
                 c->m_enabled = true;
             }
         }
-        p_assembly.m_boundarys_enabled.clear();
-        for (const auto &b : p_assembly.m_boundarys | std::views::values)
+        this->m_boundarys_enabled.clear();
+        for (const auto &b : this->m_boundarys | std::views::values)
         {
             if (b->m_enabled.value_or(true))
             {
-                p_assembly.m_boundarys_enabled.push_back(b);
+                this->m_boundarys_enabled.push_back(b);
                 b->m_enabled = true;
             }
         }
     }
-    void Assembly::Initializer::initialize(Assembly &p_assembly)
-    {
-        _sort_objects(p_assembly);
-        _initialize_instance_with_part(p_assembly);
-        _initialize_RGC(p_assembly);
-        _initialize_objects(p_assembly);
-        _initialize_enabled_objects(p_assembly);
-    }
     void Assembly::initialize()
     {
-        Initializer::initialize(*this);
+        this->_initialize_instance_with_part();
+        this->_initialize_RGC();
+        this->_initialize_objects();
+        this->_initialize_enabled_objects();
         this->define_required_DoFs();
     }
     int64_t Assembly::_allocate_RGC(const std::vector<int64_t> &p_size)
@@ -277,7 +268,7 @@ namespace torchfea
     }
     void Assembly::define_required_DoFs()
     {
-        Initializer::_initialize_enabled_objects(*this);
+        this->_initialize_enabled_objects();
         this->_build_constraint_execution_plan();
         this->m_RGC_remain_index.clear();
         for (const auto &size : this->m_RGC_size)
