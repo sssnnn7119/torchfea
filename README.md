@@ -51,6 +51,15 @@ installation. Select an interpreter explicitly with
 `-DPython3_EXECUTABLE=/path/to/python` if needed. Use a fresh build directory
 when switching LibTorch installations.
 
+In VS Code, use **Python: Select Interpreter** to select the environment containing
+PyTorch. A pre-configure task resolves Python in the task's workspace context
+and writes the selection to `build/vscode-python.cmake`,
+which CMake reads as an initial cache on every configure. The task uses VS Code's
+built-in Node runtime and handles quoted interpreter paths without invoking a shell.
+After changing the compiler or Python environment, run **CMake: Delete Cache and
+Reconfigure**. Activating an environment in the integrated terminal does not
+select the Python interpreter for CMake Tools.
+
 The `torchfea_kernel` target is a static library. Native applications link it
 and include headers from `src/include/`; the bundled example demonstrates this
 in [example/kernel/CMakeLists.txt](example/kernel/CMakeLists.txt).
