@@ -2,6 +2,11 @@ cmake_minimum_required(VERSION 3.20)
 project(TorchFEA LANGUAGES C CXX)
 
 include(cmake/find_libtorch.cmake)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND IS_DIRECTORY "${TORCH_INSTALL_PREFIX}/../torch.libs")
+    # Also resolve the OpenBLAS/Fortran dependencies bundled by Linux Torch wheels.
+    list(APPEND CMAKE_BUILD_RPATH "${TORCH_INSTALL_PREFIX}/../torch.libs")
+    add_link_options("LINKER:-rpath-link,${TORCH_INSTALL_PREFIX}/../torch.libs")
+endif()
 add_subdirectory(thirdparty EXCLUDE_FROM_ALL)
 
 add_library(torchfea_kernel STATIC

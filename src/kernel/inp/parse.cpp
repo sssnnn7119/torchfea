@@ -6,7 +6,11 @@
 #include <charconv>
 #include <cmath>
 #include <limits>
+#include <locale>
+#include <memory>
+#include <sstream>
 #include <stdexcept>
+#include <string_view>
 
 namespace torchfea::inp
 {
@@ -56,15 +60,45 @@ namespace torchfea::inp
         {
             std::replace(p_text.begin(), p_text.end(), 'D', 'E');
             std::replace(p_text.begin(), p_text.end(), 'd', 'e');
-            const char *start = p_text.data();
-            const auto end = start + p_text.size();
-            if (start != end && *start == '+')
+            const auto text = detail::lower(p_text);
+            auto magnitude = std::string_view(text);
+            const bool negative = magnitude.starts_with('-');
+            if (negative || magnitude.starts_with('+'))
             {
-                ++start;
+                magnitude.remove_prefix(1);
             }
-            double value;
-            const auto result = std::from_chars(start, end, value);
-            if (result.ec != std::errc{} || result.ptr != end)
+            if (magnitude.empty() || magnitude.starts_with('+') || magnitude.starts_with('-') ||
+                magnitude.starts_with("0x"))
+            {
+                throw std::invalid_argument("Invalid floating-point field: " + p_text);
+            }
+            if (magnitude == "inf" || magnitude == "infinity")
+            {
+                return std::copysign(std::numeric_limits<double>::infinity(), negative ? -1. : 1.);
+            }
+            const bool nan_payload = magnitude.starts_with("nan(") && magnitude.ends_with(')') &&
+                std::all_of(magnitude.begin() + 4, magnitude.end() - 1, [](const char p_char) {
+                    return (p_char >= 'a' && p_char <= 'z') || (p_char >= '0' && p_char <= '9') ||
+                           p_char == '_';
+                });
+            if (magnitude == "nan" || nan_payload)
+            {
+                return std::copysign(std::numeric_limits<double>::quiet_NaN(), negative ? -1. : 1.);
+            }
+            std::istringstream stream(text);
+            stream.imbue(std::locale::classic());
+            double value = 0.;
+            stream >> std::noskipws >> value;
+            // Some standard libraries set failbit for a valid subnormal value.
+            if (stream.bad() || (stream.fail() && std::fpclassify(value) != FP_SUBNORMAL) ||
+                stream.rdbuf()->sgetc() != std::char_traits<char>::eof() || !std::isfinite(value))
+            {
+                throw std::invalid_argument("Invalid floating-point field: " + p_text);
+            }
+            const auto mantissa = magnitude.substr(0, magnitude.find('e'));
+            if (value == 0. && std::any_of(mantissa.begin(), mantissa.end(), [](const char p_char) {
+                    return p_char >= '1' && p_char <= '9';
+                }))
             {
                 throw std::invalid_argument("Invalid floating-point field: " + p_text);
             }

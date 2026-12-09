@@ -1,10 +1,25 @@
 #include "converters/inp.h"
 #include "solver/static/solver.h"
 
+#include <cmath>
 #include <fstream>
 #include <iterator>
+#include <limits>
+#include <locale>
 
 using namespace torchfea::inp;
+
+namespace
+{
+    class CommaDecimal final : public std::numpunct<char>
+    {
+      protected:
+        char do_decimal_point() const override
+        {
+            return ',';
+        }
+    };
+}
 
 int main(int p_argc, char **p_argv)
 {
@@ -42,6 +57,34 @@ int main(int p_argc, char **p_argv)
         "*Node\n1,<X>,0,0\n*Nset,nset=generated,generate\n1,9,2\n*Nset,nset=nested\ngenerated,2\n");
     TORCH_CHECK(std::dynamic_pointer_cast<RawRecord>(deck.find("node").at(0)));
     TORCH_CHECK(deck.m_mesh.node_set_labels("nested").equal(torch::tensor({1, 2, 3, 5, 7, 9})));
+    const auto comma_locale = std::locale(std::locale::classic(), new CommaDecimal);
+    const auto previous_locale = std::locale::global(comma_locale);
+    deck = FeaInp::from_text("*Node\n1,+1.25D+2,-2.5d-1,5e-324\n");
+    const bool locale_unchanged = std::locale() == comma_locale;
+    std::locale::global(previous_locale);
+    TORCH_CHECK(locale_unchanged);
+    const auto nodes = std::dynamic_pointer_cast<Nodes>(deck.find("node").at(0));
+    TORCH_CHECK(nodes);
+    TORCH_CHECK(nodes->m_coordinates[0][0].item<double>() == 125.);
+    TORCH_CHECK(nodes->m_coordinates[0][1].item<double>() == -.25);
+    TORCH_CHECK(nodes->m_coordinates[0][2].item<double>() == std::numeric_limits<double>::denorm_min());
+    deck = FeaInp::from_text(
+        "*Node\n1,inf,-INFINITY,+NaN\n2,-0,9007199254740993,nan(payload)\n3,0e9999,0e-9999,0\n");
+    const auto special_nodes = std::dynamic_pointer_cast<Nodes>(deck.find("node").at(0));
+    TORCH_CHECK(special_nodes);
+    TORCH_CHECK(special_nodes->m_coordinates[0][0].item<double>() == std::numeric_limits<double>::infinity());
+    TORCH_CHECK(special_nodes->m_coordinates[0][1].item<double>() == -std::numeric_limits<double>::infinity());
+    TORCH_CHECK(std::isnan(special_nodes->m_coordinates[0][2].item<double>()));
+    TORCH_CHECK(std::signbit(special_nodes->m_coordinates[1][0].item<double>()));
+    TORCH_CHECK(special_nodes->m_coordinates[1][1].item<double>() == 9007199254740992.);
+    TORCH_CHECK(std::isnan(special_nodes->m_coordinates[1][2].item<double>()));
+    TORCH_CHECK(special_nodes->m_coordinates[2].equal(torch::zeros({3}, torch::kDouble)));
+    for (const auto field : {"1.25x", "0x1p2", "1e309", "1e-999", "++1", "+-1", "--1", "1e+", "5e-324x",
+                            "5e-324e", "5e-324e+", "nan(payload!)"})
+    {
+        deck = FeaInp::from_text(std::string("*Node\n1,") + field + ",0,0\n");
+        TORCH_CHECK(std::dynamic_pointer_cast<RawRecord>(deck.find("node").at(0)));
+    }
     deck = FeaInp{};
     deck.m_records.push_back(
         std::make_shared<Surface>("a,b", "ELEMENT", std::vector<SurfaceEntry>{{"2", "S1"}}));

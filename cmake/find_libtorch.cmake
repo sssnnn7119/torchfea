@@ -31,6 +31,7 @@ if(Python3_Interpreter_FOUND)
         if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND EXISTS "${torch_package}/lib/libtorch_cuda.so")
             # This kernel compiles C++ only. Link the wheel's prebuilt CUDA backend
             # without enabling the CUDA compiler required by its TorchConfig.cmake.
+            set(TORCH_INSTALL_PREFIX "${torch_package}")
             list(GET torch_python_info 1 torch_cxx11_abi)
             add_library(torch SHARED IMPORTED)
             set_target_properties(torch PROPERTIES

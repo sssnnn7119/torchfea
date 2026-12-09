@@ -54,12 +54,14 @@ jobs:
           import os
           from pathlib import Path
           import torch
-          library = str(Path(torch.__file__).resolve().parent / "lib")
+          package = Path(torch.__file__).resolve().parent
+          libraries = [str(path) for path in (package / "lib", package.parent / "torch.libs")
+                       if path.is_dir()]
           with open(os.environ["GITHUB_PATH"], "a", encoding="utf-8") as stream:
-              stream.write(library + "\n")
+              stream.write("\n".join(libraries) + "\n")
           with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as stream:
               for name in ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"):
-                  value = os.pathsep.join(filter(None, (library, os.environ.get(name))))
+                  value = os.pathsep.join(filter(None, (*libraries, os.environ.get(name))))
                   stream.write(f"{name}={value}\n")
       - name: C, C++ and Python acceptance tests
         env:
@@ -176,7 +178,7 @@ jobs:
         run: |
           python -m pip install cibuildwheel==4.3.5
           python -m cibuildwheel source-dist/*.tar.gz --output-dir wheelhouse \
-            --config-file .github/cibuildwheel.toml
+            --config-file "$GITHUB_WORKSPACE/.github/cibuildwheel.toml"
       - name: Check wheel metadata
         run: |
           python -m pip install twine
