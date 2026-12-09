@@ -1,0 +1,301 @@
+name: Build, test and publish
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  merge_group:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Distribution destination
+        type: choice
+        default: build-only
+        options: [build-only, testpypi]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  native-tests:
+    name: Native tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, windows-2022, windows-11-arm, macos-15-intel, macos-15]
+    steps:
+      - uses: actions/checkout@v6
+      - name: Require the C++ source
+        run: test -f CMakeLists.txt
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          architecture: ${{ runner.arch == 'ARM64' && 'arm64' || 'x64' }}
+      - name: LibTorch and Python test dependencies
+        run: |
+          torch_version=2.9.1
+          numpy_requirement='numpy>=2,<3'
+          if [[ "$RUNNER_OS" == "macOS" && "$RUNNER_ARCH" == "X64" ]]; then
+            torch_version=2.2.2
+            numpy_requirement='numpy==1.26.4'
+          fi
+          python -m pip install "$numpy_requirement" "torch==$torch_version" \
+            --extra-index-url https://download.pytorch.org/whl/cpu
+      - name: Native runtime library paths
+        shell: python
+        run: |
+          import os
+          from pathlib import Path
+          import torch
+          library = str(Path(torch.__file__).resolve().parent / "lib")
+          with open(os.environ["GITHUB_PATH"], "a", encoding="utf-8") as stream:
+              stream.write(library + "\n")
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as stream:
+              for name in ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"):
+                  value = os.pathsep.join(filter(None, (library, os.environ.get(name))))
+                  stream.write(f"{name}={value}\n")
+      - name: C, C++ and Python acceptance tests
+        env:
+          OMP_NUM_THREADS: "1"
+        run: |
+          python_path=$(python -c 'import sys; print(sys.executable)')
+          arguments=(-DCMAKE_BUILD_TYPE=Release "-DPython3_EXECUTABLE=$python_path"
+            -DBUILD_TESTING=ON -DTORCHFEA_BUILD_CAPI=ON -DTORCHFEA_BUILD_CPP=ON
+            -DTORCHFEA_BUILD_PYTHON=ON -DTORCHFEA_BUILD_EXAMPLES=ON)
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            target_architecture=x64
+            if [[ "$RUNNER_ARCH" == "ARM64" ]]; then
+              target_architecture=ARM64
+            fi
+            arguments+=(-A "$target_architecture" -DCMAKE_CONFIGURATION_TYPES=Release)
+          fi
+          cmake -S . -B build/acceptance "${arguments[@]}"
+          cmake --build build/acceptance --config Release --parallel 2
+          ctest --test-dir build/acceptance -C Release --output-on-failure --no-tests=error
+
+  sdist:
+    name: Source distribution
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - name: Require the C++ packaging adapter
+        run: test -f CMakeLists.txt && test -f python/build.py
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Release version
+        shell: python
+        run: |
+          import os
+          import tomllib
+          from pathlib import Path
+          version = tomllib.loads(Path("pyproject.toml").read_text())["project"]["version"]
+          if os.environ["GITHUB_REF_TYPE"] == "tag":
+              assert os.environ["GITHUB_REF_NAME"] == f"v{version}", "Tag and package version must match"
+          print(f"TorchFEA {version}")
+      - name: Build and check source archive
+        run: |
+          python -m pip install build twine setuptools wheel "torch==2.9.1" \
+            --extra-index-url https://download.pytorch.org/whl/cpu
+          python -m build --sdist --no-isolation --outdir dist
+          python -m twine check dist/*
+      - uses: actions/upload-artifact@v6
+        with:
+          name: source-distribution
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  wheels:
+    name: Wheel (${{ matrix.name }})
+    needs: sdist
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x86_64
+            os: ubuntu-24.04
+            arch: x86_64
+            torch: "2.9.1"
+            numpy: "numpy>=2,<3"
+          - name: linux-aarch64
+            os: ubuntu-24.04-arm
+            arch: aarch64
+            torch: "2.9.1"
+            numpy: "numpy>=2,<3"
+          - name: windows-x86_64
+            os: windows-2022
+            arch: AMD64
+            cmake_platform: x64
+            torch: "2.9.1"
+            numpy: "numpy>=2,<3"
+          - name: windows-arm64
+            os: windows-11-arm
+            arch: ARM64
+            cmake_platform: ARM64
+            torch: "2.9.1"
+            numpy: "numpy>=2,<3"
+          - name: macos-x86_64
+            os: macos-15-intel
+            arch: x86_64
+            torch: "2.2.2"
+            numpy: "numpy==1.26.4"
+          - name: macos-arm64
+            os: macos-15
+            arch: arm64
+            torch: "2.9.1"
+            numpy: "numpy>=2,<3"
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          architecture: ${{ runner.arch == 'ARM64' && 'arm64' || 'x64' }}
+      - uses: actions/download-artifact@v7
+        with:
+          name: source-distribution
+          path: source-dist
+      - name: Build, repair and test platform wheel from sdist
+        env:
+          CIBW_ARCHS: ${{ matrix.arch }}
+          CIBW_BEFORE_BUILD: >-
+            python -m pip install setuptools wheel build cmake delvewheel
+            "${{ matrix.numpy }}" "torch==${{ matrix.torch }}"
+          CIBW_BEFORE_TEST: >-
+            python -m pip install "${{ matrix.numpy }}" "torch==${{ matrix.torch }}"
+          CIBW_ENVIRONMENT_WINDOWS: >-
+            PIP_EXTRA_INDEX_URL=https://download.pytorch.org/whl/cpu
+            CMAKE_BUILD_PARALLEL_LEVEL=2 CMAKE_GENERATOR_PLATFORM=${{ matrix.cmake_platform }}
+        run: |
+          python -m pip install cibuildwheel==4.3.5
+          python -m cibuildwheel source-dist/*.tar.gz --output-dir wheelhouse \
+            --config-file .github/cibuildwheel.toml
+      - name: Check wheel metadata
+        run: |
+          python -m pip install twine
+          python -m twine check wheelhouse/*
+      - uses: actions/upload-artifact@v6
+        with:
+          name: wheels-${{ matrix.name }}
+          path: wheelhouse/*.whl
+          if-no-files-found: error
+
+  cuda-tests:
+    name: CUDA Torch compatibility (${{ matrix.name }})
+    needs: wheels
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x86_64
+            os: ubuntu-24.04
+          - name: linux-aarch64
+            os: ubuntu-24.04-arm
+          - name: windows-x86_64
+            os: windows-2022
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          architecture: ${{ runner.arch == 'ARM64' && 'arm64' || 'x64' }}
+      - uses: actions/download-artifact@v7
+        with:
+          name: wheels-${{ matrix.name }}
+          path: wheelhouse
+      - name: Install CUDA Torch
+        run: |
+          python -m pip install --no-cache-dir "numpy>=2,<3"
+          python -m pip install --no-cache-dir "torch==2.9.1+cu128" \
+            --index-url https://download.pytorch.org/whl/cu128
+      - name: Install the unchanged CPU-built wheel
+        run: |
+          python -m pip install --no-index --no-deps wheelhouse/*.whl
+          python -m pip check
+      - name: Check CUDA runtime and packaged library
+        shell: python
+        run: |
+          from pathlib import Path
+          import torch
+          import torchfea as fe
+          assert torch.__version__ == "2.9.1+cu128", torch.__version__
+          assert torch.version.cuda == "12.8", torch.version.cuda
+          library = Path(fe.load_library()._name).resolve()
+          assert library.parent == Path(fe.__file__).resolve().parent, library
+          print(f"Torch {torch.__version__}; TorchFEA library: {library}")
+          print(f"GPU available: {torch.cuda.is_available()}; hosted runners test CUDA-build compatibility")
+      - name: Python binding regression with CUDA Torch
+        env:
+          OMP_NUM_THREADS: "1"
+        run: python -I tests/python/test_bindings.py
+
+  ci:
+    name: CI
+    needs: [native-tests, sdist, wheels, cuda-tests]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require all build and test jobs
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        shell: python
+        run: |
+          import json
+          import os
+          results = json.loads(os.environ["RESULTS"])
+          if any(job["result"] != "success" for job in results.values()):
+              raise SystemExit("All native tests, source, wheel and CUDA compatibility jobs must pass")
+
+  publish-pypi:
+    name: Publish to PyPI
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [ci]
+    runs-on: ubuntu-24.04
+    environment:
+      name: pypi
+      url: https://pypi.org/p/torchfea
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: wheels-*
+          path: dist
+          merge-multiple: true
+      - uses: actions/download-artifact@v7
+        with:
+          name: source-distribution
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@release/v1
+
+  publish-testpypi:
+    name: Publish to TestPyPI
+    if: github.event_name == 'workflow_dispatch' && inputs.publish == 'testpypi'
+    needs: [ci]
+    runs-on: ubuntu-24.04
+    environment:
+      name: testpypi
+      url: https://test.pypi.org/p/torchfea
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: wheels-*
+          path: dist
+          merge-multiple: true
+      - uses: actions/download-artifact@v7
+        with:
+          name: source-distribution
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          repository-url: https://test.pypi.org/legacy/
