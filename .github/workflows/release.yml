@@ -111,7 +111,7 @@ jobs:
           print(f"TorchFEA {version}")
       - name: Build and check source archive
         run: |
-          python -m pip install build twine setuptools wheel "torch==2.9.1" \
+          python -m pip install build twine setuptools wheel "cmake>=3.20" "torch==2.9.1" \
             --extra-index-url https://download.pytorch.org/whl/cpu
           python -m build --sdist --no-isolation --outdir dist
           python -m twine check dist/*
@@ -215,6 +215,19 @@ jobs:
         with:
           name: wheels-${{ matrix.name }}
           path: wheelhouse
+      - name: Correct the cuSPARSELt 0.7.1 ARM64 wheel tag
+        if: matrix.name == 'linux-aarch64'
+        working-directory: ${{ runner.temp }}
+        run: |
+          python -m pip install wheel
+          python -m pip download --no-deps --only-binary=:all: nvidia-cusparselt-cu12==0.7.1 \
+            --index-url https://download.pytorch.org/whl/cu128
+          prefix=nvidia_cusparselt_cu12-0.7.1-py3-none-manylinux2014
+          echo "8878dce784d0fac90131b6817b607e803c36e629ba34dc5b433471382196b6a5  ${prefix}_aarch64.whl" | sha256sum --check
+          # wheel tags requires the input filename to match the upstream WHEEL tag.
+          mv "${prefix}_aarch64.whl" "${prefix}_sbsa.whl"
+          python -m wheel tags --platform-tag manylinux2014_aarch64 "${prefix}_sbsa.whl"
+          python -m pip install --no-deps "${prefix}_aarch64.whl"
       - name: Install CUDA Torch
         run: |
           python -m pip install --no-cache-dir "numpy>=2,<3"
