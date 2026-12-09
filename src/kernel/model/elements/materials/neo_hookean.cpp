@@ -117,7 +117,7 @@ namespace torchfea
     }
     void NeoHookean::detach_tensor_attributes(detail::TensorGraph &p_graph)
     {
-        this->Materials_Base::detach_tensor_attributes(p_graph);
+        this->MaterialsBase::detach_tensor_attributes(p_graph);
         p_graph.detach(this->m_mu);
         p_graph.detach(this->m_kappa);
     }

@@ -11,7 +11,7 @@ namespace torchfea
 {
 
     /// Constitutive interface for strain energy, stress and tangent evaluation.
-    class Materials_Base : public Serializable
+    class MaterialsBase : public Serializable
     {
       public:
         /// Stable Python-compatible name used by model archives.

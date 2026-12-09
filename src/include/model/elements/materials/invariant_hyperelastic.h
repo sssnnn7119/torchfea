@@ -10,11 +10,11 @@ namespace torchfea
 {
     // Python _InvariantHyperelastic starts with a reserved C++ identifier.
     /// Constitutive base for energies expressed in isochoric invariants and the volume ratio.
-    class InvariantHyperelastic : public Materials_Base
+    class InvariantHyperelastic : public MaterialsBase
     {
       public:
         /// Stable Python-compatible name used by model archives.
-        static constexpr auto m_archive_name = archive_name(Materials_Base::m_archive_name, "_InvariantHyperelastic");
+        static constexpr auto m_archive_name = archive_name(MaterialsBase::m_archive_name, "_InvariantHyperelastic");
 
         /// Python constitutive model type code.
         static constexpr int m_type = 1;

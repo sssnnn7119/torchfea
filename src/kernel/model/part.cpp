@@ -164,7 +164,7 @@ namespace torchfea
             for (const auto &name : this->element_names())
             {
                 const auto &e = this->m_elems.at(name);
-                const auto &block = dynamic_cast<const Element_3D &>(*e);
+                const auto &block = dynamic_cast<const Element3D &>(*e);
                 const auto s_now = block.extract_surface(*surf_ind, elem_ind);
                 surface.insert(surface.end(), s_now.begin(), s_now.end());
             }

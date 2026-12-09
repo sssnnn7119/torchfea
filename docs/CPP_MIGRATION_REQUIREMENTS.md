@@ -8,6 +8,22 @@
 
 逐类、逐函数翻译。保留 Python 的类名、函数名、方法名、形参和局部变量的原始拼写，包括大小写、缩写和下划线。保留函数所属的类或模块、形参顺序和默认值、返回内容、直接父类、覆写关系、对象共享关系、调用者与被调用者，以及调用顺序、分支、循环和算法。已有辅助方法保留其归属。头文件内可以按职责排列声明，函数体仍按源码执行顺序翻译。
 
+已确认的 C++ 类型命名例外如下。构造函数、实现、类型注册、C API 业务函数和调用方同步使用新类型名；存档类型标识继续使用 Python 原名，以保持已有 NPZ 模型兼容。下方继承关系表仍以 Python 原名标识这些类型。
+
+| 原名 | C++ 类型名 |
+| --- | --- |
+| `Boundary_Condition` | `BoundaryCondition` |
+| `Boundary_Condition_RP` | `BoundaryConditionRp` |
+| `FEA_INP` | `FeaInp` |
+| `Materials_Base` | `MaterialsBase` |
+| `Element_3D` | `Element3D` |
+| `Concentrate_Force` | `ConcentrateForce` |
+| `Penalty_DoF` | `PenaltyDof` |
+| `Spring_RP_RP` | `SpringRpRp` |
+| `Spring_RP_Point` | `SpringRpPoint` |
+
+`FEAController`、`SingleDoFJoint`、`SparseLU` 明确保留现有拼写。
+
 已确认的 C++ 基础冗余清理例外：`FEAController` 的 `model_hash` 属性适配只保留等价的 `get_model_hash()` 入口，设备转移实现合入 `change_device()`。`BaseBoundary`、`BaseConstraint`、`BaseLoad` 和 `Instance` 中仅调用父类的覆写，以及 `BaseBoundary` 与父类实现相同的默认覆写，直接继承父类方法。`Instance::extract_surfaces`、`StaticImplicitSolver::get_total_energy` 和 `get_stiffness_matrix` 直接返回被调用函数的结果，省去临时变量或原样解包再组装。上述清理保持数值算法、直接继承关系、虚函数行为、对象共享关系和序列化字段不变。
 
 `Assembly` 的初始化辅助步骤直接作为本类的私有非静态成员函数，通过 `this->` 访问成员，不再保留 Python 的 `_Initializer` 嵌套类型。`initialize()` 按原顺序调用实例与部件关联、坐标布局建立、对象初始化、启用对象收集和自由度定义。命名注册表已由 `std::map` 按键排序，移除空的 `_sort_objects` 步骤。
@@ -16,7 +32,9 @@
 
 Tensor 遍历协议统一声明在 `interfaces.h` 的 `TensorTraversable` 接口中，以纯虚函数 `detach_tensor_attributes()` 列举成员。`Serializable` 提供默认空实现；`BaseSurface` 实现该接口，`BaseResult` 由具体结果类实现该接口。`TensorGraph` 通过接口调用并共享访问记录，不再按同名方法探测类型。该接口属于 C++ 遍历设施，不加入 Python 存档类型标识和继承链。
 
-成员和形参按项目约定分别加 `m_`、`p_`，访问当前对象的非静态成员显式写 `this->`。例如，类型 `Element_3D`、方法 `potential_Energy` 和局部量 `R` 保留原拼写，形参 `GC_now` 写为 `p_GC_now`，`self.assembly` 写为 `this->m_assembly`。对原有私有字段以前缀替换前导私有标记，如 `self._RGC` 写为 `this->m_RGC`。序列化键和基于名称的查找仍使用基准中的原名。
+已确认的模型身份规则调整：只保留 `model_hash` 一套哈希，删除结果兼容哈希的接口、结果成员和存档字段。哈希表示模型定义，保留几何、网格拓扑、材料、集合及对象类型和关联；`BaseLoad::_parameters`、由 `WorkCondition` 管理的对象启停标志、整个求解器（含算法设置、`GC`、`RGC` 和缓存）均不参与。正负零按相同数值处理。模型与结果使用同一个模型身份，读取结果后先通过 `set_work_conditions()` 恢复工况，再按该工况重建自由度布局。该规则替代 Python 基准的哈希语义，不保留旧哈希的兼容实现。
+
+成员和形参按项目约定分别加 `m_`、`p_`，访问当前对象的非静态成员显式写 `this->`。例如，类型 `Element_3D` 按上表改为 `Element3D`，方法 `potential_Energy` 和局部量 `R` 保留原拼写，形参 `GC_now` 写为 `p_GC_now`，`self.assembly` 写为 `this->m_assembly`。对原有私有字段以前缀替换前导私有标记，如 `self._RGC` 写为 `this->m_RGC`。序列化键和基于名称的查找仍使用基准中的原名。
 
 Python 同一局部变量在不同阶段保存不同类型时，C++ 按阶段拆成静态类型的局部变量，保留原有操作顺序。例如列表拼接成张量时，收集用的容器加 `_list` 后缀，拼接后的张量沿用原变量名。
 
@@ -24,7 +42,7 @@ C++ 仅在 Python 基准已有日志调用的位置记录日志，并沿用相�
 
 Python 特殊方法映射为对应的 C++ 语法，例如 `__init__` 映射为构造函数。遇到 C++ 关键字、保留标识符或加前缀后的重名，只作必要的拼写适配，并在对应声明旁标明 Python 原名。具体张量运算和线性求解调用采用已约定的 LibTorch 与 Eigen 后端。
 
-已确认的基准缺陷修复：`Spring_RP_RP` 省略原长时，首次装配初始化即按两个参考点的初始距离设置原长。自由度索引由 `initialize` 建立，之后修改 `rest_length` 即可直接计算新的力、切线和势能。
+已确认的基准缺陷修复：`SpringRpRp` 省略原长时，首次装配初始化即按两个参考点的初始距离设置原长。自由度索引由 `initialize` 建立，之后修改 `rest_length` 即可直接计算新的力、切线和势能。
 
 接触载荷自身的 Jacobian 可参与静力灵敏度目标。逐列求导使用临时载荷参数，并保留设计变量经原参数传入的计算图。多工况计算中，更新载荷参数的设计回调在各自的工况上执行。回归验收以重新求解平衡、重新计算 Jacobian 后的目标函数中心差分为准。
 
@@ -106,7 +124,7 @@ LibTorch 由外部提供，按目标平台和设备选择 SDK。其余原生开�
 
 ## 后续阶段：C API 与跨语言计算图
 
-完成第一版内核后，再封装 C API 和语言绑定，并在各目标平台从调用端加载动态库。C API 导出名沿用 `torchfea_类名_方法名`，类名与实际内核类逐字一致。以下为该阶段的接口和验收要求。
+完成第一版内核后，再封装 C API 和语言绑定，并在各目标平台从调用端加载动态库。C API 业务函数导出名使用 `torchfea_function_类名_方法名`，类名与实际内核类逐字一致。不透明句柄使用 `torchfea_handle_` 前缀，创建函数使用 `torchfea_create_` 前缀，销毁函数使用 `torchfea_destroy_` 前缀，后接类名的 `snake_case` 拼写。选项类型及其默认值函数统一使用 `torchfea_options_` 前缀。以下为该阶段的接口和验收要求。
 
 调用方可以在进入内核前用设计变量 `x` 构造非叶张量，如材料参数 `d = 1 + x²`。通过 C API 设置 `d` 后，必须能求得目标对调用方原始 `x` 的总导数。调用方也可以取出位移或载荷 Jacobian，组合出自己的标量目标，再交回内核做灵敏度计算。
 

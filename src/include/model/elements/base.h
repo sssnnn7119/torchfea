@@ -55,14 +55,14 @@ namespace torchfea
         /// @param[in] p_mat Material assignment for this element block.
         /// @param[in] p_name Optional registry key for a single assignment.
         /// @param[in] p_element_indices Indices of the selected elements.
-        void set_materials(std::shared_ptr<Materials_Base> p_mat, std::optional<std::string> p_name = {},
+        void set_materials(std::shared_ptr<MaterialsBase> p_mat, std::optional<std::string> p_name = {},
                            const torch::Tensor &p_element_indices = {});
         /// Replaces all named materials in the input map's key order.
         ///
         /// @param[in] p_mat Complete ordered registry of named materials.
         /// @param[in] p_name Optional registry key for a single assignment.
         /// @param[in] p_element_indices Must be undefined when replacing the entire registry.
-        void set_materials(const std::map<std::string, std::shared_ptr<Materials_Base>> &p_mat,
+        void set_materials(const std::map<std::string, std::shared_ptr<MaterialsBase>> &p_mat,
                            std::optional<std::string> p_name = {},
                            const torch::Tensor &p_element_indices = {});
         /// Deletes one named material, or all materials when the name is omitted.
@@ -117,7 +117,7 @@ namespace torchfea
         void detach_tensor_attributes(detail::TensorGraph &p_graph) override;
 
         /// Materials keyed by assignment name.
-        std::map<std::string, std::shared_ptr<Materials_Base>> m_materials;
+        std::map<std::string, std::shared_ptr<MaterialsBase>> m_materials;
         /// Named material selections of local element rows.
         std::map<std::string, torch::Tensor> m_material_element_indices;
         /// Shape function values and derivatives evaluated at quadrature points.
@@ -140,7 +140,7 @@ namespace torchfea
         /// Iterates the materials in their original assignment order.
         ///
         /// @return Shared material handles in assignment order.
-        std::vector<std::shared_ptr<Materials_Base>> _iter_material_values() const;
+        std::vector<std::shared_ptr<MaterialsBase>> _iter_material_values() const;
 
         /// Yields materials and their optional local indices in assignment order.
         ///

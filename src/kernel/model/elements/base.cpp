@@ -44,9 +44,9 @@ namespace torchfea
         return p_RGC;
     }
 
-    std::vector<std::shared_ptr<Materials_Base>> BaseElement::_iter_material_values() const
+    std::vector<std::shared_ptr<MaterialsBase>> BaseElement::_iter_material_values() const
     {
-        std::vector<std::shared_ptr<Materials_Base>> materials;
+        std::vector<std::shared_ptr<MaterialsBase>> materials;
         materials.reserve(this->m_materials.size());
         for (const auto &name : detail::registered_names(this->m_materials, this->m_material_order))
         {
@@ -77,7 +77,7 @@ namespace torchfea
         }
     }
 
-    void BaseElement::set_materials(const std::map<std::string, std::shared_ptr<Materials_Base>> &p_mat,
+    void BaseElement::set_materials(const std::map<std::string, std::shared_ptr<MaterialsBase>> &p_mat,
                                     std::optional<std::string> p_name, const torch::Tensor &p_element_indices)
     {
         this->m_materials = p_mat;
@@ -93,12 +93,12 @@ namespace torchfea
         }
     }
 
-    void BaseElement::set_materials(std::shared_ptr<Materials_Base> p_mat, std::optional<std::string> p_name,
+    void BaseElement::set_materials(std::shared_ptr<MaterialsBase> p_mat, std::optional<std::string> p_name,
                                     const torch::Tensor &p_element_indices)
     {
         if (!p_mat)
         {
-            throw std::invalid_argument("mat must be Materials_Base or dict[str, Materials_Base]");
+            throw std::invalid_argument("mat must be MaterialsBase or dict[str, MaterialsBase]");
         }
         if (!p_name)
         {

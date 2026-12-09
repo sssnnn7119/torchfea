@@ -7,7 +7,7 @@
 namespace torchfea
 {
     /// Axial spring connecting the translations of two reference points.
-    class Spring_RP_RP : public BaseLoad
+    class SpringRpRp : public BaseLoad
     {
     public:
         /// Stable Python-compatible name used by model archives.
@@ -19,7 +19,7 @@ namespace torchfea
         /// @param[in] p_rp_name2 Second reference point name.
         /// @param[in] p_k Axial stiffness in force per unit length.
         /// @param[in] p_rest_length Unstretched length. Omission selects the reference separation.
-        Spring_RP_RP(std::string p_rp_name1, std::string p_rp_name2, double p_k,
+        SpringRpRp(std::string p_rp_name1, std::string p_rp_name2, double p_k,
                      std::optional<double> p_rest_length = {});
 
         /// Reads axial stiffness.

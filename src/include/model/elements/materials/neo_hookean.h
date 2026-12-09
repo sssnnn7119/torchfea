@@ -8,11 +8,11 @@
 namespace torchfea
 {
     /// Compressible neo-Hookean solid parameterized by shear and bulk moduli.
-    class NeoHookean : public Materials_Base
+    class NeoHookean : public MaterialsBase
     {
       public:
         /// Stable Python-compatible name used by model archives.
-        static constexpr auto m_archive_name = archive_name(Materials_Base::m_archive_name, "NeoHookean");
+        static constexpr auto m_archive_name = archive_name(MaterialsBase::m_archive_name, "NeoHookean");
 
         /// Initializes the material parameters.
         ///

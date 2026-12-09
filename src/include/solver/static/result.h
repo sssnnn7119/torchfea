@@ -25,13 +25,11 @@ namespace torchfea
         ///     search and full step.
         /// @param[in] p_converged Whether the requested final load factor was reached.
         /// @param[in] p_model_hash Optional model identity associated with the result.
-        /// @param[in] p_compatibility_hash Optional identity for checking result compatibility.
         StaticResult(
             const torch::Tensor &p_GC, std::optional<WorkCondition> p_work_conditions,
             const std::map<std::string, torch::Tensor> &p_jacobian = {},
             double p_total_time = 0., std::map<std::string, std::vector<double>> p_time_items = {},
-            bool p_converged = true, std::optional<std::string> p_model_hash = {},
-            std::optional<std::string> p_compatibility_hash = {});
+            bool p_converged = true, std::optional<std::string> p_model_hash = {});
         /// Writes the converged state, work condition, timings and identity as a compressed NPZ.
         ///
         /// @param[in] p_path Destination path. A model hash must be present.

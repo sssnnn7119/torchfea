@@ -3,11 +3,11 @@
 namespace torchfea
 {
     /// 8-node linear hexahedron volume element.
-    class C3D8 : public Element_3D
+    class C3D8 : public Element3D
     {
       public:
         /// Stable Python-compatible name used by model archives.
-        static constexpr auto m_archive_name = archive_name(Element_3D::m_archive_name, "C3D8");
+        static constexpr auto m_archive_name = archive_name(Element3D::m_archive_name, "C3D8");
 
         /// Constructs a C3D8 block from element tags and connectivity.
         ///

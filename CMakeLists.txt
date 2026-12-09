@@ -82,6 +82,7 @@ add_library(torchfea_kernel STATIC
 set_source_files_properties(src/kernel/model/loads/contact_base.cpp PROPERTIES
     INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/ckdtree")
 target_compile_features(torchfea_kernel PUBLIC cxx_std_20)
+set_target_properties(torchfea_kernel PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(torchfea_kernel PUBLIC
     "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/include>"
 )
@@ -91,13 +92,67 @@ endif()
 target_include_directories(torchfea_kernel SYSTEM PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/eigen")
 target_link_libraries(torchfea_kernel PUBLIC torch PRIVATE zip torchfea_zlib ${CMAKE_DL_LIBS})
 
-option(TORCHFEA_BUILD_EXAMPLES "Build the C++ pressure examples" ON)
+option(TORCHFEA_BUILD_EXAMPLES "Build the kernel and C API pressure examples" ON)
+option(TORCHFEA_BUILD_CAPI "Build the C99-compatible shared library" ON)
+if(TORCHFEA_BUILD_CAPI)
+    add_library(torchfea SHARED src/torchfea.cpp)
+    target_compile_features(torchfea PRIVATE cxx_std_20)
+    target_compile_definitions(torchfea PRIVATE TORCHFEA_BUILD_SHARED)
+    target_include_directories(torchfea PUBLIC
+        "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
+        "$<INSTALL_INTERFACE:include>")
+    target_link_libraries(torchfea PRIVATE torchfea_kernel)
+    set_target_properties(torchfea PROPERTIES
+        CXX_VISIBILITY_PRESET hidden
+        VISIBILITY_INLINES_HIDDEN YES
+        VERSION 1.0.0
+        SOVERSION 1)
+    if(MSVC)
+        target_compile_options(torchfea PRIVATE /utf-8 /bigobj)
+    endif()
+    if(TORCHFEA_BUILD_EXAMPLES)
+        add_executable(pressure_test_c example/c/pressure_test.c)
+        set_target_properties(pressure_test_c PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
+        target_link_libraries(pressure_test_c PRIVATE torchfea)
+    endif()
+    include(GNUInstallDirs)
+    install(TARGETS torchfea
+        RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
+        LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+        ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
+    install(FILES include/torchfea.h DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+endif()
+
 if(TORCHFEA_BUILD_EXAMPLES)
-    add_subdirectory(example/cpp)
+    add_subdirectory(example/kernel)
 endif()
 
 include(CTest)
 if(BUILD_TESTING)
+    if(TORCHFEA_BUILD_CAPI)
+        add_executable(test_capi tests/cpp/test_capi.c)
+        set_target_properties(test_capi PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
+        target_link_libraries(test_capi PRIVATE torchfea)
+        if(UNIX)
+            target_link_libraries(test_capi PRIVATE m)
+        endif()
+        add_test(NAME capi COMMAND test_capi
+            "${CMAKE_CURRENT_BINARY_DIR}/capi-model.npz"
+            "${CMAKE_CURRENT_BINARY_DIR}/capi-result.npz")
+
+        add_executable(test_capi_autograd tests/cpp/test_capi_autograd.cpp)
+        target_link_libraries(test_capi_autograd PRIVATE torchfea torchfea_kernel)
+        add_test(NAME capi_autograd COMMAND test_capi_autograd)
+
+        add_executable(test_capi_loader tests/cpp/test_capi_loader.c)
+        set_target_properties(test_capi_loader PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
+        target_include_directories(test_capi_loader PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+        target_link_libraries(test_capi_loader PRIVATE ${CMAKE_DL_LIBS})
+        add_dependencies(test_capi_loader torchfea)
+        add_test(NAME capi_loader COMMAND test_capi_loader "$<TARGET_FILE:torchfea>")
+        set_tests_properties(capi capi_autograd capi_loader PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1")
+    endif()
+
     add_executable(test_inp tests/cpp/test_inp.cpp)
     target_link_libraries(test_inp PRIVATE torchfea_kernel)
     add_test(NAME inp COMMAND test_inp)
@@ -117,6 +172,13 @@ if(BUILD_TESTING)
     target_link_libraries(test_loads PRIVATE torchfea_kernel)
     add_test(NAME loads COMMAND test_loads)
     set_tests_properties(loads PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1")
+
+    add_executable(test_model_hash tests/cpp/test_model_hash.cpp)
+    target_link_libraries(test_model_hash PRIVATE torchfea_kernel)
+    add_test(NAME model_hash COMMAND test_model_hash
+        "${CMAKE_CURRENT_BINARY_DIR}/hash-model.npz"
+        "${CMAKE_CURRENT_BINARY_DIR}/hash-result.npz")
+    set_tests_properties(model_hash PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1")
 
     option(TORCHFEA_TEST_PYTHON_REFERENCE "Compare static solver, solid and surface outputs with the pinned Python source" OFF)
     if(TORCHFEA_TEST_PYTHON_REFERENCE)

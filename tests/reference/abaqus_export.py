@@ -86,7 +86,6 @@ def reference(directory, executable):
     with np.load(directory / "mixed-cpp.npz", allow_pickle=True) as data:
         restored = torchfea.FEAController._deserialize(data["data"])
         assert restored.get_model_hash() == controller.get_model_hash()
-        assert restored.get_result_compatibility_hash() == controller.get_result_compatibility_hash()
     for name in [*names, "mixed"]:
         expected = (directory / f"{name}.expected").read_bytes()
         actual = (directory / f"{name}.actual").read_bytes()

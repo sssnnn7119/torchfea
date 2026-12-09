@@ -6,21 +6,21 @@
 
 namespace torchfea
 {
-    Boundary_Condition::Boundary_Condition(std::string p_instance_name, std::string p_set_nodes_name,
+    BoundaryCondition::BoundaryCondition(std::string p_instance_name, std::string p_set_nodes_name,
                                            std::vector<int64_t> p_indexDoF)
     {
         this->m_set_nodes_name = p_set_nodes_name;
         this->m_instance_name = p_instance_name;
         this->m_indexDoF = std::move(p_indexDoF);
     }
-    void Boundary_Condition::initialize(Assembly &p_assembly)
+    void BoundaryCondition::initialize(Assembly &p_assembly)
     {
         this->BaseBoundary::initialize(p_assembly);
         this->m_index_nodes =
             this->assembly()->get_instance(this->m_instance_name)->set_nodes().at(this->m_set_nodes_name);
         this->m_constraint_index = this->assembly()->get_instance(this->m_instance_name)->m_RGC_index;
     }
-    std::vector<torch::Tensor> &Boundary_Condition::modify_RGC(std::vector<torch::Tensor> &p_RGC) const
+    std::vector<torch::Tensor> &BoundaryCondition::modify_RGC(std::vector<torch::Tensor> &p_RGC) const
     {
         for (const auto i : this->m_indexDoF)
         {
@@ -29,7 +29,7 @@ namespace torchfea
         }
         return p_RGC;
     }
-    std::vector<torch::Tensor> &Boundary_Condition::set_required_DoFs(
+    std::vector<torch::Tensor> &BoundaryCondition::set_required_DoFs(
         std::vector<torch::Tensor> &p_RGC_remain_index) const
     {
         for (const auto i : this->m_indexDoF)
@@ -39,7 +39,7 @@ namespace torchfea
         return p_RGC_remain_index;
     }
 
-    void Boundary_Condition::detach_tensor_attributes(detail::TensorGraph &p_graph)
+    void BoundaryCondition::detach_tensor_attributes(detail::TensorGraph &p_graph)
     {
         this->BaseBoundary::detach_tensor_attributes(p_graph);
         p_graph.detach_numpy(this->m_index_nodes);

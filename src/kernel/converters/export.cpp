@@ -249,7 +249,7 @@ namespace torchfea
             }
             throw std::invalid_argument(p_description + ": unsupported parameter field shape.");
         }
-        std::pair<std::string, torch::Tensor> _material(const Materials_Base &p_material,
+        std::pair<std::string, torch::Tensor> _material(const MaterialsBase &p_material,
                                                         const BaseElement &p_block)
         {
             if (typeid(p_material) == typeid(LinearElastic))
@@ -418,7 +418,7 @@ namespace torchfea
         void constraints();
         void boundary();
         void spring(const std::vector<int64_t> &p_nodes, double p_k, std::optional<int64_t> p_dof = {});
-        void penalty(const Penalty_DoF &p_load);
+        void penalty(const PenaltyDof &p_load);
         void axial_spring(const BaseLoad &p_load);
         void joint(const PenaltyJoint &p_load);
         void contact(const ContactBase &p_load);
@@ -428,7 +428,7 @@ namespace torchfea
         const Assembly &m_assembly;
         const bool m_nlgeom;
         const bool m_native_interactions;
-        inp::FEA_INP m_model;
+        inp::FeaInp m_model;
         int64_t m_next_node = 1;
         int64_t m_next_element = 1;
         int64_t m_name_count = 0;
@@ -644,16 +644,16 @@ namespace torchfea
             const std::vector<int64_t> *indexDoF;
             int64_t upper;
             const auto &boundary_object = *boundary;
-            if (typeid(boundary_object) == typeid(Boundary_Condition_RP))
+            if (typeid(boundary_object) == typeid(BoundaryConditionRp))
             {
-                const auto &b = static_cast<const Boundary_Condition_RP &>(*boundary);
+                const auto &b = static_cast<const BoundaryConditionRp &>(*boundary);
                 nodes = {this->m_rp_ids.at(b.m_rp_name)};
                 upper = 6;
                 indexDoF = &b.m_indexDoF;
             }
-            else if (typeid(boundary_object) == typeid(Boundary_Condition))
+            else if (typeid(boundary_object) == typeid(BoundaryCondition))
             {
-                const auto &b = static_cast<const Boundary_Condition &>(*boundary);
+                const auto &b = static_cast<const BoundaryCondition &>(*boundary);
                 nodes = entries<int64_t>(this->nodes_in_set(b.m_instance_name, b.m_set_nodes_name));
                 for (const auto node : nodes)
                 {
@@ -698,7 +698,7 @@ namespace torchfea
                                             torch::tensor(p_nodes, torch::kLong).unsqueeze(0), name));
         this->m_model.m_records.push_back(std::make_shared<inp::Spring>(name, p_k, p_dof));
     }
-    void ControllerToInp::penalty(const Penalty_DoF &p_load)
+    void ControllerToInp::penalty(const PenaltyDof &p_load)
     {
         const auto obj = this->m_assembly.get_object(p_load.m_obj_name, p_load.m_obj_type);
         int64_t node;
@@ -726,11 +726,11 @@ namespace torchfea
         }
         else
         {
-            throw std::invalid_argument("Penalty_DoF export supports instances and reference points.");
+            throw std::invalid_argument("PenaltyDof export supports instances and reference points.");
         }
         if (this->m_coupled_nodes.contains(node))
         {
-            throw std::invalid_argument("Penalty_DoF on coupled nodes must be applied at the RP for export.");
+            throw std::invalid_argument("PenaltyDof on coupled nodes must be applied at the RP for export.");
         }
         const auto k = _scalar(p_load.k(), "penalty stiffness");
         this->spring({node}, k, dof);
@@ -743,8 +743,8 @@ namespace torchfea
     }
     void ControllerToInp::axial_spring(const BaseLoad &p_load)
     {
-        const auto *pair = dynamic_cast<const Spring_RP_RP *>(&p_load);
-        const auto *point = dynamic_cast<const Spring_RP_Point *>(&p_load);
+        const auto *pair = dynamic_cast<const SpringRpRp *>(&p_load);
+        const auto *point = dynamic_cast<const SpringRpPoint *>(&p_load);
         const auto a = this->m_rp_ids.at(pair ? pair->m_rp_name1 : point->m_rp_name);
         int64_t b;
         torch::Tensor x1, x2;
@@ -856,9 +856,9 @@ namespace torchfea
             this->comment("Load " + name + ": " + std::string(load->class_name()));
             const auto &load_object = *load;
             const auto &type = typeid(load_object);
-            if (type == typeid(Concentrate_Force) || type == typeid(Moment))
+            if (type == typeid(ConcentrateForce) || type == typeid(Moment))
             {
-                const auto *force = dynamic_cast<const Concentrate_Force *>(load.get());
+                const auto *force = dynamic_cast<const ConcentrateForce *>(load.get());
                 const auto *moment = dynamic_cast<const Moment *>(load.get());
                 const auto node = this->m_rp_ids.at(force ? force->m_rp_name : moment->m_rp_name);
                 const auto offset = force ? 1 : 4;
@@ -898,11 +898,11 @@ namespace torchfea
                     }
                 }
             }
-            else if (type == typeid(Penalty_DoF))
+            else if (type == typeid(PenaltyDof))
             {
-                this->penalty(static_cast<const Penalty_DoF &>(*load));
+                this->penalty(static_cast<const PenaltyDof &>(*load));
             }
-            else if (type == typeid(Spring_RP_RP) || type == typeid(Spring_RP_Point))
+            else if (type == typeid(SpringRpRp) || type == typeid(SpringRpPoint))
             {
                 this->axial_spring(*load);
             }
@@ -1011,7 +1011,7 @@ namespace torchfea
         records.push_back(std::make_shared<inp::RawRecord>("END STEP", "*End Step\n"));
     }
 
-    inp::FEA_INP controller_to_inp(const FEAController &p_controller, const bool p_nlgeom,
+    inp::FeaInp controller_to_inp(const FEAController &p_controller, const bool p_nlgeom,
                                    const double p_initial_increment, const double p_minimum_increment,
                                    const double p_maximum_increment, const int64_t p_maximum_increments,
                                    const bool p_native_interactions)

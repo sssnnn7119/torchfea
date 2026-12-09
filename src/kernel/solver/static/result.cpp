@@ -10,13 +10,11 @@ namespace torchfea
                                const std::map<std::string, torch::Tensor> &p_jacobian,
                                const double p_total_time,
                                std::map<std::string, std::vector<double>> p_time_items,
-                               const bool p_converged, std::optional<std::string> p_model_hash,
-                               std::optional<std::string> p_compatibility_hash)
+                               const bool p_converged, std::optional<std::string> p_model_hash)
     {
         this->m_GC = p_GC.detach().clone();
         this->m_converged = p_converged;
         this->m_model_hash = std::move(p_model_hash);
-        this->m_compatibility_hash = std::move(p_compatibility_hash);
         for (const auto &item : p_jacobian)
         {
             this->m_jacobian.emplace(item.first, item.second.detach().clone());
@@ -80,10 +78,6 @@ namespace torchfea
             {"GC", this->m_GC.cpu()},           {"work_conditions", serialized_work_conditions},
             {"total_time", this->m_total_time}, {"time_items", time_items},
             {"converged", this->m_converged},   {"model_hash", *this->m_model_hash}};
-        if (this->m_compatibility_hash && !this->m_compatibility_hash->empty())
-        {
-            archive["compatibility_hash"] = *this->m_compatibility_hash;
-        }
         detail::savez_compressed(p_path, archive);
     }
     std::shared_ptr<StaticResult> StaticResult::load(const std::filesystem::path &p_path)
@@ -102,9 +96,6 @@ namespace torchfea
         }
         const auto converged = data.at("converged").toTensor().flatten()[0].item<bool>();
         const auto model_hash = data.at("model_hash").toStringRef();
-        const auto compatibility_hash = data.contains("compatibility_hash")
-                                            ? std::optional(data.at("compatibility_hash").toStringRef())
-                                            : std::nullopt;
         const auto &serialized_work_conditions = data.at("work_conditions");
         std::optional<WorkCondition> work_conditions;
         if (!serialized_work_conditions.isNone())
@@ -119,6 +110,6 @@ namespace torchfea
         }
         return std::make_shared<StaticResult>(
             GC, std::move(work_conditions), std::map<std::string, torch::Tensor>{}, total_time,
-            std::move(time_items), converged, model_hash, compatibility_hash);
+            std::move(time_items), converged, model_hash);
     }
 } // namespace torchfea

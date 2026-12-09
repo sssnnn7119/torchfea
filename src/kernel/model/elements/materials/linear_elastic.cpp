@@ -114,7 +114,7 @@ namespace torchfea
         // 2nd Piola stress S = lambda tr(E) I + 2 mu E
         const auto S = lambda4 * tr_E.view({batch_size, elem_size, 1, 1}) * I_tensor + 2.0 * mu4 * E;
 
-        // First Piola stress P = F S.  Element_3D uses reference gradients
+        // First Piola stress P = F S.  Element3D uses reference gradients
         // with the opposite index order, so return P.T as ``s``.
         const auto P = torch::matmul(p_F, S);
         const auto stress = P.transpose(-1, -2);
@@ -142,7 +142,7 @@ namespace torchfea
     }
     void LinearElastic::detach_tensor_attributes(detail::TensorGraph &p_graph)
     {
-        this->Materials_Base::detach_tensor_attributes(p_graph);
+        this->MaterialsBase::detach_tensor_attributes(p_graph);
         p_graph.detach(this->m_E);
         p_graph.detach(this->m_nu);
         p_graph.detach(this->m_lambda_);

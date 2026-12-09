@@ -127,7 +127,7 @@ namespace torchfea::inp
     };
 
     /// Abaqus input deck with source-preserving records and shared typed views.
-    class FEA_INP
+    class FeaInp
     {
       public:
         /// Creates an editable Abaqus static job from the undeformed assembly.
@@ -140,7 +140,7 @@ namespace torchfea::inp
         /// @param[in] p_maximum_increments Maximum increments in the static step.
         /// @param[in] p_native_interactions Allow ideal connector representations for penalty joints.
         /// @return Abaqus deck with shared, editable keyword views.
-        static FEA_INP from_controller(const FEAController &p_controller, bool p_nlgeom = true,
+        static FeaInp from_controller(const FEAController &p_controller, bool p_nlgeom = true,
                                        double p_initial_increment = .1, double p_minimum_increment = 1e-6,
                                        double p_maximum_increment = .1, int64_t p_maximum_increments = 1000,
                                        bool p_native_interactions = false);
@@ -148,7 +148,7 @@ namespace torchfea::inp
         ///
         /// @param[in] p_text Input bytes, including original line endings.
         /// @return Parsed model with refreshed views.
-        static FEA_INP from_text(const std::string &p_text);
+        static FeaInp from_text(const std::string &p_text);
         /// Replaces the current records and views by parsing the input.
         ///
         /// @param[in] p_text Input bytes, including original line endings.

@@ -4,10 +4,10 @@
 
 namespace torchfea
 {
-    std::shared_ptr<Materials_Base> initialize_materials(int p_materials_type,
+    std::shared_ptr<MaterialsBase> initialize_materials(int p_materials_type,
                                                          const torch::Tensor &p_materials_params)
     {
-        std::shared_ptr<Materials_Base> mat_now;
+        std::shared_ptr<MaterialsBase> mat_now;
         if (p_materials_type == 1)
         {
             const auto mu = p_materials_params.index({0, 0});

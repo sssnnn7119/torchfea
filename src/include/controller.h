@@ -17,18 +17,14 @@ namespace torchfea
         ///
         /// @param[in] p_maximum_iteration Iteration argument retained from the Python constructor.
         explicit FEAController(int64_t p_maximum_iteration = 10000);
-        /// Computes a fresh identity from the persistent model definition.
+        /// Computes the model identity, excluding load parameters, enabled flags and the solver.
         ///
         /// @return Eight-digit hexadecimal checksum of the current model.
         std::string get_model_hash() const;
-        /// Computes the result-view identity that permits changes to load parameters.
-        ///
-        /// @return Eight-digit compatibility checksum.
-        std::string get_result_compatibility_hash() const;
 
         /// Initializes the assembly, then binds the same assembly to the solver.
         void initialize();
-        /// Solves the model and pairs the returned equilibrium with its pre-initialization identities.
+        /// Solves the model and pairs the returned equilibrium with its model identity.
         ///
         /// @param[in] p_GC0 Optional starting reduced coordinates.
         /// @param[in] p_if_initialize Initialize the model before solving, or reuse the existing layout.
@@ -53,7 +49,7 @@ namespace torchfea
         /// @param[in] p_maximum_increments Maximum increments in the static step.
         /// @param[in] p_native_interactions Allow ideal connector representations for penalty joints.
         /// @return Abaqus deck with shared, editable keyword views.
-        inp::FEA_INP to_inp(bool p_nlgeom = true, double p_initial_increment = .1,
+        inp::FeaInp to_inp(bool p_nlgeom = true, double p_initial_increment = .1,
                             double p_minimum_increment = 1e-6, double p_maximum_increment = .1,
                             int64_t p_maximum_increments = 1000, bool p_native_interactions = false) const;
         /// Writes the complete undeformed static job after validating all model objects.

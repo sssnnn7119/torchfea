@@ -4,17 +4,17 @@
 
 namespace torchfea
 {
-    Boundary_Condition_RP::Boundary_Condition_RP(std::string p_rp_name, std::vector<int64_t> p_indexDoF)
+    BoundaryConditionRp::BoundaryConditionRp(std::string p_rp_name, std::vector<int64_t> p_indexDoF)
     {
         this->m_rp_name = p_rp_name;
         this->m_indexDoF = std::move(p_indexDoF);
     }
-    void Boundary_Condition_RP::initialize(Assembly &p_assembly)
+    void BoundaryConditionRp::initialize(Assembly &p_assembly)
     {
         this->BaseBoundary::initialize(p_assembly);
         this->m_constraint_index = this->assembly()->get_reference_point(this->m_rp_name)->m_RGC_index;
     }
-    std::vector<torch::Tensor> &Boundary_Condition_RP::modify_RGC(std::vector<torch::Tensor> &p_RGC) const
+    std::vector<torch::Tensor> &BoundaryConditionRp::modify_RGC(std::vector<torch::Tensor> &p_RGC) const
     {
         for (const auto i : this->m_indexDoF)
         {
@@ -23,7 +23,7 @@ namespace torchfea
         }
         return p_RGC;
     }
-    std::vector<torch::Tensor> &Boundary_Condition_RP::set_required_DoFs(
+    std::vector<torch::Tensor> &BoundaryConditionRp::set_required_DoFs(
         std::vector<torch::Tensor> &p_RGC_remain_index) const
     {
         for (const auto i : this->m_indexDoF)

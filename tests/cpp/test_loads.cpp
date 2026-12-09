@@ -36,9 +36,9 @@ int main(int p_argc, char **p_argv)
     a->add_reference_point(std::make_shared<ReferencePoint>(torch::tensor({1., 2., -.5})), "b");
     const auto anchor = torch::tensor({.2, -.4, .7});
     const auto pressure = std::make_shared<Pressure>("ins", "shell", 2.3);
-    const auto point = std::make_shared<Spring_RP_Point>("a", std::vector<double>{1., 2., -.5}, 1.7);
+    const auto point = std::make_shared<SpringRpPoint>("a", std::vector<double>{1., 2., -.5}, 1.7);
     a->add_load(pressure, "pressure");
-    a->add_load(std::make_shared<Spring_RP_RP>("a", "b", 2.1, 1.3), "pair");
+    a->add_load(std::make_shared<SpringRpRp>("a", "b", 2.1, 1.3), "pair");
     a->add_load(point, "point");
     a->add_load(std::make_shared<SphericalJoint>("a", "b", anchor, 2.4), "ball");
     a->add_load(
@@ -118,7 +118,7 @@ int main(int p_argc, char **p_argv)
         TORCH_CHECK(entries[2].sizes() == at::IntArrayRef({2, 0}) &&
                     entries[1].count_nonzero().item<int64_t>() == 0);
     }
-    const auto spring = std::make_shared<Spring_RP_RP>("a", "b", 1.);
+    const auto spring = std::make_shared<SpringRpRp>("a", "b", 1.);
     a->add_load(spring, "inferred");
     a->initialize();
     const auto reference = a->_GC2RGC(torch::zeros({24}));
@@ -142,11 +142,11 @@ int main(int p_argc, char **p_argv)
     a->delete_load("inferred");
     part->add_node_set("base", torch::tensor({0, 1, 2}));
     part->add_node_set("tip", torch::tensor({3}));
-    a->add_boundary(std::make_shared<Boundary_Condition>("ins", "base"), "base");
-    a->add_boundary(std::make_shared<Boundary_Condition>("ins", "tip", std::vector<int64_t>{0, 1}), "guide");
-    a->add_boundary(std::make_shared<Boundary_Condition_RP>("a", std::vector<int64_t>{1, 2, 3, 4, 5}),
+    a->add_boundary(std::make_shared<BoundaryCondition>("ins", "base"), "base");
+    a->add_boundary(std::make_shared<BoundaryCondition>("ins", "tip", std::vector<int64_t>{0, 1}), "guide");
+    a->add_boundary(std::make_shared<BoundaryConditionRp>("a", std::vector<int64_t>{1, 2, 3, 4, 5}),
                     "guide_a");
-    a->add_boundary(std::make_shared<Boundary_Condition_RP>("b", std::vector<int64_t>{0, 1, 2, 3, 4}),
+    a->add_boundary(std::make_shared<BoundaryConditionRp>("b", std::vector<int64_t>{0, 1, 2, 3, 4}),
                     "guide_b");
     pressure->pressure(.05);
     a->initialize();

@@ -9,14 +9,9 @@ namespace torchfea
     /// @param[in] p_value Scalar, array, sequence or mapping to checksum.
     /// @return Eight lowercase hexadecimal digits.
     std::string stable_hash(const c10::IValue &p_value);
-    /// Hashes the persistent model definition independently of runtime caches.
+    /// Hashes the model structure independently of work conditions and solver settings or state.
     ///
     /// @param[in] p_controller Model supplying its current serialized definition.
-    /// @return Strict model identity.
+    /// @return Model identity excluding BaseLoad parameters, BaseObj enabled flags and the solver.
     std::string controller_model_hash(const Serializable &p_controller);
-    /// Hashes the definition while ignoring the numerical parameters of BaseLoad objects.
-    ///
-    /// @param[in] p_controller Model supplying its current serialized definition.
-    /// @return Result compatibility identity.
-    std::string controller_result_compatibility_hash(const Serializable &p_controller);
 } // namespace torchfea

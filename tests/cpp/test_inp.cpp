@@ -13,7 +13,7 @@ int main(int p_argc, char **p_argv)
         "*Node, nset=second\n50,0,1,0\n10,0,0,0\n*Element, type=C3D4, elset=solid\n1001,10,30,50,90\n"
         "*Element, type=C3D4, elset=solid\n2001,10,30,50,90\n*Solid Section, material=Steel, elset=solid\n,\n"
         "*Surface, name=face, type=ELEMENT\n2001,S2\n*End Part\n*Material, name=Steel\n*Elastic\n1000,.3\n";
-    auto deck = FEA_INP::from_text(model_text);
+    auto deck = FeaInp::from_text(model_text);
     TORCH_CHECK(deck.to_text() == model_text && deck.m_part.size() == 1);
     const auto &part = deck.m_part[0];
     TORCH_CHECK(part.node_set_labels("second").equal(torch::tensor({10, 50})));
@@ -38,15 +38,15 @@ int main(int p_argc, char **p_argv)
                 "** keep\r\n*STEP, name=one, nlgeom=YES, inc=100\r\n*Static\r\n.1,1\r\n*CLOAD\r\n1, 1, "
                 "9\r\n** load\r\n*Exotic\r\nopaque data\r\n*End Step");
     TORCH_CHECK(std::dynamic_pointer_cast<RawRecord>(deck.find("exotic").at(0)));
-    deck = FEA_INP::from_text(
+    deck = FeaInp::from_text(
         "*Node\n1,<X>,0,0\n*Nset,nset=generated,generate\n1,9,2\n*Nset,nset=nested\ngenerated,2\n");
     TORCH_CHECK(std::dynamic_pointer_cast<RawRecord>(deck.find("node").at(0)));
     TORCH_CHECK(deck.m_mesh.node_set_labels("nested").equal(torch::tensor({1, 2, 3, 5, 7, 9})));
-    deck = FEA_INP{};
+    deck = FeaInp{};
     deck.m_records.push_back(
         std::make_shared<Surface>("a,b", "ELEMENT", std::vector<SurfaceEntry>{{"2", "S1"}}));
     deck.refresh_views();
-    TORCH_CHECK(FEA_INP::from_text(deck.to_text()).m_mesh.m_surfaces.at(0)->m_name == "a,b");
+    TORCH_CHECK(FeaInp::from_text(deck.to_text()).m_mesh.m_surfaces.at(0)->m_name == "a,b");
 
     for (int i = 2; i < p_argc; ++i)
     {

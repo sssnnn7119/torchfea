@@ -21,7 +21,7 @@ namespace torchfea
     void BodyForce::initialize(Assembly &p_assembly)
     {
         this->ContinuousLoad::initialize(p_assembly);
-        this->m_element = std::dynamic_pointer_cast<Element_3D>(
+        this->m_element = std::dynamic_pointer_cast<Element3D>(
             p_assembly.get_instance(this->m_instance_name)->elems().at(this->m_element_name));
         TORCH_CHECK(this->m_element);
         const auto instance = p_assembly.get_instance(this->m_instance_name);

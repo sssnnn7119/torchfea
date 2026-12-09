@@ -46,11 +46,11 @@ int main(int p_argc, char **p_argv)
                     "hinge-" + std::to_string(i + 1));
     }
     a->add_boundary(
-        std::make_shared<Boundary_Condition_RP>("wall-rp", std::vector<int64_t>{0, 1, 2, 3, 4, 5}),
+        std::make_shared<BoundaryConditionRp>("wall-rp", std::vector<int64_t>{0, 1, 2, 3, 4, 5}),
         "wall-hinge-boundary");
-    a->add_boundary(std::make_shared<Boundary_Condition_RP>("link-4-rp", std::vector<int64_t>{1, 2}),
+    a->add_boundary(std::make_shared<BoundaryConditionRp>("link-4-rp", std::vector<int64_t>{1, 2}),
                     "tip-fixed-yz");
-    a->add_load(std::make_shared<Concentrate_Force>("link-4-rp", std::vector<double>{40., 0., 0.}),
+    a->add_load(std::make_shared<ConcentrateForce>("link-4-rp", std::vector<double>{40., 0., 0.}),
                 "tip-horizontal-force");
     controller.m_solver = std::make_shared<StaticImplicitSolver>(300, 1.e-7);
     const auto deck = controller.to_inp(false, .1, 1.e-6, .1, 1000, true);

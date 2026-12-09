@@ -65,7 +65,7 @@ namespace
         TORCH_CHECK(torch::equal(selected.front()->m_elems, torch::tensor({{3, 1, 2}, {1, 3, 2}})));
         TORCH_CHECK(block->extract_surface(0, torch::empty({0}, torch::kLong)).empty());
 
-        const auto quadratic = std::dynamic_pointer_cast<torchfea::Element_3D>(torchfea::initialize_element(
+        const auto quadratic = std::dynamic_pointer_cast<torchfea::Element3D>(torchfea::initialize_element(
             "C3D10", torch::tensor({1, 2}),
             torch::tensor({{0, 1, 2, 3, 4, 5, 6, 7, 8, 9}, {0, 1, 2, 10, 11, 5, 6, 12, 13, 14}})));
         const auto faces = quadratic->extract_boundary_surface_set();
@@ -76,7 +76,7 @@ namespace
     void check_block(const std::string &p_type, const torch::Tensor &p_nodes)
     {
         const auto connectivity = torch::arange(p_nodes.size(0), torch::kLong).repeat({2, 1});
-        const auto block = std::dynamic_pointer_cast<torchfea::Element_3D>(
+        const auto block = std::dynamic_pointer_cast<torchfea::Element3D>(
             torchfea::initialize_element(p_type, torch::tensor({17, 29}), connectivity));
         block->initialize(p_nodes);
         const auto x = torch::tensor(1.2).requires_grad_(true);

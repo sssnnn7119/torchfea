@@ -132,13 +132,13 @@ namespace torchfea::inp
             const auto &line = p_origin_data[i];
             text += line.ends_with('\n') || line.ends_with('\r') ? line : line + "\n";
         }
-        const auto model = FEA_INP::from_text(text);
+        const auto model = FeaInp::from_text(text);
         *this = model.m_assemble;
     }
 
     void Assembly::write_inp(std::ostream &p_stream) const
     {
-        FEA_INP model;
+        FeaInp model;
         model.m_records.push_back(std::make_shared<AssemblyDefinition>(this->m_name));
         for (const auto &instance : this->m_instances)
         {
@@ -154,13 +154,13 @@ namespace torchfea::inp
         p_stream << model.to_text();
     }
 
-    FEA_INP FEA_INP::from_text(const std::string &p_text)
+    FeaInp FeaInp::from_text(const std::string &p_text)
     {
-        FEA_INP model;
+        FeaInp model;
         model.read_text(p_text);
         return model;
     }
-    void FEA_INP::read_text(const std::string &p_text)
+    void FeaInp::read_text(const std::string &p_text)
     {
         this->m_records.clear();
         this->m_preamble.clear();
@@ -193,7 +193,7 @@ namespace torchfea::inp
         this->refresh_views();
     }
 
-    void FEA_INP::append_line(const std::string &p_line)
+    void FeaInp::append_line(const std::string &p_line)
     {
         const auto line = detail::trim(p_line);
         if (keyword_line(line))
@@ -226,7 +226,7 @@ namespace torchfea::inp
         }
     }
 
-    void FEA_INP::refresh_views()
+    void FeaInp::refresh_views()
     {
         std::vector<std::shared_ptr<InpRecord>> promoted;
         for (auto record : this->m_records)
@@ -420,7 +420,7 @@ namespace torchfea::inp
         }
     }
 
-    std::vector<std::shared_ptr<InpRecord>> FEA_INP::find(const std::string &p_keyword) const
+    std::vector<std::shared_ptr<InpRecord>> FeaInp::find(const std::string &p_keyword) const
     {
         const auto keyword = detail::upper(p_keyword);
         std::vector<std::shared_ptr<InpRecord>> result;
@@ -433,7 +433,7 @@ namespace torchfea::inp
         }
         return result;
     }
-    std::string FEA_INP::to_text() const
+    std::string FeaInp::to_text() const
     {
         std::string text = this->m_preamble;
         for (const auto &record : this->m_records)
@@ -442,7 +442,7 @@ namespace torchfea::inp
         }
         return text;
     }
-    void FEA_INP::read_inp(const std::filesystem::path &p_path)
+    void FeaInp::read_inp(const std::filesystem::path &p_path)
     {
         std::ifstream file;
         file.exceptions(std::ios::badbit | std::ios::failbit);
@@ -450,7 +450,7 @@ namespace torchfea::inp
         this->read_text({std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()});
         this->m_source_path = std::filesystem::weakly_canonical(std::filesystem::absolute(p_path));
     }
-    void FEA_INP::write_inp(const std::filesystem::path &p_path) const
+    void FeaInp::write_inp(const std::filesystem::path &p_path) const
     {
         const auto text = this->to_text();
         std::ofstream file;
@@ -459,7 +459,7 @@ namespace torchfea::inp
         file.write(text.data(), static_cast<std::streamsize>(text.size()));
         file.close();
     }
-    FEA_INP FEA_INP::from_controller(const FEAController &p_controller, const bool p_nlgeom,
+    FeaInp FeaInp::from_controller(const FEAController &p_controller, const bool p_nlgeom,
                                      const double p_initial_increment, const double p_minimum_increment,
                                      const double p_maximum_increment, const int64_t p_maximum_increments,
                                      const bool p_native_interactions)

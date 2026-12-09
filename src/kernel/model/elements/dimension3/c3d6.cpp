@@ -33,7 +33,7 @@ namespace torchfea
         return cls;
     }
     C3D6::C3D6(torch::Tensor p_elems_index, torch::Tensor p_elems)
-        : Element_3D(p_elems_index, p_elems, class_data())
+        : Element3D(p_elems_index, p_elems, class_data())
     {
     }
 } // namespace torchfea

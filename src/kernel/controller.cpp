@@ -56,15 +56,10 @@ namespace torchfea
         this->m_model_hash = controller_model_hash(*this);
         return this->m_model_hash;
     }
-    std::string FEAController::get_result_compatibility_hash() const
-    {
-        return controller_result_compatibility_hash(*this);
-    }
     std::shared_ptr<BaseResult> FEAController::solve(const torch::Tensor &p_GC0, const bool p_if_initialize,
                                                      const bool p_need_jacobian)
     {
         const auto model_hash = this->get_model_hash();
-        const auto result_compatibility_hash = this->get_result_compatibility_hash();
         if (p_if_initialize)
         {
             this->initialize();
@@ -87,7 +82,6 @@ namespace torchfea
             throw std::logic_error("Solver returned no result.");
         }
         result->m_model_hash = model_hash;
-        result->m_compatibility_hash = result_compatibility_hash;
         return result;
     }
     void FEAController::change_device(const torch::Device &p_device)
@@ -129,7 +123,7 @@ namespace torchfea
                 std::vector<std::pair<torch::Tensor, int64_t>> boundary;
                 for (const auto &key : part->element_names())
                 {
-                    const auto &element = dynamic_cast<const Element_3D &>(*part->m_elems.at(key));
+                    const auto &element = dynamic_cast<const Element3D &>(*part->m_elems.at(key));
                     const auto faces = element.extract_boundary_surface_set();
                     boundary.insert(boundary.end(), faces.begin(), faces.end());
                 }
@@ -154,12 +148,12 @@ namespace torchfea
         }
         return controller;
     }
-    inp::FEA_INP FEAController::to_inp(const bool p_nlgeom, const double p_initial_increment,
+    inp::FeaInp FEAController::to_inp(const bool p_nlgeom, const double p_initial_increment,
                                        const double p_minimum_increment, const double p_maximum_increment,
                                        const int64_t p_maximum_increments,
                                        const bool p_native_interactions) const
     {
-        return inp::FEA_INP::from_controller(*this, p_nlgeom, p_initial_increment, p_minimum_increment,
+        return inp::FeaInp::from_controller(*this, p_nlgeom, p_initial_increment, p_minimum_increment,
                                              p_maximum_increment, p_maximum_increments,
                                              p_native_interactions);
     }

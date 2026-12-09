@@ -5,13 +5,13 @@
 namespace torchfea
 {
     /// Adds a penalty force that drives one local coordinate toward a prescribed value.
-    class Penalty_DoF : public ContinuousLoad
+    class PenaltyDof : public ContinuousLoad
     {
       public:
         /// Stable Python-compatible name used by model archives.
         static constexpr auto m_archive_name = archive_name(ContinuousLoad::m_archive_name, "Penalty_DoF");
 
-        /// Constructs the Penalty_DoF from the supplied model data.
+        /// Constructs the PenaltyDof from the supplied model data.
         ///
         /// @param[in] p_obj_name Name of the object whose local coordinate is selected.
         /// @param[in] p_s Zero-based flattened coordinate index within the selected object.
@@ -19,7 +19,7 @@ namespace torchfea
         /// @param[in] p_k Scalar penalty stiffness.
         /// @param[in] p_obj_type Registry to search, or auto to require a unique match across
         ///     registries.
-        Penalty_DoF(std::string p_obj_name, int64_t p_s, double p_target, double p_k,
+        PenaltyDof(std::string p_obj_name, int64_t p_s, double p_target, double p_k,
                     std::string p_obj_type = "auto");
         /// Binds the object to its model and initializes its coordinate indices.
         ///

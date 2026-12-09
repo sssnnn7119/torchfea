@@ -33,12 +33,12 @@ int main(int p_argc, char **p_argv)
         "ins");
     a->add_reference_point(std::make_shared<ReferencePoint>(torch::tensor({.15, .18, 1.3})), "rp");
     a->add_constraint(std::make_shared<Couple>("ins", "tip", "rp"), "couple");
-    a->add_boundary(std::make_shared<Boundary_Condition>("ins", "base"), "base");
-    a->add_boundary(std::make_shared<Boundary_Condition_RP>("rp", std::vector<int64_t>{0, 1, 3, 4}), "guide");
-    a->add_load(std::make_shared<Concentrate_Force>("rp", std::vector<double>{0., 0., .015}), "force");
+    a->add_boundary(std::make_shared<BoundaryCondition>("ins", "base"), "base");
+    a->add_boundary(std::make_shared<BoundaryConditionRp>("rp", std::vector<int64_t>{0, 1, 3, 4}), "guide");
+    a->add_load(std::make_shared<ConcentrateForce>("rp", std::vector<double>{0., 0., .015}), "force");
     a->add_load(std::make_shared<Moment>("rp", std::vector<double>{0., 0., .0001}), "moment");
     a->add_load(std::make_shared<BodyForce>("ins", "tet", std::vector<double>{0., 0., -.001}), "body");
-    a->add_load(std::make_shared<Penalty_DoF>("rp", 5, 0., .9, "rp"), "penalty");
+    a->add_load(std::make_shared<PenaltyDof>("rp", 5, 0., .9, "rp"), "penalty");
     a->initialize();
     std::optional<torch::jit::Module> fixture;
     std::set<std::string> remaining;

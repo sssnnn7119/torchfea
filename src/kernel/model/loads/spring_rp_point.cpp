@@ -7,7 +7,7 @@
 namespace torchfea
 {
     using torch::indexing::Slice;
-    Spring_RP_Point::Spring_RP_Point(std::string p_rp_name, const std::vector<double> &p_point,
+    SpringRpPoint::SpringRpPoint(std::string p_rp_name, const std::vector<double> &p_point,
                                      const double p_k, const std::optional<double> p_rest_length)
     {
         this->m_rp_name = std::move(p_rp_name);
@@ -17,7 +17,7 @@ namespace torchfea
                                   ? torch::tensor(*p_rest_length, c10::get_default_dtype_as_scalartype())
                                   : torch::Tensor{};
     }
-    void Spring_RP_Point::initialize(Assembly &p_assembly)
+    void SpringRpPoint::initialize(Assembly &p_assembly)
     {
         this->BaseLoad::initialize(p_assembly);
         const auto rp = p_assembly.get_reference_point(this->m_rp_name);
@@ -32,7 +32,7 @@ namespace torchfea
             this->m_rest_length = torch::linalg_norm(this->m_point - x0);
         }
     }
-    std::vector<torch::Tensor> Spring_RP_Point::_get_stiffness(const std::vector<torch::Tensor> &p_RGC,
+    std::vector<torch::Tensor> SpringRpPoint::_get_stiffness(const std::vector<torch::Tensor> &p_RGC,
                                                                const bool p_if_onlyforce) const
     {
         const auto rp = this->assembly()->get_reference_point(this->m_rp_name);
@@ -69,7 +69,7 @@ namespace torchfea
         const auto K_values = (-K_block).reshape({-1});
         return {F_indices, F_values, K_indices, K_values};
     }
-    torch::Tensor Spring_RP_Point::_get_potential_energy(const std::vector<torch::Tensor> &p_RGC) const
+    torch::Tensor SpringRpPoint::_get_potential_energy(const std::vector<torch::Tensor> &p_RGC) const
     {
         const auto rp = this->assembly()->get_reference_point(this->m_rp_name);
         const auto x = rp->m_node.to(this->assembly()->m_device).to(c10::get_default_dtype_as_scalartype()) +
@@ -77,13 +77,13 @@ namespace torchfea
         const auto l = torch::linalg_norm(this->m_point - x);
         return -0.5 * this->m_k * (l - this->m_rest_length).pow(2);
     }
-    std::vector<torch::Tensor> &Spring_RP_Point::set_required_DoFs(
+    std::vector<torch::Tensor> &SpringRpPoint::set_required_DoFs(
         std::vector<torch::Tensor> &p_RGC_remain_index) const
     {
         p_RGC_remain_index.at(this->m_rp_index).index_put_({Slice(0, 3)}, true);
         return p_RGC_remain_index;
     }
-    void Spring_RP_Point::detach_tensor_attributes(detail::TensorGraph &p_graph)
+    void SpringRpPoint::detach_tensor_attributes(detail::TensorGraph &p_graph)
     {
         this->BaseLoad::detach_tensor_attributes(p_graph);
         p_graph.detach(this->m_idx_tr);

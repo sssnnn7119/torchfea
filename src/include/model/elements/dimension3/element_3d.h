@@ -10,7 +10,7 @@
 namespace torchfea
 {
     /// Volume element integrating constitutive responses over a solid mesh block.
-    class Element_3D : public BaseElement
+    class Element3D : public BaseElement
     {
       public:
         /// Stable Python-compatible name used by model archives.
@@ -100,7 +100,7 @@ namespace torchfea
         /// @param[in] p_elems_index Element tags in connectivity row order.
         /// @param[in] p_elems Zero-based node indices [element, local node].
         /// @param[in,out] p_cls Reference data shared by blocks of this concrete element type.
-        Element_3D(torch::Tensor p_elems_index, torch::Tensor p_elems, ElementClassData &p_cls);
+        Element3D(torch::Tensor p_elems_index, torch::Tensor p_elems, ElementClassData &p_cls);
         /// Implements Python's subclass initialization for the reference polynomial derivatives.
         ///
         /// @param[in,out] p_cls Reference data shared by blocks of this concrete element type.
@@ -124,7 +124,7 @@ namespace torchfea
         /// @param[in] p_elems Zero-based node indices [element, local node].
         /// @param[in,out] p_cls Reference data shared by blocks of this concrete element type.
         /// @param[in] p_lock Exclusive lock on the shared reference element during construction.
-        Element_3D(torch::Tensor p_elems_index, torch::Tensor p_elems, ElementClassData &p_cls,
+        Element3D(torch::Tensor p_elems_index, torch::Tensor p_elems, ElementClassData &p_cls,
                    std::unique_lock<std::shared_mutex> p_lock);
 
         /// Precomputes spatial shape derivatives and integration weights.

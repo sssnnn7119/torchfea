@@ -6,8 +6,8 @@
 
 namespace
 {
-    /// Checks the material response in the tensor ordering used by Element_3D.
-    void check_material(const torchfea::Materials_Base &p_material, const torch::Tensor &p_F)
+    /// Checks the material response in the tensor ordering used by Element3D.
+    void check_material(const torchfea::MaterialsBase &p_material, const torch::Tensor &p_F)
     {
         const auto [s, C] = p_material.material_Constitutive_C3(p_F);
         const auto J = p_F.det();
@@ -47,7 +47,7 @@ int main()
     const auto F = torch::tensor({{1.08, 0.03, 0.0}, {0.0, 0.96, 0.02}, {0.0, 0.0, 1.04}}, at::kDouble)
                        .expand({2, 3, 3, 3}).clone();
     const auto I = torch::eye(3, F.options()).reshape({1, 1, 3, 3});
-    std::vector<std::shared_ptr<torchfea::Materials_Base>> models{
+    std::vector<std::shared_ptr<torchfea::MaterialsBase>> models{
         torchfea::initialize_materials(1, torch::tensor({{0.6, 4.5}}, F.options())),
         torchfea::initialize_materials(2, torch::tensor({{1.7, 0.33}}, F.options())),
         std::make_shared<torchfea::NeoHookeanLnJ>(torch::tensor(0.6, F.options()), torch::tensor(4.5, F.options())),

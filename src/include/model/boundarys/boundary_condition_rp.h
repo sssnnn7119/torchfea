@@ -5,17 +5,17 @@
 namespace torchfea
 {
     /// Prescribes zero translation or rotation components on a reference point.
-    class Boundary_Condition_RP : public BaseBoundary
+    class BoundaryConditionRp : public BaseBoundary
     {
       public:
         /// Stable Python-compatible name used by model archives.
         static constexpr auto m_archive_name = archive_name(BaseBoundary::m_archive_name, "Boundary_Condition_RP");
 
-        /// Constructs the Boundary_Condition_RP from the supplied model data.
+        /// Constructs the BoundaryConditionRp from the supplied model data.
         ///
         /// @param[in] p_rp_name Name of the reference point in the assembly.
         /// @param[in] p_indexDoF Zero-based local component indices to prescribe.
-        Boundary_Condition_RP(std::string p_rp_name, std::vector<int64_t> p_indexDoF = {0, 1, 2, 3, 4, 5});
+        BoundaryConditionRp(std::string p_rp_name, std::vector<int64_t> p_indexDoF = {0, 1, 2, 3, 4, 5});
         /// Binds the object to its model and initializes its coordinate indices.
         ///
         /// @param[in] p_assembly Assembly that owns the model registries and coordinate layout.

@@ -3,11 +3,11 @@
 namespace torchfea
 {
     /// 10-node quadratic tetrahedron volume element.
-    class C3D10 : public Element_3D
+    class C3D10 : public Element3D
     {
       public:
         /// Stable Python-compatible name used by model archives.
-        static constexpr auto m_archive_name = archive_name(Element_3D::m_archive_name, "C3D10");
+        static constexpr auto m_archive_name = archive_name(Element3D::m_archive_name, "C3D10");
 
         /// Constructs a C3D10 block from element tags and connectivity.
         ///

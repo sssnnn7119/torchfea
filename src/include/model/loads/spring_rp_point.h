@@ -7,7 +7,7 @@
 namespace torchfea
 {
     /// Axial spring joining a translating reference point to a fixed global position.
-    class Spring_RP_Point : public BaseLoad
+    class SpringRpPoint : public BaseLoad
     {
     public:
         /// Stable Python-compatible name used by model archives.
@@ -19,7 +19,7 @@ namespace torchfea
         /// @param[in] p_point Fixed global Cartesian coordinates [3].
         /// @param[in] p_k Axial stiffness in force per unit length.
         /// @param[in] p_rest_length Unstretched length. Omission uses the initial separation.
-        Spring_RP_Point(std::string p_rp_name, const std::vector<double> &p_point, double p_k,
+        SpringRpPoint(std::string p_rp_name, const std::vector<double> &p_point, double p_k,
                         std::optional<double> p_rest_length = {});
 
         /// Resolves model references and prepares global coordinate indices.

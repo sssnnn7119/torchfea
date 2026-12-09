@@ -3,11 +3,11 @@
 namespace torchfea
 {
     /// 15-node quadratic wedge volume element.
-    class C3D15 : public Element_3D
+    class C3D15 : public Element3D
     {
       public:
         /// Stable Python-compatible name used by model archives.
-        static constexpr auto m_archive_name = archive_name(Element_3D::m_archive_name, "C3D15");
+        static constexpr auto m_archive_name = archive_name(Element3D::m_archive_name, "C3D15");
 
         /// Constructs a C3D15 block from element tags and connectivity.
         ///

@@ -12,7 +12,7 @@
 
 namespace torchfea
 {
-    std::shared_ptr<FEAController> inp_to_controller(const inp::FEA_INP &p_inp, const bool p_create_instance)
+    std::shared_ptr<FEAController> inp_to_controller(const inp::FeaInp &p_inp, const bool p_create_instance)
     {
         const auto assembly_now = std::make_shared<Assembly>();
         if (p_inp.m_part.empty())
@@ -103,7 +103,7 @@ namespace torchfea
                     {
                         throw std::invalid_argument("Unknown material '" + section->m_material + "'.");
                     }
-                    std::shared_ptr<Materials_Base> mat;
+                    std::shared_ptr<MaterialsBase> mat;
                     if (material->m_elastic)
                     {
                         mat = std::make_shared<LinearElastic>(material->m_elastic->m_young_modulus,

@@ -20,7 +20,7 @@ namespace torchfea
         struct promise_type
         {
             /// Borrowed assignment valid until iteration resumes.
-            const std::pair<std::shared_ptr<Materials_Base>, torch::Tensor> *m_value = nullptr;
+            const std::pair<std::shared_ptr<MaterialsBase>, torch::Tensor> *m_value = nullptr;
             /// Exception caught while producing the next assignment.
             std::exception_ptr m_error;
 
@@ -50,7 +50,7 @@ namespace torchfea
             /// @param[in] p_value Material and optional local element indices.
             /// @return Suspension point at the current assignment.
             std::suspend_always yield_value(
-                const std::pair<std::shared_ptr<Materials_Base>, torch::Tensor> &p_value) noexcept
+                const std::pair<std::shared_ptr<MaterialsBase>, torch::Tensor> &p_value) noexcept
             {
                 this->m_value = &p_value;
                 return {};
@@ -77,7 +77,7 @@ namespace torchfea
             /// Reads the current material assignment.
             ///
             /// @return Borrowed pair valid until the next advance.
-            const std::pair<std::shared_ptr<Materials_Base>, torch::Tensor> &operator*() const
+            const std::pair<std::shared_ptr<MaterialsBase>, torch::Tensor> &operator*() const
             {
                 return *this->m_handle.promise().m_value;
             }

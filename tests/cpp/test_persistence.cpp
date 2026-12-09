@@ -83,15 +83,14 @@ namespace
         const auto model = load_model(p_dir / "custom-python.npz");
         const auto pressure = std::dynamic_pointer_cast<ScaledPressure>(model->m_assembly->get_load("pressure"));
         TORCH_CHECK(pressure && pressure->_get_obj_name() == name);
-        std::string hash;
-        std::ifstream(p_dir / "custom-hash") >> hash;
-        TORCH_CHECK(model->get_model_hash() == hash);
+        const auto hash = model->get_model_hash();
         model->save_model(p_dir / "custom-cpp.npz");
         const auto result = model->solve({}, false);
         double expected;
         std::ifstream displacement(p_dir / "custom-displacement");
         TORCH_CHECK(displacement >> expected);
-        TORCH_CHECK(result->m_converged && std::abs(result->m_GC.item<double>() - expected) < 1e-10);
+        TORCH_CHECK(result->m_converged && result->m_model_hash == hash &&
+                    std::abs(result->m_GC.item<double>() - expected) < 1e-10);
     }
 } // namespace
 
@@ -115,12 +114,6 @@ int main(int p_argc, char **p_argv)
         material = Serializable::_deserialize(material)->_serialize();
     }
     torchfea::detail::savez_compressed(dir / "native-materials.npz", materials);
-    std::ifstream ids(dir / "ids");
-    std::array<std::string, 4> hashes;
-    for (auto &hash : hashes)
-    {
-        ids >> hash;
-    }
     std::string expected_error;
     std::ifstream exterior_error(dir / "exterior-error");
     std::getline(exterior_error, expected_error);
@@ -135,24 +128,21 @@ int main(int p_argc, char **p_argv)
     }
     TORCH_CHECK(rejected_exterior);
     const auto legacy = load_model(dir / "old-model.npz");
-    TORCH_CHECK(legacy->get_model_hash() == hashes[0]);
     const auto controller = load_model(dir / "python-model.npz");
-    TORCH_CHECK(controller->get_model_hash() == hashes[0], controller->get_model_hash(), " vs ", hashes[0]);
-    TORCH_CHECK(controller->get_result_compatibility_hash() == hashes[1]);
+    const auto model_hash = controller->get_model_hash();
+    TORCH_CHECK(legacy->get_model_hash() == model_hash);
     auto load = std::dynamic_pointer_cast<Pressure>(controller->m_assembly->get_load("pressure"));
     const auto design = torch::tensor(.125).requires_grad_();
     load->m_parameters = (design * 2).reshape({1});
     controller->change_device(torch::kCPU);
     TORCH_CHECK(torch::autograd::grad({load->m_parameters.sum()}, {design}).at(0).item<double>() == 2.);
     load->pressure(.05);
-    TORCH_CHECK(controller->get_model_hash() == hashes[2]);
-    TORCH_CHECK(controller->get_result_compatibility_hash() == hashes[3]);
+    TORCH_CHECK(controller->get_model_hash() == model_hash);
     controller->save_model(dir / "cpp-model");
     const auto saved = load_model(dir / "cpp-model.npz");
-    TORCH_CHECK(saved->get_model_hash() == hashes[2]);
+    TORCH_CHECK(saved->get_model_hash() == model_hash);
     const auto native = controller->solve({}, false);
-    TORCH_CHECK(native->m_converged && native->m_model_hash == hashes[2] &&
-                native->m_compatibility_hash == hashes[3]);
+    TORCH_CHECK(native->m_converged && native->m_model_hash == model_hash);
     double displacement;
     std::ifstream coordinates(dir / "displacements");
     TORCH_CHECK(coordinates >> displacement);
@@ -160,9 +150,7 @@ int main(int p_argc, char **p_argv)
     const auto result = StaticResult::load(dir / "python-result.npz");
     TORCH_CHECK(result->m_GC.equal(torch::tensor({.5, 1.})));
     TORCH_CHECK(!result->m_work_conditions.value().m_load_enabled.at("pressure").has_value());
-    TORCH_CHECK(!result->m_converged && result->m_total_time == .25 &&
-                result->m_compatibility_hash == "older");
-    TORCH_CHECK(!StaticResult::load(dir / "old-result.npz")->m_compatibility_hash);
+    TORCH_CHECK(!result->m_converged && result->m_total_time == .25 && result->m_model_hash == "model-id");
     TORCH_CHECK(!StaticResult::load(dir / "no-condition.npz")->m_work_conditions.has_value());
     result->m_jacobian["temporary"] = torch::eye(2);
     result->m_if_factorized = true;

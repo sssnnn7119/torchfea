@@ -263,7 +263,7 @@ namespace torchfea
             excluded({"_RGC_index", "_index_start", "_assembly"});
             const bool selected =
                 dynamic_cast<const Couple *>(this) || dynamic_cast<const Pressure *>(this) ||
-                dynamic_cast<const Penalty_DoF *>(this) || dynamic_cast<const PenaltyJoint *>(this) ||
+                dynamic_cast<const PenaltyDof *>(this) || dynamic_cast<const PenaltyJoint *>(this) ||
                 dynamic_cast<const ContactBase *>(this);
             if (selected)
             {
@@ -388,18 +388,18 @@ namespace torchfea
             put("rp_name", obj->m_rp_name);
             excluded({"_node_lookup"});
         }
-        else if (const auto *obj = dynamic_cast<const Boundary_Condition *>(this))
+        else if (const auto *obj = dynamic_cast<const BoundaryCondition *>(this))
         {
             put("set_nodes_name", obj->m_set_nodes_name);
             put("instance_name", obj->m_instance_name);
             put("indexDoF", obj->m_indexDoF);
         }
-        else if (const auto *obj = dynamic_cast<const Boundary_Condition_RP *>(this))
+        else if (const auto *obj = dynamic_cast<const BoundaryConditionRp *>(this))
         {
             put("rp_name", obj->m_rp_name);
             put("indexDoF", obj->m_indexDoF);
         }
-        else if (const auto *obj = dynamic_cast<const Concentrate_Force *>(this))
+        else if (const auto *obj = dynamic_cast<const ConcentrateForce *>(this))
         {
             put("rp_name", obj->m_rp_name);
             excluded({"rp_index"});
@@ -419,7 +419,7 @@ namespace torchfea
             put("_element_name", obj->m_element_name);
             put("_instance_name", obj->m_instance_name);
         }
-        else if (const auto *obj = dynamic_cast<const Penalty_DoF *>(this))
+        else if (const auto *obj = dynamic_cast<const PenaltyDof *>(this))
         {
             put("obj_name", obj->m_obj_name);
             put("s", obj->m_s);
@@ -429,12 +429,12 @@ namespace torchfea
             excluded({"_rgc_local_flat_index"});
             excluded({"_global_s"});
         }
-        else if (const auto *obj = dynamic_cast<const Spring_RP_RP *>(this))
+        else if (const auto *obj = dynamic_cast<const SpringRpRp *>(this))
         {
             put("rp_name1", obj->m_rp_name1);
             put("rp_name2", obj->m_rp_name2);
         }
-        else if (const auto *obj = dynamic_cast<const Spring_RP_Point *>(this))
+        else if (const auto *obj = dynamic_cast<const SpringRpPoint *>(this))
         {
             put("rp_name", obj->m_rp_name);
             tensor("point", obj->m_point);
@@ -769,7 +769,7 @@ namespace torchfea
             auto element = initialize_element(name, tensor("_elems_index"), tensor("_elems"));
             for (const auto &item : detail::payload(serialized_data.at("materials")).toGenericDict())
             {
-                element->set_materials(obj.template operator()<Materials_Base>(item.value()),
+                element->set_materials(obj.template operator()<MaterialsBase>(item.value()),
                                        item.key().toStringRef());
             }
             if (serialized_data.contains("material_element_indices"))
@@ -829,13 +829,13 @@ namespace torchfea
         }
         else if (name == "Boundary_Condition")
         {
-            result = std::make_shared<Boundary_Condition>(string("instance_name"), string("set_nodes_name"),
+            result = std::make_shared<BoundaryCondition>(string("instance_name"), string("set_nodes_name"),
                                                           index_list(value("indexDoF")));
         }
         else if (name == "Boundary_Condition_RP")
         {
             result =
-                std::make_shared<Boundary_Condition_RP>(string("rp_name"), index_list(value("indexDoF")));
+                std::make_shared<BoundaryConditionRp>(string("rp_name"), index_list(value("indexDoF")));
         }
         else if (name == "LinearElastic")
         {
@@ -890,7 +890,7 @@ namespace torchfea
             };
             if (name == "Concentrate_Force")
             {
-                result = std::make_shared<Concentrate_Force>(string("rp_name"), vector(parameters));
+                result = std::make_shared<ConcentrateForce>(string("rp_name"), vector(parameters));
             }
             else if (name == "Moment")
             {
@@ -908,16 +908,16 @@ namespace torchfea
             }
             else if (name == "Penalty_DoF")
             {
-                result = std::make_shared<Penalty_DoF>(string("obj_name"), integer("s"), parameter(1),
+                result = std::make_shared<PenaltyDof>(string("obj_name"), integer("s"), parameter(1),
                                                        parameter(0), string("obj_type"));
             }
             else if (name == "Spring_RP_RP")
             {
-                result = std::make_shared<Spring_RP_RP>(string("rp_name1"), string("rp_name2"), parameter(0));
+                result = std::make_shared<SpringRpRp>(string("rp_name1"), string("rp_name2"), parameter(0));
             }
             else if (name == "Spring_RP_Point")
             {
-                auto spring = std::make_shared<Spring_RP_Point>(string("rp_name"), vector(tensor("point")),
+                auto spring = std::make_shared<SpringRpPoint>(string("rp_name"), vector(tensor("point")),
                                                                 tensor("k").item<double>());
                 spring->m_point = tensor("point");
                 spring->m_k = tensor("k");

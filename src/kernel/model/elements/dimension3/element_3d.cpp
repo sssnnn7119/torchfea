@@ -10,7 +10,7 @@
 namespace torchfea
 {
     using torch::indexing::Slice;
-    void Element_3D::_pre_load_gaussian(const torch::Tensor &p_nodes)
+    void Element3D::_pre_load_gaussian(const torch::Tensor &p_nodes)
     {
         const std::shared_lock lock(this->m_cls.m_mutex);
         const auto pp = this->_get_interpolation_coordinates(this->m_cls.m_gaussian_coordinates);
@@ -49,7 +49,7 @@ namespace torchfea
         this->m_dNW =
             torch::einsum("geia,ge->geia", {this->m_shape_function_d1_gaussian, this->m_gaussian_weight});
     }
-    torch::Tensor Element_3D::_shape_function_derivative(const torch::Tensor &p_shape_function, int p_ind)
+    torch::Tensor Element3D::_shape_function_derivative(const torch::Tensor &p_shape_function, int p_ind)
     {
         auto result = torch::zeros_like(p_shape_function);
         if (p_ind == 0)
@@ -129,7 +129,7 @@ namespace torchfea
         }
         return result;
     }
-    torch::Tensor Element_3D::_get_interpolation_coordinates(const torch::Tensor &p_nodes) const
+    torch::Tensor Element3D::_get_interpolation_coordinates(const torch::Tensor &p_nodes) const
     {
         auto pp = torch::zeros({this->m_cls.m_num_gaussian, this->m_cls.m_shape_function[0].size(1)},
                                torch::TensorOptions().device(p_nodes.device()));
@@ -168,7 +168,7 @@ namespace torchfea
         }
         return pp;
     }
-    torch::Tensor Element_3D::get_gaussian_points(const torch::Tensor &p_nodes) const
+    torch::Tensor Element3D::get_gaussian_points(const torch::Tensor &p_nodes) const
     {
         const std::shared_lock lock(this->m_cls.m_mutex);
         const auto pp = this->_get_interpolation_coordinates(this->m_cls.m_gaussian_coordinates);
@@ -184,7 +184,7 @@ namespace torchfea
         }
         return gaussian_position.to(p_nodes.device());
     }
-    torch::Tensor Element_3D::get_deformation_gradient(const torch::Tensor &p_U) const
+    torch::Tensor Element3D::get_deformation_gradient(const torch::Tensor &p_U) const
     {
         auto Ugrad = torch::zeros({this->m_cls.m_num_gaussian, this->m_elems.size(0), 3, 3},
                                   torch::TensorOptions().device(p_U.device()));
@@ -202,7 +202,7 @@ namespace torchfea
         return F;
     }
 
-    void Element_3D::init_subclass(ElementClassData &p_cls)
+    void Element3D::init_subclass(ElementClassData &p_cls)
     {
         if (!p_cls.m_shape_function.empty())
         {
@@ -230,12 +230,12 @@ namespace torchfea
         }
     }
 
-    Element_3D::Element_3D(torch::Tensor p_elems_index, torch::Tensor p_elems, ElementClassData &p_cls)
-        : Element_3D(p_elems_index, p_elems, p_cls, std::unique_lock(p_cls.m_mutex))
+    Element3D::Element3D(torch::Tensor p_elems_index, torch::Tensor p_elems, ElementClassData &p_cls)
+        : Element3D(p_elems_index, p_elems, p_cls, std::unique_lock(p_cls.m_mutex))
     {
     }
 
-    Element_3D::Element_3D(torch::Tensor p_elems_index, torch::Tensor p_elems, ElementClassData &p_cls,
+    Element3D::Element3D(torch::Tensor p_elems_index, torch::Tensor p_elems, ElementClassData &p_cls,
                            std::unique_lock<std::shared_mutex> p_lock)
         : BaseElement(p_elems_index, p_elems, p_cls)
     {
@@ -267,14 +267,14 @@ namespace torchfea
         }
     }
 
-    void Element_3D::initialize(const torch::Tensor &p_nodes)
+    void Element3D::initialize(const torch::Tensor &p_nodes)
     {
         this->BaseElement::initialize(p_nodes);
         this->_pre_load_gaussian(p_nodes);
         this->_initialize_assembly_indices(p_nodes);
     }
 
-    void Element_3D::_initialize_assembly_indices(const torch::Tensor &p_nodes)
+    void Element3D::_initialize_assembly_indices(const torch::Tensor &p_nodes)
     {
         constexpr int64_t dim = 3;
         const auto elems = this->m_elems.to(torch::kCPU, torch::kLong).resolve_neg().contiguous();
@@ -364,7 +364,7 @@ namespace torchfea
         this->m_indices_force = indices_force.flatten().to(p_nodes.device(), this->m_elems.scalar_type());
     }
 
-    torch::Tensor Element_3D::get_potential_energy_density(const torch::Tensor &p_U) const
+    torch::Tensor Element3D::get_potential_energy_density(const torch::Tensor &p_U) const
     {
         const auto F = this->get_deformation_gradient(p_U);
         auto W = torch::zeros({this->m_cls.m_num_gaussian, this->m_elems.size(0)}, F.options());
@@ -382,7 +382,7 @@ namespace torchfea
         return W;
     }
 
-    torch::Tensor Element_3D::potential_Energy(const torch::Tensor &p_RGC,
+    torch::Tensor Element3D::potential_Energy(const torch::Tensor &p_RGC,
                                                const torch::Tensor &p_rotation_matrix) const
     {
         auto U = p_RGC;
@@ -395,7 +395,7 @@ namespace torchfea
         return Ea;
     }
 
-    std::vector<torch::Tensor> Element_3D::_get_EpdUe_EpdUe2(const torch::Tensor &p_U,
+    std::vector<torch::Tensor> Element3D::_get_EpdUe_EpdUe2(const torch::Tensor &p_U,
                                                              const bool p_if_onlyforce) const
     {
         const auto [s, C] = this->components_Solid(p_U);
@@ -409,7 +409,7 @@ namespace torchfea
         return {Relement, Ka_element};
     }
 
-    std::vector<torch::Tensor> Element_3D::structural_Force(const torch::Tensor &p_RGC,
+    std::vector<torch::Tensor> Element3D::structural_Force(const torch::Tensor &p_RGC,
                                                             const torch::Tensor &p_rotation_matrix,
                                                             const bool p_if_onlyforce) const
     {
@@ -447,7 +447,7 @@ namespace torchfea
         return {this->m_indices_force, Relement.flatten(), this->m_indices_matrix, values};
     }
 
-    std::pair<torch::Tensor, torch::Tensor> Element_3D::components_Solid(const torch::Tensor &p_U) const
+    std::pair<torch::Tensor, torch::Tensor> Element3D::components_Solid(const torch::Tensor &p_U) const
     {
         const auto F = this->get_deformation_gradient(p_U);
         const auto invF = F.inverse();
@@ -475,7 +475,7 @@ namespace torchfea
         return {s, C};
     }
 
-    torch::Tensor Element_3D::get_volumn(const torch::Tensor &p_U) const
+    torch::Tensor Element3D::get_volumn(const torch::Tensor &p_U) const
     {
         if (!p_U.defined())
         {
@@ -489,13 +489,13 @@ namespace torchfea
         }
     }
 
-    torch::Tensor Element_3D::set_required_DoFs(torch::Tensor p_RGC_remain_index) const
+    torch::Tensor Element3D::set_required_DoFs(torch::Tensor p_RGC_remain_index) const
     {
         p_RGC_remain_index.index_fill_(0, this->m_elems.flatten().to(p_RGC_remain_index.device(), torch::kLong), true);
         return p_RGC_remain_index;
     }
 
-    std::vector<std::pair<torch::Tensor, int64_t>> Element_3D::extract_boundary_surface_set() const
+    std::vector<std::pair<torch::Tensor, int64_t>> Element3D::extract_boundary_surface_set() const
     {
         const auto elems = this->m_elems.to(torch::kCPU, torch::kLong);
         const auto &face_defs = this->m_cls.m_surfaceid_map;
@@ -530,7 +530,7 @@ namespace torchfea
         }
         return surface_sets;
     }
-    std::vector<std::shared_ptr<BaseSurface>> Element_3D::extract_surface(
+    std::vector<std::shared_ptr<BaseSurface>> Element3D::extract_surface(
         const int64_t p_surface_ind, const torch::Tensor &p_elems_ind) const
     {
         const auto index_now = detail::element_label_rows(this->m_elems_index, p_elems_ind);
@@ -551,7 +551,7 @@ namespace torchfea
                                         " not found in surfaceid_map.");
         }
     }
-    void Element_3D::detach_tensor_attributes(detail::TensorGraph &p_graph)
+    void Element3D::detach_tensor_attributes(detail::TensorGraph &p_graph)
     {
         this->BaseElement::detach_tensor_attributes(p_graph);
         p_graph.detach(this->m_shape_function_d2_gaussian);

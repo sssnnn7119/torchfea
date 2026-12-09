@@ -249,6 +249,11 @@ namespace torchfea
         c10::IValue _canonical_array(torch::Tensor p_value, const bool p_unordered = false,
                                      const bool p_numeric_coordinates = false)
         {
+            if (p_value.is_floating_point())
+            {
+                // Positive and negative zero describe the same model coordinates or parameters.
+                p_value = torch::where(p_value == 0, torch::zeros_like(p_value), p_value);
+            }
             if (p_value.numel() == 1)
             {
                 return c10::IValue(p_value.reshape({-1})[0].item());
@@ -268,7 +273,7 @@ namespace torchfea
             return detail::tagged(p_value.contiguous(), "__ndarray__");
         }
         c10::IValue _canonical_serialized(const c10::IValue &p_value, const std::string &p_key = {},
-                                          bool p_unordered = false, bool p_ignore_load_parameters = false);
+                                          bool p_unordered = false);
         c10::IValue _surface_collection(const c10::IValue &p_value)
         {
             auto raw = _tagged_payload(p_value, "list");
@@ -312,8 +317,7 @@ namespace torchfea
                              [&](const auto &a, const auto &b) { return sort_key(a) < sort_key(b); });
             return tuple(std::move(faces));
         }
-        c10::IValue _canonical_mapping(const c10::impl::GenericDict &p_value, const std::string &p_key,
-                                       const bool p_ignore_load_parameters)
+        c10::IValue _canonical_mapping(const c10::impl::GenericDict &p_value, const std::string &p_key)
         {
             auto result = detail::dictionary();
             for (const auto &item : p_value)
@@ -334,8 +338,7 @@ namespace torchfea
                 }
                 result.insert(item.key(), surface
                                               ? _surface_collection(item.value())
-                                              : _canonical_serialized(item.value(), {}, unordered_key(p_key),
-                                                                      p_ignore_load_parameters));
+                                              : _canonical_serialized(item.value(), {}, unordered_key(p_key)));
             }
             return result;
         }
@@ -351,14 +354,8 @@ namespace torchfea
             }
             return false;
         }
-        bool skips_enabled(const std::string &p_class)
-        {
-            return has_class(p_class, ".Couple") || has_class(p_class, ".Pressure") ||
-                   has_class(p_class, ".Penalty_DoF") || p_class.find("._PenaltyJoint.") != p_class.npos ||
-                   p_class.find(".ContactBase.") != p_class.npos;
-        }
         c10::IValue _canonical_serialized(const c10::IValue &p_value, const std::string &p_key,
-                                          const bool p_unordered, const bool p_ignore_load_parameters)
+                                          const bool p_unordered)
         {
             if (tagged(p_value))
             {
@@ -376,7 +373,7 @@ namespace torchfea
                 }
                 if (tag == "dict")
                 {
-                    return _canonical_mapping(v.toGenericDict(), p_key, p_ignore_load_parameters);
+                    return _canonical_mapping(v.toGenericDict(), p_key);
                 }
                 if (tag == "list" || tag == "tuple")
                 {
@@ -384,7 +381,7 @@ namespace torchfea
                     for (const auto &item : items(v))
                     {
                         values.push_back(
-                            _canonical_serialized(item, p_key, p_unordered, p_ignore_load_parameters));
+                            _canonical_serialized(item, p_key, p_unordered));
                     }
                     return tuple(std::move(values));
                 }
@@ -397,24 +394,17 @@ namespace torchfea
                         const auto &item_key = field.key().toStringRef();
                         const auto item = field.value();
                         if (item_key == "_RGC_requirements" ||
-                            (item_key == "enabled" && detail::tag(item) == "NoneType" && skips_enabled(tag)))
+                            (has_class(tag, ".FEAController") && item_key == "solver") ||
+                            (has_class(tag, ".BaseObj") && item_key == "enabled") ||
+                            (has_class(tag, ".BaseLoad") && item_key == "_parameters"))
                         {
                             continue;
                         }
                         if (detail::tag(item) == "NoneType")
                         {
-                            if (item_key == "enabled")
-                            {
-                                payload.insert(item_key, true);
-                            }
                             continue;
                         }
                         if (has_class(tag, ".LinearElastic") && (item_key == "lambda_" || item_key == "mu"))
-                        {
-                            continue;
-                        }
-                        if (p_ignore_load_parameters && tag.find(".BaseLoad.") != tag.npos &&
-                            item_key == "_parameters")
                         {
                             continue;
                         }
@@ -459,15 +449,14 @@ namespace torchfea
                             }
                         }
                         payload.insert(item_key,
-                                       _canonical_serialized(item, item_key, unordered_key(item_key),
-                                                             p_ignore_load_parameters));
+                                       _canonical_serialized(item, item_key, unordered_key(item_key)));
                     }
                     return tuple({payload, tag});
                 }
             }
             if (p_value.isGenericDict())
             {
-                return _canonical_mapping(p_value.toGenericDict(), p_key, p_ignore_load_parameters);
+                return _canonical_mapping(p_value.toGenericDict(), p_key);
             }
             if (p_value.isList() || p_value.isTuple())
             {
@@ -475,7 +464,7 @@ namespace torchfea
                 for (const auto &item : items(p_value))
                 {
                     values.push_back(
-                        _canonical_serialized(item, p_key, p_unordered, p_ignore_load_parameters));
+                        _canonical_serialized(item, p_key, p_unordered));
                 }
                 return tuple(std::move(values));
             }
@@ -571,11 +560,6 @@ namespace torchfea
     std::string controller_model_hash(const Serializable &p_controller)
     {
         const auto serialized_model = _canonical_serialized(p_controller._serialize());
-        return stable_hash(serialized_model);
-    }
-    std::string controller_result_compatibility_hash(const Serializable &p_controller)
-    {
-        const auto serialized_model = _canonical_serialized(p_controller._serialize(), {}, false, true);
         return stable_hash(serialized_model);
     }
 } // namespace torchfea

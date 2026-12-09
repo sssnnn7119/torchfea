@@ -54,7 +54,7 @@ namespace torchfea
         /// Flattened integrated force entries matching the global indices.
         torch::Tensor m_pdU_values;
         /// Volume element block to which the load is applied.
-        std::shared_ptr<class Element_3D> m_element;
+        std::shared_ptr<class Element3D> m_element;
         /// Index of the instance displacement block.
         int64_t m_instance_RGC_index = -1;
         /// Evaluates this load's unscaled force and tangent in global coordinates.

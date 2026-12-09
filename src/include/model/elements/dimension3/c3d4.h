@@ -3,11 +3,11 @@
 namespace torchfea
 {
     /// 4-node linear tetrahedron volume element.
-    class C3D4 : public Element_3D
+    class C3D4 : public Element3D
     {
       public:
         /// Stable Python-compatible name used by model archives.
-        static constexpr auto m_archive_name = archive_name(Element_3D::m_archive_name, "C3D4");
+        static constexpr auto m_archive_name = archive_name(Element3D::m_archive_name, "C3D4");
 
         /// Constructs a C3D4 block from element tags and connectivity.
         ///

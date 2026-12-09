@@ -42,7 +42,7 @@ int main(int p_argc, char **p_argv)
                 TORCH_CHECK(p_value.equal(ref), p_name);
             }
         };
-        const auto block = std::dynamic_pointer_cast<torchfea::Element_3D>(
+        const auto block = std::dynamic_pointer_cast<torchfea::Element3D>(
             torchfea::initialize_element(type, input("tags"), input("elems")));
         const auto nodes = input("nodes");
         block->initialize(nodes);

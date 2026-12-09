@@ -65,9 +65,9 @@ namespace
 
         for (const std::string name : {"upper", "lower"})
         {
-            a->add_boundary(std::make_shared<Boundary_Condition>(name, "fixed"), name);
+            a->add_boundary(std::make_shared<BoundaryCondition>(name, "fixed"), name);
         }
-        a->add_boundary(std::make_shared<Boundary_Condition>("upper", "tip", std::vector<int64_t>{0, 1}),
+        a->add_boundary(std::make_shared<BoundaryCondition>("upper", "tip", std::vector<int64_t>{0, 1}),
                         "guide");
         a->initialize();
         StaticImplicitSolver solver(10000, 1e-10);

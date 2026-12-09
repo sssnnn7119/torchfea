@@ -6,6 +6,8 @@
 
 第一版直接移植已有 Python 静力内核时，原名和调用关系优先。形参使用 `p_`，数据成员使用 `m_`，当前对象的非静态成员使用 `this->`。下表的通用大小写与语义命名规则用于新增标识符。头文件的声明分组和 `private` 数据成员在前的规则同样适用于移植代码。辅助函数归属规则用于新增辅助函数，已有 Python 方法保留在原类中。C API 相关目录、命名和示例供后续封装阶段使用。详见[第一版迁移要求](CPP_MIGRATION_REQUIREMENTS.md)。
 
+已确认的类型更名同样遵循下表，具体映射见迁移要求；存档类型标识保留 Python 原名。`FEAController`、`SingleDoFJoint`、`SparseLU` 明确保留现有缩写拼写。`Element3D` 和 `C3D4` 等类型中的维度或单元型号也保留专业记法。
+
 ## 命名
 
 | 对象 | 规则 | 示例 |
@@ -16,15 +18,19 @@
 | 具名形参 | `p_` 加语义名称，适用于声明、定义、构造函数、lambda 和 C 接口 | `p_values`、`p_node_index` |
 | 数据成员 | `m_` 加语义名称，适用于公有、私有、静态成员和 C 结构体字段 | `m_values`、`m_node_count` |
 | 局部变量、命名空间常量、C++ 枚举值 | `snake_case`，C++ 枚举使用 `enum class` | `node_index`、`default_rank`、`AccessMode::read_only` |
-| C API 导出函数 | 必须使用 `torchfea_类名_方法名`，类名逐字沿用实际 C++ 内核类名，方法名使用 `snake_case` | `NodeSet::node_count()` 对应 `torchfea_NodeSet_node_count` |
-| C 类型 | `torchfea_` 加类型名，类型名写成 `snake_case` | `torchfea_model`、`torchfea_status` |
+| C API 业务函数 | 使用 `torchfea_function_类名_方法名`，类名逐字沿用实际 C++ 内核类名，方法名使用 `snake_case` | `NodeSet::node_count()` 对应 `torchfea_function_NodeSet_node_count` |
+| C API 创建函数 | 使用 `torchfea_create_` 加句柄对应类名的 `snake_case` 拼写 | `torchfea_create_fea_controller`、`torchfea_create_pressure` |
+| C API 销毁函数 | 使用 `torchfea_destroy_` 加句柄对应类名的 `snake_case` 拼写 | `torchfea_destroy_fea_controller`、`torchfea_destroy_pressure` |
+| C 类型 | `torchfea_` 加类型名，类型名写成 `snake_case` | `torchfea_status`、`torchfea_registry` |
+| C 不透明句柄 | `torchfea_handle_` 加对应类名的 `snake_case` 拼写 | `torchfea_handle_fea_controller`、`torchfea_handle_pressure` |
+| C 选项类型及默认值函数 | 类型使用 `torchfea_options_` 加选项名称，默认值函数使用同一前缀并以 `_default` 结尾 | `torchfea_options_static`、`torchfea_options_static_default` |
 | 宏、C 枚举常量 | `TORCHFEA_` 加大写下划线名称 | `TORCHFEA_API`、`TORCHFEA_OK` |
 
 计数用 `_count`，索引用 `_index`。同一接口中存在多种单位时，把单位写进名称，如 `angle_rad`。循环索引和结构化绑定也使用能辨认对象的名称。声明、定义与参数注释中的名称保持一致。
 
 ## STL 容器与类型拼写
 
-- 普通集合优先使用 STL。按名称查找对象时直接写出键和值的类型，如 `std::map<std::string, std::shared_ptr<Materials_Base>>`。函数签名、成员声明和实现中直接使用标准类型，省去仅为缩短拼写而引入的 `using` 或 `typedef`。名称与用途由变量名和接口注释表达。
+- 普通集合优先使用 STL。按名称查找对象时直接写出键和值的类型，如 `std::map<std::string, std::shared_ptr<MaterialsBase>>`。函数签名、成员声明和实现中直接使用标准类型，省去仅为缩短拼写而引入的 `using` 或 `typedef`。名称与用途由变量名和接口注释表达。
 - 编译期已知类型的中间值使用各自的静态类型。例如先用 `std::vector<torch::Tensor> R_values_list` 收集张量，再用 `const auto R_values = torch::cat(R_values_list, 0);` 接收拼接结果。`c10::IValue` 适用于需要在运行时识别类型的异构数据。
 - `std::map` 按键排序。Python 基准依赖注册顺序或调用方指定顺序时，用 `std::vector` 记录该顺序，再按名称从 map 取值。读取已有键使用 `at()` 或 `find()`，允许新增或替换键值时使用 `insert_or_assign()`。
 
@@ -105,8 +111,12 @@ private:
 ## C 接口
 
 - 公开声明使用 C99 可表达的类型，导出函数标记 `TORCHFEA_API`，在 `#ifdef __cplusplus` 保护下使用 `extern "C"`。LibTorch 类型、STL 类型和 C++ 引用留在私有代码中。
-- 通过不透明句柄表示内核对象。创建和销毁函数成对命名，如 `torchfea_Model_create` 和 `torchfea_Model_destroy`。可能失败的操作返回 `torchfea_status`，结果通过 `p_out_*` 交付。适配层捕获异常并转换为状态码。
+- 通过不透明句柄表示内核对象。创建和销毁函数成对提供，如 `torchfea_create_model` 和 `torchfea_destroy_model`。选项类型和默认值函数统一使用 `torchfea_options_` 前缀。可能失败的操作返回 `torchfea_status`，结果通过 `p_out_*` 交付。适配层捕获异常并转换为状态码。
 - C 接口沿用头文件注释格式。指针形参须说明可空条件、所有权、有效期以及失败时的输出状态。
+
+`example/kernel/` 放直接链接 `torchfea_kernel` 的 C++ 内核示例，`example/c/` 放调用公开 C API 的 C 示例。后续基于 C API 的 C++ 封装示例放在 `example/cpp/`。各版本共用 `example/models/` 中的网格。
+
+同一算例在不同调用层的示例必须保持相同的模型、载荷、边界、求解设置、灵敏度设计变量与目标函数、命令行参数和输出格式。修改算例时同步更新各版本。
 
 以下声明片段展示同一套命名和注释在两个边界的写法。
 
@@ -122,12 +132,12 @@ namespace torchfea
 ```
 
 ```c
-typedef struct torchfea_model torchfea_model;
+typedef struct torchfea_handle_model torchfea_handle_model;
 
 /// Creates an empty model.
 ///
 /// @param[out] p_out_model Required output slot. On success, release the model
-///     with torchfea_Model_destroy. On failure, a supplied slot contains NULL.
+///     with torchfea_destroy_model. On failure, a supplied slot contains NULL.
 /// @return TORCHFEA_OK on success, otherwise an error status.
-TORCHFEA_API torchfea_status torchfea_Model_create(torchfea_model **p_out_model);
+TORCHFEA_API torchfea_status torchfea_create_model(torchfea_handle_model **p_out_model);
 ```

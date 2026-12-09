@@ -18,6 +18,6 @@ namespace torchfea
     /// @param[in] p_materials_params Material parameters in the order required by the selected
     ///     constitutive law.
     /// @return Shared instance of the selected material model.
-    [[nodiscard]] std::shared_ptr<Materials_Base> initialize_materials(int p_materials_type,
+    [[nodiscard]] std::shared_ptr<MaterialsBase> initialize_materials(int p_materials_type,
                                                                        const torch::Tensor &p_materials_params);
 } // namespace torchfea

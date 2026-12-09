@@ -8,11 +8,11 @@
 namespace torchfea
 {
     /// Large-deformation elastic material parameterized by Young's modulus and Poisson's ratio.
-    class LinearElastic : public Materials_Base
+    class LinearElastic : public MaterialsBase
     {
       public:
         /// Stable Python-compatible name used by model archives.
-        static constexpr auto m_archive_name = archive_name(Materials_Base::m_archive_name, "LinearElastic");
+        static constexpr auto m_archive_name = archive_name(MaterialsBase::m_archive_name, "LinearElastic");
 
         /// Initialize a linear elastic material for large deformation.
         ///
@@ -32,7 +32,7 @@ namespace torchfea
         /// @return Strain energy per unit reference volume [quadrature point, element].
         torch::Tensor strain_energy_density_C3(const torch::Tensor &p_F, const torch::Tensor &p_I1,
                                                const torch::Tensor &p_J = {}) const;
-        /// Constitutive response for the ``Element_3D`` total-Lagrangian form.
+        /// Constitutive response for the ``Element3D`` total-Lagrangian form.
         ///
         /// @param[in] p_F Deformation gradients [quadrature point, element, 3, 3].
         /// @param[in] p_J Volume ratio det(F) at each integration point.

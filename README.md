@@ -53,7 +53,7 @@ when switching LibTorch installations.
 
 The `torchfea_kernel` target is a static library. Native applications link it
 and include headers from `src/include/`; the bundled example demonstrates this
-in [example/cpp/CMakeLists.txt](example/cpp/CMakeLists.txt).
+in [example/kernel/CMakeLists.txt](example/kernel/CMakeLists.txt).
 
 CMake builds libzip and zlib from `thirdparty/` and uses the vendored Eigen and
 cKDTree sources. See [dependency sources, versions and licenses](thirdparty/README.md).
@@ -93,8 +93,8 @@ int main()
 {
     c10::set_default_dtype(c10::scalarTypeToTypeMeta(at::kDouble));
 
-    torchfea::inp::FEA_INP deck;
-    deck.read_inp("example/cpp/models/C3D4.inp");
+    torchfea::inp::FeaInp deck;
+    deck.read_inp("example/models/C3D4.inp");
     const auto fe = torchfea::from_inp(deck);
     fe->m_solver = std::make_shared<torchfea::StaticImplicitSolver>(10000, 1e-8);
 
@@ -102,7 +102,7 @@ int main()
         std::make_shared<torchfea::Pressure>("final_model", "surface_1_All", 0.06),
         "pressure-1");
     fe->m_assembly->add_boundary(
-        std::make_shared<torchfea::Boundary_Condition>("final_model", "surface_0_Bottom"),
+        std::make_shared<torchfea::BoundaryCondition>("final_model", "surface_0_Bottom"),
         "fixed-bottom");
 
     fe->save_model("model.npz");
@@ -119,21 +119,28 @@ export uses `fe->export_inp("model.inp")`; unsupported mappings raise errors.
 
 ### Pressure benchmark and debugging
 
-The bundled [pressure_test.cpp](example/cpp/pressure_test.cpp) additionally
+The kernel example [pressure_test.cpp](example/kernel/pressure_test.cpp) directly
+links `torchfea_kernel` and additionally
 couples `surface_0_Head` to a reference point at (0, 0, 80). It applies pressure
-0.06 to `surface_1_All` and fixes `surface_0_Bottom`.
+0.06 to `surface_1_All` and fixes `surface_0_Bottom`. After solving, it computes
+the derivative of the reference point's y rotation (`GC[-2]`) with respect to
+all coordinates of `final_model.nodes` and writes the `[node, 3]` gradient to CSV.
+The single part is placed through an instance with explicit zero translation
+and zero rotation.
 
-The source currently selects **`cuda:0`**. For CPU execution, change `device` to
-`torch::Device("cpu")` and rebuild. Change `input` to select the C3D4 or C3D10
-mesh. Both paths use float64. The CUDA path initializes on CPU, transfers the
-model tensors, then solves with the existing layout.
+The example defaults to CPU float64. Its positional arguments are the input
+mesh, optional result NPZ path, sensitivity CSV path (default
+`pressure_sensitivity.csv`), and device (default `cpu`). Pass `cuda:0` as the
+fourth argument to use the first GPU. Both device paths initialize on CPU,
+transfer the model tensors, then solve with the existing layout.
 
 ```sh
 cmake -S . -B build/debug -DCMAKE_BUILD_TYPE=Debug
-cmake --build build/debug --config Debug --target pressure_test
+cmake --build build/debug --config Debug --target pressure_test_kernel
+build/debug/example/kernel/pressure_test_kernel example/models/C3D4.inp result.npz sensitivity.csv cpu
 ```
 
-Run `build/debug/example/cpp/pressure_test` from the repository root with a
+Run `build/debug/example/kernel/pressure_test_kernel` from the repository root with a
 single-configuration generator. With a multiconfiguration generator, use the
 executable in the `Debug` configuration subdirectory.
 
@@ -144,13 +151,14 @@ in the project settings. If VS Code is already running, close it first so the
 new process inherits the activated environment. After changing environments,
 run **CMake: Delete Cache and Reconfigure**.
 
-Choose the **Debug** CMake configuration and the `pressure_test` launch target,
+Choose the **Debug** CMake configuration and the `pressure_test_kernel` launch target,
 then use **CMake: Debug**. The checked-in settings use the repository root as
-the working directory. Set a breakpoint on `fe->solve()` to enter the kernel.
+the working directory. Set a breakpoint on `controller->solve()` to enter the kernel.
 
-Each run writes `<mesh>_model.npz`, `<mesh>_results.npz` and `<mesh>.log` beside
-the input in `example/cpp/models/`. The terminal displays the Newton iteration
-table and INFO messages; the log also records DEBUG iteration details.
+The terminal displays the Newton iteration table, convergence, the reference
+point's y rotation and the CSV output path. The CSV contains
+`part,node_index,x,y,z,dRy_dx,dRy_dy,dRy_dz`, with zero-based node indices.
+Results are saved only when an NPZ path is supplied.
 
 ## Architecture and persistence
 
@@ -176,8 +184,12 @@ graph cleanup or device transfer while tracking visited objects.
 
 `FEAController::save_model` and `load_model` persist and restore native models;
 `StaticResult::save/load` handle results separately. Archives store model
-attributes and inheritance-based type identifiers. Model and result hashes
-support identity and compatibility checks. Custom native types register with
+attributes and inheritance-based type identifiers. Models and results share one
+model hash, which identifies geometry, topology, materials, sets and object
+associations. Load parameter tensors, enabled flags and the entire solver
+(settings, `GC`, `RGC` and caches) do not participate. Restore a result's
+`work_conditions` with `set_work_conditions()` before rebuilding its coordinate
+layout or evaluating it. Custom native types register with
 `Serializable::register_subclass<T, Base>`; see the
 [persistence tests](tests/cpp/test_persistence.cpp) for registration examples.
 
@@ -204,7 +216,9 @@ src/kernel/              # Matching implementations
   model/                 # Parts, instances, elements, materials and conditions
   solver/                # Sparse solver and static solve/result/sensitivity paths
   detail/                # NPZ implementation helpers
-example/cpp/             # Native pressure benchmark and input meshes
+example/kernel/          # C++ example calling the kernel directly
+example/c/               # C example calling the public C API
+example/models/          # Shared input meshes
 tests/cpp/               # C++ tests
 cmake/                   # LibTorch discovery
 thirdparty/              # Vendored native dependencies

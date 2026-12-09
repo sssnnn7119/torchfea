@@ -1,4 +1,4 @@
-"""Cross-read model and result NPZ archives, checking strict and compatibility identities."""
+"""Cross-read model and result data; C++ model identity is independent of work conditions."""
 from pathlib import Path
 import subprocess
 import sys
@@ -65,16 +65,13 @@ def reference(directory, executable):
     else:
         raise AssertionError("The pinned reader accepted a missing exterior on noncontiguous labels")
     part.surfaces["extern"] = exterior
-    hashes = [c.get_model_hash(), c.get_result_compatibility_hash()]
     a._loads["pressure"].pressure = .05
-    hashes += [c.get_model_hash(), c.get_result_compatibility_hash()]
+    python_model_hash = c.get_model_hash()
     saved = fe.load_model(directory / "python-model.npz")
     saved.assembly._loads["pressure"].pressure = .05
     solved = saved.solve(if_initialize=False)
     assert solved.converged
     np.savetxt(directory / "displacements", solved.GC.detach().numpy())
-    assert hashes[0] != hashes[2] and hashes[1] == hashes[3]
-    (directory / "ids").write_text("\n".join(hashes))
     condition = fe.WorkCondition()
     condition.load_info["pressure"] = torch.tensor([[.125], [2.]])
     condition.load_enabled["pressure"] = None
@@ -82,10 +79,9 @@ def reference(directory, executable):
     condition.ins_enabled["instance"] = True
     result = fe.solver.StaticResult(torch.tensor([.5, 1.]), condition, total_time=.25,
                                    time_items={"a": [.125, 1.5], "b": []}, converged=False,
-                                   model_hash="严格", compatibility_hash="older")
+                                   model_hash="model-id")
     result.save(directory / "python-result.npz")
     with np.load(directory / "python-result.npz", allow_pickle=True) as data:
-        np.savez_compressed(directory / "old-result.npz", **{k: data[k] for k in data if k != "compatibility_hash"})
         np.savez_compressed(directory / "no-condition.npz", **{k: data[k] for k in data if k != "work_conditions"},
                             work_conditions=np.array(None, dtype=object))
     class ScaledPressure(fe.loads.Pressure):
@@ -106,7 +102,6 @@ def reference(directory, executable):
     custom = fe.load_model(directory / "custom-python.npz")
     expected = custom.solve(if_initialize=False)
     assert expected.converged
-    (directory / "custom-hash").write_text(custom.get_model_hash())
     np.savetxt(directory / "custom-displacement", expected.GC.detach().numpy())
     subprocess.run([executable, directory], check=True)
     restored = fe.load_model(directory / "custom-cpp.npz")
@@ -119,12 +114,11 @@ def reference(directory, executable):
             restored = type(material)._deserialize(archive[type(material).__name__].item())
             assert controller_model_hash(restored) == controller_model_hash(material)
     loaded = fe.load_model(directory / "cpp-model.npz")
-    assert loaded.get_model_hash() == hashes[2]
-    assert loaded.get_result_compatibility_hash() == hashes[3]
+    assert loaded.get_model_hash() == python_model_hash
     loaded_result = fe.solver.StaticResult.load(directory / "cpp-result.npz")
     assert torch.equal(result.GC, loaded_result.GC)
     assert loaded_result.time_items == result.time_items and loaded_result.total_time == result.total_time
-    assert loaded_result.model_hash == result.model_hash and loaded_result.compatibility_hash == result.compatibility_hash
+    assert loaded_result.model_hash == result.model_hash
     assert loaded_result.converged == result.converged
     assert loaded_result.work_conditions.load_enabled == condition.load_enabled
     assert torch.equal(loaded_result.work_conditions.load_info["pressure"], condition.load_info["pressure"])

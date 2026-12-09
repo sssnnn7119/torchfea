@@ -5,18 +5,18 @@
 namespace torchfea
 {
     /// Prescribes zero displacement on selected components of a named node set.
-    class Boundary_Condition : public BaseBoundary
+    class BoundaryCondition : public BaseBoundary
     {
       public:
         /// Stable Python-compatible name used by model archives.
         static constexpr auto m_archive_name = archive_name(BaseBoundary::m_archive_name, "Boundary_Condition");
 
-        /// Constructs the Boundary_Condition from the supplied model data.
+        /// Constructs the BoundaryCondition from the supplied model data.
         ///
         /// @param[in] p_instance_name Name of the instance containing the selected geometry.
         /// @param[in] p_set_nodes_name Name of the node set in the instance's part.
         /// @param[in] p_indexDoF Zero-based local component indices to prescribe.
-        Boundary_Condition(std::string p_instance_name, std::string p_set_nodes_name,
+        BoundaryCondition(std::string p_instance_name, std::string p_set_nodes_name,
                            std::vector<int64_t> p_indexDoF = {0, 1, 2});
         /// Binds the object to its model and initializes its coordinate indices.
         ///

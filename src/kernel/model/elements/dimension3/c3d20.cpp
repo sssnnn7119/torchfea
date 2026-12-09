@@ -86,7 +86,7 @@ namespace torchfea
         return cls;
     }
     C3D20::C3D20(torch::Tensor p_elems_index, torch::Tensor p_elems)
-        : Element_3D(p_elems_index, p_elems, class_data())
+        : Element3D(p_elems_index, p_elems, class_data())
     {
     }
 } // namespace torchfea

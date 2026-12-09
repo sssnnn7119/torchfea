@@ -36,7 +36,5 @@ namespace torchfea
         bool m_converged = false;
         /// Optional model identity associated with the result.
         std::optional<std::string> m_model_hash;
-        /// Optional identity for checking result compatibility.
-        std::optional<std::string> m_compatibility_hash;
     };
 } // namespace torchfea
