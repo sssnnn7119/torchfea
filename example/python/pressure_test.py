@@ -12,7 +12,8 @@ import torchfea as fe
 def main():
     """Solve pressure equilibrium and export all derivatives of the reference point's y rotation."""
     input_path = "example/models/C3D4.inp"
-    sensitivity_path = "pressure_sensitivity.csv"
+    sensitivity_path = "build/pressure_sensitivity.csv"
+    Path(sensitivity_path).parent.mkdir(parents=True, exist_ok=True)
     device = "cuda"
     fe.set_default_dtype(torch.float64)
 

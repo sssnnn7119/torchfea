@@ -8,6 +8,7 @@
 
 #include <cstdlib>
 #include <exception>
+#include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
@@ -20,7 +21,11 @@ int main(int p_argc, char **p_argv)
     try
     {
         const char *input = p_argc > 1 ? p_argv[1] : "example/models/C3D4.inp";
-        const char *sensitivity_path = p_argc > 3 ? p_argv[3] : "pressure_sensitivity.csv";
+        const char *sensitivity_path = p_argc > 3 ? p_argv[3] : "build/pressure_sensitivity.csv";
+        if (p_argc <= 3)
+        {
+            std::filesystem::create_directories("build");
+        }
         const torch::Device device(p_argc > 4 ? p_argv[4] : "cpu");
         c10::set_default_dtype(c10::scalarTypeToTypeMeta(at::kDouble));
 

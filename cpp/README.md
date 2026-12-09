@@ -10,7 +10,7 @@ Build the facade and its pressure example from the repository root:
 ```sh
 cmake -S . -B build/native -DCMAKE_BUILD_TYPE=Release
 cmake --build build/native --target pressure_test_cpp
-build/native/example/cpp/pressure_test_cpp example/models/C3D4.inp result.npz sensitivity.csv cpu
+build/native/example/cpp/pressure_test_cpp example/models/C3D4.inp build/result.npz build/sensitivity.csv cpu
 ```
 
 `TORCHFEA_BUILD_CPP` defaults to `ON` when the C API is built. An application

@@ -112,9 +112,9 @@ int main()
         std::make_shared<torchfea::BoundaryCondition>("final_model", "surface_0_Bottom"),
         "fixed-bottom");
 
-    fe->save_model("model.npz");
+    fe->save_model("build/model.npz");
     const auto result = fe->solve();
-    result->save("result.npz");
+    result->save("build/result.npz");
     return result->m_converged ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 ```
@@ -122,7 +122,7 @@ int main()
 `from_inp()` imports solid parts, material assignments, sets and surfaces, and
 by default creates one identity-transform instance per part. Define analysis
 loads, boundaries and constraints through the native assembly API. Static job
-export uses `fe->export_inp("model.inp")`; unsupported mappings raise errors.
+export uses `fe->export_inp("build/model.inp")`; unsupported mappings raise errors.
 
 ### Pressure benchmark and debugging
 
@@ -137,14 +137,14 @@ and zero rotation.
 
 The example defaults to CPU float64. Its positional arguments are the input
 mesh, optional result NPZ path, sensitivity CSV path (default
-`pressure_sensitivity.csv`), and device (default `cpu`). Pass `cuda:0` as the
+`build/pressure_sensitivity.csv`), and device (default `cpu`). Pass `cuda:0` as the
 fourth argument to use the first GPU. Both device paths initialize on CPU,
 transfer the model tensors, then solve with the existing layout.
 
 ```sh
 cmake -S . -B build/debug -DCMAKE_BUILD_TYPE=Debug
 cmake --build build/debug --config Debug --target pressure_test_kernel
-build/debug/example/kernel/pressure_test_kernel example/models/C3D4.inp result.npz sensitivity.csv cpu
+build/debug/example/kernel/pressure_test_kernel example/models/C3D4.inp build/result.npz build/sensitivity.csv cpu
 ```
 
 Run `build/debug/example/kernel/pressure_test_kernel` from the repository root with a

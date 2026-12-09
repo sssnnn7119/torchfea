@@ -11,7 +11,7 @@ Build a development package with the active PyTorch environment:
 cmake -S . -B build/native -DCMAKE_BUILD_TYPE=Release -DTORCHFEA_BUILD_PYTHON=ON
 cmake --build build/native --target torchfea_python
 PYTHONPATH=build/native/python python example/python/pressure_test.py \
-    example/models/C3D4.inp result.npz sensitivity.csv cpu
+    example/models/C3D4.inp build/result.npz build/sensitivity.csv cpu
 ```
 
 The Python target copies the `.py` files and C API shared library into

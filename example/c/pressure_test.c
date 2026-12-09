@@ -3,6 +3,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#ifdef _WIN32
+#include <direct.h>
+#else
+#include <sys/stat.h>
+#endif
+
 /// Assigns the differentiable [node, xyz] design Tensor to final_model.
 ///
 /// @param[in] p_assembly Assembly containing the final_model part.
@@ -48,7 +54,15 @@ static torchfea_status reference_rotation(torchfea_handle_static_result *const *
 int main(int p_argc, char **p_argv)
 {
     const char *input = p_argc > 1 ? p_argv[1] : "example/models/C3D4.inp";
-    const char *sensitivity_path = p_argc > 3 ? p_argv[3] : "pressure_sensitivity.csv";
+    const char *sensitivity_path = p_argc > 3 ? p_argv[3] : "build/pressure_sensitivity.csv";
+    if (p_argc <= 3)
+    {
+#ifdef _WIN32
+        (void)_mkdir("build");
+#else
+        (void)mkdir("build", 0777);
+#endif
+    }
     const char *device = p_argc > 4 ? p_argv[4] : "cpu";
     const int64_t fixed_dofs[] = {0, 1, 2};
     const double zero_position[] = {0., 0., 0.};

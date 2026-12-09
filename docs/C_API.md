@@ -49,7 +49,7 @@ The [C pressure example](../example/c/pressure_test.c) is built as
 single-configuration generator, run from the repository root:
 
 ```sh
-build/native/pressure_test_c example/models/C3D4.inp result.npz sensitivity.csv cpu
+build/native/pressure_test_c example/models/C3D4.inp build/result.npz build/sensitivity.csv cpu
 ```
 
 The C API example and [kernel example](../example/kernel/pressure_test.cpp) use the same model,
@@ -63,7 +63,7 @@ objective and `final_model.nodes`, with shape `[node, 3]`, as the design Tensor.
 The apply callback directly assigns this Tensor to the single part. The CSV
 contains each node's coordinates and `dRy/dx`, `dRy/dy`, `dRy/dz`; node indices
 are zero-based. The result path is optional, and the CSV path defaults to
-`pressure_sensitivity.csv`. The fourth argument selects the device (`cpu` by
+`build/pressure_sensitivity.csv`. The fourth argument selects the device (`cpu` by
 default, or `cuda:0` for the first GPU). Both versions initialize the layout
 on CPU, move the model to the selected device, and solve before differentiation.
 With a multiconfiguration generator, select the
