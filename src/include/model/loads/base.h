@@ -14,10 +14,6 @@ namespace torchfea
         /// Initializes empty global load entries and a float64 parameter vector.
         BaseLoad();
 
-        /// Binds the object to its model and initializes its coordinate indices.
-        ///
-        /// @param[in] p_assembly Assembly that owns the model registries and coordinate layout.
-        void initialize(Assembly &p_assembly) override;
         /// Evaluates the external force and its tangent in global coordinates.
         ///
         /// @param[in] p_RGC Full coordinate blocks in assembly order, with nodal blocks [n, 3] and

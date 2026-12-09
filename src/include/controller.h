@@ -25,10 +25,6 @@ namespace torchfea
         ///
         /// @return Eight-digit compatibility checksum.
         std::string get_result_compatibility_hash() const;
-        /// Returns the model identity after recomputing it from current attributes.
-        ///
-        /// @return Current strict model checksum.
-        std::string model_hash() const;
 
         /// Initializes the assembly, then binds the same assembly to the solver.
         void initialize();
@@ -99,11 +95,6 @@ namespace torchfea
         c10::IValue m_cad;
         /// Identity captured at the last explicit model hash check.
         mutable std::string m_model_hash;
-
-        /// Visits the shared assembly and solver object graphs for a device transfer.
-        ///
-        /// @param[in] p_device Destination LibTorch device.
-        void _change_device_recursive(const torch::Device &p_device);
     };
 
     /// Loads a model, restores object links and rebuilds its coordinate layout.

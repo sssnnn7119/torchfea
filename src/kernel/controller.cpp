@@ -60,10 +60,6 @@ namespace torchfea
     {
         return controller_result_compatibility_hash(*this);
     }
-    std::string FEAController::model_hash() const
-    {
-        return this->get_model_hash();
-    }
     std::shared_ptr<BaseResult> FEAController::solve(const torch::Tensor &p_GC0, const bool p_if_initialize,
                                                      const bool p_need_jacobian)
     {
@@ -95,10 +91,6 @@ namespace torchfea
         return result;
     }
     void FEAController::change_device(const torch::Device &p_device)
-    {
-        this->_change_device_recursive(p_device);
-    }
-    void FEAController::_change_device_recursive(const torch::Device &p_device)
     {
         detail::TensorGraph visited(p_device);
         visited.detach(this->m_assembly);

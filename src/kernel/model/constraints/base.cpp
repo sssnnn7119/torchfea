@@ -4,10 +4,6 @@
 
 namespace torchfea
 {
-    void BaseConstraint::initialize(Assembly &p_assembly)
-    {
-        this->BaseObj::initialize(p_assembly);
-    }
     torch::Tensor BaseConstraint::get_input_dofs() const
     {
         return torch::empty({0}, torch::kLong);

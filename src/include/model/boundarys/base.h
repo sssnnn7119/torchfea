@@ -11,10 +11,6 @@ namespace torchfea
         /// Stable Python-compatible name used by model archives.
         static constexpr auto m_archive_name = archive_name(BaseObj::m_archive_name, "BaseBoundary");
 
-        /// Binds the object to its model and initializes its coordinate indices.
-        ///
-        /// @param[in] p_assembly Assembly that owns the model registries and coordinate layout.
-        void initialize(Assembly &p_assembly) override;
         /// Computes the additive force and tangent terms for coordinate reduction.
         ///
         /// @param[in] p_RGC Full coordinate blocks in assembly order, with nodal blocks [n, 3] and
@@ -31,18 +27,5 @@ namespace torchfea
                                                       const torch::Tensor &p_K_indices = {},
                                                       const torch::Tensor &p_K_values = {},
                                                       bool p_if_onlyforce = false) const;
-        /// Updates the per-block masks for this object's coordinate requirements.
-        ///
-        /// @param[in,out] p_RGC_remain_index Per-block Boolean masks marking retained degrees of
-        ///     freedom.
-        /// @return The supplied masks, after applying this object's requirements.
-        std::vector<torch::Tensor> &set_required_DoFs(
-            std::vector<torch::Tensor> &p_RGC_remain_index) const override;
-        /// Applies this object's kinematic prescription to the full coordinate blocks.
-        ///
-        /// @param[in,out] p_RGC Full coordinate blocks in assembly order, with nodal blocks [n, 3] and
-        ///     reference blocks [6].
-        /// @return The supplied full coordinate blocks with dependent coordinates rebuilt.
-        std::vector<torch::Tensor> &modify_RGC(std::vector<torch::Tensor> &p_RGC) const override;
     };
 } // namespace torchfea

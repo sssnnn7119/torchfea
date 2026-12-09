@@ -84,14 +84,6 @@ namespace torchfea
         }
         return p_RGC_remain_index;
     }
-    void Instance::set_RGC_index(const int64_t p_index)
-    {
-        this->BaseObj::set_RGC_index(p_index);
-    }
-    void Instance::initialize(Assembly &p_assembly)
-    {
-        this->BaseObj::initialize(p_assembly);
-    }
     std::vector<torch::Tensor> &Instance::refine_RGC(std::vector<torch::Tensor> &p_RGC) const
     {
         auto &RGC_out = p_RGC;
@@ -117,8 +109,7 @@ namespace torchfea
     }
     std::vector<std::shared_ptr<BaseSurface>> Instance::extract_surfaces(const std::string &p_name) const
     {
-        const auto surfaces = this->m_part->extract_surfaces(p_name);
-        return surfaces;
+        return this->m_part->extract_surfaces(p_name);
     }
     void Instance::detach_tensor_attributes(detail::TensorGraph &p_graph)
     {

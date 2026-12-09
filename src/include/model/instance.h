@@ -49,14 +49,6 @@ namespace torchfea
         ///
         /// @return The part's node-set registry with zero-based local node indices.
         const std::map<std::string, torch::Tensor> &set_nodes() const;
-        /// Records the full-coordinate block allocated to this object.
-        ///
-        /// @param[in] p_index Zero-based index allocated to this object's coordinate block.
-        void set_RGC_index(int64_t p_index) override;
-        /// Binds the object to its model and initializes its coordinate indices.
-        ///
-        /// @param[in] p_assembly Assembly that owns the model registries and coordinate layout.
-        void initialize(Assembly &p_assembly) override;
         /// Updates the per-block masks for this object's coordinate requirements.
         ///
         /// @param[in,out] p_RGC_remain_index Per-block Boolean masks marking retained degrees of

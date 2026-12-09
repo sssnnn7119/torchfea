@@ -8,6 +8,8 @@
 
 逐类、逐函数翻译。保留 Python 的类名、函数名、方法名、形参和局部变量的原始拼写，包括大小写、缩写和下划线。保留函数所属的类或模块、形参顺序和默认值、返回内容、直接父类、覆写关系、对象共享关系、调用者与被调用者，以及调用顺序、分支、循环和算法。已有辅助方法保留其归属。头文件内可以按职责排列声明，函数体仍按源码执行顺序翻译。
 
+已确认的 C++ 基础冗余清理例外：`FEAController` 的 `model_hash` 属性适配只保留等价的 `get_model_hash()` 入口，设备转移实现合入 `change_device()`。`BaseBoundary`、`BaseConstraint`、`BaseLoad` 和 `Instance` 中仅调用父类的覆写，以及 `BaseBoundary` 与父类实现相同的默认覆写，直接继承父类方法。`Instance::extract_surfaces`、`StaticImplicitSolver::get_total_energy` 和 `get_stiffness_matrix` 直接返回被调用函数的结果，省去临时变量或原样解包再组装。上述清理保持数值算法、直接继承关系、虚函数行为、对象共享关系和序列化字段不变。
+
 成员和形参按项目约定分别加 `m_`、`p_`，访问当前对象的非静态成员显式写 `this->`。例如，类型 `Element_3D`、方法 `potential_Energy` 和局部量 `R` 保留原拼写，形参 `GC_now` 写为 `p_GC_now`，`self.assembly` 写为 `this->m_assembly`。对原有私有字段以前缀替换前导私有标记，如 `self._RGC` 写为 `this->m_RGC`。序列化键和基于名称的查找仍使用基准中的原名。
 
 Python 同一局部变量在不同阶段保存不同类型时，C++ 按阶段拆成静态类型的局部变量，保留原有操作顺序。例如列表拼接成张量时，收集用的容器加 `_list` 后缀，拼接后的张量沿用原变量名。

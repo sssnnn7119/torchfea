@@ -11,10 +11,6 @@ namespace torchfea
         /// Stable Python-compatible name used by model archives.
         static constexpr auto m_archive_name = archive_name(BaseObj::m_archive_name, "BaseConstraint");
 
-        /// Binds the object to its model and initializes its coordinate indices.
-        ///
-        /// @param[in] p_assembly Assembly that owns the model registries and coordinate layout.
-        void initialize(Assembly &p_assembly) override;
         /// Computes the additive force and tangent terms for coordinate reduction.
         ///
         /// @param[in] p_RGC Full coordinate blocks in assembly order, with nodal blocks [n, 3] and

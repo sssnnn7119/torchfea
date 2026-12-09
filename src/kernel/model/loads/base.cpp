@@ -10,10 +10,6 @@ namespace torchfea
         this->m_index_matrix_coalesce = torch::zeros({0}, torch::kInt);
         this->m_parameters = torch::zeros({0}, torch::kDouble);
     }
-    void BaseLoad::initialize(Assembly &p_assembly)
-    {
-        this->BaseObj::initialize(p_assembly);
-    }
     std::vector<torch::Tensor> BaseLoad::get_stiffness(const std::vector<torch::Tensor> &p_RGC,
                                                        bool p_if_onlyforce) const
     {

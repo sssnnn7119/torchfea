@@ -119,14 +119,12 @@ namespace torchfea
     }
     torch::Tensor StaticImplicitSolver::get_total_energy(const torch::Tensor &p_GC_now) const
     {
-        const auto potential_energy = this->m_assembly->_total_Potential_Energy({}, p_GC_now);
-        return potential_energy;
+        return this->m_assembly->_total_Potential_Energy({}, p_GC_now);
     }
     std::array<torch::Tensor, 3> StaticImplicitSolver::get_stiffness_matrix(
         const torch::Tensor &p_GC_now) const
     {
-        const auto [R, K_indices, K_values] = this->m_assembly->assemble_Stiffness_Matrix({}, p_GC_now);
-        return {R, K_indices, K_values};
+        return this->m_assembly->assemble_Stiffness_Matrix({}, p_GC_now);
     }
     void StaticImplicitSolver::_set_continuation_factor(const double p_factor)
     {
