@@ -5,7 +5,10 @@ set(TORCHFEA_PYTHON_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/python/torchfea" CACHE
 file(MAKE_DIRECTORY "${TORCHFEA_PYTHON_OUTPUT_DIRECTORY}")
 get_filename_component(torchfea_python_root "${TORCHFEA_PYTHON_OUTPUT_DIRECTORY}" DIRECTORY)
 set(TORCHFEA_PYTHON_PACKAGE_ROOT "${torchfea_python_root}" PARENT_SCOPE)
-file(GLOB torchfea_python_sources CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/torchfea/*.py")
+file(GLOB torchfea_python_sources CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/torchfea/*.py"
+    "${CMAKE_CURRENT_SOURCE_DIR}/torchfea/*.pyi"
+    "${CMAKE_CURRENT_SOURCE_DIR}/torchfea/py.typed")
 add_custom_target(torchfea_python ALL
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${torchfea_python_sources}
         "${TORCHFEA_PYTHON_OUTPUT_DIRECTORY}"

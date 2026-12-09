@@ -2,7 +2,7 @@ include CMakeLists.txt README.md setup.py
 recursive-include cmake *.cmake *.in
 recursive-include cpp *.h *.cpp *.py *.txt *.cmake *.md
 include cpp/.clang-format
-recursive-include python *.py *.h *.cpp *.txt *.md
+recursive-include python *.py *.pyi py.typed *.h *.cpp *.txt *.md
 recursive-include include *.h
 graft src
 graft thirdparty

@@ -18,6 +18,13 @@ The Python target copies the `.py` files and C API shared library into
 `build/native/python/torchfea`. It can be built with `TORCHFEA_BUILD_CPP=OFF`.
 It requires no Python development headers or compiled Python extension.
 
+The package includes generated `.pyi` declarations and a `py.typed` marker for
+editor completion of constructors, method arguments, typed properties, options
+and sensitivity callbacks. Regenerate the declarations with
+`python cpp/generate_bindings.py` after changing the C API. The repository's
+VS Code settings add `python/` to the analysis search path; select the Python
+interpreter containing PyTorch to resolve its Tensor types.
+
 To install from the repository root, using the already installed PyTorch:
 
 ```sh
