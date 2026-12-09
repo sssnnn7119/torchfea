@@ -110,6 +110,65 @@ class BindingTests(unittest.TestCase):
         self.assert_derivative(gradient, objective_value)
         self.assertEqual(tuple(retained[0].get_part("solid").nodes.shape), (4, 3))
 
+    def test_geometry_sensitivity_matches_finite_difference(self):
+        controller, solver, *_ = make_model()
+        result = controller.solve()
+        design = controller.assembly.get_part('solid').nodes
+        direction = torch.cos(torch.arange(design.numel(), dtype=design.dtype)).reshape_as(design)
+
+        def apply(p_assembly, p_nodes):
+            p_assembly.get_part('solid').nodes = p_nodes
+
+        gradient = solver.get_sensitivity(result, design, apply,
+                                          lambda p_result, p_assembly: p_result.gc.square().sum())
+
+        def objective(p_offset):
+            model, *_ = make_model()
+            model.assembly.get_part('solid').nodes = design + p_offset * direction
+            state = model.solve()
+            self.assertTrue(state.converged)
+            return state.gc.square().sum().item()
+
+        step = 1e-5
+        expected = (objective(step) - objective(-step)) / (2 * step)
+        self.assertAlmostEqual((gradient * direction).sum().item(), expected,
+                               delta=2e-6 * max(1., abs(expected)))
+
+    @unittest.skipUnless(torch.cuda.is_available(), 'CUDA is unavailable')
+    def test_cuda_geometry_sensitivity_after_device_change(self):
+        def evaluate(p_device, p_jacobian):
+            controller, solver, *_ = make_model()
+            controller.initialize()
+            controller.change_device(p_device)
+            result = controller.solve(initialize=False, need_jacobian=p_jacobian)
+            self.assertTrue(result.converged)
+            design = controller.assembly.get_part('solid').nodes
+
+            def apply(p_assembly, p_nodes):
+                p_assembly.get_part('solid').nodes = p_nodes
+
+            def objective(p_result, p_assembly):
+                value = p_result.gc.square().sum()
+                if p_jacobian:
+                    value = value + .05 * p_result.get_jacobian('pressure').square().sum()
+                return value
+
+            if p_jacobian:
+                gradient = solver.get_jacobian_sensitivity(result, design, ['pressure'], apply, objective)
+            else:
+                gradient = solver.get_sensitivity(result, design, apply, objective)
+            self.assertEqual(gradient.device.type, torch.device(p_device).type)
+            self.assertEqual(gradient.dtype, design.dtype)
+            self.assertTrue(torch.isfinite(gradient).all())
+            return result.gc.cpu(), gradient.cpu()
+
+        for jacobian in (False, True):
+            with self.subTest(jacobian=jacobian):
+                expected = evaluate('cpu', jacobian)
+                actual = evaluate('cuda', jacobian)
+                for value, reference in zip(actual, expected):
+                    self.assertTrue(torch.allclose(value, reference, rtol=1e-6, atol=1e-9))
+
     def test_callback_exception_preserves_original_python_exception(self):
         controller, solver, material, pressure, x, d = make_model()
         result = controller.solve()

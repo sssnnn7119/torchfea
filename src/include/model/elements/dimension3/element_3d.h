@@ -18,12 +18,14 @@ namespace torchfea
 
         /// Initializes quadrature, shape derivatives and the sparse assembly maps.
         ///
-        /// @param[in] p_nodes Nodal coordinates [node, xyz].
+        /// @param[in] p_nodes Nodal coordinates [node, xyz]. Rebuilt geometry tensors use the same
+        ///     device and dtype, retaining the coordinates' autograd history.
         void initialize(const torch::Tensor &p_nodes) override;
         /// Interpolates nodal positions to each integration point.
         ///
         /// @param[in] p_nodes Nodal coordinates [node, xyz].
-        /// @return Interpolated Cartesian positions at integration points.
+        /// @return Interpolated Cartesian positions at integration points, on the input device and
+        ///     dtype and retaining the coordinates' autograd history.
         torch::Tensor get_gaussian_points(const torch::Tensor &p_nodes) const override;
         /// Evaluates F from nodal displacements.
         ///

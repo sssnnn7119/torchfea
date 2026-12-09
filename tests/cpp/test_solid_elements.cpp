@@ -140,6 +140,27 @@ namespace
         const auto required = torch::zeros({p_nodes.size(0) + 1, 3}, torch::kBool);
         block->set_required_DoFs(required);
         TORCH_CHECK(required.sum().item<int64_t>() == U.numel());
+
+        // Reinitialization must adapt reference tables to the current geometry,
+        // even when its options differ from those used to construct the block.
+        const auto reference_points = block->get_gaussian_points(p_nodes);
+        const auto reference_volume = block->get_volumn();
+        const auto nodes_float = p_nodes.to(torch::kFloat).detach().requires_grad_(true);
+        const auto previous_dtype = c10::get_default_dtype();
+        c10::set_default_dtype(c10::scalarTypeToTypeMeta(at::kFloat));
+        block->initialize(nodes_float);
+        const auto points_float = block->get_gaussian_points(nodes_float);
+        const auto volume_float = block->get_volumn();
+        TORCH_CHECK(points_float.scalar_type() == torch::kFloat);
+        TORCH_CHECK(volume_float.scalar_type() == torch::kFloat);
+        TORCH_CHECK(torch::allclose(points_float.to(reference_points), reference_points, 1e-6, 1e-7));
+        TORCH_CHECK(torch::allclose(volume_float.to(reference_volume), reference_volume, 1e-6, 1e-7));
+        const auto geometry_grad = torch::autograd::grad({volume_float}, {nodes_float}).at(0);
+        TORCH_CHECK(torch::isfinite(geometry_grad).all().item<bool>());
+        c10::set_default_dtype(previous_dtype);
+        block->initialize(p_nodes);
+        TORCH_CHECK(torch::allclose(block->get_gaussian_points(p_nodes), reference_points));
+        TORCH_CHECK(torch::allclose(block->get_volumn(), reference_volume));
     }
 
     /// Appends mid-edge nodes in the concrete element's connectivity order.

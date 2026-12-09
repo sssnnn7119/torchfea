@@ -13,7 +13,7 @@ def main():
     """Solve pressure equilibrium and export all derivatives of the reference point's y rotation."""
     input_path = "example/models/C3D4.inp"
     sensitivity_path = "pressure_sensitivity.csv"
-    device = "cpu"
+    device = "cuda"
     fe.set_default_dtype(torch.float64)
 
     deck = fe.FeaInp()

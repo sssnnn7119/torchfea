@@ -13,13 +13,20 @@ namespace torchfea
     void Element3D::_pre_load_gaussian(const torch::Tensor &p_nodes)
     {
         const std::shared_lock lock(this->m_cls.m_mutex);
-        const auto pp = this->_get_interpolation_coordinates(this->m_cls.m_gaussian_coordinates);
+        // Reference data is shared across models and is not moved by change_device.
+        // Use local handles matching the geometry instead of changing the shared tables.
+        const auto coordinates = this->m_cls.m_gaussian_coordinates.to(p_nodes);
+        const auto shape0 = this->m_cls.m_shape_function[0].to(p_nodes);
+        const auto shape1 = this->m_cls.m_shape_function[1].to(p_nodes);
+        const auto shape2 = this->m_cls.m_shape_function[2].to(p_nodes);
+        const auto weight_ref = this->m_cls.m_gaussian_weight_ref.to(p_nodes);
+        const auto pp = this->_get_interpolation_coordinates(coordinates);
         auto det_Jacobian = torch::zeros({this->m_cls.m_num_gaussian, this->m_elems.size(0)},
-                                         torch::TensorOptions().device(p_nodes.device()));
+                                         p_nodes.options());
         const auto elem_now = this->m_elems;
         auto Jacobian = torch::zeros({this->m_cls.m_num_gaussian, elem_now.size(0), 3, 3},
-                                     torch::TensorOptions().device(p_nodes.device()));
-        const auto shape1_gaussian = torch::einsum("gb, mab->gma", {pp, this->m_cls.m_shape_function[1]});
+                                     p_nodes.options());
+        const auto shape1_gaussian = torch::einsum("gb, mab->gma", {pp, shape1});
         for (int64_t i = 0; i < this->m_cls.m_num_nodes_per_elem; ++i)
         {
             Jacobian += torch::einsum("gm,ei->geim", {shape1_gaussian.index({Slice(), Slice(), i}),
@@ -29,12 +36,12 @@ namespace torchfea
         const auto inv_Jacobian = Jacobian.inverse();
         this->m_shape_function_d1_gaussian = torch::einsum("gemi,gma->geia", {inv_Jacobian, shape1_gaussian});
         this->m_shape_function_d0_gaussian =
-            torch::einsum("ab, gb->ga", {this->m_cls.m_shape_function[0], pp}).unsqueeze(1);
+            torch::einsum("ab, gb->ga", {shape0, pp}).unsqueeze(1);
         this->m_gaussian_weight =
-            torch::einsum("ge, g->ge", {det_Jacobian, this->m_cls.m_gaussian_weight_ref});
-        const auto shape2_gaussian = torch::einsum("gb,mnab->gmna", {pp, this->m_cls.m_shape_function[2]});
+            torch::einsum("ge, g->ge", {det_Jacobian, weight_ref});
+        const auto shape2_gaussian = torch::einsum("gb,mnab->gmna", {pp, shape2});
         auto Jacobian2 = torch::zeros({this->m_cls.m_num_gaussian, this->m_elems.size(0), 3, 3, 3},
-                                      torch::TensorOptions().device(p_nodes.device()));
+                                      p_nodes.options());
         for (int64_t i = 0; i < this->m_cls.m_num_nodes_per_elem; ++i)
         {
             Jacobian2 +=
@@ -132,7 +139,7 @@ namespace torchfea
     torch::Tensor Element3D::_get_interpolation_coordinates(const torch::Tensor &p_nodes) const
     {
         auto pp = torch::zeros({this->m_cls.m_num_gaussian, this->m_cls.m_shape_function[0].size(1)},
-                               torch::TensorOptions().device(p_nodes.device()));
+                               p_nodes.options());
         pp.index({Slice(), 0}) = 1;
         pp.index({Slice(), 1}) = p_nodes.index({Slice(), 0});
         pp.index({Slice(), 2}) = p_nodes.index({Slice(), 1});
@@ -171,10 +178,12 @@ namespace torchfea
     torch::Tensor Element3D::get_gaussian_points(const torch::Tensor &p_nodes) const
     {
         const std::shared_lock lock(this->m_cls.m_mutex);
-        const auto pp = this->_get_interpolation_coordinates(this->m_cls.m_gaussian_coordinates);
-        const auto shapeFun0 = torch::einsum("ab, gb->ga", {this->m_cls.m_shape_function[0], pp});
+        const auto coordinates = this->m_cls.m_gaussian_coordinates.to(p_nodes);
+        const auto shape0 = this->m_cls.m_shape_function[0].to(p_nodes);
+        const auto pp = this->_get_interpolation_coordinates(coordinates);
+        const auto shapeFun0 = torch::einsum("ab, gb->ga", {shape0, pp});
         auto gaussian_position = torch::zeros({this->m_cls.m_num_gaussian, this->m_elems.size(0), 3},
-                                              torch::TensorOptions().device(p_nodes.device()));
+                                              p_nodes.options());
         for (int64_t i = 0; i < this->m_elems.size(1); ++i)
         {
             gaussian_position =
