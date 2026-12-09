@@ -1,282 +1,208 @@
-# TorchFEA — A PyTorch Finite-Element Analysis Framework
+# TorchFEA — C++ Static Finite-Element Kernel
 
 **Developed by Zenan Song**
 
-TorchFEA is a research-oriented finite-element framework built on PyTorch. It
-provides a single object model for parts, assemblies, materials, loads,
-constraints, solvers, and results, with automatic differentiation available
-through the same tensor-based formulation. Models can be authored from Python,
-imported from Abaqus-style `.inp` files, or built interactively in the
-Gmsh/OCC-based CAE interface.
+TorchFEA is a C++ finite-element kernel built on LibTorch for nonlinear
+three-dimensional solid mechanics. It provides model construction, static
+assembly and solving, result persistence, and automatic differentiation for
+Jacobian and adjoint sensitivity calculations. Models can be built directly
+through the C++ API or imported from Abaqus-style INP solid meshes.
 
-## Features
+## Current capabilities
 
-- Nonlinear three-dimensional solid mechanics with PyTorch tensors and
-  float64 arithmetic
-- Static implicit Newton–Raphson solving with line search, PARDISO or SuperLU
-  sparse direct solves, and conjugate gradients
-- Dynamic implicit (Newmark-β) and dynamic explicit (central-difference)
-  solvers
-- Neo-Hookean, Mooney–Rivlin, Yeoh, Gent, Arruda–Boyce, Ogden, and
-  Saint Venant–Kirchhoff/linear-elastic material models
+- Nonlinear three-dimensional solid mechanics using LibTorch tensors and
+  float64 analysis coordinates
+- Solid elements: C3D4, C3D10, C3D6, C3D15, C3D8 and C3D20; surface elements:
+  T3, T6, Q4 and Q8
+- LinearElastic, NeoHookean, NeoHookeanLnJ, MooneyRivlin, Yeoh, Gent,
+  ArrudaBoyce and Ogden materials, with whole-block or subset assignments
+- Parts, shared-part instances, reference points, named node/element sets,
+  surface sets, displacement boundaries and kinematic coupling
 - Pressure, body force, concentrated force, moment, springs, penalty degrees
-  of freedom, self-contact, and body-to-body contact
-- Reference points, node coupling, displacement boundaries, named node/element
-  sets, and surface sets
-- PyTorch automatic differentiation for Jacobians, sensitivities, and
-  optimization workflows
-- Native Gmsh OCC CAD histories with boxes, wedges, cylinders, spheres, cones,
-  tori, STEP import, transforms, and Boolean operations
-- Abaqus-style CAE preprocessing and postprocessing UI with BREP/mesh views,
-  selection, contour plots, deformation-gradient, stress, strain, and result
-  export
-- Native `.npz` model/result serialization with model check codes for result
-  validation
-- Complete Abaqus/Standard static job export through
-  `controller.export_inp("model.inp")`; see
-  [supported mappings and limitations](docs/abaqus_export.md)
+  of freedom, penalty joints, self-contact and body-to-body contact
+- Static Newton iteration with backtracking line search and load-increment
+  cutback
+- Sparse direct solves with optional PARDISO and Eigen SparseLU, plus
+  LibTorch conjugate gradients
+- Displacement/load Jacobians, adjoint design sensitivities, and single-state
+  and multistate Jacobian sensitivities
+- Abaqus-style INP parsing/writing, solid-mesh import and static job export
+- NPZ model/result persistence, model identities and
+  registered native subclasses
 
-## Installation
+## Build
 
-TorchFEA requires Python ≥ 3.12 and uses PyTorch **float64** tensors.
-The macOS target is Apple Silicon with the default CPU device. PyTorch's
-MPS backend lacks float64 tensor support. On CUDA systems, select the GPU
-through PyTorch's normal device settings.
+Use a C99 compiler, a C++20 compiler and CMake 3.20 or later. The target platforms
+are Linux x86_64, Windows AMD64 and macOS arm64.
 
-Install a released package:
-
-```bash
-pip install torchfea
-```
-
-Install the current checkout while developing:
-
-```bash
-pip install -e .
-```
-
-TorchFEA installs PyPardiso automatically on x86-64 Linux and Windows.
-The Python solver prefers PARDISO whenever its runtime is available. If it
-cannot load, factorize, or solve a matrix, the Python solver uses SciPy SuperLU.
-
-On an Apple Silicon Mac, install this checkout with native arm64 Python 3.12.
-To reproduce the macOS 15 test environment with uv, run these commands from
-the repository root. The example solves a gravity-loaded joint chain.
-
-```bash
-uv sync --locked --python 3.12
-uv run python examples/joint_chain_test/joint_chain_gravity.py
-```
-
-The GUI entry point is installed with the package:
-
-```bash
-torchfea-ui
-```
-
-When running directly from the source tree, use:
-
-```bash
-python -m torchfea.ui
-```
-
-## Building the C++ static kernel
-
-Build with a C99 compiler, a C++20 compiler and CMake 3.20 or later. Activate
-the Conda environment or virtualenv containing PyTorch before configuring.
-CMake uses that interpreter's LibTorch headers and libraries. In VS Code,
-select the environment with **Python: Select Interpreter**. For a standalone
-LibTorch SDK, pass `-DCMAKE_PREFIX_PATH=/path/to/libtorch` instead. Use a fresh
-build directory when switching between SDKs or Python environments. On Linux
-the C++ kernel can link a CUDA-enabled PyTorch package using its prebuilt
-shared libraries, including on a build machine without `nvcc`.
-CMake builds libzip and zlib from `thirdparty/` and uses the Eigen and cKDTree
-sources in the same directory. For x86 targets, all compilers build support for
-the optional Intel MKL runtime. The native direct solver prefers PARDISO for
-float64 matrices and falls back to `Eigen::SparseLU` if PARDISO is unavailable
-or fails. On x86, a process started in an activated Conda environment also
-searches that environment for the MKL runtime. Other target architectures use
-`Eigen::SparseLU` directly. [Vendored sources and versions](thirdparty/README.md)
+LibTorch is supplied externally. To use a standalone LibTorch SDK, pass its
+location when configuring:
 
 ```sh
-cmake -S . -B build/native
+cmake -S . -B build/native -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_PREFIX_PATH=/path/to/libtorch
 cmake --build build/native --config Release
 ctest --test-dir build/native -C Release --output-on-failure
 ```
 
-### Debugging the C++ pressure example
+Alternatively, activate a Conda environment or virtualenv containing PyTorch;
+CMake can discover the LibTorch headers and libraries bundled with that
+installation. Select an interpreter explicitly with
+`-DPython3_EXECUTABLE=/path/to/python` if needed. Use a fresh build directory
+when switching LibTorch installations.
 
-The `pressure_test` target runs the Python pressure benchmark. Select the
-C3D4 or C3D10 mesh by editing the `input` path in `example/cpp/pressure_test.cpp`
-and rebuilding the target. The example uses CPU float64, applies a
-pressure of 0.06 to `surface_1_All`, fixes `surface_0_Bottom`, and couples
-`surface_0_Head` to the reference point at (0, 0, 80).
+The `torchfea_kernel` target is a static library. Native applications link it
+and include headers from `src/include/`; the bundled example demonstrates this
+in [example/cpp/CMakeLists.txt](example/cpp/CMakeLists.txt).
+
+CMake builds libzip and zlib from `thirdparty/` and uses the vendored Eigen and
+cKDTree sources. See [dependency sources, versions and licenses](thirdparty/README.md).
+On Linux, CMake can link the prebuilt libraries of a CUDA-enabled PyTorch
+installation without requiring `nvcc` on the build machine. CUDA execution
+requires a compatible GPU and runtime. Use CPU float64 on macOS arm64.
+
+### Sparse solver backends
+
+| Selector | Behavior |
+| --- | --- |
+| `auto` | On x86, prefer PARDISO for float64 matrices; fall back to Eigen SparseLU if unavailable or unsuccessful. Other architectures and dtypes use Eigen SparseLU. |
+| `pardiso` | Require a supported platform, float64 matrix and working MKL runtime; report failures to the caller. |
+| `scipy` | Use Eigen SparseLU. |
+| `cg` | Use LibTorch CSR operations on the right-hand side device with a squared relative residual stopping criterion. |
+
+Direct solves run on CPU, sum duplicate COO entries and reuse a factorization
+for vector or multiple-column right-hand sides. Solutions for floating Tensor
+right-hand sides return to their original device and dtype. PARDISO support is
+compiled for x86 with GCC, Clang and MSVC; the optional MKL runtime is loaded on
+demand, including a search in the active Conda environment.
+
+## Quick start: INP model and static solve
+
+Run from the repository root. This CPU example uses the bundled C3D4 model:
+
+```cpp
+#include "converters/inp.h"
+#include "model/boundarys/boundary_condition.h"
+#include "model/loads/pressure.h"
+#include "solver/static/solver.h"
+
+#include <cstdlib>
+#include <memory>
+
+int main()
+{
+    c10::set_default_dtype(c10::scalarTypeToTypeMeta(at::kDouble));
+
+    torchfea::inp::FEA_INP deck;
+    deck.read_inp("example/cpp/models/C3D4.inp");
+    const auto fe = torchfea::from_inp(deck);
+    fe->m_solver = std::make_shared<torchfea::StaticImplicitSolver>(10000, 1e-8);
+
+    fe->m_assembly->add_load(
+        std::make_shared<torchfea::Pressure>("final_model", "surface_1_All", 0.06),
+        "pressure-1");
+    fe->m_assembly->add_boundary(
+        std::make_shared<torchfea::Boundary_Condition>("final_model", "surface_0_Bottom"),
+        "fixed-bottom");
+
+    fe->save_model("model.npz");
+    const auto result = fe->solve();
+    result->save("result.npz");
+    return result->m_converged ? EXIT_SUCCESS : EXIT_FAILURE;
+}
+```
+
+`from_inp()` imports solid parts, material assignments, sets and surfaces, and
+by default creates one identity-transform instance per part. Define analysis
+loads, boundaries and constraints through the native assembly API. Static job
+export uses `fe->export_inp("model.inp")`; unsupported mappings raise errors.
+
+### Pressure benchmark and debugging
+
+The bundled [pressure_test.cpp](example/cpp/pressure_test.cpp) additionally
+couples `surface_0_Head` to a reference point at (0, 0, 80). It applies pressure
+0.06 to `surface_1_All` and fixes `surface_0_Bottom`.
+
+The source currently selects **`cuda:0`**. For CPU execution, change `device` to
+`torch::Device("cpu")` and rebuild. Change `input` to select the C3D4 or C3D10
+mesh. Both paths use float64. The CUDA path initializes on CPU, transfers the
+model tensors, then solves with the existing layout.
 
 ```sh
 cmake -S . -B build/debug -DCMAKE_BUILD_TYPE=Debug
 cmake --build build/debug --config Debug --target pressure_test
 ```
 
-In VS Code, select the **Debug** build configuration and choose `pressure_test`
-as the CMake launch target. Set a breakpoint on `fe->solve()`, then use
-**CMake: Debug** to step into the kernel. The working directory is the repository
-root. Each run writes the model and result NPZ files beside the input mesh in
-`example/cpp/models/`. As in the Python benchmark, the terminal displays the
-Newton iteration table and INFO-level solver messages. The mesh's `.log` file
-also receives one DEBUG record per iteration with energy, residual and timings.
-[Example source](example/cpp/pressure_test.cpp)
+Run `build/debug/example/cpp/pressure_test` from the repository root with a
+single-configuration generator. With a multiconfiguration generator, use the
+executable in the `Debug` configuration subdirectory.
 
-## Quick start: INP model and static solve
+When using LibTorch from a PyTorch installation, activate its Conda environment
+or virtualenv before starting VS Code with `code .` from the repository root.
+CMake discovers LibTorch from that environment without machine-specific paths
+in the project settings. If VS Code is already running, close it first so the
+new process inherits the activated environment. After changing environments,
+run **CMake: Delete Cache and Reconfigure**.
 
-The following is the same construction pattern used by the pressure examples:
+Choose the **Debug** CMake configuration and the `pressure_test` launch target,
+then use **CMake: Debug**. The checked-in settings use the repository root as
+the working directory. Set a breakpoint on `fe->solve()` to enter the kernel.
 
-```python
-from pathlib import Path
+Each run writes `<mesh>_model.npz`, `<mesh>_results.npz` and `<mesh>.log` beside
+the input in `example/cpp/models/`. The terminal displays the Newton iteration
+table and INFO messages; the log also records DEBUG iteration details.
 
-import torch
-import torchfea
+## Architecture and persistence
 
-torch.set_default_dtype(torch.float64)
+The main call path is `FEAController → Assembly → StaticImplicitSolver → StaticResult`.
+The controller initializes the assembly before binding the same assembly to the
+solver. Parts own mesh and element data; instances share parts while retaining
+their own transforms and coordinate mappings.
 
-inp = torchfea.FEA_INP()
-inp.read_inp(Path("examples/models/C3D4.inp"))
+The assembly maps full redundant generalized coordinates (`RGC`) to the reduced
+free coordinates (`GC`). Constraints reconstruct coordinates in dependency
+order and merge residual/tangent contributions in reverse order. Boundaries
+mask prescribed degrees of freedom. Elements and loads provide the energy,
+force and sparse tangent contributions.
 
-fe = torchfea.from_inp(inp)
-fe.solver = torchfea.solver.StaticImplicitSolver(tol_error=1e-8)
+`FEAController::save_model` and `load_model` persist and restore native models;
+`StaticResult::save/load` handle results separately. Archives store model
+attributes and inheritance-based type identifiers. Model and result hashes
+support identity and compatibility checks. Custom native types register with
+`Serializable::register_subclass<T, Base>`; see the
+[persistence tests](tests/cpp/test_persistence.cpp) for registration examples.
 
-fe.assembly.add_load(
-    torchfea.loads.Pressure(
-        instance_name="final_model",
-        surface_set="surface_1_All",
-        pressure=0.06,
-    ),
-    name="pressure-1",
-)
-fe.assembly.add_boundary(
-    torchfea.boundarys.Boundary_Condition(
-        instance_name="final_model",
-        set_nodes_name="surface_0_Bottom",
-        indexDoF=[0, 1, 2],
-    ),
-    name="fixed-bottom",
-)
+## Tests
 
-result = fe.solve()
-print(result.converged, result.GC.shape)
+The default CTest suite covers INP, static assembly, loads, contact, solids,
+materials, rotations and sparse solvers, including missing-PARDISO fallback.
 
-fe.save_model("model.npz")
-result.save("result.npz")
+```sh
+ctest --test-dir build/native -C Release --output-on-failure
 ```
 
-The same `Assembly` API is used for reference points, coupling constraints,
-springs, contact, additional instances, materials, and boundary conditions.
-See [`docs/usage.md`](docs/usage.md) for complete examples.
+Tests are enabled by default through CMake's `BUILD_TESTING` option. Set
+`-DBUILD_TESTING=OFF` to build only the library and examples, or
+`-DTORCHFEA_BUILD_EXAMPLES=OFF` to omit the pressure example.
 
-## CAD construction from Python
-
-CAD is represented as a serializable feature history owned by
-`FEAController.cad`. The history is replayable and independent of the UI:
-
-```python
-from torchfea import FEAController
-from torchfea.cad import Box, Cylinder, Cut
-
-fe = FEAController()
-history = fe.cad.add_part("Part-1")
-
-history.add(Box("Box-1", dx=20, dy=10, dz=5))
-history.add(Cylinder("Cylinder-1", x=10, y=5, radius=2, dz=5))
-history.add(Cut("Cut-1", object_id="Box-1", tool_id="Cylinder-1"))
-
-# Generate a C3D4 Part with one global mesh size.
-part = fe.cad.mesh_part("Part-1", mesh_size=1.5)
-```
-
-Every feature is an explicit serializable class with a discoverable Python
-signature. The available operations are `Box`, `Wedge`, `Cylinder`, `Sphere`,
-`Cone`, `Torus`, `StepImport`, `Fuse`, `Cut`, `Intersect`, `Fragment`,
-`Translate`, `Rotate`, `Dilate`, and `Mirror`. `CADHistory` also provides typed
-convenience methods such as `add_box`, `cut`, and `rotate`.
-After meshing, attach the returned native `Part` to an `Assembly`, assign
-materials and density to its element blocks, add an `Instance`, and define the
-analysis conditions through the normal model API. The CAE UI performs these
-same kernel operations and saves the history through `FEAController.save_model`.
-
-## CAE workflow
-
-The graphical preprocessor and postprocessor are launched with
-`torchfea-ui`. The preprocessor supports:
-
-1. Gmsh/OCC geometry histories and Boolean features
-2. Part materials, density, node sets, element sets, and surfaces
-3. Reference points, instances, boundaries, couplings, and loads
-4. One project-wide mesh size and FE mesh generation
-5. Part/assembly geometry and mesh views with BREP picking
-6. Native model save, INP export, and STEP import/export
-
-The postprocessor can inspect all instances or one instance, display
-displacement, deformation-gradient, Green–Lagrange strain, Cauchy stress,
-Mises values, volume ratio, and strain energy, and export `.npz` or `.csv`
-results. Both CAD and mesh views provide standard camera views and section
-clipping.
-
-An `.npz` created from an INP model is treated as a discrete-mesh model: it
-retains the existing nodes, elements, sets, materials, loads, and constraints
-without inventing a CAD history or remeshing it. A CAD-created model retains
-its OCC history and can be rebuilt in the UI.
-
-See [`docs/cae_ui.md`](docs/cae_ui.md) for the complete CAE workflow and
-[`docs/materials.md`](docs/materials.md) for constitutive equations and
-small-strain parameter matching.
-
-## Persistence and result validation
-
-Use the controller serializer for a complete native model:
-
-```python
-import torchfea
-
-model = torchfea.load_model("model.npz")
-result = model.solve()
-```
-
-`FEAController.save_model` stores the assembly, discrete parts, CAD histories,
-materials, sets, loads, constraints, boundaries, and solver settings in the
-native torchfea representation. `StaticResult.save/load` and
-`DynamicResult.save/load` store solver results separately. Model and result
-archives carry a compact model check code; the UI rejects a result whose code
-or degree-of-freedom layout does not match the loaded model.
-
-## Repository layout
+## Repository layout and development rules
 
 ```text
-src/torchfea/
-├── controller.py       # model construction, solve, and serialization
-├── inp.py              # typed INP model and lossless parsing/writing
-├── converters/         # mappings between native and external models
-├── cad/                # Gmsh OCC history and meshing
-├── model/              # Assembly, Part, elements, materials, loads, BCs
-├── solver/             # static and dynamic solvers/results
-└── ui/                 # PySide6 + VTK CAE interface
-
-docs/                   # usage, architecture, solver, loads, and CAE guides
-examples/              # element, pressure, contact, dynamics, and sensitivity cases
+src/include/             # C++ declarations and model interfaces
+src/kernel/              # Matching implementations
+  converters/            # INP/native model mappings and job export
+  inp/                   # INP records, parsing and writing
+  model/                 # Parts, instances, elements, materials and conditions
+  solver/                # Sparse solver and static solve/result/sensitivity paths
+  detail/                # NPZ implementation helpers
+example/cpp/             # Native pressure benchmark and input meshes
+tests/cpp/               # C++ tests
+cmake/                   # LibTorch discovery
+thirdparty/              # Vendored native dependencies
+docs/                    # Development documentation
 ```
 
-Useful references:
-
-- [`docs/usage.md`](docs/usage.md) — Python model definition and solving
-- [`docs/cae_ui.md`](docs/cae_ui.md) — CAE pre/postprocessor workflow
-- [`docs/structure.md`](docs/structure.md) — package architecture and data flow
-- [`docs/solver.md`](docs/solver.md) — nonlinear and dynamic solver details
-- [`docs/loads.md`](docs/loads.md) — load interface and examples
-- [`docs/contact_performance.md`](docs/contact_performance.md) — contact memory optimization and time/memory benchmarks
-- [`docs/materials.md`](docs/materials.md) — material models, theory, and parameters
-- [`docs/elements/elements_types_CHN.md`](docs/elements/elements_types_CHN.md) — element formulas and integration rules
-- [`docs/elements/isoparametric_and_quadrature_CHN.md`](docs/elements/isoparametric_and_quadrature_CHN.md) — mapping and quadrature details
-
-## License and scope
-
-TorchFEA is research software. For production or safety-critical engineering
-use, validate the formulation, material parameters, mesh convergence, and
-solver settings for the target problem before relying on the results.
+See [CODING_RULES.md](docs/CODING_RULES.md) for C++ development conventions.
+Parameters use `p_`, members use `m_`, and access to the current object's nonstatic members
+uses `this->`. Preserve Tensor shapes, dtype, device, storage aliases, in-place
+updates and autograd lifetimes when modifying code.
