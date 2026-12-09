@@ -48,6 +48,11 @@ namespace torchfea::cpp
         /// @param[in] p_assembly Borrowed model reference; registrations retain their own native ownership.
         void set_assembly(const Assembly &p_assembly) const;
 
+        /// Returns the controller CAD model.
+        ///
+        /// @return Independent value or retained object reference.
+        CADModel get_cad() const;
+
         /// Copies the model identity, excluding load parameters, enabled flags and the solver.
         ///
         /// @return Independent value or retained object reference.

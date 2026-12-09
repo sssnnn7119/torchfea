@@ -4,6 +4,28 @@
 namespace torchfea::cpp
 {
     class Serializable;
+    class CADOperation;
+    class PrimitiveOperation;
+    class Box;
+    class Wedge;
+    class Cylinder;
+    class Sphere;
+    class Cone;
+    class Torus;
+    class StepImport;
+    class BooleanOperation;
+    class Fuse;
+    class Cut;
+    class Intersect;
+    class Fragment;
+    class TransformOperation;
+    class Translate;
+    class Rotate;
+    class Dilate;
+    class Mirror;
+    class CADSetDefinition;
+    class CADHistory;
+    class CADModel;
     class FEAController;
     class Assembly;
     class BaseSolver;

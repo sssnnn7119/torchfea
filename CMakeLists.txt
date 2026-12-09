@@ -97,6 +97,15 @@ endif()
 target_include_directories(torchfea_kernel SYSTEM PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/eigen")
 target_link_libraries(torchfea_kernel PUBLIC torch PRIVATE zip torchfea_zlib ${CMAKE_DL_LIBS})
 
+include(cmake/find_cad.cmake)
+if(TARGET torchfea_cad_sdk)
+    target_sources(torchfea_kernel PRIVATE
+        src/kernel/cad/operations.cpp src/kernel/cad/history.cpp src/kernel/cad/brep.cpp
+        src/kernel/cad/meshing.cpp src/kernel/cad/topology.cpp src/kernel/cad/archive.cpp)
+    target_compile_definitions(torchfea_kernel PUBLIC TORCHFEA_HAS_CAD=1)
+    target_link_libraries(torchfea_kernel PUBLIC torchfea_cad_sdk)
+endif()
+
 option(TORCHFEA_BUILD_EXAMPLES "Build the kernel and C API pressure examples" ON)
 option(TORCHFEA_BUILD_CAPI "Build the C99-compatible shared library" ON)
 option(TORCHFEA_BUILD_CPP "Build the C++ wrapper over the public C API" ON)

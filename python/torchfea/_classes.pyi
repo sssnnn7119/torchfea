@@ -16,6 +16,1254 @@ class Serializable(_Object):
         ...
 
 
+class CADOperation(Serializable):
+    """Shared CADOperation reference owned through the public C API."""
+    def get_id(self) -> str:
+        """Returns the id feature parameter."""
+        ...
+
+    @property
+    def id(self) -> str:
+        """Returns the id feature parameter."""
+        ...
+
+
+class PrimitiveOperation(CADOperation):
+    """Shared PrimitiveOperation reference owned through the public C API."""
+
+class Box(PrimitiveOperation):
+    """Shared Box reference owned through the public C API."""
+    def __init__(self, id: str, x: float = 0.0, y: float = 0.0, z: float = 0.0, dx: float = 20.0, dy: float = 10.0, dz: float = 5.0) -> None:
+        """Creates a Box object."""
+        ...
+
+    def get_x(self) -> float:
+        """Returns the x feature parameter."""
+        ...
+
+    def set_x(self, x: float) -> None:
+        """Updates the x feature parameter."""
+        ...
+
+    def get_y(self) -> float:
+        """Returns the y feature parameter."""
+        ...
+
+    def set_y(self, y: float) -> None:
+        """Updates the y feature parameter."""
+        ...
+
+    def get_z(self) -> float:
+        """Returns the z feature parameter."""
+        ...
+
+    def set_z(self, z: float) -> None:
+        """Updates the z feature parameter."""
+        ...
+
+    def get_dx(self) -> float:
+        """Returns the dx feature parameter."""
+        ...
+
+    def set_dx(self, dx: float) -> None:
+        """Updates the dx feature parameter."""
+        ...
+
+    def get_dy(self) -> float:
+        """Returns the dy feature parameter."""
+        ...
+
+    def set_dy(self, dy: float) -> None:
+        """Updates the dy feature parameter."""
+        ...
+
+    def get_dz(self) -> float:
+        """Returns the dz feature parameter."""
+        ...
+
+    def set_dz(self, dz: float) -> None:
+        """Updates the dz feature parameter."""
+        ...
+
+    @property
+    def x(self) -> float:
+        """Returns the x feature parameter."""
+        ...
+
+    @x.setter
+    def x(self, value: float) -> None: ...
+
+    @property
+    def y(self) -> float:
+        """Returns the y feature parameter."""
+        ...
+
+    @y.setter
+    def y(self, value: float) -> None: ...
+
+    @property
+    def z(self) -> float:
+        """Returns the z feature parameter."""
+        ...
+
+    @z.setter
+    def z(self, value: float) -> None: ...
+
+    @property
+    def dx(self) -> float:
+        """Returns the dx feature parameter."""
+        ...
+
+    @dx.setter
+    def dx(self, value: float) -> None: ...
+
+    @property
+    def dy(self) -> float:
+        """Returns the dy feature parameter."""
+        ...
+
+    @dy.setter
+    def dy(self, value: float) -> None: ...
+
+    @property
+    def dz(self) -> float:
+        """Returns the dz feature parameter."""
+        ...
+
+    @dz.setter
+    def dz(self, value: float) -> None: ...
+
+
+class Wedge(PrimitiveOperation):
+    """Shared Wedge reference owned through the public C API."""
+    def __init__(self, id: str, x: float = 0.0, y: float = 0.0, z: float = 0.0, dx: float = 20.0, dy: float = 10.0, dz: float = 5.0, ltx: float = 0.0) -> None:
+        """Creates a Wedge object."""
+        ...
+
+    def get_x(self) -> float:
+        """Returns the x feature parameter."""
+        ...
+
+    def set_x(self, x: float) -> None:
+        """Updates the x feature parameter."""
+        ...
+
+    def get_y(self) -> float:
+        """Returns the y feature parameter."""
+        ...
+
+    def set_y(self, y: float) -> None:
+        """Updates the y feature parameter."""
+        ...
+
+    def get_z(self) -> float:
+        """Returns the z feature parameter."""
+        ...
+
+    def set_z(self, z: float) -> None:
+        """Updates the z feature parameter."""
+        ...
+
+    def get_dx(self) -> float:
+        """Returns the dx feature parameter."""
+        ...
+
+    def set_dx(self, dx: float) -> None:
+        """Updates the dx feature parameter."""
+        ...
+
+    def get_dy(self) -> float:
+        """Returns the dy feature parameter."""
+        ...
+
+    def set_dy(self, dy: float) -> None:
+        """Updates the dy feature parameter."""
+        ...
+
+    def get_dz(self) -> float:
+        """Returns the dz feature parameter."""
+        ...
+
+    def set_dz(self, dz: float) -> None:
+        """Updates the dz feature parameter."""
+        ...
+
+    def get_ltx(self) -> float:
+        """Returns the ltx feature parameter."""
+        ...
+
+    def set_ltx(self, ltx: float) -> None:
+        """Updates the ltx feature parameter."""
+        ...
+
+    @property
+    def x(self) -> float:
+        """Returns the x feature parameter."""
+        ...
+
+    @x.setter
+    def x(self, value: float) -> None: ...
+
+    @property
+    def y(self) -> float:
+        """Returns the y feature parameter."""
+        ...
+
+    @y.setter
+    def y(self, value: float) -> None: ...
+
+    @property
+    def z(self) -> float:
+        """Returns the z feature parameter."""
+        ...
+
+    @z.setter
+    def z(self, value: float) -> None: ...
+
+    @property
+    def dx(self) -> float:
+        """Returns the dx feature parameter."""
+        ...
+
+    @dx.setter
+    def dx(self, value: float) -> None: ...
+
+    @property
+    def dy(self) -> float:
+        """Returns the dy feature parameter."""
+        ...
+
+    @dy.setter
+    def dy(self, value: float) -> None: ...
+
+    @property
+    def dz(self) -> float:
+        """Returns the dz feature parameter."""
+        ...
+
+    @dz.setter
+    def dz(self, value: float) -> None: ...
+
+    @property
+    def ltx(self) -> float:
+        """Returns the ltx feature parameter."""
+        ...
+
+    @ltx.setter
+    def ltx(self, value: float) -> None: ...
+
+
+class Cylinder(PrimitiveOperation):
+    """Shared Cylinder reference owned through the public C API."""
+    def __init__(self, id: str, x: float = 0.0, y: float = 0.0, z: float = 0.0, dx: float = 0.0, dy: float = 0.0, dz: float = 20.0, radius: float = 5.0) -> None:
+        """Creates a Cylinder object."""
+        ...
+
+    def get_x(self) -> float:
+        """Returns the x feature parameter."""
+        ...
+
+    def set_x(self, x: float) -> None:
+        """Updates the x feature parameter."""
+        ...
+
+    def get_y(self) -> float:
+        """Returns the y feature parameter."""
+        ...
+
+    def set_y(self, y: float) -> None:
+        """Updates the y feature parameter."""
+        ...
+
+    def get_z(self) -> float:
+        """Returns the z feature parameter."""
+        ...
+
+    def set_z(self, z: float) -> None:
+        """Updates the z feature parameter."""
+        ...
+
+    def get_dx(self) -> float:
+        """Returns the dx feature parameter."""
+        ...
+
+    def set_dx(self, dx: float) -> None:
+        """Updates the dx feature parameter."""
+        ...
+
+    def get_dy(self) -> float:
+        """Returns the dy feature parameter."""
+        ...
+
+    def set_dy(self, dy: float) -> None:
+        """Updates the dy feature parameter."""
+        ...
+
+    def get_dz(self) -> float:
+        """Returns the dz feature parameter."""
+        ...
+
+    def set_dz(self, dz: float) -> None:
+        """Updates the dz feature parameter."""
+        ...
+
+    def get_radius(self) -> float:
+        """Returns the radius feature parameter."""
+        ...
+
+    def set_radius(self, radius: float) -> None:
+        """Updates the radius feature parameter."""
+        ...
+
+    @property
+    def x(self) -> float:
+        """Returns the x feature parameter."""
+        ...
+
+    @x.setter
+    def x(self, value: float) -> None: ...
+
+    @property
+    def y(self) -> float:
+        """Returns the y feature parameter."""
+        ...
+
+    @y.setter
+    def y(self, value: float) -> None: ...
+
+    @property
+    def z(self) -> float:
+        """Returns the z feature parameter."""
+        ...
+
+    @z.setter
+    def z(self, value: float) -> None: ...
+
+    @property
+    def dx(self) -> float:
+        """Returns the dx feature parameter."""
+        ...
+
+    @dx.setter
+    def dx(self, value: float) -> None: ...
+
+    @property
+    def dy(self) -> float:
+        """Returns the dy feature parameter."""
+        ...
+
+    @dy.setter
+    def dy(self, value: float) -> None: ...
+
+    @property
+    def dz(self) -> float:
+        """Returns the dz feature parameter."""
+        ...
+
+    @dz.setter
+    def dz(self, value: float) -> None: ...
+
+    @property
+    def radius(self) -> float:
+        """Returns the radius feature parameter."""
+        ...
+
+    @radius.setter
+    def radius(self, value: float) -> None: ...
+
+
+class Sphere(PrimitiveOperation):
+    """Shared Sphere reference owned through the public C API."""
+    def __init__(self, id: str, x: float = 0.0, y: float = 0.0, z: float = 0.0, radius: float = 5.0) -> None:
+        """Creates a Sphere object."""
+        ...
+
+    def get_x(self) -> float:
+        """Returns the x feature parameter."""
+        ...
+
+    def set_x(self, x: float) -> None:
+        """Updates the x feature parameter."""
+        ...
+
+    def get_y(self) -> float:
+        """Returns the y feature parameter."""
+        ...
+
+    def set_y(self, y: float) -> None:
+        """Updates the y feature parameter."""
+        ...
+
+    def get_z(self) -> float:
+        """Returns the z feature parameter."""
+        ...
+
+    def set_z(self, z: float) -> None:
+        """Updates the z feature parameter."""
+        ...
+
+    def get_radius(self) -> float:
+        """Returns the radius feature parameter."""
+        ...
+
+    def set_radius(self, radius: float) -> None:
+        """Updates the radius feature parameter."""
+        ...
+
+    @property
+    def x(self) -> float:
+        """Returns the x feature parameter."""
+        ...
+
+    @x.setter
+    def x(self, value: float) -> None: ...
+
+    @property
+    def y(self) -> float:
+        """Returns the y feature parameter."""
+        ...
+
+    @y.setter
+    def y(self, value: float) -> None: ...
+
+    @property
+    def z(self) -> float:
+        """Returns the z feature parameter."""
+        ...
+
+    @z.setter
+    def z(self, value: float) -> None: ...
+
+    @property
+    def radius(self) -> float:
+        """Returns the radius feature parameter."""
+        ...
+
+    @radius.setter
+    def radius(self, value: float) -> None: ...
+
+
+class Cone(PrimitiveOperation):
+    """Shared Cone reference owned through the public C API."""
+    def __init__(self, id: str, x: float = 0.0, y: float = 0.0, z: float = 0.0, dx: float = 0.0, dy: float = 0.0, dz: float = 20.0, radius1: float = 5.0, radius2: float = 1.0) -> None:
+        """Creates a Cone object."""
+        ...
+
+    def get_x(self) -> float:
+        """Returns the x feature parameter."""
+        ...
+
+    def set_x(self, x: float) -> None:
+        """Updates the x feature parameter."""
+        ...
+
+    def get_y(self) -> float:
+        """Returns the y feature parameter."""
+        ...
+
+    def set_y(self, y: float) -> None:
+        """Updates the y feature parameter."""
+        ...
+
+    def get_z(self) -> float:
+        """Returns the z feature parameter."""
+        ...
+
+    def set_z(self, z: float) -> None:
+        """Updates the z feature parameter."""
+        ...
+
+    def get_dx(self) -> float:
+        """Returns the dx feature parameter."""
+        ...
+
+    def set_dx(self, dx: float) -> None:
+        """Updates the dx feature parameter."""
+        ...
+
+    def get_dy(self) -> float:
+        """Returns the dy feature parameter."""
+        ...
+
+    def set_dy(self, dy: float) -> None:
+        """Updates the dy feature parameter."""
+        ...
+
+    def get_dz(self) -> float:
+        """Returns the dz feature parameter."""
+        ...
+
+    def set_dz(self, dz: float) -> None:
+        """Updates the dz feature parameter."""
+        ...
+
+    def get_radius1(self) -> float:
+        """Returns the radius1 feature parameter."""
+        ...
+
+    def set_radius1(self, radius1: float) -> None:
+        """Updates the radius1 feature parameter."""
+        ...
+
+    def get_radius2(self) -> float:
+        """Returns the radius2 feature parameter."""
+        ...
+
+    def set_radius2(self, radius2: float) -> None:
+        """Updates the radius2 feature parameter."""
+        ...
+
+    @property
+    def x(self) -> float:
+        """Returns the x feature parameter."""
+        ...
+
+    @x.setter
+    def x(self, value: float) -> None: ...
+
+    @property
+    def y(self) -> float:
+        """Returns the y feature parameter."""
+        ...
+
+    @y.setter
+    def y(self, value: float) -> None: ...
+
+    @property
+    def z(self) -> float:
+        """Returns the z feature parameter."""
+        ...
+
+    @z.setter
+    def z(self, value: float) -> None: ...
+
+    @property
+    def dx(self) -> float:
+        """Returns the dx feature parameter."""
+        ...
+
+    @dx.setter
+    def dx(self, value: float) -> None: ...
+
+    @property
+    def dy(self) -> float:
+        """Returns the dy feature parameter."""
+        ...
+
+    @dy.setter
+    def dy(self, value: float) -> None: ...
+
+    @property
+    def dz(self) -> float:
+        """Returns the dz feature parameter."""
+        ...
+
+    @dz.setter
+    def dz(self, value: float) -> None: ...
+
+    @property
+    def radius1(self) -> float:
+        """Returns the radius1 feature parameter."""
+        ...
+
+    @radius1.setter
+    def radius1(self, value: float) -> None: ...
+
+    @property
+    def radius2(self) -> float:
+        """Returns the radius2 feature parameter."""
+        ...
+
+    @radius2.setter
+    def radius2(self, value: float) -> None: ...
+
+
+class Torus(PrimitiveOperation):
+    """Shared Torus reference owned through the public C API."""
+    def __init__(self, id: str, x: float = 0.0, y: float = 0.0, z: float = 0.0, major_radius: float = 8.0, minor_radius: float = 2.0) -> None:
+        """Creates a Torus object."""
+        ...
+
+    def get_x(self) -> float:
+        """Returns the x feature parameter."""
+        ...
+
+    def set_x(self, x: float) -> None:
+        """Updates the x feature parameter."""
+        ...
+
+    def get_y(self) -> float:
+        """Returns the y feature parameter."""
+        ...
+
+    def set_y(self, y: float) -> None:
+        """Updates the y feature parameter."""
+        ...
+
+    def get_z(self) -> float:
+        """Returns the z feature parameter."""
+        ...
+
+    def set_z(self, z: float) -> None:
+        """Updates the z feature parameter."""
+        ...
+
+    def get_major_radius(self) -> float:
+        """Returns the major_radius feature parameter."""
+        ...
+
+    def set_major_radius(self, major_radius: float) -> None:
+        """Updates the major_radius feature parameter."""
+        ...
+
+    def get_minor_radius(self) -> float:
+        """Returns the minor_radius feature parameter."""
+        ...
+
+    def set_minor_radius(self, minor_radius: float) -> None:
+        """Updates the minor_radius feature parameter."""
+        ...
+
+    @property
+    def x(self) -> float:
+        """Returns the x feature parameter."""
+        ...
+
+    @x.setter
+    def x(self, value: float) -> None: ...
+
+    @property
+    def y(self) -> float:
+        """Returns the y feature parameter."""
+        ...
+
+    @y.setter
+    def y(self, value: float) -> None: ...
+
+    @property
+    def z(self) -> float:
+        """Returns the z feature parameter."""
+        ...
+
+    @z.setter
+    def z(self, value: float) -> None: ...
+
+    @property
+    def major_radius(self) -> float:
+        """Returns the major_radius feature parameter."""
+        ...
+
+    @major_radius.setter
+    def major_radius(self, value: float) -> None: ...
+
+    @property
+    def minor_radius(self) -> float:
+        """Returns the minor_radius feature parameter."""
+        ...
+
+    @minor_radius.setter
+    def minor_radius(self, value: float) -> None: ...
+
+
+class StepImport(PrimitiveOperation):
+    """Shared StepImport reference owned through the public C API."""
+    def __init__(self, id: str, filename: str, data: str) -> None:
+        """Creates a StepImport object."""
+        ...
+
+    def get_filename(self) -> str:
+        """Returns the filename feature parameter."""
+        ...
+
+    def get_data(self) -> str:
+        """Returns the data feature parameter."""
+        ...
+
+    @property
+    def filename(self) -> str:
+        """Returns the filename feature parameter."""
+        ...
+
+    @property
+    def data(self) -> str:
+        """Returns the data feature parameter."""
+        ...
+
+
+class BooleanOperation(CADOperation):
+    """Shared BooleanOperation reference owned through the public C API."""
+    def get_object_id(self) -> str:
+        """Returns the object_id feature parameter."""
+        ...
+
+    def get_tool_id(self) -> str:
+        """Returns the tool_id feature parameter."""
+        ...
+
+    @property
+    def object_id(self) -> str:
+        """Returns the object_id feature parameter."""
+        ...
+
+    @property
+    def tool_id(self) -> str:
+        """Returns the tool_id feature parameter."""
+        ...
+
+
+class Fuse(BooleanOperation):
+    """Shared Fuse reference owned through the public C API."""
+    def __init__(self, id: str, object_id: str, tool_id: str) -> None:
+        """Creates a Fuse object."""
+        ...
+
+
+class Cut(BooleanOperation):
+    """Shared Cut reference owned through the public C API."""
+    def __init__(self, id: str, object_id: str, tool_id: str) -> None:
+        """Creates a Cut object."""
+        ...
+
+
+class Intersect(BooleanOperation):
+    """Shared Intersect reference owned through the public C API."""
+    def __init__(self, id: str, object_id: str, tool_id: str) -> None:
+        """Creates a Intersect object."""
+        ...
+
+
+class Fragment(BooleanOperation):
+    """Shared Fragment reference owned through the public C API."""
+    def __init__(self, id: str, object_id: str, tool_id: str) -> None:
+        """Creates a Fragment object."""
+        ...
+
+
+class TransformOperation(CADOperation):
+    """Shared TransformOperation reference owned through the public C API."""
+    def get_input_id(self) -> str:
+        """Returns the input_id feature parameter."""
+        ...
+
+    @property
+    def input_id(self) -> str:
+        """Returns the input_id feature parameter."""
+        ...
+
+
+class Translate(TransformOperation):
+    """Shared Translate reference owned through the public C API."""
+    def __init__(self, id: str, input_id: str, dx: float = 5.0, dy: float = 0.0, dz: float = 0.0) -> None:
+        """Creates a Translate object."""
+        ...
+
+    def get_dx(self) -> float:
+        """Returns the dx feature parameter."""
+        ...
+
+    def set_dx(self, dx: float) -> None:
+        """Updates the dx feature parameter."""
+        ...
+
+    def get_dy(self) -> float:
+        """Returns the dy feature parameter."""
+        ...
+
+    def set_dy(self, dy: float) -> None:
+        """Updates the dy feature parameter."""
+        ...
+
+    def get_dz(self) -> float:
+        """Returns the dz feature parameter."""
+        ...
+
+    def set_dz(self, dz: float) -> None:
+        """Updates the dz feature parameter."""
+        ...
+
+    @property
+    def dx(self) -> float:
+        """Returns the dx feature parameter."""
+        ...
+
+    @dx.setter
+    def dx(self, value: float) -> None: ...
+
+    @property
+    def dy(self) -> float:
+        """Returns the dy feature parameter."""
+        ...
+
+    @dy.setter
+    def dy(self, value: float) -> None: ...
+
+    @property
+    def dz(self) -> float:
+        """Returns the dz feature parameter."""
+        ...
+
+    @dz.setter
+    def dz(self, value: float) -> None: ...
+
+
+class Rotate(TransformOperation):
+    """Shared Rotate reference owned through the public C API."""
+    def __init__(self, id: str, input_id: str, x: float = 0.0, y: float = 0.0, z: float = 0.0, ax: float = 0.0, ay: float = 0.0, az: float = 1.0, angle: float = 1.5707963267948966) -> None:
+        """Creates a Rotate object."""
+        ...
+
+    def get_x(self) -> float:
+        """Returns the x feature parameter."""
+        ...
+
+    def set_x(self, x: float) -> None:
+        """Updates the x feature parameter."""
+        ...
+
+    def get_y(self) -> float:
+        """Returns the y feature parameter."""
+        ...
+
+    def set_y(self, y: float) -> None:
+        """Updates the y feature parameter."""
+        ...
+
+    def get_z(self) -> float:
+        """Returns the z feature parameter."""
+        ...
+
+    def set_z(self, z: float) -> None:
+        """Updates the z feature parameter."""
+        ...
+
+    def get_ax(self) -> float:
+        """Returns the ax feature parameter."""
+        ...
+
+    def set_ax(self, ax: float) -> None:
+        """Updates the ax feature parameter."""
+        ...
+
+    def get_ay(self) -> float:
+        """Returns the ay feature parameter."""
+        ...
+
+    def set_ay(self, ay: float) -> None:
+        """Updates the ay feature parameter."""
+        ...
+
+    def get_az(self) -> float:
+        """Returns the az feature parameter."""
+        ...
+
+    def set_az(self, az: float) -> None:
+        """Updates the az feature parameter."""
+        ...
+
+    def get_angle(self) -> float:
+        """Returns the angle feature parameter."""
+        ...
+
+    def set_angle(self, angle: float) -> None:
+        """Updates the angle feature parameter."""
+        ...
+
+    @property
+    def x(self) -> float:
+        """Returns the x feature parameter."""
+        ...
+
+    @x.setter
+    def x(self, value: float) -> None: ...
+
+    @property
+    def y(self) -> float:
+        """Returns the y feature parameter."""
+        ...
+
+    @y.setter
+    def y(self, value: float) -> None: ...
+
+    @property
+    def z(self) -> float:
+        """Returns the z feature parameter."""
+        ...
+
+    @z.setter
+    def z(self, value: float) -> None: ...
+
+    @property
+    def ax(self) -> float:
+        """Returns the ax feature parameter."""
+        ...
+
+    @ax.setter
+    def ax(self, value: float) -> None: ...
+
+    @property
+    def ay(self) -> float:
+        """Returns the ay feature parameter."""
+        ...
+
+    @ay.setter
+    def ay(self, value: float) -> None: ...
+
+    @property
+    def az(self) -> float:
+        """Returns the az feature parameter."""
+        ...
+
+    @az.setter
+    def az(self, value: float) -> None: ...
+
+    @property
+    def angle(self) -> float:
+        """Returns the angle feature parameter."""
+        ...
+
+    @angle.setter
+    def angle(self, value: float) -> None: ...
+
+
+class Dilate(TransformOperation):
+    """Shared Dilate reference owned through the public C API."""
+    def __init__(self, id: str, input_id: str, x: float = 0.0, y: float = 0.0, z: float = 0.0, sx: float = 1.0, sy: float = 1.0, sz: float = 1.0) -> None:
+        """Creates a Dilate object."""
+        ...
+
+    def get_x(self) -> float:
+        """Returns the x feature parameter."""
+        ...
+
+    def set_x(self, x: float) -> None:
+        """Updates the x feature parameter."""
+        ...
+
+    def get_y(self) -> float:
+        """Returns the y feature parameter."""
+        ...
+
+    def set_y(self, y: float) -> None:
+        """Updates the y feature parameter."""
+        ...
+
+    def get_z(self) -> float:
+        """Returns the z feature parameter."""
+        ...
+
+    def set_z(self, z: float) -> None:
+        """Updates the z feature parameter."""
+        ...
+
+    def get_sx(self) -> float:
+        """Returns the sx feature parameter."""
+        ...
+
+    def set_sx(self, sx: float) -> None:
+        """Updates the sx feature parameter."""
+        ...
+
+    def get_sy(self) -> float:
+        """Returns the sy feature parameter."""
+        ...
+
+    def set_sy(self, sy: float) -> None:
+        """Updates the sy feature parameter."""
+        ...
+
+    def get_sz(self) -> float:
+        """Returns the sz feature parameter."""
+        ...
+
+    def set_sz(self, sz: float) -> None:
+        """Updates the sz feature parameter."""
+        ...
+
+    @property
+    def x(self) -> float:
+        """Returns the x feature parameter."""
+        ...
+
+    @x.setter
+    def x(self, value: float) -> None: ...
+
+    @property
+    def y(self) -> float:
+        """Returns the y feature parameter."""
+        ...
+
+    @y.setter
+    def y(self, value: float) -> None: ...
+
+    @property
+    def z(self) -> float:
+        """Returns the z feature parameter."""
+        ...
+
+    @z.setter
+    def z(self, value: float) -> None: ...
+
+    @property
+    def sx(self) -> float:
+        """Returns the sx feature parameter."""
+        ...
+
+    @sx.setter
+    def sx(self, value: float) -> None: ...
+
+    @property
+    def sy(self) -> float:
+        """Returns the sy feature parameter."""
+        ...
+
+    @sy.setter
+    def sy(self, value: float) -> None: ...
+
+    @property
+    def sz(self) -> float:
+        """Returns the sz feature parameter."""
+        ...
+
+    @sz.setter
+    def sz(self, value: float) -> None: ...
+
+
+class Mirror(TransformOperation):
+    """Shared Mirror reference owned through the public C API."""
+    def __init__(self, id: str, input_id: str, a: float = 1.0, b: float = 0.0, c: float = 0.0, d: float = 0.0) -> None:
+        """Creates a Mirror object."""
+        ...
+
+    def get_a(self) -> float:
+        """Returns the a feature parameter."""
+        ...
+
+    def set_a(self, a: float) -> None:
+        """Updates the a feature parameter."""
+        ...
+
+    def get_b(self) -> float:
+        """Returns the b feature parameter."""
+        ...
+
+    def set_b(self, b: float) -> None:
+        """Updates the b feature parameter."""
+        ...
+
+    def get_c(self) -> float:
+        """Returns the c feature parameter."""
+        ...
+
+    def set_c(self, c: float) -> None:
+        """Updates the c feature parameter."""
+        ...
+
+    def get_d(self) -> float:
+        """Returns the d feature parameter."""
+        ...
+
+    def set_d(self, d: float) -> None:
+        """Updates the d feature parameter."""
+        ...
+
+    @property
+    def a(self) -> float:
+        """Returns the a feature parameter."""
+        ...
+
+    @a.setter
+    def a(self, value: float) -> None: ...
+
+    @property
+    def b(self) -> float:
+        """Returns the b feature parameter."""
+        ...
+
+    @b.setter
+    def b(self, value: float) -> None: ...
+
+    @property
+    def c(self) -> float:
+        """Returns the c feature parameter."""
+        ...
+
+    @c.setter
+    def c(self, value: float) -> None: ...
+
+    @property
+    def d(self) -> float:
+        """Returns the d feature parameter."""
+        ...
+
+    @d.setter
+    def d(self, value: float) -> None: ...
+
+
+class CADSetDefinition(Serializable):
+    """Shared CADSetDefinition reference owned through the public C API."""
+    def __init__(self, name: str, kind: str, selector: str) -> None:
+        """Creates a CADSetDefinition object."""
+        ...
+
+    def get_name(self) -> str:
+        """Returns the CAD set name."""
+        ...
+
+    def get_kind(self) -> str:
+        """Returns the CAD set kind."""
+        ...
+
+    def get_selector(self) -> str:
+        """Returns the CAD set selector."""
+        ...
+
+    @property
+    def name(self) -> str:
+        """Returns the CAD set name."""
+        ...
+
+    @property
+    def kind(self) -> str:
+        """Returns the CAD set kind."""
+        ...
+
+    @property
+    def selector(self) -> str:
+        """Returns the CAD set selector."""
+        ...
+
+
+class CADHistory(Serializable):
+    """Shared CADHistory reference owned through the public C API."""
+    def __init__(self) -> None:
+        """Creates a CADHistory object."""
+        ...
+
+    def add_box(self, x: float = 0.0, y: float = 0.0, z: float = 0.0, dx: float = 20.0, dy: float = 10.0, dz: float = 5.0) -> Box:
+        """Appends a Box feature."""
+        ...
+
+    def add_wedge(self, x: float = 0.0, y: float = 0.0, z: float = 0.0, dx: float = 20.0, dy: float = 10.0, dz: float = 5.0, ltx: float = 0.0) -> Wedge:
+        """Appends a Wedge feature."""
+        ...
+
+    def add_cylinder(self, x: float = 0.0, y: float = 0.0, z: float = 0.0, dx: float = 0.0, dy: float = 0.0, dz: float = 20.0, radius: float = 5.0) -> Cylinder:
+        """Appends a Cylinder feature."""
+        ...
+
+    def add_sphere(self, x: float = 0.0, y: float = 0.0, z: float = 0.0, radius: float = 5.0) -> Sphere:
+        """Appends a Sphere feature."""
+        ...
+
+    def add_cone(self, x: float = 0.0, y: float = 0.0, z: float = 0.0, dx: float = 0.0, dy: float = 0.0, dz: float = 20.0, radius1: float = 5.0, radius2: float = 1.0) -> Cone:
+        """Appends a Cone feature."""
+        ...
+
+    def add_torus(self, x: float = 0.0, y: float = 0.0, z: float = 0.0, major_radius: float = 8.0, minor_radius: float = 2.0) -> Torus:
+        """Appends a Torus feature."""
+        ...
+
+    def fuse(self, object_id: str, tool_id: str) -> Fuse:
+        """Appends a Fuse feature."""
+        ...
+
+    def cut(self, object_id: str, tool_id: str) -> Cut:
+        """Appends a Cut feature."""
+        ...
+
+    def intersect(self, object_id: str, tool_id: str) -> Intersect:
+        """Appends a Intersect feature."""
+        ...
+
+    def fragment(self, object_id: str, tool_id: str) -> Fragment:
+        """Appends a Fragment feature."""
+        ...
+
+    def translate(self, input_id: str, dx: float = 5.0, dy: float = 0.0, dz: float = 0.0) -> Translate:
+        """Appends a Translate feature."""
+        ...
+
+    def rotate(self, input_id: str, x: float = 0.0, y: float = 0.0, z: float = 0.0, ax: float = 0.0, ay: float = 0.0, az: float = 1.0, angle: float = 1.5707963267948966) -> Rotate:
+        """Appends a Rotate feature."""
+        ...
+
+    def dilate(self, input_id: str, x: float = 0.0, y: float = 0.0, z: float = 0.0, sx: float = 1.0, sy: float = 1.0, sz: float = 1.0) -> Dilate:
+        """Appends a Dilate feature."""
+        ...
+
+    def mirror(self, input_id: str, a: float = 1.0, b: float = 0.0, c: float = 0.0, d: float = 0.0) -> Mirror:
+        """Appends a Mirror feature."""
+        ...
+
+    def import_step(self, path: str | PathLike[str]) -> StepImport:
+        """Embeds a STEP file in the history."""
+        ...
+
+    def export_step(self, path: str | PathLike[str]) -> None:
+        """Writes the final CAD solids as STEP."""
+        ...
+
+    def mesh(self, mesh_size: float) -> Part:
+        """Generates a tetrahedral analysis part."""
+        ...
+
+    def add(self, operation: CADOperation) -> CADOperation:
+        """Appends a feature with an explicit identifier."""
+        ...
+
+    def set_set(self, name: str, kind: str, selector: str) -> CADSetDefinition:
+        """Creates or replaces a named topology selection."""
+        ...
+
+    def remove_set(self, name: str, kind: str) -> None:
+        """Removes a topology selection."""
+        ...
+
+    def operation_at(self, index: int) -> CADOperation:
+        """Returns the operation at a zero-based history index."""
+        ...
+
+    def get_operation_count(self) -> int:
+        """Returns the number of features."""
+        ...
+
+    def preview_json(self) -> str:
+        """Returns the face-wise OCC display triangulation as JSON."""
+        ...
+
+    @property
+    def operation_count(self) -> int:
+        """Returns the number of features."""
+        ...
+
+
+class CADModel(Serializable):
+    """Shared CADModel reference owned through the public C API."""
+    def __init__(self) -> None:
+        """Creates a CADModel object."""
+        ...
+
+    def add_part(self, name: str) -> CADHistory:
+        """Accesses the named CAD history."""
+        ...
+
+    def get_part(self, name: str) -> CADHistory:
+        """Accesses the named CAD history."""
+        ...
+
+    def delete_part(self, name: str) -> None:
+        """Accesses the named CAD history."""
+        ...
+
+    def set_part(self, name: str, history: CADHistory) -> CADHistory:
+        """Replaces a named CAD history."""
+        ...
+
+    def mesh_part(self, name: str, mesh_size: float) -> Part:
+        """Generates a tetrahedral analysis part."""
+        ...
+
+
 class FEAController(Serializable):
     """Shared FEAController reference owned through the public C API."""
     def __init__(self) -> None:
@@ -67,6 +1315,10 @@ class FEAController(Serializable):
         """Exports the undeformed static model using default increment settings."""
         ...
 
+    def get_cad(self) -> CADModel:
+        """Returns the controller CAD model."""
+        ...
+
     @property
     def assembly(self) -> Assembly:
         """Retains the controller assembly."""
@@ -86,6 +1338,11 @@ class FEAController(Serializable):
     @property
     def model_hash(self) -> str:
         """Copies the model identity, excluding load parameters, enabled flags and the solver."""
+        ...
+
+    @property
+    def cad(self) -> CADModel:
+        """Returns the controller CAD model."""
         ...
 
 

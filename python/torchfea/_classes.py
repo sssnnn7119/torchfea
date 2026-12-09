@@ -12,6 +12,837 @@ class Serializable(_Object):
     class_name = property(get_class_name)
 
 
+class CADOperation(Serializable):
+    """Shared CADOperation reference owned through the public C API."""
+    def get_id(self):
+        """Returns the id feature parameter."""
+        return _invoke('torchfea_function_CADOperation_get_id', self)
+
+    id = property(get_id)
+
+
+class PrimitiveOperation(CADOperation):
+    """Shared PrimitiveOperation reference owned through the public C API."""
+
+
+class Box(PrimitiveOperation):
+    """Shared Box reference owned through the public C API."""
+    def __init__(self, id, x=0.0, y=0.0, z=0.0, dx=20.0, dy=10.0, dz=5.0):
+        """Creates a Box object."""
+        self.m_handle = _invoke('torchfea_create_box', id, x, y, z, dx, dy, dz).m_handle
+
+    def get_x(self):
+        """Returns the x feature parameter."""
+        return _invoke('torchfea_function_Box_get_x', self)
+
+    def set_x(self, x):
+        """Updates the x feature parameter."""
+        return _invoke('torchfea_function_Box_set_x', self, x)
+
+    def get_y(self):
+        """Returns the y feature parameter."""
+        return _invoke('torchfea_function_Box_get_y', self)
+
+    def set_y(self, y):
+        """Updates the y feature parameter."""
+        return _invoke('torchfea_function_Box_set_y', self, y)
+
+    def get_z(self):
+        """Returns the z feature parameter."""
+        return _invoke('torchfea_function_Box_get_z', self)
+
+    def set_z(self, z):
+        """Updates the z feature parameter."""
+        return _invoke('torchfea_function_Box_set_z', self, z)
+
+    def get_dx(self):
+        """Returns the dx feature parameter."""
+        return _invoke('torchfea_function_Box_get_dx', self)
+
+    def set_dx(self, dx):
+        """Updates the dx feature parameter."""
+        return _invoke('torchfea_function_Box_set_dx', self, dx)
+
+    def get_dy(self):
+        """Returns the dy feature parameter."""
+        return _invoke('torchfea_function_Box_get_dy', self)
+
+    def set_dy(self, dy):
+        """Updates the dy feature parameter."""
+        return _invoke('torchfea_function_Box_set_dy', self, dy)
+
+    def get_dz(self):
+        """Returns the dz feature parameter."""
+        return _invoke('torchfea_function_Box_get_dz', self)
+
+    def set_dz(self, dz):
+        """Updates the dz feature parameter."""
+        return _invoke('torchfea_function_Box_set_dz', self, dz)
+
+    x = property(get_x, set_x)
+    y = property(get_y, set_y)
+    z = property(get_z, set_z)
+    dx = property(get_dx, set_dx)
+    dy = property(get_dy, set_dy)
+    dz = property(get_dz, set_dz)
+
+
+class Wedge(PrimitiveOperation):
+    """Shared Wedge reference owned through the public C API."""
+    def __init__(self, id, x=0.0, y=0.0, z=0.0, dx=20.0, dy=10.0, dz=5.0, ltx=0.0):
+        """Creates a Wedge object."""
+        self.m_handle = _invoke('torchfea_create_wedge', id, x, y, z, dx, dy, dz, ltx).m_handle
+
+    def get_x(self):
+        """Returns the x feature parameter."""
+        return _invoke('torchfea_function_Wedge_get_x', self)
+
+    def set_x(self, x):
+        """Updates the x feature parameter."""
+        return _invoke('torchfea_function_Wedge_set_x', self, x)
+
+    def get_y(self):
+        """Returns the y feature parameter."""
+        return _invoke('torchfea_function_Wedge_get_y', self)
+
+    def set_y(self, y):
+        """Updates the y feature parameter."""
+        return _invoke('torchfea_function_Wedge_set_y', self, y)
+
+    def get_z(self):
+        """Returns the z feature parameter."""
+        return _invoke('torchfea_function_Wedge_get_z', self)
+
+    def set_z(self, z):
+        """Updates the z feature parameter."""
+        return _invoke('torchfea_function_Wedge_set_z', self, z)
+
+    def get_dx(self):
+        """Returns the dx feature parameter."""
+        return _invoke('torchfea_function_Wedge_get_dx', self)
+
+    def set_dx(self, dx):
+        """Updates the dx feature parameter."""
+        return _invoke('torchfea_function_Wedge_set_dx', self, dx)
+
+    def get_dy(self):
+        """Returns the dy feature parameter."""
+        return _invoke('torchfea_function_Wedge_get_dy', self)
+
+    def set_dy(self, dy):
+        """Updates the dy feature parameter."""
+        return _invoke('torchfea_function_Wedge_set_dy', self, dy)
+
+    def get_dz(self):
+        """Returns the dz feature parameter."""
+        return _invoke('torchfea_function_Wedge_get_dz', self)
+
+    def set_dz(self, dz):
+        """Updates the dz feature parameter."""
+        return _invoke('torchfea_function_Wedge_set_dz', self, dz)
+
+    def get_ltx(self):
+        """Returns the ltx feature parameter."""
+        return _invoke('torchfea_function_Wedge_get_ltx', self)
+
+    def set_ltx(self, ltx):
+        """Updates the ltx feature parameter."""
+        return _invoke('torchfea_function_Wedge_set_ltx', self, ltx)
+
+    x = property(get_x, set_x)
+    y = property(get_y, set_y)
+    z = property(get_z, set_z)
+    dx = property(get_dx, set_dx)
+    dy = property(get_dy, set_dy)
+    dz = property(get_dz, set_dz)
+    ltx = property(get_ltx, set_ltx)
+
+
+class Cylinder(PrimitiveOperation):
+    """Shared Cylinder reference owned through the public C API."""
+    def __init__(self, id, x=0.0, y=0.0, z=0.0, dx=0.0, dy=0.0, dz=20.0, radius=5.0):
+        """Creates a Cylinder object."""
+        self.m_handle = _invoke('torchfea_create_cylinder', id, x, y, z, dx, dy, dz, radius).m_handle
+
+    def get_x(self):
+        """Returns the x feature parameter."""
+        return _invoke('torchfea_function_Cylinder_get_x', self)
+
+    def set_x(self, x):
+        """Updates the x feature parameter."""
+        return _invoke('torchfea_function_Cylinder_set_x', self, x)
+
+    def get_y(self):
+        """Returns the y feature parameter."""
+        return _invoke('torchfea_function_Cylinder_get_y', self)
+
+    def set_y(self, y):
+        """Updates the y feature parameter."""
+        return _invoke('torchfea_function_Cylinder_set_y', self, y)
+
+    def get_z(self):
+        """Returns the z feature parameter."""
+        return _invoke('torchfea_function_Cylinder_get_z', self)
+
+    def set_z(self, z):
+        """Updates the z feature parameter."""
+        return _invoke('torchfea_function_Cylinder_set_z', self, z)
+
+    def get_dx(self):
+        """Returns the dx feature parameter."""
+        return _invoke('torchfea_function_Cylinder_get_dx', self)
+
+    def set_dx(self, dx):
+        """Updates the dx feature parameter."""
+        return _invoke('torchfea_function_Cylinder_set_dx', self, dx)
+
+    def get_dy(self):
+        """Returns the dy feature parameter."""
+        return _invoke('torchfea_function_Cylinder_get_dy', self)
+
+    def set_dy(self, dy):
+        """Updates the dy feature parameter."""
+        return _invoke('torchfea_function_Cylinder_set_dy', self, dy)
+
+    def get_dz(self):
+        """Returns the dz feature parameter."""
+        return _invoke('torchfea_function_Cylinder_get_dz', self)
+
+    def set_dz(self, dz):
+        """Updates the dz feature parameter."""
+        return _invoke('torchfea_function_Cylinder_set_dz', self, dz)
+
+    def get_radius(self):
+        """Returns the radius feature parameter."""
+        return _invoke('torchfea_function_Cylinder_get_radius', self)
+
+    def set_radius(self, radius):
+        """Updates the radius feature parameter."""
+        return _invoke('torchfea_function_Cylinder_set_radius', self, radius)
+
+    x = property(get_x, set_x)
+    y = property(get_y, set_y)
+    z = property(get_z, set_z)
+    dx = property(get_dx, set_dx)
+    dy = property(get_dy, set_dy)
+    dz = property(get_dz, set_dz)
+    radius = property(get_radius, set_radius)
+
+
+class Sphere(PrimitiveOperation):
+    """Shared Sphere reference owned through the public C API."""
+    def __init__(self, id, x=0.0, y=0.0, z=0.0, radius=5.0):
+        """Creates a Sphere object."""
+        self.m_handle = _invoke('torchfea_create_sphere', id, x, y, z, radius).m_handle
+
+    def get_x(self):
+        """Returns the x feature parameter."""
+        return _invoke('torchfea_function_Sphere_get_x', self)
+
+    def set_x(self, x):
+        """Updates the x feature parameter."""
+        return _invoke('torchfea_function_Sphere_set_x', self, x)
+
+    def get_y(self):
+        """Returns the y feature parameter."""
+        return _invoke('torchfea_function_Sphere_get_y', self)
+
+    def set_y(self, y):
+        """Updates the y feature parameter."""
+        return _invoke('torchfea_function_Sphere_set_y', self, y)
+
+    def get_z(self):
+        """Returns the z feature parameter."""
+        return _invoke('torchfea_function_Sphere_get_z', self)
+
+    def set_z(self, z):
+        """Updates the z feature parameter."""
+        return _invoke('torchfea_function_Sphere_set_z', self, z)
+
+    def get_radius(self):
+        """Returns the radius feature parameter."""
+        return _invoke('torchfea_function_Sphere_get_radius', self)
+
+    def set_radius(self, radius):
+        """Updates the radius feature parameter."""
+        return _invoke('torchfea_function_Sphere_set_radius', self, radius)
+
+    x = property(get_x, set_x)
+    y = property(get_y, set_y)
+    z = property(get_z, set_z)
+    radius = property(get_radius, set_radius)
+
+
+class Cone(PrimitiveOperation):
+    """Shared Cone reference owned through the public C API."""
+    def __init__(self, id, x=0.0, y=0.0, z=0.0, dx=0.0, dy=0.0, dz=20.0, radius1=5.0, radius2=1.0):
+        """Creates a Cone object."""
+        self.m_handle = _invoke('torchfea_create_cone', id, x, y, z, dx, dy, dz, radius1, radius2).m_handle
+
+    def get_x(self):
+        """Returns the x feature parameter."""
+        return _invoke('torchfea_function_Cone_get_x', self)
+
+    def set_x(self, x):
+        """Updates the x feature parameter."""
+        return _invoke('torchfea_function_Cone_set_x', self, x)
+
+    def get_y(self):
+        """Returns the y feature parameter."""
+        return _invoke('torchfea_function_Cone_get_y', self)
+
+    def set_y(self, y):
+        """Updates the y feature parameter."""
+        return _invoke('torchfea_function_Cone_set_y', self, y)
+
+    def get_z(self):
+        """Returns the z feature parameter."""
+        return _invoke('torchfea_function_Cone_get_z', self)
+
+    def set_z(self, z):
+        """Updates the z feature parameter."""
+        return _invoke('torchfea_function_Cone_set_z', self, z)
+
+    def get_dx(self):
+        """Returns the dx feature parameter."""
+        return _invoke('torchfea_function_Cone_get_dx', self)
+
+    def set_dx(self, dx):
+        """Updates the dx feature parameter."""
+        return _invoke('torchfea_function_Cone_set_dx', self, dx)
+
+    def get_dy(self):
+        """Returns the dy feature parameter."""
+        return _invoke('torchfea_function_Cone_get_dy', self)
+
+    def set_dy(self, dy):
+        """Updates the dy feature parameter."""
+        return _invoke('torchfea_function_Cone_set_dy', self, dy)
+
+    def get_dz(self):
+        """Returns the dz feature parameter."""
+        return _invoke('torchfea_function_Cone_get_dz', self)
+
+    def set_dz(self, dz):
+        """Updates the dz feature parameter."""
+        return _invoke('torchfea_function_Cone_set_dz', self, dz)
+
+    def get_radius1(self):
+        """Returns the radius1 feature parameter."""
+        return _invoke('torchfea_function_Cone_get_radius1', self)
+
+    def set_radius1(self, radius1):
+        """Updates the radius1 feature parameter."""
+        return _invoke('torchfea_function_Cone_set_radius1', self, radius1)
+
+    def get_radius2(self):
+        """Returns the radius2 feature parameter."""
+        return _invoke('torchfea_function_Cone_get_radius2', self)
+
+    def set_radius2(self, radius2):
+        """Updates the radius2 feature parameter."""
+        return _invoke('torchfea_function_Cone_set_radius2', self, radius2)
+
+    x = property(get_x, set_x)
+    y = property(get_y, set_y)
+    z = property(get_z, set_z)
+    dx = property(get_dx, set_dx)
+    dy = property(get_dy, set_dy)
+    dz = property(get_dz, set_dz)
+    radius1 = property(get_radius1, set_radius1)
+    radius2 = property(get_radius2, set_radius2)
+
+
+class Torus(PrimitiveOperation):
+    """Shared Torus reference owned through the public C API."""
+    def __init__(self, id, x=0.0, y=0.0, z=0.0, major_radius=8.0, minor_radius=2.0):
+        """Creates a Torus object."""
+        self.m_handle = _invoke('torchfea_create_torus', id, x, y, z, major_radius, minor_radius).m_handle
+
+    def get_x(self):
+        """Returns the x feature parameter."""
+        return _invoke('torchfea_function_Torus_get_x', self)
+
+    def set_x(self, x):
+        """Updates the x feature parameter."""
+        return _invoke('torchfea_function_Torus_set_x', self, x)
+
+    def get_y(self):
+        """Returns the y feature parameter."""
+        return _invoke('torchfea_function_Torus_get_y', self)
+
+    def set_y(self, y):
+        """Updates the y feature parameter."""
+        return _invoke('torchfea_function_Torus_set_y', self, y)
+
+    def get_z(self):
+        """Returns the z feature parameter."""
+        return _invoke('torchfea_function_Torus_get_z', self)
+
+    def set_z(self, z):
+        """Updates the z feature parameter."""
+        return _invoke('torchfea_function_Torus_set_z', self, z)
+
+    def get_major_radius(self):
+        """Returns the major_radius feature parameter."""
+        return _invoke('torchfea_function_Torus_get_major_radius', self)
+
+    def set_major_radius(self, major_radius):
+        """Updates the major_radius feature parameter."""
+        return _invoke('torchfea_function_Torus_set_major_radius', self, major_radius)
+
+    def get_minor_radius(self):
+        """Returns the minor_radius feature parameter."""
+        return _invoke('torchfea_function_Torus_get_minor_radius', self)
+
+    def set_minor_radius(self, minor_radius):
+        """Updates the minor_radius feature parameter."""
+        return _invoke('torchfea_function_Torus_set_minor_radius', self, minor_radius)
+
+    x = property(get_x, set_x)
+    y = property(get_y, set_y)
+    z = property(get_z, set_z)
+    major_radius = property(get_major_radius, set_major_radius)
+    minor_radius = property(get_minor_radius, set_minor_radius)
+
+
+class StepImport(PrimitiveOperation):
+    """Shared StepImport reference owned through the public C API."""
+    def __init__(self, id, filename, data):
+        """Creates a StepImport object."""
+        self.m_handle = _invoke('torchfea_create_step_import', id, filename, data).m_handle
+
+    def get_filename(self):
+        """Returns the filename feature parameter."""
+        return _invoke('torchfea_function_StepImport_get_filename', self)
+
+    def get_data(self):
+        """Returns the data feature parameter."""
+        return _invoke('torchfea_function_StepImport_get_data', self)
+
+    filename = property(get_filename)
+    data = property(get_data)
+
+
+class BooleanOperation(CADOperation):
+    """Shared BooleanOperation reference owned through the public C API."""
+    def get_object_id(self):
+        """Returns the object_id feature parameter."""
+        return _invoke('torchfea_function_BooleanOperation_get_object_id', self)
+
+    def get_tool_id(self):
+        """Returns the tool_id feature parameter."""
+        return _invoke('torchfea_function_BooleanOperation_get_tool_id', self)
+
+    object_id = property(get_object_id)
+    tool_id = property(get_tool_id)
+
+
+class Fuse(BooleanOperation):
+    """Shared Fuse reference owned through the public C API."""
+    def __init__(self, id, object_id, tool_id):
+        """Creates a Fuse object."""
+        self.m_handle = _invoke('torchfea_create_fuse', id, object_id, tool_id).m_handle
+
+
+
+class Cut(BooleanOperation):
+    """Shared Cut reference owned through the public C API."""
+    def __init__(self, id, object_id, tool_id):
+        """Creates a Cut object."""
+        self.m_handle = _invoke('torchfea_create_cut', id, object_id, tool_id).m_handle
+
+
+
+class Intersect(BooleanOperation):
+    """Shared Intersect reference owned through the public C API."""
+    def __init__(self, id, object_id, tool_id):
+        """Creates a Intersect object."""
+        self.m_handle = _invoke('torchfea_create_intersect', id, object_id, tool_id).m_handle
+
+
+
+class Fragment(BooleanOperation):
+    """Shared Fragment reference owned through the public C API."""
+    def __init__(self, id, object_id, tool_id):
+        """Creates a Fragment object."""
+        self.m_handle = _invoke('torchfea_create_fragment', id, object_id, tool_id).m_handle
+
+
+
+class TransformOperation(CADOperation):
+    """Shared TransformOperation reference owned through the public C API."""
+    def get_input_id(self):
+        """Returns the input_id feature parameter."""
+        return _invoke('torchfea_function_TransformOperation_get_input_id', self)
+
+    input_id = property(get_input_id)
+
+
+class Translate(TransformOperation):
+    """Shared Translate reference owned through the public C API."""
+    def __init__(self, id, input_id, dx=5.0, dy=0.0, dz=0.0):
+        """Creates a Translate object."""
+        self.m_handle = _invoke('torchfea_create_translate', id, input_id, dx, dy, dz).m_handle
+
+    def get_dx(self):
+        """Returns the dx feature parameter."""
+        return _invoke('torchfea_function_Translate_get_dx', self)
+
+    def set_dx(self, dx):
+        """Updates the dx feature parameter."""
+        return _invoke('torchfea_function_Translate_set_dx', self, dx)
+
+    def get_dy(self):
+        """Returns the dy feature parameter."""
+        return _invoke('torchfea_function_Translate_get_dy', self)
+
+    def set_dy(self, dy):
+        """Updates the dy feature parameter."""
+        return _invoke('torchfea_function_Translate_set_dy', self, dy)
+
+    def get_dz(self):
+        """Returns the dz feature parameter."""
+        return _invoke('torchfea_function_Translate_get_dz', self)
+
+    def set_dz(self, dz):
+        """Updates the dz feature parameter."""
+        return _invoke('torchfea_function_Translate_set_dz', self, dz)
+
+    dx = property(get_dx, set_dx)
+    dy = property(get_dy, set_dy)
+    dz = property(get_dz, set_dz)
+
+
+class Rotate(TransformOperation):
+    """Shared Rotate reference owned through the public C API."""
+    def __init__(self, id, input_id, x=0.0, y=0.0, z=0.0, ax=0.0, ay=0.0, az=1.0, angle=1.5707963267948966):
+        """Creates a Rotate object."""
+        self.m_handle = _invoke('torchfea_create_rotate', id, input_id, x, y, z, ax, ay, az, angle).m_handle
+
+    def get_x(self):
+        """Returns the x feature parameter."""
+        return _invoke('torchfea_function_Rotate_get_x', self)
+
+    def set_x(self, x):
+        """Updates the x feature parameter."""
+        return _invoke('torchfea_function_Rotate_set_x', self, x)
+
+    def get_y(self):
+        """Returns the y feature parameter."""
+        return _invoke('torchfea_function_Rotate_get_y', self)
+
+    def set_y(self, y):
+        """Updates the y feature parameter."""
+        return _invoke('torchfea_function_Rotate_set_y', self, y)
+
+    def get_z(self):
+        """Returns the z feature parameter."""
+        return _invoke('torchfea_function_Rotate_get_z', self)
+
+    def set_z(self, z):
+        """Updates the z feature parameter."""
+        return _invoke('torchfea_function_Rotate_set_z', self, z)
+
+    def get_ax(self):
+        """Returns the ax feature parameter."""
+        return _invoke('torchfea_function_Rotate_get_ax', self)
+
+    def set_ax(self, ax):
+        """Updates the ax feature parameter."""
+        return _invoke('torchfea_function_Rotate_set_ax', self, ax)
+
+    def get_ay(self):
+        """Returns the ay feature parameter."""
+        return _invoke('torchfea_function_Rotate_get_ay', self)
+
+    def set_ay(self, ay):
+        """Updates the ay feature parameter."""
+        return _invoke('torchfea_function_Rotate_set_ay', self, ay)
+
+    def get_az(self):
+        """Returns the az feature parameter."""
+        return _invoke('torchfea_function_Rotate_get_az', self)
+
+    def set_az(self, az):
+        """Updates the az feature parameter."""
+        return _invoke('torchfea_function_Rotate_set_az', self, az)
+
+    def get_angle(self):
+        """Returns the angle feature parameter."""
+        return _invoke('torchfea_function_Rotate_get_angle', self)
+
+    def set_angle(self, angle):
+        """Updates the angle feature parameter."""
+        return _invoke('torchfea_function_Rotate_set_angle', self, angle)
+
+    x = property(get_x, set_x)
+    y = property(get_y, set_y)
+    z = property(get_z, set_z)
+    ax = property(get_ax, set_ax)
+    ay = property(get_ay, set_ay)
+    az = property(get_az, set_az)
+    angle = property(get_angle, set_angle)
+
+
+class Dilate(TransformOperation):
+    """Shared Dilate reference owned through the public C API."""
+    def __init__(self, id, input_id, x=0.0, y=0.0, z=0.0, sx=1.0, sy=1.0, sz=1.0):
+        """Creates a Dilate object."""
+        self.m_handle = _invoke('torchfea_create_dilate', id, input_id, x, y, z, sx, sy, sz).m_handle
+
+    def get_x(self):
+        """Returns the x feature parameter."""
+        return _invoke('torchfea_function_Dilate_get_x', self)
+
+    def set_x(self, x):
+        """Updates the x feature parameter."""
+        return _invoke('torchfea_function_Dilate_set_x', self, x)
+
+    def get_y(self):
+        """Returns the y feature parameter."""
+        return _invoke('torchfea_function_Dilate_get_y', self)
+
+    def set_y(self, y):
+        """Updates the y feature parameter."""
+        return _invoke('torchfea_function_Dilate_set_y', self, y)
+
+    def get_z(self):
+        """Returns the z feature parameter."""
+        return _invoke('torchfea_function_Dilate_get_z', self)
+
+    def set_z(self, z):
+        """Updates the z feature parameter."""
+        return _invoke('torchfea_function_Dilate_set_z', self, z)
+
+    def get_sx(self):
+        """Returns the sx feature parameter."""
+        return _invoke('torchfea_function_Dilate_get_sx', self)
+
+    def set_sx(self, sx):
+        """Updates the sx feature parameter."""
+        return _invoke('torchfea_function_Dilate_set_sx', self, sx)
+
+    def get_sy(self):
+        """Returns the sy feature parameter."""
+        return _invoke('torchfea_function_Dilate_get_sy', self)
+
+    def set_sy(self, sy):
+        """Updates the sy feature parameter."""
+        return _invoke('torchfea_function_Dilate_set_sy', self, sy)
+
+    def get_sz(self):
+        """Returns the sz feature parameter."""
+        return _invoke('torchfea_function_Dilate_get_sz', self)
+
+    def set_sz(self, sz):
+        """Updates the sz feature parameter."""
+        return _invoke('torchfea_function_Dilate_set_sz', self, sz)
+
+    x = property(get_x, set_x)
+    y = property(get_y, set_y)
+    z = property(get_z, set_z)
+    sx = property(get_sx, set_sx)
+    sy = property(get_sy, set_sy)
+    sz = property(get_sz, set_sz)
+
+
+class Mirror(TransformOperation):
+    """Shared Mirror reference owned through the public C API."""
+    def __init__(self, id, input_id, a=1.0, b=0.0, c=0.0, d=0.0):
+        """Creates a Mirror object."""
+        self.m_handle = _invoke('torchfea_create_mirror', id, input_id, a, b, c, d).m_handle
+
+    def get_a(self):
+        """Returns the a feature parameter."""
+        return _invoke('torchfea_function_Mirror_get_a', self)
+
+    def set_a(self, a):
+        """Updates the a feature parameter."""
+        return _invoke('torchfea_function_Mirror_set_a', self, a)
+
+    def get_b(self):
+        """Returns the b feature parameter."""
+        return _invoke('torchfea_function_Mirror_get_b', self)
+
+    def set_b(self, b):
+        """Updates the b feature parameter."""
+        return _invoke('torchfea_function_Mirror_set_b', self, b)
+
+    def get_c(self):
+        """Returns the c feature parameter."""
+        return _invoke('torchfea_function_Mirror_get_c', self)
+
+    def set_c(self, c):
+        """Updates the c feature parameter."""
+        return _invoke('torchfea_function_Mirror_set_c', self, c)
+
+    def get_d(self):
+        """Returns the d feature parameter."""
+        return _invoke('torchfea_function_Mirror_get_d', self)
+
+    def set_d(self, d):
+        """Updates the d feature parameter."""
+        return _invoke('torchfea_function_Mirror_set_d', self, d)
+
+    a = property(get_a, set_a)
+    b = property(get_b, set_b)
+    c = property(get_c, set_c)
+    d = property(get_d, set_d)
+
+
+class CADSetDefinition(Serializable):
+    """Shared CADSetDefinition reference owned through the public C API."""
+    def __init__(self, name, kind, selector):
+        """Creates a CADSetDefinition object."""
+        self.m_handle = _invoke('torchfea_create_cad_set_definition', name, kind, selector).m_handle
+
+    def get_name(self):
+        """Returns the CAD set name."""
+        return _invoke('torchfea_function_CADSetDefinition_get_name', self)
+
+    def get_kind(self):
+        """Returns the CAD set kind."""
+        return _invoke('torchfea_function_CADSetDefinition_get_kind', self)
+
+    def get_selector(self):
+        """Returns the CAD set selector."""
+        return _invoke('torchfea_function_CADSetDefinition_get_selector', self)
+
+    name = property(get_name)
+    kind = property(get_kind)
+    selector = property(get_selector)
+
+
+class CADHistory(Serializable):
+    """Shared CADHistory reference owned through the public C API."""
+    def __init__(self):
+        """Creates a CADHistory object."""
+        self.m_handle = _invoke('torchfea_create_cad_history').m_handle
+
+    def add_box(self, x=0.0, y=0.0, z=0.0, dx=20.0, dy=10.0, dz=5.0):
+        """Appends a Box feature."""
+        return _invoke('torchfea_function_CADHistory_add_box', self, x, y, z, dx, dy, dz)
+
+    def add_wedge(self, x=0.0, y=0.0, z=0.0, dx=20.0, dy=10.0, dz=5.0, ltx=0.0):
+        """Appends a Wedge feature."""
+        return _invoke('torchfea_function_CADHistory_add_wedge', self, x, y, z, dx, dy, dz, ltx)
+
+    def add_cylinder(self, x=0.0, y=0.0, z=0.0, dx=0.0, dy=0.0, dz=20.0, radius=5.0):
+        """Appends a Cylinder feature."""
+        return _invoke('torchfea_function_CADHistory_add_cylinder', self, x, y, z, dx, dy, dz, radius)
+
+    def add_sphere(self, x=0.0, y=0.0, z=0.0, radius=5.0):
+        """Appends a Sphere feature."""
+        return _invoke('torchfea_function_CADHistory_add_sphere', self, x, y, z, radius)
+
+    def add_cone(self, x=0.0, y=0.0, z=0.0, dx=0.0, dy=0.0, dz=20.0, radius1=5.0, radius2=1.0):
+        """Appends a Cone feature."""
+        return _invoke('torchfea_function_CADHistory_add_cone', self, x, y, z, dx, dy, dz, radius1, radius2)
+
+    def add_torus(self, x=0.0, y=0.0, z=0.0, major_radius=8.0, minor_radius=2.0):
+        """Appends a Torus feature."""
+        return _invoke('torchfea_function_CADHistory_add_torus', self, x, y, z, major_radius, minor_radius)
+
+    def fuse(self, object_id, tool_id):
+        """Appends a Fuse feature."""
+        return _invoke('torchfea_function_CADHistory_fuse', self, object_id, tool_id)
+
+    def cut(self, object_id, tool_id):
+        """Appends a Cut feature."""
+        return _invoke('torchfea_function_CADHistory_cut', self, object_id, tool_id)
+
+    def intersect(self, object_id, tool_id):
+        """Appends a Intersect feature."""
+        return _invoke('torchfea_function_CADHistory_intersect', self, object_id, tool_id)
+
+    def fragment(self, object_id, tool_id):
+        """Appends a Fragment feature."""
+        return _invoke('torchfea_function_CADHistory_fragment', self, object_id, tool_id)
+
+    def translate(self, input_id, dx=5.0, dy=0.0, dz=0.0):
+        """Appends a Translate feature."""
+        return _invoke('torchfea_function_CADHistory_translate', self, input_id, dx, dy, dz)
+
+    def rotate(self, input_id, x=0.0, y=0.0, z=0.0, ax=0.0, ay=0.0, az=1.0, angle=1.5707963267948966):
+        """Appends a Rotate feature."""
+        return _invoke('torchfea_function_CADHistory_rotate', self, input_id, x, y, z, ax, ay, az, angle)
+
+    def dilate(self, input_id, x=0.0, y=0.0, z=0.0, sx=1.0, sy=1.0, sz=1.0):
+        """Appends a Dilate feature."""
+        return _invoke('torchfea_function_CADHistory_dilate', self, input_id, x, y, z, sx, sy, sz)
+
+    def mirror(self, input_id, a=1.0, b=0.0, c=0.0, d=0.0):
+        """Appends a Mirror feature."""
+        return _invoke('torchfea_function_CADHistory_mirror', self, input_id, a, b, c, d)
+
+    def import_step(self, path):
+        """Embeds a STEP file in the history."""
+        return _invoke('torchfea_function_CADHistory_import_step', self, path)
+
+    def export_step(self, path):
+        """Writes the final CAD solids as STEP."""
+        return _invoke('torchfea_function_CADHistory_export_step', self, path)
+
+    def mesh(self, mesh_size):
+        """Generates a tetrahedral analysis part."""
+        return _invoke('torchfea_function_CADHistory_mesh', self, mesh_size)
+
+    def add(self, operation):
+        """Appends a feature with an explicit identifier."""
+        return _invoke('torchfea_function_CADHistory_add', self, operation)
+
+    def set_set(self, name, kind, selector):
+        """Creates or replaces a named topology selection."""
+        return _invoke('torchfea_function_CADHistory_set_set', self, name, kind, selector)
+
+    def remove_set(self, name, kind):
+        """Removes a topology selection."""
+        return _invoke('torchfea_function_CADHistory_remove_set', self, name, kind)
+
+    def operation_at(self, index):
+        """Returns the operation at a zero-based history index."""
+        return _invoke('torchfea_function_CADHistory_operation_at', self, index)
+
+    def get_operation_count(self):
+        """Returns the number of features."""
+        return _invoke('torchfea_function_CADHistory_get_operation_count', self)
+
+    def preview_json(self):
+        """Returns the face-wise OCC display triangulation as JSON."""
+        return _invoke('torchfea_function_CADHistory_preview_json', self)
+
+    operation_count = property(get_operation_count)
+
+
+class CADModel(Serializable):
+    """Shared CADModel reference owned through the public C API."""
+    def __init__(self):
+        """Creates a CADModel object."""
+        self.m_handle = _invoke('torchfea_create_cad_model').m_handle
+
+    def add_part(self, name):
+        """Accesses the named CAD history."""
+        return _invoke('torchfea_function_CADModel_add_part', self, name)
+
+    def get_part(self, name):
+        """Accesses the named CAD history."""
+        return _invoke('torchfea_function_CADModel_get_part', self, name)
+
+    def delete_part(self, name):
+        """Accesses the named CAD history."""
+        return _invoke('torchfea_function_CADModel_delete_part', self, name)
+
+    def set_part(self, name, history):
+        """Replaces a named CAD history."""
+        return _invoke('torchfea_function_CADModel_set_part', self, name, history)
+
+    def mesh_part(self, name, mesh_size):
+        """Generates a tetrahedral analysis part."""
+        return _invoke('torchfea_function_CADModel_mesh_part', self, name, mesh_size)
+
+
+
 class FEAController(Serializable):
     """Shared FEAController reference owned through the public C API."""
     def __init__(self):
@@ -63,9 +894,14 @@ class FEAController(Serializable):
         """Exports the undeformed static model using default increment settings."""
         return _invoke('torchfea_function_FEAController_export_inp', self, path, native_interactions)
 
+    def get_cad(self):
+        """Returns the controller CAD model."""
+        return _invoke('torchfea_function_FEAController_get_cad', self)
+
     assembly = property(get_assembly, set_assembly)
     solver = property(get_solver, set_solver)
     model_hash = property(get_model_hash)
+    cad = property(get_cad)
 
 
 class Assembly(Serializable):

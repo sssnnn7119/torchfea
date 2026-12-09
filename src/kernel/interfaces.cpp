@@ -118,6 +118,9 @@ namespace torchfea
             return detail::tagged(values, "dict");
         }
     } // namespace
+#ifdef TORCHFEA_HAS_CAD
+    std::shared_ptr<Serializable> restore_cad(const std::string &p_name, const c10::impl::GenericDict &p_fields);
+#endif
     std::string Serializable::register_subclass(
         const std::type_index p_type, const std::type_index p_base, const std::string &p_name,
         std::function<std::shared_ptr<Serializable>(const std::map<std::string, c10::IValue> &)> p_factory)
@@ -286,6 +289,9 @@ namespace torchfea
         if (const auto *obj = dynamic_cast<const FEAController *>(this))
         {
             fields.insert("assembly", obj->m_assembly ? obj->m_assembly->_serialize() : _serialize_obj({}));
+#ifdef TORCHFEA_HAS_CAD
+            fields.insert("cad", obj->m_cad->_serialize());
+#else
             if (obj->m_cad.isNone())
             {
                 auto cad = detail::dictionary();
@@ -296,6 +302,7 @@ namespace torchfea
             {
                 fields.insert("cad", obj->m_cad);
             }
+            #endif
             fields.insert("solver", obj->m_solver ? obj->m_solver->_serialize() : _serialize_obj({}));
             excluded({"_model_hash"});
         }
@@ -616,6 +623,9 @@ namespace torchfea
     {
         const auto serialized_data = detail::payload(p_data).toGenericDict();
         const auto &class_name = detail::tag(p_data);
+#ifdef TORCHFEA_HAS_CAD
+        if (class_name.starts_with("Serializable.CAD")) return restore_cad(class_name, serialized_data);
+#endif
         const Subclass *custom = nullptr;
         if (!is_builtin_name(class_name))
         {
@@ -685,7 +695,12 @@ namespace torchfea
             controller->m_assembly = obj.template operator()<Assembly>(serialized_data.at("assembly"));
             if (serialized_data.contains("cad"))
             {
+#ifdef TORCHFEA_HAS_CAD
+                controller->m_cad = obj.template operator()<CADModel>(serialized_data.at("cad"));
+                if (!controller->m_cad) controller->m_cad = std::make_shared<CADModel>();
+#else
                 controller->m_cad = serialized_data.at("cad");
+#endif
             }
             controller->m_solver = obj.template operator()<BaseSolver>(serialized_data.at("solver"));
             result = controller;

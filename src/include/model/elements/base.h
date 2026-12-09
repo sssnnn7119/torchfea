@@ -125,6 +125,9 @@ namespace torchfea
         /// Quadrature weights used for integration.
         torch::Tensor m_gaussian_weight;
 
+        /// Returns local node indices for each zero-based solid face.
+        at::ArrayRef<at::IntArrayRef> surfaceid_map() const noexcept { return this->m_cls.m_surfaceid_map; }
+
       protected:
         friend class BodyForce;
         friend class Part;

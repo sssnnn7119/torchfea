@@ -1,5 +1,8 @@
 #pragma once
 
+#ifdef TORCHFEA_HAS_CAD
+#include "cad/history.h"
+#endif
 #include "inp.h"
 #include "model/assembly.h"
 #include "solver/base_solver.h"
@@ -85,10 +88,16 @@ namespace torchfea
         /// Solver selected by the caller.
         std::shared_ptr<BaseSolver> m_solver;
 
+#ifdef TORCHFEA_HAS_CAD
+        /// Parametric CAD histories retained by this controller.
+        std::shared_ptr<CADModel> m_cad = std::make_shared<CADModel>();
+#endif
       private:
         friend class Serializable;
+#ifndef TORCHFEA_HAS_CAD
         /// Persistent CAD attributes retained verbatim when reading a Python model.
         c10::IValue m_cad;
+#endif
         /// Identity captured at the last explicit model hash check.
         mutable std::string m_model_hash;
     };

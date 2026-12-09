@@ -4642,3 +4642,5 @@ torchfea_status torchfea_function_StaticResult_get_total_time(const torchfea_han
             *p_out_seconds = value(p_result)->m_total_time;
         });
 }
+
+#include "cad_api.inc"

@@ -55,6 +55,50 @@ extern "C"
 
     /// Retained opaque Serializable handle; registrations share native ownership.
     typedef struct torchfea_handle_model torchfea_handle_serializable;
+    /// Retained opaque CADOperation handle; registrations share native ownership.
+    typedef struct torchfea_handle_model torchfea_handle_cad_operation;
+    /// Retained opaque PrimitiveOperation handle; registrations share native ownership.
+    typedef struct torchfea_handle_model torchfea_handle_primitive_operation;
+    /// Retained opaque Box handle; registrations share native ownership.
+    typedef struct torchfea_handle_model torchfea_handle_box;
+    /// Retained opaque Wedge handle; registrations share native ownership.
+    typedef struct torchfea_handle_model torchfea_handle_wedge;
+    /// Retained opaque Cylinder handle; registrations share native ownership.
+    typedef struct torchfea_handle_model torchfea_handle_cylinder;
+    /// Retained opaque Sphere handle; registrations share native ownership.
+    typedef struct torchfea_handle_model torchfea_handle_sphere;
+    /// Retained opaque Cone handle; registrations share native ownership.
+    typedef struct torchfea_handle_model torchfea_handle_cone;
+    /// Retained opaque Torus handle; registrations share native ownership.
+    typedef struct torchfea_handle_model torchfea_handle_torus;
+    /// Retained opaque StepImport handle; registrations share native ownership.
+    typedef struct torchfea_handle_model torchfea_handle_step_import;
+    /// Retained opaque BooleanOperation handle; registrations share native ownership.
+    typedef struct torchfea_handle_model torchfea_handle_boolean_operation;
+    /// Retained opaque Fuse handle; registrations share native ownership.
+    typedef struct torchfea_handle_model torchfea_handle_fuse;
+    /// Retained opaque Cut handle; registrations share native ownership.
+    typedef struct torchfea_handle_model torchfea_handle_cut;
+    /// Retained opaque Intersect handle; registrations share native ownership.
+    typedef struct torchfea_handle_model torchfea_handle_intersect;
+    /// Retained opaque Fragment handle; registrations share native ownership.
+    typedef struct torchfea_handle_model torchfea_handle_fragment;
+    /// Retained opaque TransformOperation handle; registrations share native ownership.
+    typedef struct torchfea_handle_model torchfea_handle_transform_operation;
+    /// Retained opaque Translate handle; registrations share native ownership.
+    typedef struct torchfea_handle_model torchfea_handle_translate;
+    /// Retained opaque Rotate handle; registrations share native ownership.
+    typedef struct torchfea_handle_model torchfea_handle_rotate;
+    /// Retained opaque Dilate handle; registrations share native ownership.
+    typedef struct torchfea_handle_model torchfea_handle_dilate;
+    /// Retained opaque Mirror handle; registrations share native ownership.
+    typedef struct torchfea_handle_model torchfea_handle_mirror;
+    /// Retained opaque CADSetDefinition handle; registrations share native ownership.
+    typedef struct torchfea_handle_model torchfea_handle_cad_set_definition;
+    /// Retained opaque CADHistory handle; registrations share native ownership.
+    typedef struct torchfea_handle_model torchfea_handle_cad_history;
+    /// Retained opaque CADModel handle; registrations share native ownership.
+    typedef struct torchfea_handle_model torchfea_handle_cad_model;
     /// Retained opaque FEAController handle; registrations share native ownership.
     typedef struct torchfea_handle_model torchfea_handle_fea_controller;
     /// Retained opaque Assembly handle; registrations share native ownership.
@@ -3243,6 +3287,905 @@ extern "C"
     /// diagnostics.
     TORCHFEA_API torchfea_status torchfea_function_StaticResult_get_total_time(
         const torchfea_handle_static_result *p_result, double *p_out_seconds);
+
+    /// Creates a Box object.
+    /// @param[in] p_id Id.
+    /// @param[in] p_x X.
+    /// @param[in] p_y Y.
+    /// @param[in] p_z Z.
+    /// @param[in] p_dx Dx.
+    /// @param[in] p_dy Dy.
+    /// @param[in] p_dz Dz.
+    /// @param[out] p_out_object New retained handle on success.
+    TORCHFEA_API torchfea_status torchfea_create_box(const char *p_id, double p_x, double p_y, double p_z, double p_dx, double p_dy, double p_dz, torchfea_handle_box **p_out_object);
+    /// Creates a Wedge object.
+    /// @param[in] p_id Id.
+    /// @param[in] p_x X.
+    /// @param[in] p_y Y.
+    /// @param[in] p_z Z.
+    /// @param[in] p_dx Dx.
+    /// @param[in] p_dy Dy.
+    /// @param[in] p_dz Dz.
+    /// @param[in] p_ltx Ltx.
+    /// @param[out] p_out_object New retained handle on success.
+    TORCHFEA_API torchfea_status torchfea_create_wedge(const char *p_id, double p_x, double p_y, double p_z, double p_dx, double p_dy, double p_dz, double p_ltx, torchfea_handle_wedge **p_out_object);
+    /// Creates a Cylinder object.
+    /// @param[in] p_id Id.
+    /// @param[in] p_x X.
+    /// @param[in] p_y Y.
+    /// @param[in] p_z Z.
+    /// @param[in] p_dx Dx.
+    /// @param[in] p_dy Dy.
+    /// @param[in] p_dz Dz.
+    /// @param[in] p_radius Radius.
+    /// @param[out] p_out_object New retained handle on success.
+    TORCHFEA_API torchfea_status torchfea_create_cylinder(const char *p_id, double p_x, double p_y, double p_z, double p_dx, double p_dy, double p_dz, double p_radius, torchfea_handle_cylinder **p_out_object);
+    /// Creates a Sphere object.
+    /// @param[in] p_id Id.
+    /// @param[in] p_x X.
+    /// @param[in] p_y Y.
+    /// @param[in] p_z Z.
+    /// @param[in] p_radius Radius.
+    /// @param[out] p_out_object New retained handle on success.
+    TORCHFEA_API torchfea_status torchfea_create_sphere(const char *p_id, double p_x, double p_y, double p_z, double p_radius, torchfea_handle_sphere **p_out_object);
+    /// Creates a Cone object.
+    /// @param[in] p_id Id.
+    /// @param[in] p_x X.
+    /// @param[in] p_y Y.
+    /// @param[in] p_z Z.
+    /// @param[in] p_dx Dx.
+    /// @param[in] p_dy Dy.
+    /// @param[in] p_dz Dz.
+    /// @param[in] p_radius1 Radius1.
+    /// @param[in] p_radius2 Radius2.
+    /// @param[out] p_out_object New retained handle on success.
+    TORCHFEA_API torchfea_status torchfea_create_cone(const char *p_id, double p_x, double p_y, double p_z, double p_dx, double p_dy, double p_dz, double p_radius1, double p_radius2, torchfea_handle_cone **p_out_object);
+    /// Creates a Torus object.
+    /// @param[in] p_id Id.
+    /// @param[in] p_x X.
+    /// @param[in] p_y Y.
+    /// @param[in] p_z Z.
+    /// @param[in] p_major_radius Major radius.
+    /// @param[in] p_minor_radius Minor radius.
+    /// @param[out] p_out_object New retained handle on success.
+    TORCHFEA_API torchfea_status torchfea_create_torus(const char *p_id, double p_x, double p_y, double p_z, double p_major_radius, double p_minor_radius, torchfea_handle_torus **p_out_object);
+    /// Creates a StepImport object.
+    /// @param[in] p_id Id.
+    /// @param[in] p_filename Filename.
+    /// @param[in] p_data Data.
+    /// @param[out] p_out_object New retained handle on success.
+    TORCHFEA_API torchfea_status torchfea_create_step_import(const char *p_id, const char *p_filename, const char *p_data, torchfea_handle_step_import **p_out_object);
+    /// Creates a Fuse object.
+    /// @param[in] p_id Id.
+    /// @param[in] p_object_id Object id.
+    /// @param[in] p_tool_id Tool id.
+    /// @param[out] p_out_object New retained handle on success.
+    TORCHFEA_API torchfea_status torchfea_create_fuse(const char *p_id, const char *p_object_id, const char *p_tool_id, torchfea_handle_fuse **p_out_object);
+    /// Creates a Cut object.
+    /// @param[in] p_id Id.
+    /// @param[in] p_object_id Object id.
+    /// @param[in] p_tool_id Tool id.
+    /// @param[out] p_out_object New retained handle on success.
+    TORCHFEA_API torchfea_status torchfea_create_cut(const char *p_id, const char *p_object_id, const char *p_tool_id, torchfea_handle_cut **p_out_object);
+    /// Creates a Intersect object.
+    /// @param[in] p_id Id.
+    /// @param[in] p_object_id Object id.
+    /// @param[in] p_tool_id Tool id.
+    /// @param[out] p_out_object New retained handle on success.
+    TORCHFEA_API torchfea_status torchfea_create_intersect(const char *p_id, const char *p_object_id, const char *p_tool_id, torchfea_handle_intersect **p_out_object);
+    /// Creates a Fragment object.
+    /// @param[in] p_id Id.
+    /// @param[in] p_object_id Object id.
+    /// @param[in] p_tool_id Tool id.
+    /// @param[out] p_out_object New retained handle on success.
+    TORCHFEA_API torchfea_status torchfea_create_fragment(const char *p_id, const char *p_object_id, const char *p_tool_id, torchfea_handle_fragment **p_out_object);
+    /// Creates a Translate object.
+    /// @param[in] p_id Id.
+    /// @param[in] p_input_id Input id.
+    /// @param[in] p_dx Dx.
+    /// @param[in] p_dy Dy.
+    /// @param[in] p_dz Dz.
+    /// @param[out] p_out_object New retained handle on success.
+    TORCHFEA_API torchfea_status torchfea_create_translate(const char *p_id, const char *p_input_id, double p_dx, double p_dy, double p_dz, torchfea_handle_translate **p_out_object);
+    /// Creates a Rotate object.
+    /// @param[in] p_id Id.
+    /// @param[in] p_input_id Input id.
+    /// @param[in] p_x X.
+    /// @param[in] p_y Y.
+    /// @param[in] p_z Z.
+    /// @param[in] p_ax Ax.
+    /// @param[in] p_ay Ay.
+    /// @param[in] p_az Az.
+    /// @param[in] p_angle Angle.
+    /// @param[out] p_out_object New retained handle on success.
+    TORCHFEA_API torchfea_status torchfea_create_rotate(const char *p_id, const char *p_input_id, double p_x, double p_y, double p_z, double p_ax, double p_ay, double p_az, double p_angle, torchfea_handle_rotate **p_out_object);
+    /// Creates a Dilate object.
+    /// @param[in] p_id Id.
+    /// @param[in] p_input_id Input id.
+    /// @param[in] p_x X.
+    /// @param[in] p_y Y.
+    /// @param[in] p_z Z.
+    /// @param[in] p_sx Sx.
+    /// @param[in] p_sy Sy.
+    /// @param[in] p_sz Sz.
+    /// @param[out] p_out_object New retained handle on success.
+    TORCHFEA_API torchfea_status torchfea_create_dilate(const char *p_id, const char *p_input_id, double p_x, double p_y, double p_z, double p_sx, double p_sy, double p_sz, torchfea_handle_dilate **p_out_object);
+    /// Creates a Mirror object.
+    /// @param[in] p_id Id.
+    /// @param[in] p_input_id Input id.
+    /// @param[in] p_a A.
+    /// @param[in] p_b B.
+    /// @param[in] p_c C.
+    /// @param[in] p_d D.
+    /// @param[out] p_out_object New retained handle on success.
+    TORCHFEA_API torchfea_status torchfea_create_mirror(const char *p_id, const char *p_input_id, double p_a, double p_b, double p_c, double p_d, torchfea_handle_mirror **p_out_object);
+    /// Creates a CADSetDefinition object.
+    /// @param[in] p_name Name.
+    /// @param[in] p_kind Kind.
+    /// @param[in] p_selector Selector.
+    /// @param[out] p_out_object New retained handle on success.
+    TORCHFEA_API torchfea_status torchfea_create_cad_set_definition(const char *p_name, const char *p_kind, const char *p_selector, torchfea_handle_cad_set_definition **p_out_object);
+    /// Creates a CADHistory object.
+    /// @param[out] p_out_object New retained handle on success.
+    TORCHFEA_API torchfea_status torchfea_create_cad_history(torchfea_handle_cad_history **p_out_object);
+    /// Creates a CADModel object.
+    /// @param[out] p_out_object New retained handle on success.
+    TORCHFEA_API torchfea_status torchfea_create_cad_model(torchfea_handle_cad_model **p_out_object);
+    /// Releases the retained p_object handle.
+    TORCHFEA_API torchfea_status torchfea_destroy_cad_operation(torchfea_handle_cad_operation *p_object);
+    /// Releases the retained p_object handle.
+    TORCHFEA_API torchfea_status torchfea_destroy_primitive_operation(torchfea_handle_primitive_operation *p_object);
+    /// Releases the retained p_object handle.
+    TORCHFEA_API torchfea_status torchfea_destroy_box(torchfea_handle_box *p_object);
+    /// Releases the retained p_object handle.
+    TORCHFEA_API torchfea_status torchfea_destroy_wedge(torchfea_handle_wedge *p_object);
+    /// Releases the retained p_object handle.
+    TORCHFEA_API torchfea_status torchfea_destroy_cylinder(torchfea_handle_cylinder *p_object);
+    /// Releases the retained p_object handle.
+    TORCHFEA_API torchfea_status torchfea_destroy_sphere(torchfea_handle_sphere *p_object);
+    /// Releases the retained p_object handle.
+    TORCHFEA_API torchfea_status torchfea_destroy_cone(torchfea_handle_cone *p_object);
+    /// Releases the retained p_object handle.
+    TORCHFEA_API torchfea_status torchfea_destroy_torus(torchfea_handle_torus *p_object);
+    /// Releases the retained p_object handle.
+    TORCHFEA_API torchfea_status torchfea_destroy_step_import(torchfea_handle_step_import *p_object);
+    /// Releases the retained p_object handle.
+    TORCHFEA_API torchfea_status torchfea_destroy_boolean_operation(torchfea_handle_boolean_operation *p_object);
+    /// Releases the retained p_object handle.
+    TORCHFEA_API torchfea_status torchfea_destroy_fuse(torchfea_handle_fuse *p_object);
+    /// Releases the retained p_object handle.
+    TORCHFEA_API torchfea_status torchfea_destroy_cut(torchfea_handle_cut *p_object);
+    /// Releases the retained p_object handle.
+    TORCHFEA_API torchfea_status torchfea_destroy_intersect(torchfea_handle_intersect *p_object);
+    /// Releases the retained p_object handle.
+    TORCHFEA_API torchfea_status torchfea_destroy_fragment(torchfea_handle_fragment *p_object);
+    /// Releases the retained p_object handle.
+    TORCHFEA_API torchfea_status torchfea_destroy_transform_operation(torchfea_handle_transform_operation *p_object);
+    /// Releases the retained p_object handle.
+    TORCHFEA_API torchfea_status torchfea_destroy_translate(torchfea_handle_translate *p_object);
+    /// Releases the retained p_object handle.
+    TORCHFEA_API torchfea_status torchfea_destroy_rotate(torchfea_handle_rotate *p_object);
+    /// Releases the retained p_object handle.
+    TORCHFEA_API torchfea_status torchfea_destroy_dilate(torchfea_handle_dilate *p_object);
+    /// Releases the retained p_object handle.
+    TORCHFEA_API torchfea_status torchfea_destroy_mirror(torchfea_handle_mirror *p_object);
+    /// Releases the retained p_object handle.
+    TORCHFEA_API torchfea_status torchfea_destroy_cad_set_definition(torchfea_handle_cad_set_definition *p_object);
+    /// Releases the retained p_object handle.
+    TORCHFEA_API torchfea_status torchfea_destroy_cad_history(torchfea_handle_cad_history *p_object);
+    /// Releases the retained p_object handle.
+    TORCHFEA_API torchfea_status torchfea_destroy_cad_model(torchfea_handle_cad_model *p_object);
+    /// Returns the id feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_buffer UTF-8 output buffer, or NULL for a length query.
+    /// @param[in] p_capacity Capacity of the output buffer in bytes.
+    /// @param[out] p_required Required capacity including the terminator.
+    TORCHFEA_API torchfea_status torchfea_function_CADOperation_get_id(const torchfea_handle_cad_operation *p_object, char *p_buffer, size_t p_capacity, size_t *p_required);
+    /// Returns the x feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_out_value Out value.
+    TORCHFEA_API torchfea_status torchfea_function_Box_get_x(const torchfea_handle_box *p_object, double *p_out_value);
+    /// Updates the x feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_x X.
+    TORCHFEA_API torchfea_status torchfea_function_Box_set_x(const torchfea_handle_box *p_object, double p_x);
+    /// Returns the y feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_out_value Out value.
+    TORCHFEA_API torchfea_status torchfea_function_Box_get_y(const torchfea_handle_box *p_object, double *p_out_value);
+    /// Updates the y feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_y Y.
+    TORCHFEA_API torchfea_status torchfea_function_Box_set_y(const torchfea_handle_box *p_object, double p_y);
+    /// Returns the z feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_out_value Out value.
+    TORCHFEA_API torchfea_status torchfea_function_Box_get_z(const torchfea_handle_box *p_object, double *p_out_value);
+    /// Updates the z feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_z Z.
+    TORCHFEA_API torchfea_status torchfea_function_Box_set_z(const torchfea_handle_box *p_object, double p_z);
+    /// Returns the dx feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_out_value Out value.
+    TORCHFEA_API torchfea_status torchfea_function_Box_get_dx(const torchfea_handle_box *p_object, double *p_out_value);
+    /// Updates the dx feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_dx Dx.
+    TORCHFEA_API torchfea_status torchfea_function_Box_set_dx(const torchfea_handle_box *p_object, double p_dx);
+    /// Returns the dy feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_out_value Out value.
+    TORCHFEA_API torchfea_status torchfea_function_Box_get_dy(const torchfea_handle_box *p_object, double *p_out_value);
+    /// Updates the dy feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_dy Dy.
+    TORCHFEA_API torchfea_status torchfea_function_Box_set_dy(const torchfea_handle_box *p_object, double p_dy);
+    /// Returns the dz feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_out_value Out value.
+    TORCHFEA_API torchfea_status torchfea_function_Box_get_dz(const torchfea_handle_box *p_object, double *p_out_value);
+    /// Updates the dz feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_dz Dz.
+    TORCHFEA_API torchfea_status torchfea_function_Box_set_dz(const torchfea_handle_box *p_object, double p_dz);
+    /// Returns the x feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_out_value Out value.
+    TORCHFEA_API torchfea_status torchfea_function_Wedge_get_x(const torchfea_handle_wedge *p_object, double *p_out_value);
+    /// Updates the x feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_x X.
+    TORCHFEA_API torchfea_status torchfea_function_Wedge_set_x(const torchfea_handle_wedge *p_object, double p_x);
+    /// Returns the y feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_out_value Out value.
+    TORCHFEA_API torchfea_status torchfea_function_Wedge_get_y(const torchfea_handle_wedge *p_object, double *p_out_value);
+    /// Updates the y feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_y Y.
+    TORCHFEA_API torchfea_status torchfea_function_Wedge_set_y(const torchfea_handle_wedge *p_object, double p_y);
+    /// Returns the z feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_out_value Out value.
+    TORCHFEA_API torchfea_status torchfea_function_Wedge_get_z(const torchfea_handle_wedge *p_object, double *p_out_value);
+    /// Updates the z feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_z Z.
+    TORCHFEA_API torchfea_status torchfea_function_Wedge_set_z(const torchfea_handle_wedge *p_object, double p_z);
+    /// Returns the dx feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_out_value Out value.
+    TORCHFEA_API torchfea_status torchfea_function_Wedge_get_dx(const torchfea_handle_wedge *p_object, double *p_out_value);
+    /// Updates the dx feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_dx Dx.
+    TORCHFEA_API torchfea_status torchfea_function_Wedge_set_dx(const torchfea_handle_wedge *p_object, double p_dx);
+    /// Returns the dy feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_out_value Out value.
+    TORCHFEA_API torchfea_status torchfea_function_Wedge_get_dy(const torchfea_handle_wedge *p_object, double *p_out_value);
+    /// Updates the dy feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_dy Dy.
+    TORCHFEA_API torchfea_status torchfea_function_Wedge_set_dy(const torchfea_handle_wedge *p_object, double p_dy);
+    /// Returns the dz feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_out_value Out value.
+    TORCHFEA_API torchfea_status torchfea_function_Wedge_get_dz(const torchfea_handle_wedge *p_object, double *p_out_value);
+    /// Updates the dz feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_dz Dz.
+    TORCHFEA_API torchfea_status torchfea_function_Wedge_set_dz(const torchfea_handle_wedge *p_object, double p_dz);
+    /// Returns the ltx feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_out_value Out value.
+    TORCHFEA_API torchfea_status torchfea_function_Wedge_get_ltx(const torchfea_handle_wedge *p_object, double *p_out_value);
+    /// Updates the ltx feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_ltx Ltx.
+    TORCHFEA_API torchfea_status torchfea_function_Wedge_set_ltx(const torchfea_handle_wedge *p_object, double p_ltx);
+    /// Returns the x feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_out_value Out value.
+    TORCHFEA_API torchfea_status torchfea_function_Cylinder_get_x(const torchfea_handle_cylinder *p_object, double *p_out_value);
+    /// Updates the x feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_x X.
+    TORCHFEA_API torchfea_status torchfea_function_Cylinder_set_x(const torchfea_handle_cylinder *p_object, double p_x);
+    /// Returns the y feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_out_value Out value.
+    TORCHFEA_API torchfea_status torchfea_function_Cylinder_get_y(const torchfea_handle_cylinder *p_object, double *p_out_value);
+    /// Updates the y feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_y Y.
+    TORCHFEA_API torchfea_status torchfea_function_Cylinder_set_y(const torchfea_handle_cylinder *p_object, double p_y);
+    /// Returns the z feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_out_value Out value.
+    TORCHFEA_API torchfea_status torchfea_function_Cylinder_get_z(const torchfea_handle_cylinder *p_object, double *p_out_value);
+    /// Updates the z feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_z Z.
+    TORCHFEA_API torchfea_status torchfea_function_Cylinder_set_z(const torchfea_handle_cylinder *p_object, double p_z);
+    /// Returns the dx feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_out_value Out value.
+    TORCHFEA_API torchfea_status torchfea_function_Cylinder_get_dx(const torchfea_handle_cylinder *p_object, double *p_out_value);
+    /// Updates the dx feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_dx Dx.
+    TORCHFEA_API torchfea_status torchfea_function_Cylinder_set_dx(const torchfea_handle_cylinder *p_object, double p_dx);
+    /// Returns the dy feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_out_value Out value.
+    TORCHFEA_API torchfea_status torchfea_function_Cylinder_get_dy(const torchfea_handle_cylinder *p_object, double *p_out_value);
+    /// Updates the dy feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_dy Dy.
+    TORCHFEA_API torchfea_status torchfea_function_Cylinder_set_dy(const torchfea_handle_cylinder *p_object, double p_dy);
+    /// Returns the dz feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_out_value Out value.
+    TORCHFEA_API torchfea_status torchfea_function_Cylinder_get_dz(const torchfea_handle_cylinder *p_object, double *p_out_value);
+    /// Updates the dz feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_dz Dz.
+    TORCHFEA_API torchfea_status torchfea_function_Cylinder_set_dz(const torchfea_handle_cylinder *p_object, double p_dz);
+    /// Returns the radius feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_out_value Out value.
+    TORCHFEA_API torchfea_status torchfea_function_Cylinder_get_radius(const torchfea_handle_cylinder *p_object, double *p_out_value);
+    /// Updates the radius feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_radius Radius.
+    TORCHFEA_API torchfea_status torchfea_function_Cylinder_set_radius(const torchfea_handle_cylinder *p_object, double p_radius);
+    /// Returns the x feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_out_value Out value.
+    TORCHFEA_API torchfea_status torchfea_function_Sphere_get_x(const torchfea_handle_sphere *p_object, double *p_out_value);
+    /// Updates the x feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_x X.
+    TORCHFEA_API torchfea_status torchfea_function_Sphere_set_x(const torchfea_handle_sphere *p_object, double p_x);
+    /// Returns the y feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_out_value Out value.
+    TORCHFEA_API torchfea_status torchfea_function_Sphere_get_y(const torchfea_handle_sphere *p_object, double *p_out_value);
+    /// Updates the y feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_y Y.
+    TORCHFEA_API torchfea_status torchfea_function_Sphere_set_y(const torchfea_handle_sphere *p_object, double p_y);
+    /// Returns the z feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_out_value Out value.
+    TORCHFEA_API torchfea_status torchfea_function_Sphere_get_z(const torchfea_handle_sphere *p_object, double *p_out_value);
+    /// Updates the z feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_z Z.
+    TORCHFEA_API torchfea_status torchfea_function_Sphere_set_z(const torchfea_handle_sphere *p_object, double p_z);
+    /// Returns the radius feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_out_value Out value.
+    TORCHFEA_API torchfea_status torchfea_function_Sphere_get_radius(const torchfea_handle_sphere *p_object, double *p_out_value);
+    /// Updates the radius feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_radius Radius.
+    TORCHFEA_API torchfea_status torchfea_function_Sphere_set_radius(const torchfea_handle_sphere *p_object, double p_radius);
+    /// Returns the x feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_out_value Out value.
+    TORCHFEA_API torchfea_status torchfea_function_Cone_get_x(const torchfea_handle_cone *p_object, double *p_out_value);
+    /// Updates the x feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_x X.
+    TORCHFEA_API torchfea_status torchfea_function_Cone_set_x(const torchfea_handle_cone *p_object, double p_x);
+    /// Returns the y feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_out_value Out value.
+    TORCHFEA_API torchfea_status torchfea_function_Cone_get_y(const torchfea_handle_cone *p_object, double *p_out_value);
+    /// Updates the y feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_y Y.
+    TORCHFEA_API torchfea_status torchfea_function_Cone_set_y(const torchfea_handle_cone *p_object, double p_y);
+    /// Returns the z feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_out_value Out value.
+    TORCHFEA_API torchfea_status torchfea_function_Cone_get_z(const torchfea_handle_cone *p_object, double *p_out_value);
+    /// Updates the z feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_z Z.
+    TORCHFEA_API torchfea_status torchfea_function_Cone_set_z(const torchfea_handle_cone *p_object, double p_z);
+    /// Returns the dx feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_out_value Out value.
+    TORCHFEA_API torchfea_status torchfea_function_Cone_get_dx(const torchfea_handle_cone *p_object, double *p_out_value);
+    /// Updates the dx feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_dx Dx.
+    TORCHFEA_API torchfea_status torchfea_function_Cone_set_dx(const torchfea_handle_cone *p_object, double p_dx);
+    /// Returns the dy feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_out_value Out value.
+    TORCHFEA_API torchfea_status torchfea_function_Cone_get_dy(const torchfea_handle_cone *p_object, double *p_out_value);
+    /// Updates the dy feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_dy Dy.
+    TORCHFEA_API torchfea_status torchfea_function_Cone_set_dy(const torchfea_handle_cone *p_object, double p_dy);
+    /// Returns the dz feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_out_value Out value.
+    TORCHFEA_API torchfea_status torchfea_function_Cone_get_dz(const torchfea_handle_cone *p_object, double *p_out_value);
+    /// Updates the dz feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_dz Dz.
+    TORCHFEA_API torchfea_status torchfea_function_Cone_set_dz(const torchfea_handle_cone *p_object, double p_dz);
+    /// Returns the radius1 feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_out_value Out value.
+    TORCHFEA_API torchfea_status torchfea_function_Cone_get_radius1(const torchfea_handle_cone *p_object, double *p_out_value);
+    /// Updates the radius1 feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_radius1 Radius1.
+    TORCHFEA_API torchfea_status torchfea_function_Cone_set_radius1(const torchfea_handle_cone *p_object, double p_radius1);
+    /// Returns the radius2 feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_out_value Out value.
+    TORCHFEA_API torchfea_status torchfea_function_Cone_get_radius2(const torchfea_handle_cone *p_object, double *p_out_value);
+    /// Updates the radius2 feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_radius2 Radius2.
+    TORCHFEA_API torchfea_status torchfea_function_Cone_set_radius2(const torchfea_handle_cone *p_object, double p_radius2);
+    /// Returns the x feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_out_value Out value.
+    TORCHFEA_API torchfea_status torchfea_function_Torus_get_x(const torchfea_handle_torus *p_object, double *p_out_value);
+    /// Updates the x feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_x X.
+    TORCHFEA_API torchfea_status torchfea_function_Torus_set_x(const torchfea_handle_torus *p_object, double p_x);
+    /// Returns the y feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_out_value Out value.
+    TORCHFEA_API torchfea_status torchfea_function_Torus_get_y(const torchfea_handle_torus *p_object, double *p_out_value);
+    /// Updates the y feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_y Y.
+    TORCHFEA_API torchfea_status torchfea_function_Torus_set_y(const torchfea_handle_torus *p_object, double p_y);
+    /// Returns the z feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_out_value Out value.
+    TORCHFEA_API torchfea_status torchfea_function_Torus_get_z(const torchfea_handle_torus *p_object, double *p_out_value);
+    /// Updates the z feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_z Z.
+    TORCHFEA_API torchfea_status torchfea_function_Torus_set_z(const torchfea_handle_torus *p_object, double p_z);
+    /// Returns the major_radius feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_out_value Out value.
+    TORCHFEA_API torchfea_status torchfea_function_Torus_get_major_radius(const torchfea_handle_torus *p_object, double *p_out_value);
+    /// Updates the major_radius feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_major_radius Major radius.
+    TORCHFEA_API torchfea_status torchfea_function_Torus_set_major_radius(const torchfea_handle_torus *p_object, double p_major_radius);
+    /// Returns the minor_radius feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_out_value Out value.
+    TORCHFEA_API torchfea_status torchfea_function_Torus_get_minor_radius(const torchfea_handle_torus *p_object, double *p_out_value);
+    /// Updates the minor_radius feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_minor_radius Minor radius.
+    TORCHFEA_API torchfea_status torchfea_function_Torus_set_minor_radius(const torchfea_handle_torus *p_object, double p_minor_radius);
+    /// Returns the filename feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_buffer UTF-8 output buffer, or NULL for a length query.
+    /// @param[in] p_capacity Capacity of the output buffer in bytes.
+    /// @param[out] p_required Required capacity including the terminator.
+    TORCHFEA_API torchfea_status torchfea_function_StepImport_get_filename(const torchfea_handle_step_import *p_object, char *p_buffer, size_t p_capacity, size_t *p_required);
+    /// Returns the data feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_buffer UTF-8 output buffer, or NULL for a length query.
+    /// @param[in] p_capacity Capacity of the output buffer in bytes.
+    /// @param[out] p_required Required capacity including the terminator.
+    TORCHFEA_API torchfea_status torchfea_function_StepImport_get_data(const torchfea_handle_step_import *p_object, char *p_buffer, size_t p_capacity, size_t *p_required);
+    /// Returns the object_id feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_buffer UTF-8 output buffer, or NULL for a length query.
+    /// @param[in] p_capacity Capacity of the output buffer in bytes.
+    /// @param[out] p_required Required capacity including the terminator.
+    TORCHFEA_API torchfea_status torchfea_function_BooleanOperation_get_object_id(const torchfea_handle_boolean_operation *p_object, char *p_buffer, size_t p_capacity, size_t *p_required);
+    /// Returns the tool_id feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_buffer UTF-8 output buffer, or NULL for a length query.
+    /// @param[in] p_capacity Capacity of the output buffer in bytes.
+    /// @param[out] p_required Required capacity including the terminator.
+    TORCHFEA_API torchfea_status torchfea_function_BooleanOperation_get_tool_id(const torchfea_handle_boolean_operation *p_object, char *p_buffer, size_t p_capacity, size_t *p_required);
+    /// Returns the input_id feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_buffer UTF-8 output buffer, or NULL for a length query.
+    /// @param[in] p_capacity Capacity of the output buffer in bytes.
+    /// @param[out] p_required Required capacity including the terminator.
+    TORCHFEA_API torchfea_status torchfea_function_TransformOperation_get_input_id(const torchfea_handle_transform_operation *p_object, char *p_buffer, size_t p_capacity, size_t *p_required);
+    /// Returns the dx feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_out_value Out value.
+    TORCHFEA_API torchfea_status torchfea_function_Translate_get_dx(const torchfea_handle_translate *p_object, double *p_out_value);
+    /// Updates the dx feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_dx Dx.
+    TORCHFEA_API torchfea_status torchfea_function_Translate_set_dx(const torchfea_handle_translate *p_object, double p_dx);
+    /// Returns the dy feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_out_value Out value.
+    TORCHFEA_API torchfea_status torchfea_function_Translate_get_dy(const torchfea_handle_translate *p_object, double *p_out_value);
+    /// Updates the dy feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_dy Dy.
+    TORCHFEA_API torchfea_status torchfea_function_Translate_set_dy(const torchfea_handle_translate *p_object, double p_dy);
+    /// Returns the dz feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_out_value Out value.
+    TORCHFEA_API torchfea_status torchfea_function_Translate_get_dz(const torchfea_handle_translate *p_object, double *p_out_value);
+    /// Updates the dz feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_dz Dz.
+    TORCHFEA_API torchfea_status torchfea_function_Translate_set_dz(const torchfea_handle_translate *p_object, double p_dz);
+    /// Returns the x feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_out_value Out value.
+    TORCHFEA_API torchfea_status torchfea_function_Rotate_get_x(const torchfea_handle_rotate *p_object, double *p_out_value);
+    /// Updates the x feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_x X.
+    TORCHFEA_API torchfea_status torchfea_function_Rotate_set_x(const torchfea_handle_rotate *p_object, double p_x);
+    /// Returns the y feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_out_value Out value.
+    TORCHFEA_API torchfea_status torchfea_function_Rotate_get_y(const torchfea_handle_rotate *p_object, double *p_out_value);
+    /// Updates the y feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_y Y.
+    TORCHFEA_API torchfea_status torchfea_function_Rotate_set_y(const torchfea_handle_rotate *p_object, double p_y);
+    /// Returns the z feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_out_value Out value.
+    TORCHFEA_API torchfea_status torchfea_function_Rotate_get_z(const torchfea_handle_rotate *p_object, double *p_out_value);
+    /// Updates the z feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_z Z.
+    TORCHFEA_API torchfea_status torchfea_function_Rotate_set_z(const torchfea_handle_rotate *p_object, double p_z);
+    /// Returns the ax feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_out_value Out value.
+    TORCHFEA_API torchfea_status torchfea_function_Rotate_get_ax(const torchfea_handle_rotate *p_object, double *p_out_value);
+    /// Updates the ax feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_ax Ax.
+    TORCHFEA_API torchfea_status torchfea_function_Rotate_set_ax(const torchfea_handle_rotate *p_object, double p_ax);
+    /// Returns the ay feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_out_value Out value.
+    TORCHFEA_API torchfea_status torchfea_function_Rotate_get_ay(const torchfea_handle_rotate *p_object, double *p_out_value);
+    /// Updates the ay feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_ay Ay.
+    TORCHFEA_API torchfea_status torchfea_function_Rotate_set_ay(const torchfea_handle_rotate *p_object, double p_ay);
+    /// Returns the az feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_out_value Out value.
+    TORCHFEA_API torchfea_status torchfea_function_Rotate_get_az(const torchfea_handle_rotate *p_object, double *p_out_value);
+    /// Updates the az feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_az Az.
+    TORCHFEA_API torchfea_status torchfea_function_Rotate_set_az(const torchfea_handle_rotate *p_object, double p_az);
+    /// Returns the angle feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_out_value Out value.
+    TORCHFEA_API torchfea_status torchfea_function_Rotate_get_angle(const torchfea_handle_rotate *p_object, double *p_out_value);
+    /// Updates the angle feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_angle Angle.
+    TORCHFEA_API torchfea_status torchfea_function_Rotate_set_angle(const torchfea_handle_rotate *p_object, double p_angle);
+    /// Returns the x feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_out_value Out value.
+    TORCHFEA_API torchfea_status torchfea_function_Dilate_get_x(const torchfea_handle_dilate *p_object, double *p_out_value);
+    /// Updates the x feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_x X.
+    TORCHFEA_API torchfea_status torchfea_function_Dilate_set_x(const torchfea_handle_dilate *p_object, double p_x);
+    /// Returns the y feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_out_value Out value.
+    TORCHFEA_API torchfea_status torchfea_function_Dilate_get_y(const torchfea_handle_dilate *p_object, double *p_out_value);
+    /// Updates the y feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_y Y.
+    TORCHFEA_API torchfea_status torchfea_function_Dilate_set_y(const torchfea_handle_dilate *p_object, double p_y);
+    /// Returns the z feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_out_value Out value.
+    TORCHFEA_API torchfea_status torchfea_function_Dilate_get_z(const torchfea_handle_dilate *p_object, double *p_out_value);
+    /// Updates the z feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_z Z.
+    TORCHFEA_API torchfea_status torchfea_function_Dilate_set_z(const torchfea_handle_dilate *p_object, double p_z);
+    /// Returns the sx feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_out_value Out value.
+    TORCHFEA_API torchfea_status torchfea_function_Dilate_get_sx(const torchfea_handle_dilate *p_object, double *p_out_value);
+    /// Updates the sx feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_sx Sx.
+    TORCHFEA_API torchfea_status torchfea_function_Dilate_set_sx(const torchfea_handle_dilate *p_object, double p_sx);
+    /// Returns the sy feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_out_value Out value.
+    TORCHFEA_API torchfea_status torchfea_function_Dilate_get_sy(const torchfea_handle_dilate *p_object, double *p_out_value);
+    /// Updates the sy feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_sy Sy.
+    TORCHFEA_API torchfea_status torchfea_function_Dilate_set_sy(const torchfea_handle_dilate *p_object, double p_sy);
+    /// Returns the sz feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_out_value Out value.
+    TORCHFEA_API torchfea_status torchfea_function_Dilate_get_sz(const torchfea_handle_dilate *p_object, double *p_out_value);
+    /// Updates the sz feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_sz Sz.
+    TORCHFEA_API torchfea_status torchfea_function_Dilate_set_sz(const torchfea_handle_dilate *p_object, double p_sz);
+    /// Returns the a feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_out_value Out value.
+    TORCHFEA_API torchfea_status torchfea_function_Mirror_get_a(const torchfea_handle_mirror *p_object, double *p_out_value);
+    /// Updates the a feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_a A.
+    TORCHFEA_API torchfea_status torchfea_function_Mirror_set_a(const torchfea_handle_mirror *p_object, double p_a);
+    /// Returns the b feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_out_value Out value.
+    TORCHFEA_API torchfea_status torchfea_function_Mirror_get_b(const torchfea_handle_mirror *p_object, double *p_out_value);
+    /// Updates the b feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_b B.
+    TORCHFEA_API torchfea_status torchfea_function_Mirror_set_b(const torchfea_handle_mirror *p_object, double p_b);
+    /// Returns the c feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_out_value Out value.
+    TORCHFEA_API torchfea_status torchfea_function_Mirror_get_c(const torchfea_handle_mirror *p_object, double *p_out_value);
+    /// Updates the c feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_c C.
+    TORCHFEA_API torchfea_status torchfea_function_Mirror_set_c(const torchfea_handle_mirror *p_object, double p_c);
+    /// Returns the d feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_out_value Out value.
+    TORCHFEA_API torchfea_status torchfea_function_Mirror_get_d(const torchfea_handle_mirror *p_object, double *p_out_value);
+    /// Updates the d feature parameter.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_d D.
+    TORCHFEA_API torchfea_status torchfea_function_Mirror_set_d(const torchfea_handle_mirror *p_object, double p_d);
+    /// Returns the CAD set name.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_buffer UTF-8 output buffer, or NULL for a length query.
+    /// @param[in] p_capacity Capacity of the output buffer in bytes.
+    /// @param[out] p_required Required capacity including the terminator.
+    TORCHFEA_API torchfea_status torchfea_function_CADSetDefinition_get_name(const torchfea_handle_cad_set_definition *p_object, char *p_buffer, size_t p_capacity, size_t *p_required);
+    /// Returns the CAD set kind.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_buffer UTF-8 output buffer, or NULL for a length query.
+    /// @param[in] p_capacity Capacity of the output buffer in bytes.
+    /// @param[out] p_required Required capacity including the terminator.
+    TORCHFEA_API torchfea_status torchfea_function_CADSetDefinition_get_kind(const torchfea_handle_cad_set_definition *p_object, char *p_buffer, size_t p_capacity, size_t *p_required);
+    /// Returns the CAD set selector.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_buffer UTF-8 output buffer, or NULL for a length query.
+    /// @param[in] p_capacity Capacity of the output buffer in bytes.
+    /// @param[out] p_required Required capacity including the terminator.
+    TORCHFEA_API torchfea_status torchfea_function_CADSetDefinition_get_selector(const torchfea_handle_cad_set_definition *p_object, char *p_buffer, size_t p_capacity, size_t *p_required);
+    /// Appends a Box feature.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_x X.
+    /// @param[in] p_y Y.
+    /// @param[in] p_z Z.
+    /// @param[in] p_dx Dx.
+    /// @param[in] p_dy Dy.
+    /// @param[in] p_dz Dz.
+    /// @param[out] p_out_object New retained handle on success.
+    TORCHFEA_API torchfea_status torchfea_function_CADHistory_add_box(const torchfea_handle_cad_history *p_object, double p_x, double p_y, double p_z, double p_dx, double p_dy, double p_dz, torchfea_handle_box **p_out_object);
+    /// Appends a Wedge feature.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_x X.
+    /// @param[in] p_y Y.
+    /// @param[in] p_z Z.
+    /// @param[in] p_dx Dx.
+    /// @param[in] p_dy Dy.
+    /// @param[in] p_dz Dz.
+    /// @param[in] p_ltx Ltx.
+    /// @param[out] p_out_object New retained handle on success.
+    TORCHFEA_API torchfea_status torchfea_function_CADHistory_add_wedge(const torchfea_handle_cad_history *p_object, double p_x, double p_y, double p_z, double p_dx, double p_dy, double p_dz, double p_ltx, torchfea_handle_wedge **p_out_object);
+    /// Appends a Cylinder feature.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_x X.
+    /// @param[in] p_y Y.
+    /// @param[in] p_z Z.
+    /// @param[in] p_dx Dx.
+    /// @param[in] p_dy Dy.
+    /// @param[in] p_dz Dz.
+    /// @param[in] p_radius Radius.
+    /// @param[out] p_out_object New retained handle on success.
+    TORCHFEA_API torchfea_status torchfea_function_CADHistory_add_cylinder(const torchfea_handle_cad_history *p_object, double p_x, double p_y, double p_z, double p_dx, double p_dy, double p_dz, double p_radius, torchfea_handle_cylinder **p_out_object);
+    /// Appends a Sphere feature.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_x X.
+    /// @param[in] p_y Y.
+    /// @param[in] p_z Z.
+    /// @param[in] p_radius Radius.
+    /// @param[out] p_out_object New retained handle on success.
+    TORCHFEA_API torchfea_status torchfea_function_CADHistory_add_sphere(const torchfea_handle_cad_history *p_object, double p_x, double p_y, double p_z, double p_radius, torchfea_handle_sphere **p_out_object);
+    /// Appends a Cone feature.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_x X.
+    /// @param[in] p_y Y.
+    /// @param[in] p_z Z.
+    /// @param[in] p_dx Dx.
+    /// @param[in] p_dy Dy.
+    /// @param[in] p_dz Dz.
+    /// @param[in] p_radius1 Radius1.
+    /// @param[in] p_radius2 Radius2.
+    /// @param[out] p_out_object New retained handle on success.
+    TORCHFEA_API torchfea_status torchfea_function_CADHistory_add_cone(const torchfea_handle_cad_history *p_object, double p_x, double p_y, double p_z, double p_dx, double p_dy, double p_dz, double p_radius1, double p_radius2, torchfea_handle_cone **p_out_object);
+    /// Appends a Torus feature.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_x X.
+    /// @param[in] p_y Y.
+    /// @param[in] p_z Z.
+    /// @param[in] p_major_radius Major radius.
+    /// @param[in] p_minor_radius Minor radius.
+    /// @param[out] p_out_object New retained handle on success.
+    TORCHFEA_API torchfea_status torchfea_function_CADHistory_add_torus(const torchfea_handle_cad_history *p_object, double p_x, double p_y, double p_z, double p_major_radius, double p_minor_radius, torchfea_handle_torus **p_out_object);
+    /// Appends a Fuse feature.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_object_id Object id.
+    /// @param[in] p_tool_id Tool id.
+    /// @param[out] p_out_object New retained handle on success.
+    TORCHFEA_API torchfea_status torchfea_function_CADHistory_fuse(const torchfea_handle_cad_history *p_object, const char *p_object_id, const char *p_tool_id, torchfea_handle_fuse **p_out_object);
+    /// Appends a Cut feature.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_object_id Object id.
+    /// @param[in] p_tool_id Tool id.
+    /// @param[out] p_out_object New retained handle on success.
+    TORCHFEA_API torchfea_status torchfea_function_CADHistory_cut(const torchfea_handle_cad_history *p_object, const char *p_object_id, const char *p_tool_id, torchfea_handle_cut **p_out_object);
+    /// Appends a Intersect feature.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_object_id Object id.
+    /// @param[in] p_tool_id Tool id.
+    /// @param[out] p_out_object New retained handle on success.
+    TORCHFEA_API torchfea_status torchfea_function_CADHistory_intersect(const torchfea_handle_cad_history *p_object, const char *p_object_id, const char *p_tool_id, torchfea_handle_intersect **p_out_object);
+    /// Appends a Fragment feature.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_object_id Object id.
+    /// @param[in] p_tool_id Tool id.
+    /// @param[out] p_out_object New retained handle on success.
+    TORCHFEA_API torchfea_status torchfea_function_CADHistory_fragment(const torchfea_handle_cad_history *p_object, const char *p_object_id, const char *p_tool_id, torchfea_handle_fragment **p_out_object);
+    /// Appends a Translate feature.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_input_id Input id.
+    /// @param[in] p_dx Dx.
+    /// @param[in] p_dy Dy.
+    /// @param[in] p_dz Dz.
+    /// @param[out] p_out_object New retained handle on success.
+    TORCHFEA_API torchfea_status torchfea_function_CADHistory_translate(const torchfea_handle_cad_history *p_object, const char *p_input_id, double p_dx, double p_dy, double p_dz, torchfea_handle_translate **p_out_object);
+    /// Appends a Rotate feature.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_input_id Input id.
+    /// @param[in] p_x X.
+    /// @param[in] p_y Y.
+    /// @param[in] p_z Z.
+    /// @param[in] p_ax Ax.
+    /// @param[in] p_ay Ay.
+    /// @param[in] p_az Az.
+    /// @param[in] p_angle Angle.
+    /// @param[out] p_out_object New retained handle on success.
+    TORCHFEA_API torchfea_status torchfea_function_CADHistory_rotate(const torchfea_handle_cad_history *p_object, const char *p_input_id, double p_x, double p_y, double p_z, double p_ax, double p_ay, double p_az, double p_angle, torchfea_handle_rotate **p_out_object);
+    /// Appends a Dilate feature.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_input_id Input id.
+    /// @param[in] p_x X.
+    /// @param[in] p_y Y.
+    /// @param[in] p_z Z.
+    /// @param[in] p_sx Sx.
+    /// @param[in] p_sy Sy.
+    /// @param[in] p_sz Sz.
+    /// @param[out] p_out_object New retained handle on success.
+    TORCHFEA_API torchfea_status torchfea_function_CADHistory_dilate(const torchfea_handle_cad_history *p_object, const char *p_input_id, double p_x, double p_y, double p_z, double p_sx, double p_sy, double p_sz, torchfea_handle_dilate **p_out_object);
+    /// Appends a Mirror feature.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_input_id Input id.
+    /// @param[in] p_a A.
+    /// @param[in] p_b B.
+    /// @param[in] p_c C.
+    /// @param[in] p_d D.
+    /// @param[out] p_out_object New retained handle on success.
+    TORCHFEA_API torchfea_status torchfea_function_CADHistory_mirror(const torchfea_handle_cad_history *p_object, const char *p_input_id, double p_a, double p_b, double p_c, double p_d, torchfea_handle_mirror **p_out_object);
+    /// Embeds a STEP file in the history.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_path Path.
+    /// @param[out] p_out_object New retained handle on success.
+    TORCHFEA_API torchfea_status torchfea_function_CADHistory_import_step(const torchfea_handle_cad_history *p_object, const char *p_path, torchfea_handle_step_import **p_out_object);
+    /// Writes the final CAD solids as STEP.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_path Path.
+    TORCHFEA_API torchfea_status torchfea_function_CADHistory_export_step(const torchfea_handle_cad_history *p_object, const char *p_path);
+    /// Generates a tetrahedral analysis part.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_mesh_size Mesh size.
+    /// @param[out] p_out_object New retained handle on success.
+    TORCHFEA_API torchfea_status torchfea_function_CADHistory_mesh(const torchfea_handle_cad_history *p_object, double p_mesh_size, torchfea_handle_part **p_out_object);
+    /// Appends a feature with an explicit identifier.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_operation Operation.
+    /// @param[out] p_out_object New retained handle on success.
+    TORCHFEA_API torchfea_status torchfea_function_CADHistory_add(const torchfea_handle_cad_history *p_object, const torchfea_handle_cad_operation *p_operation, torchfea_handle_cad_operation **p_out_object);
+    /// Creates or replaces a named topology selection.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_name Name.
+    /// @param[in] p_kind Kind.
+    /// @param[in] p_selector Selector.
+    /// @param[out] p_out_object New retained handle on success.
+    TORCHFEA_API torchfea_status torchfea_function_CADHistory_set_set(const torchfea_handle_cad_history *p_object, const char *p_name, const char *p_kind, const char *p_selector, torchfea_handle_cad_set_definition **p_out_object);
+    /// Removes a topology selection.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_name Name.
+    /// @param[in] p_kind Kind.
+    TORCHFEA_API torchfea_status torchfea_function_CADHistory_remove_set(const torchfea_handle_cad_history *p_object, const char *p_name, const char *p_kind);
+    /// Returns the operation at a zero-based history index.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_index Index.
+    /// @param[out] p_out_object New retained handle on success.
+    TORCHFEA_API torchfea_status torchfea_function_CADHistory_operation_at(const torchfea_handle_cad_history *p_object, size_t p_index, torchfea_handle_cad_operation **p_out_object);
+    /// Returns the number of features.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_out_value Out value.
+    TORCHFEA_API torchfea_status torchfea_function_CADHistory_get_operation_count(const torchfea_handle_cad_history *p_object, size_t *p_out_value);
+    /// Returns the face-wise OCC display triangulation as JSON.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_buffer UTF-8 output buffer, or NULL for a length query.
+    /// @param[in] p_capacity Capacity of the output buffer in bytes.
+    /// @param[out] p_required Required capacity including the terminator.
+    TORCHFEA_API torchfea_status torchfea_function_CADHistory_preview_json(const torchfea_handle_cad_history *p_object, char *p_buffer, size_t p_capacity, size_t *p_required);
+    /// Accesses the named CAD history.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_name Name.
+    /// @param[out] p_out_object New retained handle on success.
+    TORCHFEA_API torchfea_status torchfea_function_CADModel_add_part(const torchfea_handle_cad_model *p_object, const char *p_name, torchfea_handle_cad_history **p_out_object);
+    /// Accesses the named CAD history.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_name Name.
+    /// @param[out] p_out_object New retained handle on success.
+    TORCHFEA_API torchfea_status torchfea_function_CADModel_get_part(const torchfea_handle_cad_model *p_object, const char *p_name, torchfea_handle_cad_history **p_out_object);
+    /// Accesses the named CAD history.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_name Name.
+    TORCHFEA_API torchfea_status torchfea_function_CADModel_delete_part(const torchfea_handle_cad_model *p_object, const char *p_name);
+    /// Replaces a named CAD history.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_name Name.
+    /// @param[in] p_history History.
+    /// @param[out] p_out_object New retained handle on success.
+    TORCHFEA_API torchfea_status torchfea_function_CADModel_set_part(const torchfea_handle_cad_model *p_object, const char *p_name, const torchfea_handle_cad_history *p_history, torchfea_handle_cad_history **p_out_object);
+    /// Generates a tetrahedral analysis part.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[in] p_name Name.
+    /// @param[in] p_mesh_size Mesh size.
+    /// @param[out] p_out_object New retained handle on success.
+    TORCHFEA_API torchfea_status torchfea_function_CADModel_mesh_part(const torchfea_handle_cad_model *p_object, const char *p_name, double p_mesh_size, torchfea_handle_part **p_out_object);
+    /// Returns the controller CAD model.
+    /// @param[in] p_object Borrowed CAD or controller handle.
+    /// @param[out] p_out_object New retained handle on success.
+    TORCHFEA_API torchfea_status torchfea_function_FEAController_get_cad(const torchfea_handle_fea_controller *p_object, torchfea_handle_cad_model **p_out_object);
 
 #ifdef __cplusplus
 }  // extern "C"

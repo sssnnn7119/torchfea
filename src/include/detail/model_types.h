@@ -1,5 +1,8 @@
 #pragma once
 
+#ifdef TORCHFEA_HAS_CAD
+#include "cad/history.h"
+#endif
 #include "controller.h"
 #include "interfaces.h"
 #include "model/assembly.h"
@@ -83,6 +86,30 @@ namespace torchfea::detail
     /// Built-in model types recognized during archive lookup.
     inline constexpr BuiltinType builtin_types[] = {
         builtin_type<Serializable>(),
+#ifdef TORCHFEA_HAS_CAD
+        builtin_type<CADOperation>(),
+        builtin_type<PrimitiveOperation>(),
+        builtin_type<Box>(),
+        builtin_type<Wedge>(),
+        builtin_type<Cylinder>(),
+        builtin_type<Sphere>(),
+        builtin_type<Cone>(),
+        builtin_type<Torus>(),
+        builtin_type<StepImport>(),
+        builtin_type<BooleanOperation>(),
+        builtin_type<Fuse>(),
+        builtin_type<Cut>(),
+        builtin_type<Intersect>(),
+        builtin_type<Fragment>(),
+        builtin_type<TransformOperation>(),
+        builtin_type<Translate>(),
+        builtin_type<Rotate>(),
+        builtin_type<Dilate>(),
+        builtin_type<Mirror>(),
+        builtin_type<CADHistory>(),
+        builtin_type<CADModel>(),
+        builtin_type<CADSetDefinition>(),
+#endif
         builtin_type<FEAController>(),
         builtin_type<BaseSolver>(),
         builtin_type<StaticImplicitSolver>(),

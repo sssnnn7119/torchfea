@@ -3,6 +3,7 @@
 
 #include "torchfea/assembly.h"
 #include "torchfea/base_solver.h"
+#include "torchfea/cad_model.h"
 #include "torchfea/static_result.h"
 
 namespace torchfea::cpp
@@ -36,6 +37,13 @@ namespace torchfea::cpp
     {
         detail::check(
             torchfea_function_FEAController_set_assembly(this->native_handle(), p_assembly.native_handle()));
+    }
+
+    CADModel FEAController::get_cad() const
+    {
+        torchfea_handle_cad_model *output = nullptr;
+        detail::check(torchfea_function_FEAController_get_cad(this->native_handle(), &output));
+        return CADModel::adopt(output);
     }
 
     std::string FEAController::get_model_hash() const
