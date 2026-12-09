@@ -95,6 +95,12 @@ class BindingTests(unittest.TestCase):
         self.assertIsInstance(assembly.get_constraint('couple'), fe.Couple)
         self.assertIsInstance(assembly.get_boundary('rp-guide'), fe.BoundaryConditionRp)
 
+    def test_inp_export_of_capi_created_element(self):
+        controller, *_ = make_model()
+        controller.initialize()
+        deck = fe.FeaInp.from_controller(controller)
+        self.assertIn('C3D4', deck.to_text())
+
     def test_sensitivity_callbacks_and_retained_borrowed_objects(self):
         controller, solver, material, pressure, x, d = make_model()
         result = controller.solve()

@@ -1,6 +1,6 @@
 # GitHub Actions 与 PyPI 发布
 
-流程沿用 `cpgeo`：原生测试 → 源码包 → 六个平台 wheel → CUDA 版 Torch 兼容性测试 → PyPI/TestPyPI。
+流程沿用 `cpgeo`：原生测试 → 源码包 → 五个平台 wheel → CUDA 版 Torch 兼容性测试 → PyPI/TestPyPI。
 入口为 `.github/workflows/release.yml`，wheel 配置在 `.github/cibuildwheel.toml`。
 
 | 平台 | Runner | Python | CPU PyTorch |
@@ -9,11 +9,9 @@
 | Linux ARM64 | `ubuntu-24.04-arm` | 3.12 | 2.9.1 |
 | Windows x86_64 | `windows-2022` | 3.12 | 2.9.1 |
 | Windows ARM64 | `windows-11-arm` | 3.12 | 2.9.1 |
-| macOS Intel | `macos-15-intel` | 3.12 | 2.2.2 |
 | macOS Apple Silicon | `macos-15` | 3.12 | 2.9.1 |
 
-PyTorch 官方在 2.2.x 后停止支持 Intel macOS，因此该平台使用 2.2.2 和 NumPy 1.26.4。
-[官方说明](https://pytorch.org/blog/pytorch2-2/)。其他平台统一使用 PyTorch 2.9.1。
+所有平台统一使用 PyTorch 2.9.1 和 NumPy 2.x。macOS 仅构建和测试 Apple Silicon。
 
 原生任务编译内核、C API、C++/Python 封装和示例，运行 CTest。
 wheel 从同一个 sdist 构建，修复依赖后在独立环境验证包内动态库加载和自动微分。

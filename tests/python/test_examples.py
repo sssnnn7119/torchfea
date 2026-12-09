@@ -19,6 +19,9 @@ def main():
     environment = dict(os.environ, OMP_NUM_THREADS='1')
     fe.set_default_dtype(torch.float64)
     fe.set_num_threads(1)
+    runtime_paths = [str(Path(fe.load_library()._name).resolve().parent),
+                     str(Path(torch.__file__).resolve().parent / 'lib')]
+    environment['PATH'] = os.pathsep.join(filter(None, (*runtime_paths, environment.get('PATH'))))
     with tempfile.TemporaryDirectory(prefix='torchfea-examples-') as temporary:
         directory = Path(temporary)
         expected = None
@@ -26,7 +29,10 @@ def main():
             result_path = directory / f'result-{index}.npz'
             csv_path = directory / f'sensitivity-{index}.csv'
             completed = subprocess.run(command + [fixture, str(result_path), str(csv_path), 'cpu'],
-                                       env=environment, text=True, capture_output=True, check=True)
+                                       env=environment, text=True, capture_output=True, timeout=120)
+            if completed.returncode:
+                raise RuntimeError(f'Example {command} exited with {completed.returncode}.\n'
+                                   f'stdout:\n{completed.stdout}\nstderr:\n{completed.stderr}')
             assert 'Converged: yes' in completed.stdout
             rotation = float(re.search(r'Head reference-point rotation about y: (\S+) rad', completed.stdout)[1])
             with csv_path.open(newline='') as source:

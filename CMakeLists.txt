@@ -179,6 +179,7 @@ if(BUILD_TESTING)
                 "${CMAKE_CURRENT_SOURCE_DIR}/example/python/pressure_test.py"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/pressure.inp")
             set_tests_properties(examples_agree PROPERTIES
+                TIMEOUT 300
                 ENVIRONMENT "OMP_NUM_THREADS=1;PYTHONPATH=${TORCHFEA_PYTHON_PACKAGE_ROOT}")
         endif()
     endif()

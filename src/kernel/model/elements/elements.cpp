@@ -33,9 +33,11 @@ namespace torchfea
 
     std::string element_class_name(const BaseElement &p_element)
     {
+        // RTTI objects can be duplicated across shared libraries; compare their type names.
+        const std::string_view type = typeid(p_element).name();
         for (size_t i = 0; i < types.size(); ++i)
         {
-            if (*types[i] == typeid(p_element))
+            if (type == types[i]->name())
             {
                 return std::string(class_names[i]);
             }
