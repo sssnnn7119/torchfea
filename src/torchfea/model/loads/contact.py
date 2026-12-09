@@ -1,12 +1,212 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
 import numpy as np
 import scipy.spatial
 import torch
+from torch.utils.checkpoint import checkpoint
 
 from ..elements import BaseSurface
 from .base import BaseLoad
 
+if TYPE_CHECKING:
+    from ..assembly import Assembly
+
+
+@dataclass(slots=True)
+class _SurfaceValues:
+    position: torch.Tensor  # [gauss, element, xyz]
+    normal: torch.Tensor  # unit normals, [gauss, element, xyz]
+
+
+def _surface_values(
+    surface: BaseSurface,
+    nodes: torch.Tensor,
+    elements: torch.Tensor | None = None,
+) -> _SurfaceValues:
+    connectivity = surface._elems if elements is None else surface._elems[elements]
+    element_nodes = nodes[connectivity]
+    position = torch.einsum("ga,eai->gei", surface.shape_function_gaussian[0], element_nodes)
+    tangent = torch.einsum("gma,eai->gemi", surface.shape_function_gaussian[1], element_nodes)
+    normal = torch.linalg.cross(tangent[:, :, 0], tangent[:, :, 1])
+    return _SurfaceValues(position, normal / normal.norm(dim=-1, keepdim=True))
+
+
+def _surface_derivatives(
+    surface: BaseSurface, nodes: torch.Tensor, elements: torch.Tensor, second: bool,
+) -> tuple[torch.Tensor, torch.Tensor | None]:
+    """Manual derivatives of (position, unit normal), only for selected elements.
+
+    Returns J[g,e,6,3*n] and H_normal[g,e,3,3*n,3*n]. The position
+    Hessian is zero and is never allocated. Repeated elements share derivatives.
+    """
+    shape, derivative = surface.shape_function_gaussian
+    tangent = torch.einsum("gma,eai->gemi", derivative, nodes[surface._elems[elements]])
+    normal = torch.linalg.cross(tangent[:, :, 0], tangent[:, :, 1])
+    length = normal.norm(dim=-1)
+    n = normal / length[..., None]
+    eye = torch.eye(3, device=nodes.device, dtype=nodes.dtype)
+    epsilon = nodes.new_zeros(3, 3, 3)
+    epsilon[0, 1, 2] = epsilon[1, 2, 0] = epsilon[2, 0, 1] = 1
+    epsilon[1, 0, 2] = epsilon[2, 1, 0] = epsilon[0, 2, 1] = -1
+    cross_j = torch.einsum(
+        "ijl,geja->geial", epsilon,
+        torch.einsum("gei,ga->geia", tangent[:, :, 0], derivative[:, 1])
+        - torch.einsum("gei,ga->geia", tangent[:, :, 1], derivative[:, 0]),
+    ).flatten(-2)
+    normalize_j = (eye - n[..., :, None] * n[..., None, :]) / length[..., None, None]
+    normal_j = normalize_j @ cross_j
+    position_j = torch.einsum("ga,ij->giaj", shape, eye).flatten(-2)
+    jacobian = torch.cat(
+        (position_j[:, None].expand(-1, elements.numel(), -1, -1), normal_j), dim=2,
+    )
+    if not second:
+        return jacobian, None
+    cross_h = torch.einsum(
+        "ipl,gab->gialbp", epsilon,
+        torch.einsum("gb,ga->gab", derivative[:, 0], derivative[:, 1])
+        - torch.einsum("gb,ga->gab", derivative[:, 1], derivative[:, 0]),
+    ).reshape(shape.shape[0], 3, jacobian.shape[-1], jacobian.shape[-1])
+    normalize_h = (
+        -torch.einsum("ij,gek->geijk", eye, n)
+        - torch.einsum("ik,gej->geijk", eye, n)
+        - torch.einsum("jk,gei->geijk", eye, n)
+        + 3 * torch.einsum("gei,gej,gek->geijk", n, n, n)
+    ) / length[..., None, None, None].square()
+    normal_h = torch.einsum("geijk,geja,gekb->geiab", normalize_h, cross_j, cross_j)
+    normal_h = normal_h + torch.einsum("geij,gjab->geiab", normalize_j, cross_h)
+    return jacobian, normal_h
+
+
+def _smooth_step(t: torch.Tensor) -> torch.Tensor:
+    return t**3 * (6 * t**2 - 15 * t + 10)
+
+
+def _smooth_derivatives(
+    t: torch.Tensor, scale: torch.Tensor,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    active = (t > 0) & (t < 1)
+    first = torch.where(active, -30 * t**2 * (t - 1)**2 / scale, 0)
+    second = torch.where(active, 60 * t * (t - 1) * (2 * t - 1) / scale**2, 0)
+    return first, second
+
+
+@dataclass(slots=True)
+class _PairValues:
+    delta: torch.Tensor  # y1-y2, [g1,g2,pair,3]
+    normal1: torch.Tensor  # [g1,1,pair,3]
+    normal2: torch.Tensor  # [1,g2,pair,3]
+    distance: torch.Tensor
+    angle_step: torch.Tensor
+    distance_step: torch.Tensor
+    f: torch.Tensor
+    g: torch.Tensor
+    h: torch.Tensor
+    weight: torch.Tensor
+
+    @property
+    def penalty(self) -> torch.Tensor:
+        return self.g * self.f * self.h * self.weight
+
+
+def _pair_values(
+    first: _SurfaceValues, second: _SurfaceValues, pairs: torch.Tensor,
+    surface1: BaseSurface, surface2: BaseSurface, parameters: torch.Tensor,
+    value_pairs: torch.Tensor | None = None,
+) -> _PairValues:
+    selection = pairs if value_pairs is None else value_pairs
+    delta = first.position[:, None, selection[0]] - second.position[None, :, selection[1]]
+    n1, n2 = first.normal[:, None, selection[0]], second.normal[None, :, selection[1]]
+    distance = delta.norm(dim=-1)
+    angle_step = (
+        (parameters[2] - (n1 * n2).sum(-1)) / (parameters[2] - parameters[3])
+    ).clamp(0, 1)
+    distance_step = (
+        (parameters[4] - distance) / (parameters[5] * parameters[4])
+    ).clamp(0, 1)
+    g = torch.exp(((n1 - n2) * delta).sum(-1) / 2 * parameters[1]) * parameters[0]
+    weight1 = surface1.det_Jacobian[:, pairs[0]] * surface1.gaussian_weight[:, None]
+    weight2 = surface2.det_Jacobian[:, pairs[1]] * surface2.gaussian_weight[:, None]
+    return _PairValues(
+        delta, n1, n2, distance, angle_step, distance_step,
+        _smooth_step(angle_step), g, _smooth_step(distance_step),
+        weight1[:, None] * weight2[None, :],
+    )
+
+
+def _pair_derivatives(
+    value: _PairValues, parameters: torch.Tensor, second: bool,
+) -> tuple[torch.Tensor, torch.Tensor | None]:
+    """Differentiate the unchanged g(D)*f(M)*h(L) potential by hand.
+
+    q=(y1-y2,n1,n2) has nine components, and D=(n1-n2).(y1-y2)/2,
+    M=n1.n2, L=|y1-y2|. Applying the chain rule through these three
+    scalars avoids separate large Hessians for f, g and h and their products.
+    """
+    a, b, c = value.delta, value.normal1, value.normal2
+    zeros = torch.zeros_like(a)
+    unit = a / value.distance[..., None]
+    d_j = torch.cat(((b - c).expand_as(a) / 2, a / 2, -a / 2), -1)
+    m_j = torch.cat((zeros, c.expand_as(a), b.expand_as(a)), -1)
+    l_j = torch.cat((unit, zeros, zeros), -1)
+    j = torch.stack((d_j, m_j, l_j), -2)
+    fd, fdd = _smooth_derivatives(value.angle_step, parameters[2] - parameters[3])
+    hd, hdd = _smooth_derivatives(value.distance_step, parameters[5] * parameters[4])
+    f, g, h, w = value.f, value.g, value.h, value.weight
+    gd = parameters[1] * g
+    scalar_j = torch.stack((gd * f * h, g * fd * h, g * f * hd), -1) * w[..., None]
+    gradient = (scalar_j[..., None, :] @ j).squeeze(-2)
+    if not second:
+        return gradient, None
+    dm, dl, ml = gd * fd * h, gd * f * hd, g * fd * hd
+    scalar_h = torch.stack((
+        torch.stack((parameters[1]**2 * g * f * h, dm, dl), -1),
+        torch.stack((dm, g * fdd * h, ml), -1),
+        torch.stack((dl, ml, g * f * hdd), -1),
+    ), -2) * w[..., None, None]
+    hessian = j.transpose(-2, -1) @ scalar_h @ j
+    eye = torch.eye(3, device=a.device, dtype=a.dtype)
+    # Hessians of D, M, L contain only the following nonzero 3x3 blocks.
+    d_cross = scalar_j[..., 0, None, None] * eye / 2
+    m_cross = scalar_j[..., 1, None, None] * eye
+    l_hessian = (
+        eye - unit[..., :, None] * unit[..., None, :]
+    ) / value.distance[..., None, None]
+    hessian[..., :3, :3] = hessian[..., :3, :3] + scalar_j[..., 2, None, None] * l_hessian
+    hessian[..., :3, 3:6] = hessian[..., :3, 3:6] + d_cross
+    hessian[..., 3:6, :3] = hessian[..., 3:6, :3] + d_cross
+    hessian[..., :3, 6:] = hessian[..., :3, 6:] - d_cross
+    hessian[..., 6:, :3] = hessian[..., 6:, :3] - d_cross
+    hessian[..., 3:6, 6:] = hessian[..., 3:6, 6:] + m_cross
+    hessian[..., 6:, 3:6] = hessian[..., 6:, 3:6] + m_cross
+    return gradient, hessian
+
+
+def _coo_block(rows: torch.Tensor, columns: torch.Tensor) -> torch.Tensor:
+    """Expand already flattened DoFs, without four repeated node/component grids."""
+    shape = (rows.shape[0], rows.shape[1], columns.shape[1])
+    return torch.stack(
+        (rows[:, :, None].expand(shape), columns[:, None, :].expand(shape)),
+    ).reshape(2, -1)
+
 
 class ContactBase(BaseLoad):
+    """Gaussian-pair penalty contact with bounded derivative workspaces.
+
+    The search radius, active-pair thresholds, reference integration weights
+    and exponential/quintic penalty are unchanged. No PyTorch sparse matrix
+    is constructed. All force/tangent derivatives are calculated by hand.
+
+    pair_batch_size limits element pairs per derivative batch. High-order
+    surfaces cap derivative batches at 4096 Gaussian pairs. Value-only work
+    uses larger bounded batches to amortize dispatch on inactive surfaces.
+    COO output still grows with the
+    active set. When a graph is required, non-reentrant checkpointing
+    recomputes derivatives during backward rather than retaining workspaces.
+    """
+
     def __init__(
         self,
         penalty_distance_f: float = 1e-5,
@@ -16,176 +216,246 @@ class ContactBase(BaseLoad):
         penalty_threshold_h: float = 1.5,
         penalty_ratio_h: float = 0.9,
         mesh_size: float = 1.0,
-    ):
-        """
-        Initialize the base contact load with common parameters.
+        pair_batch_size: int = 256,
+    ) -> None:
+        """Configure the original penalty and the temporary-workspace limit.
 
-        Args:
-            penalty_distance_f (float): The penalty distance for contact. When the distance between nodes is less than this value, a penalty is applied.
-            penalty_factor_f (float): The penalty factor f for contact.
-            penalty_start_g (float): The penalty degree for the angle factor g. The degree of the penalty function.
-            penalty_end_g (float): The penalty threshold for the angle factor g.
-            penalty_threshold_h (float): The penalty threshold for contact.
-            penalty_ratio_h (float): The penalty ratio for contact.
-            mesh_size (float): The size of the mesh elements.
+        penalty_distance_f: exponential penalty amplitude.
+        penalty_factor_f: exponential penalty rate.
+        penalty_start_g/end_g: normal dot-product cutoffs for the quintic.
+        penalty_threshold_h: distance cutoff.
+        penalty_ratio_h: distance transition width divided by the cutoff.
+        mesh_size: extra margin in the midpoint search radius.
+        pair_batch_size: maximum element pairs processed in one derivative batch.
         """
         super().__init__()
-
+        if not isinstance(pair_batch_size, int) or pair_batch_size < 1:
+            raise ValueError("pair_batch_size must be a positive integer")
         self._parameters = torch.tensor(
-            [
-                penalty_distance_f,
-                penalty_factor_f,
-                penalty_start_g,
-                penalty_end_g,
-                penalty_threshold_h,
-                penalty_ratio_h,
-            ],
+            [penalty_distance_f, penalty_factor_f, penalty_start_g,
+             penalty_end_g, penalty_threshold_h, penalty_ratio_h],
             dtype=torch.float64,
         )
-
-        self._point_pairs: torch.Tensor
-        """The point pairs that need to be considered for self-contact."""
-
+        self.mesh_size: float = mesh_size
+        self.pair_batch_size: int = pair_batch_size
+        self._point_pairs: torch.Tensor  # [2, element_pairs], int64
         self.is_self_contact: bool
-        """Whether this is self-contact (True) or two-surface contact (False)."""
-
         self.surface_element1: BaseSurface
-        """The first surface element for contact."""
-
         self.surface_element2: BaseSurface
-        """The second surface element for contact."""
-
         self.surface_name1: str
-        """The name of the first surface to apply the load on."""
-
         self.surface_name2: str
-        """The name of the second surface to apply the load on."""
-
         self.instance_name1: str
-        """The name of the first instance to apply the load on."""
-
         self.instance_name2: str
-        """The name of the second instance to apply the load on."""
-
-        self.mesh_size = mesh_size
-        """The size of the mesh elements, used for filtering point pairs in contact detection."""
 
     @property
-    def penalty_distance_f(self) -> float:
+    def penalty_distance_f(self) -> torch.Tensor:
         return self._parameters[0]
 
     @penalty_distance_f.setter
-    def penalty_distance_f(self, value: float):
+    def penalty_distance_f(self, value: float | torch.Tensor) -> None:
         self._parameters[0] = value
 
     @property
-    def penalty_factor_f(self) -> float:
+    def penalty_factor_f(self) -> torch.Tensor:
         return self._parameters[1]
 
     @penalty_factor_f.setter
-    def penalty_factor_f(self, value: float):
+    def penalty_factor_f(self, value: float | torch.Tensor) -> None:
         self._parameters[1] = value
 
     @property
-    def penalty_start_g(self) -> float:
+    def penalty_start_g(self) -> torch.Tensor:
         return self._parameters[2]
 
     @penalty_start_g.setter
-    def penalty_start_g(self, value: float):
+    def penalty_start_g(self, value: float | torch.Tensor) -> None:
         self._parameters[2] = value
 
     @property
-    def penalty_end_g(self) -> float:
+    def penalty_end_g(self) -> torch.Tensor:
         return self._parameters[3]
 
     @penalty_end_g.setter
-    def penalty_end_g(self, value: float):
+    def penalty_end_g(self, value: float | torch.Tensor) -> None:
         self._parameters[3] = value
 
     @property
-    def penalty_threshold_h(self) -> float:
+    def penalty_threshold_h(self) -> torch.Tensor:
         return self._parameters[4]
 
     @penalty_threshold_h.setter
-    def penalty_threshold_h(self, value: float):
+    def penalty_threshold_h(self, value: float | torch.Tensor) -> None:
         self._parameters[4] = value
 
     @property
-    def penalty_ratio_h(self) -> float:
+    def penalty_ratio_h(self) -> torch.Tensor:
         return self._parameters[5]
 
     @penalty_ratio_h.setter
-    def penalty_ratio_h(self, value: float):
+    def penalty_ratio_h(self, value: float | torch.Tensor) -> None:
         self._parameters[5] = value
 
+    @property
+    def _batch_size(self) -> int:
+        # Bound both element pairs and their Cartesian product of Gauss points.
+        gauss_pairs = self.surface_element1._num_gaussian * self.surface_element2._num_gaussian
+        return min(self.pair_batch_size, max(1, 4096 // gauss_pairs))
+
+    @property
+    def _value_batch_size(self) -> int:
+        # Screening and energy have no large Hessians. A derivative-sized batch
+        # makes mostly inactive surfaces spend their time on tiny tensor calls.
+        gauss_pairs = self.surface_element1._num_gaussian * self.surface_element2._num_gaussian
+        return min(65536, max(1, 262144 // gauss_pairs))
+
     def _filter_point_pairs(
-        self,
-        surface_element1: BaseSurface,
-        surface_element2: BaseSurface,
-        nodes1: torch.Tensor,
-        nodes2: torch.Tensor,
+        self, surface_element1: BaseSurface, surface_element2: BaseSurface,
+        nodes1: torch.Tensor, nodes2: torch.Tensor,
         max_search_length_ratio: float = 1.5,
-    ):
-        """
-        Filter point pairs between surfaces for contact detection.
+    ) -> None:
+        # Search and active-set decisions are discrete, as in the original KD-tree
+        # implementation. Do not retain their temporary tensors in the AD graph.
+        with torch.no_grad():
+            mid1 = surface_element1.gaussian_points_position(nodes1).mean(0).cpu().numpy()
+            radius = float(max_search_length_ratio * self.penalty_threshold_h + self.mesh_size)
+            tree1 = scipy.spatial.cKDTree(mid1)
+            if self.is_self_contact:
+                pairs = tree1.query_pairs(radius, output_type="ndarray").T
+            else:
+                mid2 = surface_element2.gaussian_points_position(nodes2).mean(0).cpu().numpy()
+                # Cross-tree search never builds within-surface pairs to discard.
+                cross = tree1.sparse_distance_matrix(scipy.spatial.cKDTree(mid2), radius, output_type="coo_matrix")
+                pairs = np.stack((cross.row, cross.col))
+            self._point_pairs = torch.as_tensor(pairs, dtype=torch.int64, device=nodes1.device)
 
-        Args:
-            surface_element1: First surface element
-            surface_element2: Second surface element (same as first for self-contact)
-            nodes: Node positions
-            is_self_contact: Whether this is self-contact (affects diagonal filtering)
+    def _configuration(self, RGC: list[torch.Tensor]) -> tuple[torch.Tensor, torch.Tensor]:
+        first = self._assembly.get_instance(self.instance_name1)
+        second = self._assembly.get_instance(self.instance_name2)
+        y1 = first.nodes + RGC[first._RGC_index]
+        y2 = y1 if self.is_self_contact else second.nodes + RGC[second._RGC_index]
+        self._filter_point_pairs(self.surface_element1, self.surface_element2, y1, y2)
+        return y1, y2
 
-        Returns:
-            tuple: (point_pairs, ratio_d) for contact detection
-        """
+    def _active_pairs(self, y1: torch.Tensor, y2: torch.Tensor) -> torch.Tensor:
+        with torch.no_grad():
+            first = _surface_values(self.surface_element1, y1)
+            second = first if self.is_self_contact else _surface_values(self.surface_element2, y2)
+            threshold = 1e-12 if self.is_self_contact else 0.0
+            active: list[torch.Tensor] = []
+            for pairs in self._point_pairs.split(self._value_batch_size, dim=1):
+                value = _pair_values(first, second, pairs, self.surface_element1, self.surface_element2, self._parameters)
+                active.append(pairs[:, value.penalty.sum((0, 1)) > threshold])
+            return torch.cat(active, dim=1) if active else self._point_pairs
 
-        # Get Gaussian points for both surfaces
-        elems_gaussian1 = surface_element1.gaussian_points_position(nodes1)
-        elems_gaussian2 = surface_element2.gaussian_points_position(nodes2)
+    def _batch_values(
+        self, y1: torch.Tensor, y2: torch.Tensor, pairs: torch.Tensor,
+        parameters: torch.Tensor, second_order: bool,
+    ) -> tuple[torch.Tensor, ...]:
+        elements1, inverse1 = torch.unique(pairs[0], return_inverse=True)
+        elements2, inverse2 = torch.unique(pairs[1], return_inverse=True)
+        first = _surface_values(self.surface_element1, y1, elements1)
+        second = _surface_values(self.surface_element2, y2, elements2)
+        value = _pair_values(first, second, pairs, self.surface_element1, self.surface_element2,
+                             parameters, torch.stack((inverse1, inverse2)))
+        gradient, hessian = _pair_derivatives(value, parameters, second_order)
+        j1, h1 = _surface_derivatives(self.surface_element1, y1, elements1, second_order)
+        j2, h2 = _surface_derivatives(self.surface_element2, y2, elements2, second_order)
+        j1, j2 = j1[:, inverse1], j2[:, inverse2]
+        # Map nodal displacements to q=(y1-y2,n1,n2).
+        a = torch.cat((j1[:, :, :3], j1[:, :, 3:], torch.zeros_like(j1[:, :, :3])), 2)
+        b = torch.cat((-j2[:, :, :3], torch.zeros_like(j2[:, :, :3]), j2[:, :, 3:]), 2)
+        f1 = torch.einsum("gpi,gpia->pa", gradient.sum(1), a)
+        f2 = torch.einsum("Gpi,Gpia->pa", gradient.sum(0), b)
+        if not second_order:
+            return -f1, -f2
+        assert hessian is not None and h1 is not None and h2 is not None
+        k00 = torch.einsum("gpij,gpia,gpjb->pab", hessian.sum(1), a, a)
+        k00 = k00 + torch.einsum("gpi,gpiab->pab", gradient.sum(1)[..., 3:6], h1[:, inverse1])
+        k01 = torch.einsum("gGpij,gpia,Gpjb->pab", hessian, a, b)
+        k11 = torch.einsum("Gpij,Gpia,Gpjb->pab", hessian.sum(0), b, b)
+        k11 = k11 + torch.einsum("Gpi,Gpiab->pab", gradient.sum(0)[..., 6:], h2[:, inverse2])
+        return -f1, -f2, -k00, -k01, -k11
 
-        # Calculate midpoints for initial distance filtering
-        elems_mid1 = elems_gaussian1.mean(dim=0).cpu()
-        elems_mid2 = elems_gaussian2.mean(dim=0).cpu()
-
-        # Calculate distances between surface midpoints
-        if not self.is_self_contact:
-            points = torch.cat([elems_mid1, elems_mid2], dim=0).detach().cpu().numpy()
-        else:
-            points = elems_mid1.detach().cpu().numpy()
-        kdtree = scipy.spatial.cKDTree(points)
-        pairs = (
-            torch.from_numpy(
-                kdtree.query_pairs(
-                    max_search_length_ratio * self.penalty_threshold_h + self.mesh_size,
-                    output_type="ndarray",
-                )
-            )
-            .to(nodes1.device)
-            .T
+    def _energy_values(
+        self, position1: torch.Tensor, normal1: torch.Tensor,
+        position2: torch.Tensor, normal2: torch.Tensor,
+        pairs: torch.Tensor, parameters: torch.Tensor,
+    ) -> torch.Tensor:
+        value = _pair_values(
+            _SurfaceValues(position1, normal1), _SurfaceValues(position2, normal2), pairs,
+            self.surface_element1, self.surface_element2, parameters,
         )
-        index_revert = torch.where(pairs[0] >= pairs[1])[0]
-        pairs[:, index_revert] = pairs[:, index_revert][[1, 0]]
-        if not self.is_self_contact:
-            pairs = pairs[:, pairs[0] < elems_mid1.shape[0]]
-            pairs = pairs[:, pairs[1] >= elems_mid1.shape[0]]
-            pairs[1] -= elems_mid1.shape[0]
+        return -value.penalty.sum()
 
-        self._point_pairs = pairs
+    def _requires_graph(self, y1: torch.Tensor, y2: torch.Tensor) -> bool:
+        return torch.is_grad_enabled() and (
+            y1.requires_grad or y2.requires_grad or self._parameters.requires_grad
+            or self.surface_element1.det_Jacobian.requires_grad
+            or self.surface_element2.det_Jacobian.requires_grad
+        )
+
+    def _get_potential_energy(self, RGC: list[torch.Tensor]) -> torch.Tensor:
+        y1, y2 = self._configuration(RGC)
+        energy = (y1.sum() + y2.sum() + self._parameters.sum()) * 0
+        use_checkpoint = self._requires_graph(y1, y2)
+        first = _surface_values(self.surface_element1, y1)
+        second = first if self.is_self_contact else _surface_values(self.surface_element2, y2)
+        for pairs in self._point_pairs.split(self._value_batch_size, dim=1):
+            arguments = (first.position, first.normal, second.position, second.normal,
+                         pairs, self._parameters)
+            if use_checkpoint:
+                energy = energy + checkpoint(self._energy_values, *arguments, use_reentrant=False)
+            else:
+                energy = energy + self._energy_values(*arguments)
+        return energy
+
+    def _get_stiffness(
+        self, RGC: list[torch.Tensor], if_onlyforce: bool = False, *args, **kwargs,
+    ) -> tuple[torch.Tensor, ...]:
+        y1, y2 = self._configuration(RGC)
+        pairs = self._active_pairs(y1, y2)
+        if pairs.shape[1] == 0:
+            empty = torch.empty(0, dtype=torch.int64, device=y1.device)
+            values = y1.reshape(-1)[:0] + self._parameters.sum() * 0
+            if if_onlyforce:
+                return empty, values
+            return empty, values, empty.reshape(2, 0), values
+        first = self._assembly.get_instance(self.instance_name1)
+        second = self._assembly.get_instance(self.instance_name2)
+        start1 = self._assembly._RGC_list_indexStart[first._RGC_index]
+        start2 = self._assembly._RGC_list_indexStart[second._RGC_index]
+        components = torch.arange(3, device=y1.device)
+        force_indices: list[torch.Tensor] = []
+        force_values: list[torch.Tensor] = []
+        tangent_indices: list[torch.Tensor] = []
+        tangent_values: list[torch.Tensor] = []
+        use_checkpoint = self._requires_graph(y1, y2)
+        for batch in pairs.split(self._batch_size, dim=1):
+            if use_checkpoint:
+                response = checkpoint(self._batch_values, y1, y2, batch, self._parameters, not if_onlyforce, use_reentrant=False)
+            else:
+                response = self._batch_values(y1, y2, batch, self._parameters, not if_onlyforce)
+            dofs1 = (self.surface_element1._elems[batch[0], :, None] * 3 + components + start1).flatten(1)
+            dofs2 = (self.surface_element2._elems[batch[1], :, None] * 3 + components + start2).flatten(1)
+            force_indices.extend((dofs1.flatten(), dofs2.flatten()))
+            force_values.extend((response[0].flatten(), response[1].flatten()))
+            if not if_onlyforce:
+                tangent_indices.extend((_coo_block(dofs1, dofs1), _coo_block(dofs1, dofs2),
+                                        _coo_block(dofs2, dofs1), _coo_block(dofs2, dofs2)))
+                tangent_values.extend((response[2].flatten(), response[3].flatten(),
+                                       response[3].transpose(-2, -1).flatten(), response[4].flatten()))
+        force = torch.cat(force_indices), torch.cat(force_values)
+        if if_onlyforce:
+            return force
+        return *force, torch.cat(tangent_indices, dim=1), torch.cat(tangent_values)
 
 
 class ContactSelf(ContactBase):
-    """
-    Class representing self-contact loads in the finite element model.
-    """
+    """Self-contact, retaining the initial-configuration normal exclusion rule."""
 
     _serialized_attributes = [
-        "surface_name",
-        "instance_name",
-        "_ignore_min_normal",
-        "_ignore_max_normal",
-        "_initial_detact_ratio",
-        "_parameters",
-        "mesh_size",
+        "surface_name", "instance_name", "_ignore_min_normal", "_ignore_max_normal",
+        "_initial_detact_ratio", "_parameters", "mesh_size", "pair_batch_size",
     ]
 
     def __init__(
@@ -202,15 +472,8 @@ class ContactSelf(ContactBase):
         penalty_threshold_h: float = 1.5,
         penalty_ratio_h: float = 0.9,
         mesh_size: float = 1.0,
-    ):
-        """
-        Initialize the self-contact load.
-
-        Args:
-            surface_name (str): The name of the surface to apply the load on.
-            **kwargs: Additional parameters passed to ContactBase.
-        """
-
+        pair_batch_size: int = 256,
+    ) -> None:
         super().__init__(
             penalty_distance_f=penalty_distance_f,
             penalty_factor_f=penalty_factor_f,
@@ -219,718 +482,68 @@ class ContactSelf(ContactBase):
             penalty_threshold_h=penalty_threshold_h,
             penalty_ratio_h=penalty_ratio_h,
             mesh_size=mesh_size,
+            pair_batch_size=pair_batch_size,
         )
-
-        self._ignore_min_normal = ignore_min_normal
-        """The minimum initial normal distance to ignore for contact."""
-        self._ignore_max_normal = ignore_max_normal
-        """The maximum initial normal distance to ignore for contact."""
-
-        self.surface_name = surface_name
-        """The name of the surface to apply the load on."""
-
-        self.instance_name = instance_name
-        """The name of the instance to apply the load on."""
-
+        self._ignore_min_normal: float = ignore_min_normal
+        self._ignore_max_normal: float = ignore_max_normal
+        self._initial_detact_ratio: float = initial_detact_ratio
+        self.surface_name: str = surface_name
+        self.instance_name: str = instance_name
         self.surface_name1 = self.surface_name2 = surface_name
         self.instance_name1 = self.instance_name2 = instance_name
-
         self.surface_element: BaseSurface
-        """The list of surface elements for self-contact."""
-
         self.is_self_contact = True
 
-        self._initial_detact_ratio = initial_detact_ratio
-        """The initial detach ratio to avoid the initial intersection of surfaces."""
-
-    def initialize(self, assembly):
-
+    def initialize(self, assembly: Assembly) -> None:
         super().initialize(assembly)
-
-        # filter the point pairs
-        self.surface_element = assembly.get_instance(
-            self.instance_name
-        ).surfaces.get_elements(self.surface_name)[0]
-
-        self.surface_element1 = self.surface_element2 = self.surface_element
-
+        self.is_self_contact = True
+        self.surface_name1 = self.surface_name2 = self.surface_name
+        self.instance_name1 = self.instance_name2 = self.instance_name
         instance = assembly.get_instance(self.instance_name)
-
-        self._filter_point_pairs(
-            self.surface_element, self.surface_element, instance.nodes
-        )
-
-    def _filter_point_pairs(
-        self,
-        surface_element1: BaseSurface,
-        surface_element2: BaseSurface,
-        nodes: torch.Tensor,
-    ):
-        super()._filter_point_pairs(
-            surface_element1,
-            surface_element2,
-            nodes1=nodes,
-            nodes2=nodes,
-            max_search_length_ratio=self._initial_detact_ratio,
-        )
-
-        def _ratio_d_func(dx: torch.Tensor, dm: torch.Tensor):
-            """
-            Calculate the ratio for self-contact to avoid the calculation of the nearest distance.
-
-            Args:
-                dx (torch.Tensor): The normalized distance vector between points.
-                dm (torch.Tensor): The difference in normal vectors between points.
-
-            Returns:
-                torch.Tensor: The ratio for self-contact.
-            """
-            dx = dx / dx.norm(dim=-1, keepdim=True)
-
-            T = -(dm * dx).sum(-1)
-            T = (T - self._ignore_min_normal) / (
-                self._ignore_max_normal - self._ignore_min_normal
-            )
-            T = T.clamp(0, 1)
-            return 6 * T**5 - 15 * T**4 + 10 * T**3
-
-        instance = self._assembly.get_instance(self.instance_name)
-
-        # Get surface normals
-        normal1 = surface_element1.get_gaussian_normal(instance.nodes)
-        normal2 = surface_element2.get_gaussian_normal(instance.nodes)
-        elems_gaussian1 = surface_element1.gaussian_points_position(instance.nodes)
-        elems_gaussian2 = surface_element2.gaussian_points_position(instance.nodes)
-        normal1 = normal1 / normal1.norm(dim=-1, keepdim=True)
-        normal2 = normal2 / normal2.norm(dim=-1, keepdim=True)
-
-        # Calculate normal differences and position differences
-        dm = (
-            normal1[:, None, self._point_pairs[0], :]
-            - normal2[None, :, self._point_pairs[1], :]
-        )
-        dy = (
-            elems_gaussian1[:, None, self._point_pairs[0], :]
-            - elems_gaussian2[None, :, self._point_pairs[1], :]
-        )
-        dr = dy / dy.norm(dim=-1, keepdim=True)
-
-        # Calculate ratio based on normal alignment
-        ratio_d = _ratio_d_func(dx=dr, dm=dm)
-        index_remain = ratio_d.sum([0, 1]) > 0
-
-        self._point_pairs = self._point_pairs[:, index_remain]
-        self._ratio = ratio_d[:, :, index_remain] / ratio_d[:, :, index_remain]
-
-    def _get_potential_energy(self, RGC):
-
-        instance = self._assembly.get_instance(self.instance_name)
-        self._filter_point_pairs(
-            self.surface_element,
-            self.surface_element,
-            instance.nodes + RGC[instance._RGC_index],
-        )
-
-        weight = torch.einsum(
-            "gp, g, Gp, G->gGp",
-            self.surface_element1.det_Jacobian[:, self._point_pairs[0]],
-            self.surface_element1.gaussian_weight,
-            self.surface_element2.det_Jacobian[:, self._point_pairs[1]],
-            self.surface_element2.gaussian_weight,
-        )
-
-        U = RGC[instance._RGC_index]
-        # U = U.detach().clone().requires_grad_()
-        Y = instance.nodes + U
-
-        num_g = self.surface_element._num_gaussian
-
-        num_e = self.surface_element._elems.shape[0]
-        num_n = self.surface_element.num_nodes_per_elem
-
-        Ye = Y[self.surface_element._elems]
-
-        y = torch.einsum(
-            "eai, ga->gei", Ye, self.surface_element.shape_function_gaussian[0]
-        )
-        NR = torch.einsum(
-            "gma, eai->gemi", self.surface_element.shape_function_gaussian[1], Ye
-        )
-        N = torch.cross(NR[:, :, 0, :], NR[:, :, 1, :], dim=-1)
-
-        nnorm = N.norm(dim=-1)
-        n = N / nnorm[:, :, None]
-
-        num_p = self._point_pairs.shape[1]
-        E = torch.zeros([num_g, num_p, 2, 2, 3], device=U.device)  # e1/e2, y/n, 0/1/2
-
-        E[:, :, 0, 0] = y[:, self._point_pairs[0]]
-        E[:, :, 1, 0] = y[:, self._point_pairs[1]]
-        E[:, :, 0, 1] = n[:, self._point_pairs[0]]
-        E[:, :, 1, 1] = n[:, self._point_pairs[1]]
-
-        dy = E[:, None, :, 0, 0, :] - E[None, :, :, 1, 0, :]
-        dn = E[:, None, :, 0, 1, :] - E[None, :, :, 1, 1, :]
-
-        M = (E[:, None, :, 0, 1, :] * E[None, :, :, 1, 1, :]).sum(dim=-1)
-        MM = (self.penalty_start_g - M) / (self.penalty_start_g - self.penalty_end_g)
-        MM = MM.clamp(0, 1)
-        f = MM**3 * (6 * MM**2 - 15 * MM + 10)
-
-        D = (dn * dy).sum(dim=-1) / 2
-        g = torch.exp(D * self.penalty_factor_f) * self.penalty_distance_f
-
-        L = dy.norm(dim=-1)
-        T = (self.penalty_threshold_h - L) / (
-            self.penalty_ratio_h * self.penalty_threshold_h
-        )
-        T = T.clamp(0, 1)
-        h = T**3 * (6 * T**2 - 15 * T + 10)
-
-        penalty = g * f * h * weight
-        potential_energy = penalty.sum()
-        return -potential_energy
-
-    def _get_stiffness(self, RGC, if_onlyforce: bool = False, *args, **kwargs):
-
-        instance = self._assembly.get_instance(self.instance_name)
-        self._filter_point_pairs(
-            self.surface_element,
-            self.surface_element,
-            instance.nodes + RGC[instance._RGC_index],
-        )
-
-        weight0 = torch.einsum(
-            "gp, g, Gp, G->gGp",
-            self.surface_element1.det_Jacobian[:, self._point_pairs[0]],
-            self.surface_element1.gaussian_weight,
-            self.surface_element2.det_Jacobian[:, self._point_pairs[1]],
-            self.surface_element2.gaussian_weight,
-        )
-
-        U = RGC[instance._RGC_index]
-        # U = U.detach().clone().requires_grad_()
-        Y = instance.nodes + U
-
-        num_g = self.surface_element._num_gaussian
-
-        num_e = self.surface_element._elems.shape[0]
-        num_n = self.surface_element.num_nodes_per_elem
-
-        Ye = Y[self.surface_element._elems]
-
-        y = torch.einsum(
-            "eai, ga->gei", Ye, self.surface_element.shape_function_gaussian[0]
-        )
-        NR = torch.einsum(
-            "gma, eai->gemi", self.surface_element.shape_function_gaussian[1], Ye
-        )
-        N = torch.cross(NR[:, :, 0, :], NR[:, :, 1, :], dim=-1)
-
-        nnorm = N.norm(dim=-1)
-        n = N / nnorm[:, :, None]
-
-        num_p = self._point_pairs.shape[1]
-        E0 = torch.zeros([num_g, num_p, 2, 2, 3], device=U.device)  # e1/e2, y/n, 0/1/2
-
-        E0[:, :, 0, 0] = y[:, self._point_pairs[0]]
-        E0[:, :, 1, 0] = y[:, self._point_pairs[1]]
-        E0[:, :, 0, 1] = n[:, self._point_pairs[0]]
-        E0[:, :, 1, 1] = n[:, self._point_pairs[1]]
-
-        dy0 = E0[:, None, :, 0, 0, :] - E0[None, :, :, 1, 0, :]
-        dn0 = E0[:, None, :, 0, 1, :] - E0[None, :, :, 1, 1, :]
-
-        M0 = (E0[:, None, :, 0, 1, :] * E0[None, :, :, 1, 1, :]).sum(dim=-1)
-        MM0 = (self.penalty_start_g - M0) / (self.penalty_start_g - self.penalty_end_g)
-        MM0 = MM0.clamp(0, 1)
-        f0 = MM0**3 * (6 * MM0**2 - 15 * MM0 + 10)
-
-        D0 = (dn0 * dy0).sum(dim=-1) / 2
-        g0 = torch.exp(D0 * self.penalty_factor_f) * self.penalty_distance_f
-
-        L0 = dy0.norm(dim=-1)
-        T0 = (self.penalty_threshold_h - L0) / (
-            self.penalty_ratio_h * self.penalty_threshold_h
-        )
-        T0 = T0.clamp(0, 1)
-        h0 = T0**3 * (6 * T0**2 - 15 * T0 + 10)
-
-        penalty = g0 * f0 * h0 * weight0
-
-        # filter the zero penalty pairs
-        index_remain_total = torch.where(penalty.sum([0, 1]) > 1e-12)[0]
-
-        num_p = index_remain_total.shape[0]
-
-        if num_p == 0:
-            # No active contact pairs
-            if if_onlyforce:
-                return torch.tensor([], dtype=torch.int64), torch.tensor([])
-            return (
-                torch.tensor([], dtype=torch.int64),
-                torch.tensor([]),
-                torch.tensor([[], []], dtype=torch.int64),
-                torch.tensor([]),
-            )
-
-        pdU_indices_total = []
-        pdU_values_total = []
-        pdU_2_indices_total = []
-        pdU_2_values_total = []
-
-        index_now = 0
-        batch_size = 5000
-        while True:
-            index_remain = index_remain_total[index_now : index_now + batch_size]
-            num_p = index_remain.shape[0]
-            if index_remain.shape[0] == 0:
-                break
-
-            point_pairs = self._point_pairs[:, index_remain]
-            D = D0[:, :, index_remain]
-            M = M0[:, :, index_remain]
-            MM = MM0[:, :, index_remain]
-            E = E0[:, index_remain]
-            T = T0[:, :, index_remain]
-            L = L0[:, :, index_remain]
-            dy = dy0[:, :, index_remain]
-            dn = dn0[:, :, index_remain]
-            f = f0[:, :, index_remain]
-            g = g0[:, :, index_remain]
-            h = h0[:, :, index_remain]
-            weight = weight0[:, :, index_remain]
-
-            # if index_remain.shape[0] > 0:
-            # print('  Contact pairs: ', index_remain.shape[0], '\t surface name: ', self.surface_name)
-            # from mayavi import mlab
-            # ind = 0
-            # point_pairs_show = point_pairs[:, [ind]]
-            # mlab.figure()
-            # mlab.triangular_mesh((self._fea.nodes+RGC[0]).cpu()[:, 0], (self._fea.nodes+RGC[0]).cpu()[:, 1], (self._fea.nodes+RGC[0]).cpu()[:, 2], self.surface_element._elems.cpu().numpy(), color=(0.5, 0.5, 0.5))
-            # mlab.points3d(y[0][point_pairs_show[0], 0].cpu(), y[0][point_pairs_show[0], 1].cpu(), y[0][point_pairs_show[0], 2].cpu(), color=(1, 0, 0), scale_factor = 0.2)
-            # mlab.points3d(y[0][point_pairs_show[1], 0].cpu(), y[0][point_pairs_show[1], 1].cpu(), y[0][point_pairs_show[1], 2].cpu(), color=(0, 0, 1), scale_factor = 0.2)
-
-            # mlab.quiver3d(y[0][point_pairs_show[0], 0].cpu(), y[0][point_pairs_show[0], 1].cpu(), y[0][point_pairs_show[0], 2].cpu(), n[0][point_pairs_show[0], 0].cpu(), n[0][point_pairs_show[0], 1].cpu(), n[0][point_pairs_show[0], 2].cpu(), scale_factor=10.)
-            # mlab.quiver3d(y[0][point_pairs_show[1], 0].cpu(), y[0][point_pairs_show[1], 1].cpu(), y[0][point_pairs_show[1], 2].cpu(), n[0][point_pairs_show[1], 0].cpu(), n[0][point_pairs_show[1], 1].cpu(), n[0][point_pairs_show[1], 2].cpu(), scale_factor=10.)
-            # mlab.show()
-
-            # # Compute the potential energy
-            # potential_energy = penalty.sum()
-
-            ndN = torch.einsum("ij, ge->geij", torch.eye(3), 1 / nnorm) + torch.einsum(
-                "gei, gej, ge->geij", n, n, -1 / nnorm
-            )
-            ndN_2 = (
-                torch.einsum("ij, gek, ge->geijk", torch.eye(3), n, -1 / nnorm**2)
-                + torch.einsum("geik, gej, ge->geijk", ndN, n, -1 / nnorm)
-                + torch.einsum("gei, gejk, ge->geijk", n, ndN, -1 / nnorm)
-                + torch.einsum("gei, gej, gek, ge->geijk", n, n, n, 1 / nnorm**2)
-            )
-
-            ydUe = self.surface_element.shape_function_gaussian[0]
-
-            epsilon = torch.zeros([3, 3, 3])
-            epsilon[0, 1, 2] = epsilon[1, 2, 0] = epsilon[2, 0, 1] = 1
-            epsilon[1, 0, 2] = epsilon[2, 1, 0] = epsilon[0, 2, 1] = -1
-
-            NdUe = torch.einsum(
-                "ijl, geja->geial",
-                epsilon,
-                torch.einsum(
-                    "gei, ga->geia",
-                    NR[:, :, 0],
-                    self.surface_element.shape_function_gaussian[1][:, 1],
-                )
-                - torch.einsum(
-                    "gei, ga->geia",
-                    NR[:, :, 1],
-                    self.surface_element.shape_function_gaussian[1][:, 0],
-                ),
-            )
-            NdUe_2 = torch.einsum(
-                "ipl, gab->gialbp",
-                epsilon,
-                torch.einsum(
-                    "gb,ga->gab",
-                    self.surface_element.shape_function_gaussian[1][:, 0],
-                    self.surface_element.shape_function_gaussian[1][:, 1],
-                )
-                - torch.einsum(
-                    "gb,ga->gab",
-                    self.surface_element.shape_function_gaussian[1][:, 1],
-                    self.surface_element.shape_function_gaussian[1][:, 0],
-                ),
-            )
-
-            ndUe = torch.einsum("geij, geial->gejal", ndN, NdUe)
-
-            ndUe_2 = torch.einsum(
-                "geijk, geial, gekbp->gejalbp", ndN_2, NdUe, NdUe
-            ) + torch.einsum("geij, gialbp->gejalbp", ndN, NdUe_2)
-
-            edUe = torch.zeros([num_g, num_e, 2, 3, num_n, 3])
-            edUe[:, :, 1] = ndUe
-            edUe[:, :, 0, 0, :, 0] = ydUe[:, None, :]
-            edUe[:, :, 0, 1, :, 1] = ydUe[:, None, :]
-            edUe[:, :, 0, 2, :, 2] = ydUe[:, None, :]
-
-            edUe_2 = torch.zeros([num_g, num_e, 2, 3, num_n, 3, num_n, 3])
-            edUe_2[:, :, 1] = ndUe_2
-
-            # g = torch.exp(D * self.penalty_factor_f) * self.penalty_distance_f
-            gdD = (self.penalty_factor_f) * g
-            gdD_2 = (self.penalty_factor_f**2) * g
-
-            gdE = torch.zeros([num_g, num_g, num_p, 2, 2, 3])
-            gdE[:, :, :, 0, 0, :] = torch.einsum("gGp, gGpi->gGpi", gdD / 2, dn)
-            gdE[:, :, :, 1, 0, :] = -gdE[:, :, :, 0, 0, :]
-            gdE[:, :, :, 0, 1, :] = torch.einsum("gGp, gGpi->gGpi", gdD / 2, dy)
-            gdE[:, :, :, 1, 1, :] = -gdE[:, :, :, 0, 1, :]
-
-            gdE_2 = torch.zeros([num_g, num_g, num_p, 2, 2, 3, 2, 2, 3])
-            tmp = torch.einsum("gGp, gGpi, gGpj->gGpij", gdD_2 / 4, dn, dn)
-            gdE_2[:, :, :, 0, 0, :, 0, 0, :] = tmp
-            gdE_2[:, :, :, 0, 0, :, 1, 0, :] = -tmp
-            gdE_2[:, :, :, 1, 0, :, 0, 0, :] = -tmp
-            gdE_2[:, :, :, 1, 0, :, 1, 0, :] = tmp
-
-            tmp = torch.einsum(
-                "gGp, gGpi, gGpj->gGpij", gdD_2 / 4, dn, dy
-            ) + torch.einsum("gGp, ij->gGpij", gdD / 2, torch.eye(3))
-            gdE_2[:, :, :, 0, 0, :, 0, 1, :] = tmp
-            gdE_2[:, :, :, 0, 0, :, 1, 1, :] = -tmp
-            gdE_2[:, :, :, 1, 0, :, 0, 1, :] = -tmp
-            gdE_2[:, :, :, 1, 0, :, 1, 1, :] = tmp
-
-            tmp = tmp.permute([0, 1, 2, 4, 3])
-            gdE_2[:, :, :, 0, 1, :, 0, 0, :] = tmp
-            gdE_2[:, :, :, 0, 1, :, 1, 0, :] = -tmp
-            gdE_2[:, :, :, 1, 1, :, 0, 0, :] = -tmp
-            gdE_2[:, :, :, 1, 1, :, 1, 0, :] = tmp
-
-            temp = torch.einsum("gGp, gGpi, gGpj->gGpij", gdD_2 / 4, dy, dy)
-            gdE_2[:, :, :, 0, 1, :, 0, 1, :] = temp
-            gdE_2[:, :, :, 1, 1, :, 0, 1, :] = -temp
-            gdE_2[:, :, :, 0, 1, :, 1, 1, :] = -temp
-            gdE_2[:, :, :, 1, 1, :, 1, 1, :] = temp
-
-            # MM = (self.penalty_start_g - M) / (self.penalty_start_g-self.penalty_end_g)
-            # MM = MM.clamp(0, 1)
-            # f = MM**3 * (6*MM**2 - 15*MM + 10)
-            fdM = (
-                -30
-                * MM**2
-                * (MM - 1) ** 2
-                / (self.penalty_start_g - self.penalty_end_g)
-            )
-            fdM_2 = (
-                60
-                * MM
-                * (MM - 1)
-                * (2 * MM - 1)
-                / (self.penalty_start_g - self.penalty_end_g) ** 2
-            )
-            fdM[MM >= 1] = 0
-            fdM[MM <= 0] = 0
-            fdM_2[MM >= 1] = 0
-            fdM_2[MM <= 0] = 0
-            # M = (E[:, None, :, 0, 1, :] * E[None, :, :, 1, 1, :]).sum(dim=-1)
-
-            fdE = torch.zeros([num_g, num_g, num_p, 2, 2, 3])
-            fdE[:, :, :, 0, 1, :] = torch.einsum(
-                "gGp, gGpi->gGpi", fdM, E[:, None, :, 1, 1, :]
-            )
-            fdE[:, :, :, 1, 1, :] = torch.einsum(
-                "gGp, gGpi->gGpi", fdM, E[None, :, :, 0, 1, :]
-            )
-
-            fdE_2 = torch.zeros([num_g, num_g, num_p, 2, 2, 3, 2, 2, 3])
-            fdE_2[:, :, :, 0, 1, :, 0, 1, :] = torch.einsum(
-                "gGp, gGpi, gGpj->gGpij",
-                fdM_2,
-                E[:, None, :, 1, 1, :],
-                E[:, None, :, 1, 1, :],
-            )
-            fdE_2[:, :, :, 0, 1, :, 1, 1, :] = torch.einsum(
-                "gGp, ij->gGpij", fdM, torch.eye(3)
-            ) + torch.einsum(
-                "gGp, gGpi, gGpj->gGpij",
-                fdM_2,
-                E[:, None, :, 1, 1, :],
-                E[:, None, :, 0, 1, :],
-            )
-            fdE_2[:, :, :, 1, 1, :, 1, 1, :] = torch.einsum(
-                "gGp, gGpi, gGpj->gGpij",
-                fdM_2,
-                E[:, None, :, 0, 1, :],
-                E[:, None, :, 0, 1, :],
-            )
-            fdE_2[:, :, :, 1, 1, :, 0, 1, :] = torch.einsum(
-                "gGp, ij->gGpij", fdM, torch.eye(3)
-            ) + torch.einsum(
-                "gGp, gGpi, gGpj->gGpij",
-                fdM_2,
-                E[:, None, :, 0, 1, :],
-                E[:, None, :, 1, 1, :],
-            )
-
-            hdE = torch.zeros([num_g, num_g, num_p, 2, 2, 3])
-
-            # L = dy.norm(dim=-1)
-            # T = (self._penalty_distance - L) / (0.5 * self._penalty_distance)
-            # T = T.clamp(0, 1)
-            # h = T**3 * (6*T**2 - 15*T + 10)
-            Lddy = torch.einsum("gGpi, gGp->gGpi", dy, 1 / L)
-            Lddy_2 = torch.einsum("ij, gGp->gGpij", torch.eye(3), 1 / L) + torch.einsum(
-                "gGpi, gGpj, gGp->gGpij", dy, Lddy, -1 / L**2
-            )
-            hdL = (
-                -30
-                * T**2
-                * (T - 1) ** 2
-                / (self.penalty_ratio_h * self.penalty_threshold_h)
-            )
-            hdL_2 = (
-                60
-                * T
-                * (T - 1)
-                * (2 * T - 1)
-                / (self.penalty_ratio_h * self.penalty_threshold_h) ** 2
-            )
-            hdL[T >= 1] = 0
-            hdL[T <= 0] = 0
-            hdL_2[T >= 1] = 0
-            hdL_2[T <= 0] = 0
-            hdE[:, :, :, 0, 0, :] = torch.einsum("gGp, gGpi->gGpi", hdL, Lddy)
-            hdE[:, :, :, 1, 0, :] = -hdE[:, :, :, 0, 0, :]
-
-            hdE_2 = torch.zeros([num_g, num_g, num_p, 2, 2, 3, 2, 2, 3])
-            tmp = torch.einsum(
-                "gGp, gGpi, gGpj->gGpij", hdL_2, Lddy, Lddy
-            ) + torch.einsum("gGp, gGpij->gGpij", hdL, Lddy_2)
-            hdE_2[:, :, :, 0, 0, :, 0, 0, :] = tmp
-            hdE_2[:, :, :, 0, 0, :, 1, 0, :] = -tmp
-            hdE_2[:, :, :, 1, 0, :, 0, 0, :] = -tmp
-            hdE_2[:, :, :, 1, 0, :, 1, 0, :] = tmp
-
-            pdE = (
-                torch.einsum("gGpmxi, gGp, gGp->gGpmxi", fdE, g, h)
-                + torch.einsum("gGp, gGpmxi, gGp->gGpmxi", f, gdE, h)
-                + torch.einsum("gGp, gGp, gGpmxi->gGpmxi", f, g, hdE)
-            )
-
-            pdE = pdE * weight[:, :, :, None, None, None]
-
-            pdE_2 = (
-                torch.einsum("gGpmxinyj, gGp, gGp->gGpmxinyj", fdE_2, g, h)
-                + torch.einsum("gGpmxi, gGpnyj, gGp->gGpmxinyj", fdE, gdE, h)
-                + torch.einsum("gGpmxi, gGp, gGpnyj->gGpmxinyj", fdE, g, hdE)
-                + torch.einsum("gGpnyj, gGpmxi, gGp->gGpmxinyj", fdE, gdE, h)
-                + torch.einsum("gGp, gGpmxinyj, gGp->gGpmxinyj", f, gdE_2, h)
-                + torch.einsum("gGp, gGpmxi, gGpnyj->gGpmxinyj", f, gdE, hdE)
-                + torch.einsum("gGpnyj, gGp, gGpmxi->gGpmxinyj", fdE, g, hdE)
-                + torch.einsum("gGp, gGpnyj, gGpmxi->gGpmxinyj", f, gdE, hdE)
-                + torch.einsum("gGp, gGp, gGpmxinyj->gGpmxinyj", f, g, hdE_2)
-            )
-
-            pdE_2 = torch.einsum("gGpmxinyj, gGp->gGpmxinyj", pdE_2, weight)
-
-            # pdUe = torch.zeros([num_e, num_n, 3])
-            pdEsum0 = pdE.sum(0)
-            pdEsum1 = pdE.sum(1)
-            pdUe_values0 = torch.einsum(
-                "gpxi, gpxial->pal", pdEsum1[:, :, 0], edUe[:, point_pairs[0]]
-            )
-            pdUe_values1 = torch.einsum(
-                "Gpxi, Gpxial->pal", pdEsum0[:, :, 1], edUe[:, point_pairs[1]]
-            )
-
-            # for i in range(point_pairs.shape[1]):
-            #     pdUe[point_pairs[0, i]] += pdUe_values0[i]
-            #     pdUe[point_pairs[1, i]] += pdUe_values1[i]
-
-            pdU_values = torch.stack([pdUe_values0, pdUe_values1], dim=0)
-            tri_ind = point_pairs
-
-            pdU_indices = self.surface_element._elems[tri_ind].to(torch.int64)
-            pdU_indices = torch.stack(
-                [pdU_indices * 3, pdU_indices * 3 + 1, pdU_indices * 3 + 2], dim=-1
-            )
-            pdU_indices = pdU_indices.to(torch.get_default_device())
-
-            # pdU = torch.zeros_like(Y).flatten().scatter_add_(0, pdU_indices.flatten(), pdU_values.flatten()).reshape([-1, 3])
-
-            pdUe_2_values00 = torch.einsum(
-                "gpxiyj, gpxial, gpyjbL->palbL",
-                pdE_2.sum(1)[:, :, 0, :, :, 0],
-                edUe[:, point_pairs[0]],
-                edUe[:, point_pairs[0]],
-            ) + torch.einsum(
-                "gpxi, gpxialbL->palbL", pdEsum1[:, :, 0], edUe_2[:, point_pairs[0]]
-            )
-
-            pdUe_2_values01 = torch.einsum(
-                "gGpxiyj, gpxial, GpyjbL->palbL",
-                pdE_2[:, :, :, 0, :, :, 1],
-                edUe[:, point_pairs[0]],
-                edUe[:, point_pairs[1]],
-            )
-
-            pdUe_2_values10 = torch.einsum(
-                "gGpxiyj, Gpxial, gpyjbL->palbL",
-                pdE_2[:, :, :, 1, :, :, 0],
-                edUe[:, point_pairs[1]],
-                edUe[:, point_pairs[0]],
-            )
-
-            pdUe_2_values11 = torch.einsum(
-                "gpxiyj, gpxial, gpyjbL->palbL",
-                pdE_2.sum(0)[:, :, 1, :, :, 1],
-                edUe[:, point_pairs[1]],
-                edUe[:, point_pairs[1]],
-            ) + torch.einsum(
-                "gpxi, gpxialbL->palbL", pdEsum0[:, :, 1], edUe_2[:, point_pairs[1]]
-            )
-
-            pdU_2_values = torch.stack(
-                [pdUe_2_values00, pdUe_2_values01, pdUe_2_values10, pdUe_2_values11],
-                dim=0,
-            )
-
-            # pdU_2 = torch.sparse_coo_tensor(pdU_2_indices_.reshape([4, -1]), pdU_2_values.flatten(), size=Y.shape*2)
-
-            pdU_2_indices00 = torch.stack(
-                [
-                    self.surface_element._elems[tri_ind[0]]
-                    .reshape([num_p, num_n, 1, 1, 1])
-                    .repeat([1, 1, 3, num_n, 3]),
-                    torch.arange(3, device=tri_ind.device)
-                    .reshape([1, 1, 3, 1, 1])
-                    .repeat([num_p, num_n, 1, num_n, 3]),
-                    self.surface_element._elems[tri_ind[0]]
-                    .reshape([num_p, 1, 1, num_n, 1])
-                    .repeat([1, num_n, 3, 1, 3]),
-                    torch.arange(3, device=tri_ind.device)
-                    .reshape([1, 1, 1, 1, 3])
-                    .repeat([num_p, num_n, 3, num_n, 1]),
-                ]
-            )
-
-            pdU_2_indices01 = torch.stack(
-                [
-                    self.surface_element._elems[tri_ind[0]]
-                    .reshape([num_p, num_n, 1, 1, 1])
-                    .repeat([1, 1, 3, num_n, 3]),
-                    torch.arange(3, device=tri_ind.device)
-                    .reshape([1, 1, 3, 1, 1])
-                    .repeat([num_p, num_n, 1, num_n, 3]),
-                    self.surface_element._elems[tri_ind[1]]
-                    .reshape([num_p, 1, 1, num_n, 1])
-                    .repeat([1, num_n, 3, 1, 3]),
-                    torch.arange(3, device=tri_ind.device)
-                    .reshape([1, 1, 1, 1, 3])
-                    .repeat([num_p, num_n, 3, num_n, 1]),
-                ]
-            )
-
-            pdU_2_indices10 = torch.stack(
-                [
-                    self.surface_element._elems[tri_ind[1]]
-                    .reshape([num_p, num_n, 1, 1, 1])
-                    .repeat([1, 1, 3, num_n, 3]),
-                    torch.arange(3, device=tri_ind.device)
-                    .reshape([1, 1, 3, 1, 1])
-                    .repeat([num_p, num_n, 1, num_n, 3]),
-                    self.surface_element._elems[tri_ind[0]]
-                    .reshape([num_p, 1, 1, num_n, 1])
-                    .repeat([1, num_n, 3, 1, 3]),
-                    torch.arange(3, device=tri_ind.device)
-                    .reshape([1, 1, 1, 1, 3])
-                    .repeat([num_p, num_n, 3, num_n, 1]),
-                ]
-            )
-
-            pdU_2_indices11 = torch.stack(
-                [
-                    self.surface_element._elems[tri_ind[1]]
-                    .reshape([num_p, num_n, 1, 1, 1])
-                    .repeat([1, 1, 3, num_n, 3]),
-                    torch.arange(3, device=tri_ind.device)
-                    .reshape([1, 1, 3, 1, 1])
-                    .repeat([num_p, num_n, 1, num_n, 3]),
-                    self.surface_element._elems[tri_ind[1]]
-                    .reshape([num_p, 1, 1, num_n, 1])
-                    .repeat([1, num_n, 3, 1, 3]),
-                    torch.arange(3, device=tri_ind.device)
-                    .reshape([1, 1, 1, 1, 3])
-                    .repeat([num_p, num_n, 3, num_n, 1]),
-                ]
-            )
-
-            pdU_2_indices_ = torch.stack(
-                [pdU_2_indices00, pdU_2_indices01, pdU_2_indices10, pdU_2_indices11],
-                dim=1,
-            )
-            pdU_2_indices = torch.stack(
-                [
-                    pdU_2_indices_[0] * 3 + pdU_2_indices_[1],
-                    pdU_2_indices_[2] * 3 + pdU_2_indices_[3],
-                ],
-                dim=0,
-            ).to(torch.get_default_device())
-
-            pdU_indices_total.append(pdU_indices.flatten())
-            pdU_values_total.append(pdU_values.flatten())
-            pdU_2_indices_total.append(pdU_2_indices.reshape([2, -1]))
-            pdU_2_values_total.append(pdU_2_values.flatten())
-
-            index_now += batch_size
-
-        index_start = self._assembly._RGC_list_indexStart[instance._RGC_index]
-        pdU_indices = torch.cat(pdU_indices_total, dim=0)
-        pdU_values = torch.cat(pdU_values_total, dim=0)
-
-        if if_onlyforce:
-            return pdU_indices + index_start, -pdU_values
-
-        pdU_2_indices = torch.cat(pdU_2_indices_total, dim=1)
-        pdU_2_values = torch.cat(pdU_2_values_total, dim=0)
-
-        return (
-            pdU_indices + index_start,
-            -pdU_values,
-            pdU_2_indices + index_start,
-            -pdU_2_values,
-        )
+        self.surface_element = instance.surfaces.get_elements(self.surface_name)[0]
+        self.surface_element1 = self.surface_element2 = self.surface_element
+        self._filter_point_pairs(self.surface_element, self.surface_element, instance.nodes)
 
     def set_required_DoFs(self, RGC_remain_index: list[np.ndarray]) -> list[np.ndarray]:
-        """
-        Modify the RGC_remain_index
-        """
-        RGC_remain_index[self._assembly.get_instance(self.instance_name)._RGC_index][
-            self.surface_element._elems.flatten().unique().cpu()
-        ] = True
+        instance = self._assembly.get_instance(self.instance_name)
+        RGC_remain_index[instance._RGC_index][self.surface_element._elems.flatten().unique().cpu()] = True
         return RGC_remain_index
+
+    def _filter_point_pairs(
+        self, surface_element1: BaseSurface, surface_element2: BaseSurface,
+        nodes1: torch.Tensor, nodes2: torch.Tensor | None = None,
+        max_search_length_ratio: float = 1.5,
+    ) -> None:
+        super()._filter_point_pairs(surface_element1, surface_element2, nodes1, nodes1,
+                                    max_search_length_ratio=self._initial_detact_ratio)
+        # Preserve the original exclusion rule: test normals and positions in
+        # the initial configuration even when searching deformed midpoints.
+        with torch.no_grad():
+            initial = self._assembly.get_instance(self.instance_name).nodes
+            normal = surface_element1.get_gaussian_normal(initial)
+            normal = normal / normal.norm(dim=-1, keepdim=True)
+            position = surface_element1.gaussian_points_position(initial)
+            kept: list[torch.Tensor] = []
+            for pairs in self._point_pairs.split(self._value_batch_size, dim=1):
+                dm = normal[:, None, pairs[0]] - normal[None, :, pairs[1]]
+                delta = position[:, None, pairs[0]] - position[None, :, pairs[1]]
+                direction = delta / delta.norm(dim=-1, keepdim=True)
+                direction = direction / direction.norm(dim=-1, keepdim=True)
+                t = (-(dm * direction).sum(-1) - self._ignore_min_normal) / (self._ignore_max_normal - self._ignore_min_normal)
+                # Same quintic as before; _ratio was unused by energy/force.
+                t = t.clamp(0, 1)
+                ratio = 6 * t**5 - 15 * t**4 + 10 * t**3
+                kept.append(pairs[:, ratio.sum((0, 1)) > 0])
+            if kept:
+                self._point_pairs = torch.cat(kept, dim=1)
 
 
 class Contact(ContactBase):
-    """
-    Contact between two surfaces.
-
-    Args:
-        surface_name1 (str): The name of the first surface element.
-        surface_name2 (str): The name of the second surface element.
-        **kwargs: Additional parameters passed to ContactBase.
-    """
+    """Penalty contact between the named surfaces of two instances."""
 
     _serialized_attributes = [
-        "instance_name1",
-        "instance_name2",
-        "surface_name1",
-        "surface_name2",
-        "_parameters",
-        "mesh_size",
+        "instance_name1", "instance_name2", "surface_name1", "surface_name2",
+        "_parameters", "mesh_size", "pair_batch_size",
     ]
 
     def __init__(
@@ -946,8 +559,8 @@ class Contact(ContactBase):
         penalty_threshold_h: float = 1.5,
         penalty_ratio_h: float = 0.9,
         mesh_size: float = 1.0,
-    ):
-
+        pair_batch_size: int = 256,
+    ) -> None:
         super().__init__(
             penalty_distance_f=penalty_distance_f,
             penalty_factor_f=penalty_factor_f,
@@ -956,754 +569,26 @@ class Contact(ContactBase):
             penalty_threshold_h=penalty_threshold_h,
             penalty_ratio_h=penalty_ratio_h,
             mesh_size=mesh_size,
+            pair_batch_size=pair_batch_size,
         )
-
         self.surface_name1 = surface_name1
-        """The name of the first surface to apply the load on."""
-
         self.surface_name2 = surface_name2
-        """The name of the second surface to apply the load on."""
-
-        self.surface_element1: BaseSurface
-        """The first surface element for contact."""
-
-        self.surface_element2: BaseSurface
-        """The second surface element for contact."""
-
         self.instance_name1 = instance_name1
-        """The name of the first instance containing the surface."""
-
         self.instance_name2 = instance_name2
-        """The name of the second instance containing the surface."""
-
         self.is_self_contact = False
 
-    def initialize(self, assembly):
+    def initialize(self, assembly: Assembly) -> None:
         super().initialize(assembly)
-
-        # Get surface elements from FEA model
-        self.surface_element1 = assembly.get_instance(
-            self.instance_name1
-        ).surfaces.get_elements(self.surface_name1)[0]
-        self.surface_element2 = assembly.get_instance(
-            self.instance_name2
-        ).surfaces.get_elements(self.surface_name2)[0]
-
-        # Filter point pairs between the two surfaces
-        self._filter_point_pairs(
-            self.surface_element1,
-            self.surface_element2,
-            assembly.get_instance(self.instance_name1).nodes,
-            assembly.get_instance(self.instance_name2).nodes,
-        )
-
-    def _get_potential_energy(self, RGC):
-
-        instance1 = self._assembly.get_instance(self.instance_name1)
-        instance2 = self._assembly.get_instance(self.instance_name2)
-        self._filter_point_pairs(
-            self.surface_element1,
-            self.surface_element2,
-            instance1.nodes + RGC[instance1._RGC_index],
-            instance2.nodes + RGC[instance2._RGC_index],
-        )
-
-        weight = torch.einsum(
-            "ge, g, Ge, G->gGe",
-            self.surface_element1.det_Jacobian[:, self._point_pairs[0]],
-            self.surface_element1.gaussian_weight,
-            self.surface_element2.det_Jacobian[:, self._point_pairs[1]],
-            self.surface_element2.gaussian_weight,
-        )
-
-        # U = U.clone().detach().requires_grad_(True)
-        Y1 = instance1.nodes + RGC[instance1._RGC_index]
-        Y2 = instance2.nodes + RGC[instance2._RGC_index]
-
-        num_g1 = self.surface_element1._num_gaussian
-        num_g2 = self.surface_element2._num_gaussian
-        num_e1 = self.surface_element1._elems.shape[0]
-        num_e2 = self.surface_element2._elems.shape[0]
-        num_n1 = self.surface_element1.num_nodes_per_elem
-        num_n2 = self.surface_element2.num_nodes_per_elem
-
-        # Calculate positions and normals for both surfaces
-        Ye1 = Y1[self.surface_element1._elems]
-        Ye2 = Y2[self.surface_element2._elems]
-
-        y1 = torch.einsum(
-            "eai, ga->gei", Ye1, self.surface_element1.shape_function_gaussian[0]
-        )
-        y2 = torch.einsum(
-            "eai, ga->gei", Ye2, self.surface_element2.shape_function_gaussian[0]
-        )
-
-        NR1 = torch.einsum(
-            "gma, eai->gemi", self.surface_element1.shape_function_gaussian[1], Ye1
-        )
-        NR2 = torch.einsum(
-            "gma, eai->gemi", self.surface_element2.shape_function_gaussian[1], Ye2
-        )
-
-        N1 = torch.cross(NR1[:, :, 0, :], NR1[:, :, 1, :], dim=-1)
-        N2 = torch.cross(NR2[:, :, 0, :], NR2[:, :, 1, :], dim=-1)
-
-        nnorm1 = N1.norm(dim=-1)
-        nnorm2 = N2.norm(dim=-1)
-        n1 = N1 / nnorm1[:, :, None]
-        n2 = N2 / nnorm2[:, :, None]
-
-        num_p = self._point_pairs.shape[1]
-
-        # Create extended tensor for two surfaces
-        E1 = torch.zeros([num_g1, num_p, 2, 3], device=Y1.device)
-        E1[:, :, 0] = y1[:, self._point_pairs[0]]
-        E1[:, :, 1] = n1[:, self._point_pairs[0]]
-
-        E2 = torch.zeros([num_g2, num_p, 2, 3], device=Y2.device)
-        E2[:, :, 0] = y2[:, self._point_pairs[1]]
-        E2[:, :, 1] = n2[:, self._point_pairs[1]]
-
-        dy = E1[:, None, :, 0, :] - E2[None, :, :, 0, :]
-        dn = E1[:, None, :, 1, :] - E2[None, :, :, 1, :]
-
-        M = (E1[:, None, :, 1, :] * E2[None, :, :, 1, :]).sum(dim=-1)
-        MM = (self.penalty_start_g - M) / (self.penalty_start_g - self.penalty_end_g)
-        MM = MM.clamp(0, 1)
-        f = MM**3 * (6 * MM**2 - 15 * MM + 10)
-
-        D = (dn * dy).sum(dim=-1) / 2
-        g = torch.exp(D * self.penalty_factor_f) * self.penalty_distance_f
-
-        L = dy.norm(dim=-1)
-        T = (self.penalty_threshold_h - L) / (
-            self.penalty_ratio_h * self.penalty_threshold_h
-        )
-        T = T.clamp(0, 1)
-        h = T**3 * (6 * T**2 - 15 * T + 10)
-
-        penalty = g * f * h * weight
-
-        # Compute the potential energy
-        potential_energy = penalty.sum()
-        return -potential_energy
-
-    def _get_stiffness(self, RGC, if_onlyforce=False, *args, **kwargs):
-        instance1 = self._assembly.get_instance(self.instance_name1)
-        instance2 = self._assembly.get_instance(self.instance_name2)
-        self._filter_point_pairs(
-            self.surface_element1,
-            self.surface_element2,
-            instance1.nodes + RGC[instance1._RGC_index],
-            instance2.nodes + RGC[instance2._RGC_index],
-        )
-
-        weight0 = torch.einsum(
-            "gp, g, Gp, G->gGp",
-            self.surface_element1.det_Jacobian[:, self._point_pairs[0]],
-            self.surface_element1.gaussian_weight,
-            self.surface_element2.det_Jacobian[:, self._point_pairs[1]],
-            self.surface_element2.gaussian_weight,
-        )
-
-        # U = U.clone().detach().requires_grad_(True)
-        Y1 = instance1.nodes + RGC[instance1._RGC_index]
-        Y2 = instance2.nodes + RGC[instance2._RGC_index]
-
-        num_g1 = self.surface_element1._num_gaussian
-        num_g2 = self.surface_element2._num_gaussian
-        num_e1 = self.surface_element1._elems.shape[0]
-        num_e2 = self.surface_element2._elems.shape[0]
-        num_n1 = self.surface_element1.num_nodes_per_elem
-        num_n2 = self.surface_element2.num_nodes_per_elem
-
-        # Calculate positions and normals for both surfaces
-        Ye1 = Y1[self.surface_element1._elems]
-        Ye2 = Y2[self.surface_element2._elems]
-
-        y1 = torch.einsum(
-            "eai, ga->gei", Ye1, self.surface_element1.shape_function_gaussian[0]
-        )
-        y2 = torch.einsum(
-            "eai, ga->gei", Ye2, self.surface_element2.shape_function_gaussian[0]
-        )
-
-        NR1 = torch.einsum(
-            "gma, eai->gemi", self.surface_element1.shape_function_gaussian[1], Ye1
-        )
-        NR2 = torch.einsum(
-            "gma, eai->gemi", self.surface_element2.shape_function_gaussian[1], Ye2
-        )
-
-        N1 = torch.cross(NR1[:, :, 0, :], NR1[:, :, 1, :], dim=-1)
-        N2 = torch.cross(NR2[:, :, 0, :], NR2[:, :, 1, :], dim=-1)
-
-        nnorm1 = N1.norm(dim=-1)
-        nnorm2 = N2.norm(dim=-1)
-        n1 = N1 / nnorm1[:, :, None]
-        n2 = N2 / nnorm2[:, :, None]
-
-        num_p = self._point_pairs.shape[1]
-
-        # Create extended tensor for two surfaces
-        E10 = torch.zeros([num_g1, num_p, 2, 3], device=Y1.device)
-        E10[:, :, 0] = y1[:, self._point_pairs[0]]
-        E10[:, :, 1] = n1[:, self._point_pairs[0]]
-
-        E20 = torch.zeros([num_g2, num_p, 2, 3], device=Y2.device)
-        E20[:, :, 0] = y2[:, self._point_pairs[1]]
-        E20[:, :, 1] = n2[:, self._point_pairs[1]]
-        dy0 = E10[:, None, :, 0, :] - E20[None, :, :, 0, :]
-        dn0 = E10[:, None, :, 1, :] - E20[None, :, :, 1, :]
-
-        M0 = (E10[:, None, :, 1, :] * E20[None, :, :, 1, :]).sum(dim=-1)
-        MM0 = (self.penalty_start_g - M0) / (self.penalty_start_g - self.penalty_end_g)
-        MM0 = MM0.clamp(0, 1)
-        f0 = MM0**3 * (6 * MM0**2 - 15 * MM0 + 10)
-
-        D0 = (dn0 * dy0).sum(dim=-1) / 2
-        g0 = torch.exp(D0 * self.penalty_factor_f) * self.penalty_distance_f
-
-        L0 = dy0.norm(dim=-1)
-        T0 = (self.penalty_threshold_h - L0) / (
-            self.penalty_ratio_h * self.penalty_threshold_h
-        )
-        T0 = T0.clamp(0, 1)
-        h0 = T0**3 * (6 * T0**2 - 15 * T0 + 10)
-
-        penalty = g0 * f0 * h0 * weight0
-
-        # Filter zero penalty pairs
-        index_remain_total = torch.where(penalty.sum([0, 1]) > 0)[0]
-
-        if index_remain_total.shape[0] == 0:
-            # No active contact pairs
-            if if_onlyforce:
-                return torch.tensor([], dtype=torch.int64), torch.tensor([])
-            return (
-                torch.tensor([], dtype=torch.int64),
-                torch.tensor([]),
-                torch.tensor([[], []], dtype=torch.int64),
-                torch.tensor([]),
-            )
-
-        pdU_indices_total = []
-        pdU_values_total = []
-        pdU_2_indices_total = []
-        pdU_2_values_total = []
-
-        index_now = 0
-        batch_size = 10000
-        while True:
-            index_remain = index_remain_total[index_now : index_now + batch_size]
-            if index_remain.shape[0] == 0:
-                break
-
-            point_pairs = self._point_pairs[:, index_remain]
-            num_p = index_remain.shape[0]
-
-            # if index_remain.shape[0] > 0:
-            #     print('  Contact pairs: ', index_remain.shape[0])
-
-            # Filter all variables
-            MM = MM0[:, :, index_remain]
-            E1 = E10[:, index_remain]
-            E2 = E20[:, index_remain]
-            T = T0[:, :, index_remain]
-            L = L0[:, :, index_remain]
-            dy = dy0[:, :, index_remain]
-            dn = dn0[:, :, index_remain]
-            f = f0[:, :, index_remain]
-            g = g0[:, :, index_remain]
-            h = h0[:, :, index_remain]
-            weight = weight0[:, :, index_remain]
-
-            # Calculate derivatives for both surfaces
-            # Surface 1 derivatives
-            n1dN1 = torch.einsum(
-                "ij, ge->geij", torch.eye(3), 1 / nnorm1
-            ) + torch.einsum("gei, gej, ge->geij", n1, n1, -1 / nnorm1)
-            n1dN1_2 = (
-                torch.einsum("ij, gek, ge->geijk", torch.eye(3), n1, -1 / nnorm1**2)
-                + torch.einsum("geik, gej, ge->geijk", n1dN1, n1, -1 / nnorm1)
-                + torch.einsum("gei, gejk, ge->geijk", n1, n1dN1, -1 / nnorm1)
-                + torch.einsum("gei, gej, gek, ge->geijk", n1, n1, n1, 1 / nnorm1**2)
-            )
-
-            y1dUe = self.surface_element1.shape_function_gaussian[0]
-
-            epsilon = torch.zeros([3, 3, 3])
-            epsilon[0, 1, 2] = epsilon[1, 2, 0] = epsilon[2, 0, 1] = 1
-            epsilon[1, 0, 2] = epsilon[2, 1, 0] = epsilon[0, 2, 1] = -1
-
-            N1dUe = torch.einsum(
-                "ijl, geja->geial",
-                epsilon,
-                torch.einsum(
-                    "gei, ga->geia",
-                    NR1[:, :, 0],
-                    self.surface_element1.shape_function_gaussian[1][:, 1],
-                )
-                - torch.einsum(
-                    "gei, ga->geia",
-                    NR1[:, :, 1],
-                    self.surface_element1.shape_function_gaussian[1][:, 0],
-                ),
-            )
-
-            N1dUe_2 = torch.einsum(
-                "ipl, gab->gialbp",
-                epsilon,
-                torch.einsum(
-                    "gb,ga->gab",
-                    self.surface_element1.shape_function_gaussian[1][:, 0],
-                    self.surface_element1.shape_function_gaussian[1][:, 1],
-                )
-                - torch.einsum(
-                    "gb,ga->gab",
-                    self.surface_element1.shape_function_gaussian[1][:, 1],
-                    self.surface_element1.shape_function_gaussian[1][:, 0],
-                ),
-            )
-
-            n1dUe = torch.einsum("geij, geial->gejal", n1dN1, N1dUe)
-            n1dUe_2 = torch.einsum(
-                "geijk, geial, gekbp->gejalbp", n1dN1_2, N1dUe, N1dUe
-            ) + torch.einsum("geij, gialbp->gejalbp", n1dN1, N1dUe_2)
-
-            e1dUe = torch.zeros([num_g1, num_e1, 2, 3, num_n1, 3])
-            e1dUe[:, :, 1] = n1dUe
-            e1dUe[:, :, 0, 0, :, 0] = y1dUe[:, None, :]
-            e1dUe[:, :, 0, 1, :, 1] = y1dUe[:, None, :]
-            e1dUe[:, :, 0, 2, :, 2] = y1dUe[:, None, :]
-
-            e1dUe_2 = torch.zeros([num_g1, num_e1, 2, 3, num_n1, 3, num_n1, 3])
-            e1dUe_2[:, :, 1] = n1dUe_2
-
-            # Surface 2 derivatives
-            n2dN2 = torch.einsum(
-                "ij, ge->geij", torch.eye(3), 1 / nnorm2
-            ) + torch.einsum("gei, gej, ge->geij", n2, n2, -1 / nnorm2)
-            n2dN2_2 = (
-                torch.einsum("ij, gek, ge->geijk", torch.eye(3), n2, -1 / nnorm2**2)
-                + torch.einsum("geik, gej, ge->geijk", n2dN2, n2, -1 / nnorm2)
-                + torch.einsum("gei, gejk, ge->geijk", n2, n2dN2, -1 / nnorm2)
-                + torch.einsum("gei, gej, gek, ge->geijk", n2, n2, n2, 1 / nnorm2**2)
-            )
-
-            y2dUe = self.surface_element2.shape_function_gaussian[0]
-
-            N2dUe = torch.einsum(
-                "ijl, geja->geial",
-                epsilon,
-                torch.einsum(
-                    "gei, ga->geia",
-                    NR2[:, :, 0],
-                    self.surface_element2.shape_function_gaussian[1][:, 1],
-                )
-                - torch.einsum(
-                    "gei, ga->geia",
-                    NR2[:, :, 1],
-                    self.surface_element2.shape_function_gaussian[1][:, 0],
-                ),
-            )
-            N2dUe_2 = torch.einsum(
-                "ipl, gab->gialbp",
-                epsilon,
-                torch.einsum(
-                    "gb,ga->gab",
-                    self.surface_element2.shape_function_gaussian[1][:, 0],
-                    self.surface_element2.shape_function_gaussian[1][:, 1],
-                )
-                - torch.einsum(
-                    "gb,ga->gab",
-                    self.surface_element2.shape_function_gaussian[1][:, 1],
-                    self.surface_element2.shape_function_gaussian[1][:, 0],
-                ),
-            )
-
-            n2dUe = torch.einsum("geij, geial->gejal", n2dN2, N2dUe)
-            n2dUe_2 = torch.einsum(
-                "geijk, geial, gekbp->gejalbp", n2dN2_2, N2dUe, N2dUe
-            ) + torch.einsum("geij, gialbp->gejalbp", n2dN2, N2dUe_2)
-
-            e2dUe = torch.zeros([num_g2, num_e2, 2, 3, num_n2, 3])
-            e2dUe[:, :, 1] = n2dUe
-            e2dUe[:, :, 0, 0, :, 0] = y2dUe[:, None, :]
-            e2dUe[:, :, 0, 1, :, 1] = y2dUe[:, None, :]
-            e2dUe[:, :, 0, 2, :, 2] = y2dUe[:, None, :]
-
-            e2dUe_2 = torch.zeros([num_g2, num_e2, 2, 3, num_n2, 3, num_n2, 3])
-            e2dUe_2[:, :, 1] = n2dUe_2
-
-            # Calculate penalty derivatives (similar to self-contact but for two surfaces)
-            # g = torch.exp(D * self.penalty_factor_f) * self.penalty_distance_f
-            gdD = (self.penalty_factor_f) * g
-            gdD_2 = (self.penalty_factor_f**2) * g
-
-            gdE = torch.zeros([num_g1, num_g2, num_p, 2, 2, 3])
-            gdE[:, :, :, 0, 0, :] = torch.einsum("gGp, gGpi->gGpi", gdD / 2, dn)
-            gdE[:, :, :, 1, 0, :] = -gdE[:, :, :, 0, 0, :]
-            gdE[:, :, :, 0, 1, :] = torch.einsum("gGp, gGpi->gGpi", gdD / 2, dy)
-            gdE[:, :, :, 1, 1, :] = -gdE[:, :, :, 0, 1, :]
-
-            gdE_2 = torch.zeros([num_g1, num_g2, num_p, 2, 2, 3, 2, 2, 3])
-            tmp = torch.einsum("gGp, gGpi, gGpj->gGpij", gdD_2 / 4, dn, dn)
-            gdE_2[:, :, :, 0, 0, :, 0, 0, :] = tmp
-            gdE_2[:, :, :, 0, 0, :, 1, 0, :] = -tmp
-            gdE_2[:, :, :, 1, 0, :, 0, 0, :] = -tmp
-            gdE_2[:, :, :, 1, 0, :, 1, 0, :] = tmp
-
-            tmp = torch.einsum(
-                "gGp, gGpi, gGpj->gGpij", gdD_2 / 4, dn, dy
-            ) + torch.einsum("gGp, ij->gGpij", gdD / 2, torch.eye(3))
-            gdE_2[:, :, :, 0, 0, :, 0, 1, :] = tmp
-            gdE_2[:, :, :, 0, 0, :, 1, 1, :] = -tmp
-            gdE_2[:, :, :, 1, 0, :, 0, 1, :] = -tmp
-            gdE_2[:, :, :, 1, 0, :, 1, 1, :] = tmp
-
-            tmp = tmp.permute([0, 1, 2, 4, 3])
-            gdE_2[:, :, :, 0, 1, :, 0, 0, :] = tmp
-            gdE_2[:, :, :, 0, 1, :, 1, 0, :] = -tmp
-            gdE_2[:, :, :, 1, 1, :, 0, 0, :] = -tmp
-            gdE_2[:, :, :, 1, 1, :, 1, 0, :] = tmp
-
-            temp = torch.einsum("gGp, gGpi, gGpj->gGpij", gdD_2 / 4, dy, dy)
-            gdE_2[:, :, :, 0, 1, :, 0, 1, :] = temp
-            gdE_2[:, :, :, 1, 1, :, 0, 1, :] = -temp
-            gdE_2[:, :, :, 0, 1, :, 1, 1, :] = -temp
-            gdE_2[:, :, :, 1, 1, :, 1, 1, :] = temp
-
-            fdM = (
-                -30
-                * MM**2
-                * (MM - 1) ** 2
-                / (self.penalty_start_g - self.penalty_end_g)
-            )
-            fdM_2 = (
-                60
-                * MM
-                * (MM - 1)
-                * (2 * MM - 1)
-                / (self.penalty_start_g - self.penalty_end_g) ** 2
-            )
-            fdM[MM >= 1] = 0
-            fdM[MM <= 0] = 0
-            fdM_2[MM >= 1] = 0
-            fdM_2[MM <= 0] = 0
-            # M = (E[:, None, :, 0, 1, :] * E[None, :, :, 1, 1, :]).sum(dim=-1)
-
-            fdE = torch.zeros([num_g1, num_g2, num_p, 2, 2, 3])
-            fdE[:, :, :, 0, 1, :] = torch.einsum("gGp, Gpi->gGpi", fdM, E2[:, :, 1, :])
-            fdE[:, :, :, 1, 1, :] = torch.einsum("gGp, gpi->gGpi", fdM, E1[:, :, 1, :])
-
-            fdE_2 = torch.zeros([num_g1, num_g2, num_p, 2, 2, 3, 2, 2, 3])
-            fdE_2[:, :, :, 0, 1, :, 0, 1, :] = torch.einsum(
-                "gGp, Gpi, Gpj->gGpij", fdM_2, E2[:, :, 1, :], E2[:, :, 1, :]
-            )
-            fdE_2[:, :, :, 0, 1, :, 1, 1, :] = torch.einsum(
-                "gGp, ij->gGpij", fdM, torch.eye(3)
-            ) + torch.einsum(
-                "gGp, Gpi, gpj->gGpij", fdM_2, E2[:, :, 1, :], E1[:, :, 1, :]
-            )
-            fdE_2[:, :, :, 1, 1, :, 1, 1, :] = torch.einsum(
-                "gGp, gpi, gpj->gGpij", fdM_2, E1[:, :, 1, :], E1[:, :, 1, :]
-            )
-            fdE_2[:, :, :, 1, 1, :, 0, 1, :] = torch.einsum(
-                "gGp, ij->gGpij", fdM, torch.eye(3)
-            ) + torch.einsum(
-                "gGp, gpi, Gpj->gGpij", fdM_2, E1[:, :, 1, :], E2[:, :, 1, :]
-            )
-
-            hdE = torch.zeros([num_g1, num_g2, num_p, 2, 2, 3])
-
-            # L = dy.norm(dim=-1)
-            # T = (self._penalty_distance - L) / (0.5 * self._penalty_distance)
-            # T = T.clamp(0, 1)
-            # h = T**3 * (6*T**2 - 15*T + 10)
-            Lddy = torch.einsum("gGpi, gGp->gGpi", dy, 1 / L)
-            Lddy_2 = torch.einsum("ij, gGp->gGpij", torch.eye(3), 1 / L) + torch.einsum(
-                "gGpi, gGpj, gGp->gGpij", dy, Lddy, -1 / L**2
-            )
-            hdL = (
-                -30
-                * T**2
-                * (T - 1) ** 2
-                / (self.penalty_ratio_h * self.penalty_threshold_h)
-            )
-            hdL_2 = (
-                60
-                * T
-                * (T - 1)
-                * (2 * T - 1)
-                / (self.penalty_ratio_h * self.penalty_threshold_h) ** 2
-            )
-            hdL[T >= 1] = 0
-            hdL[T <= 0] = 0
-            hdL_2[T >= 1] = 0
-            hdL_2[T <= 0] = 0
-            hdE[:, :, :, 0, 0, :] = torch.einsum("gGp, gGpi->gGpi", hdL, Lddy)
-            hdE[:, :, :, 1, 0, :] = -hdE[:, :, :, 0, 0, :]
-
-            hdE_2 = torch.zeros([num_g1, num_g2, num_p, 2, 2, 3, 2, 2, 3])
-            tmp = torch.einsum(
-                "gGp, gGpi, gGpj->gGpij", hdL_2, Lddy, Lddy
-            ) + torch.einsum("gGp, gGpij->gGpij", hdL, Lddy_2)
-            hdE_2[:, :, :, 0, 0, :, 0, 0, :] = tmp
-            hdE_2[:, :, :, 0, 0, :, 1, 0, :] = -tmp
-            hdE_2[:, :, :, 1, 0, :, 0, 0, :] = -tmp
-            hdE_2[:, :, :, 1, 0, :, 1, 0, :] = tmp
-
-            pdE = (
-                torch.einsum("gGpmxi, gGp, gGp->gGpmxi", fdE, g, h)
-                + torch.einsum("gGp, gGpmxi, gGp->gGpmxi", f, gdE, h)
-                + torch.einsum("gGp, gGp, gGpmxi->gGpmxi", f, g, hdE)
-            )
-
-            pdE = pdE * weight[:, :, :, None, None, None]
-
-            pdE_2 = (
-                torch.einsum("gGpmxinyj, gGp, gGp->gGpmxinyj", fdE_2, g, h)
-                + torch.einsum("gGpmxi, gGpnyj, gGp->gGpmxinyj", fdE, gdE, h)
-                + torch.einsum("gGpmxi, gGp, gGpnyj->gGpmxinyj", fdE, g, hdE)
-                + torch.einsum("gGpnyj, gGpmxi, gGp->gGpmxinyj", fdE, gdE, h)
-                + torch.einsum("gGp, gGpmxinyj, gGp->gGpmxinyj", f, gdE_2, h)
-                + torch.einsum("gGp, gGpmxi, gGpnyj->gGpmxinyj", f, gdE, hdE)
-                + torch.einsum("gGpnyj, gGp, gGpmxi->gGpmxinyj", fdE, g, hdE)
-                + torch.einsum("gGp, gGpnyj, gGpmxi->gGpmxinyj", f, gdE, hdE)
-                + torch.einsum("gGp, gGp, gGpmxinyj->gGpmxinyj", f, g, hdE_2)
-            )
-
-            pdE_2 = pdE_2 * weight[:, :, :, None, None, None, None, None, None]
-
-            # Calculate force contributions
-            pdEsum0 = pdE.sum(0)
-            pdEsum1 = pdE.sum(1)
-
-            pdUe_values1 = torch.einsum(
-                "gpxi, gpxial->pal", pdEsum1[:, :, 0], e1dUe[:, point_pairs[0]]
-            )
-            pdUe_values2 = torch.einsum(
-                "Gpxi, Gpxial->pal", pdEsum0[:, :, 1], e2dUe[:, point_pairs[1]]
-            )
-
-            pdU_values = torch.cat(
-                [pdUe_values1.flatten(), pdUe_values2.flatten()], dim=0
-            )
-
-            tri_ind = point_pairs
-            index_start1 = self._assembly._RGC_list_indexStart[instance1._RGC_index]
-            index_start2 = self._assembly._RGC_list_indexStart[instance2._RGC_index]
-
-            pdU_indices1 = self.surface_element1._elems[tri_ind[0]].to(torch.int64)
-            pdU_indices1 = (
-                torch.stack(
-                    [pdU_indices1 * 3, pdU_indices1 * 3 + 1, pdU_indices1 * 3 + 2],
-                    dim=-1,
-                )
-                + index_start1
-            )
-
-            pdU_indices2 = self.surface_element2._elems[tri_ind[1]].to(torch.int64)
-            pdU_indices2 = (
-                torch.stack(
-                    [pdU_indices2 * 3, pdU_indices2 * 3 + 1, pdU_indices2 * 3 + 2],
-                    dim=-1,
-                )
-                + index_start2
-            )
-
-            pdU_indices = torch.cat(
-                [pdU_indices1.flatten(), pdU_indices2.flatten()], dim=0
-            ).to(torch.get_default_device())
-
-            if if_onlyforce:
-                return pdU_indices.flatten(), -pdU_values.flatten()
-
-            # For stiffness matrix, return simplified version (full implementation would be very complex)
-            # Return empty stiffness for now
-            pdUe_2_values00 = torch.einsum(
-                "gpxiyj, gpxial, gpyjbL->palbL",
-                pdE_2.sum(1)[:, :, 0, :, :, 0],
-                e1dUe[:, point_pairs[0]],
-                e1dUe[:, point_pairs[0]],
-            ) + torch.einsum(
-                "gpxi, gpxialbL->palbL", pdEsum1[:, :, 0], e1dUe_2[:, point_pairs[0]]
-            )
-
-            pdUe_2_values01 = torch.einsum(
-                "gGpxiyj, gpxial, GpyjbL->palbL",
-                pdE_2[:, :, :, 0, :, :, 1],
-                e1dUe[:, point_pairs[0]],
-                e2dUe[:, point_pairs[1]],
-            )
-
-            pdUe_2_values10 = torch.einsum(
-                "gGpxiyj, Gpxial, gpyjbL->palbL",
-                pdE_2[:, :, :, 1, :, :, 0],
-                e2dUe[:, point_pairs[1]],
-                e1dUe[:, point_pairs[0]],
-            )
-
-            pdUe_2_values11 = torch.einsum(
-                "gpxiyj, gpxial, gpyjbL->palbL",
-                pdE_2.sum(0)[:, :, 1, :, :, 1],
-                e2dUe[:, point_pairs[1]],
-                e2dUe[:, point_pairs[1]],
-            ) + torch.einsum(
-                "gpxi, gpxialbL->palbL", pdEsum0[:, :, 1], e2dUe_2[:, point_pairs[1]]
-            )
-
-            pdU_2_values = torch.cat(
-                [
-                    pdUe_2_values00.flatten(),
-                    pdUe_2_values01.flatten(),
-                    pdUe_2_values10.flatten().flatten(),
-                    pdUe_2_values11.flatten(),
-                ],
-                dim=0,
-            )
-
-            # Build indices
-
-            pdU_2_indices00 = torch.stack(
-                [
-                    self.surface_element1._elems[tri_ind[0]]
-                    .reshape([num_p, num_n1, 1, 1, 1])
-                    .repeat([1, 1, 3, num_n1, 3]),
-                    torch.arange(3, device=tri_ind.device)
-                    .reshape([1, 1, 3, 1, 1])
-                    .repeat([num_p, num_n1, 1, num_n1, 3]),
-                    self.surface_element1._elems[tri_ind[0]]
-                    .reshape([num_p, 1, 1, num_n1, 1])
-                    .repeat([1, num_n1, 3, 1, 3]),
-                    torch.arange(3, device=tri_ind.device)
-                    .reshape([1, 1, 1, 1, 3])
-                    .repeat([num_p, num_n1, 3, num_n1, 1]),
-                ]
-            ).reshape([4, -1])
-            pdU_2_indices00 = torch.stack(
-                [
-                    pdU_2_indices00[0] * 3 + pdU_2_indices00[1],
-                    pdU_2_indices00[2] * 3 + pdU_2_indices00[3],
-                ],
-                dim=0,
-            )
-            pdU_2_indices00[0] += index_start1
-            pdU_2_indices00[1] += index_start1
-
-            pdU_2_indices01 = torch.stack(
-                [
-                    self.surface_element1._elems[tri_ind[0]]
-                    .reshape([num_p, num_n1, 1, 1, 1])
-                    .repeat([1, 1, 3, num_n2, 3]),
-                    torch.arange(3, device=tri_ind.device)
-                    .reshape([1, 1, 3, 1, 1])
-                    .repeat([num_p, num_n1, 1, num_n2, 3]),
-                    self.surface_element2._elems[tri_ind[1]]
-                    .reshape([num_p, 1, 1, num_n2, 1])
-                    .repeat([1, num_n1, 3, 1, 3]),
-                    torch.arange(3, device=tri_ind.device)
-                    .reshape([1, 1, 1, 1, 3])
-                    .repeat([num_p, num_n1, 3, num_n2, 1]),
-                ]
-            ).reshape([4, -1])
-            pdU_2_indices01 = torch.stack(
-                [
-                    pdU_2_indices01[0] * 3 + pdU_2_indices01[1],
-                    pdU_2_indices01[2] * 3 + pdU_2_indices01[3],
-                ],
-                dim=0,
-            )
-            pdU_2_indices01[0] += index_start1
-            pdU_2_indices01[1] += index_start2
-
-            pdU_2_indices10 = torch.stack(
-                [
-                    self.surface_element2._elems[tri_ind[1]]
-                    .reshape([num_p, num_n2, 1, 1, 1])
-                    .repeat([1, 1, 3, num_n1, 3]),
-                    torch.arange(3, device=tri_ind.device)
-                    .reshape([1, 1, 3, 1, 1])
-                    .repeat([num_p, num_n2, 1, num_n1, 3]),
-                    self.surface_element1._elems[tri_ind[0]]
-                    .reshape([num_p, 1, 1, num_n1, 1])
-                    .repeat([1, num_n2, 3, 1, 3]),
-                    torch.arange(3, device=tri_ind.device)
-                    .reshape([1, 1, 1, 1, 3])
-                    .repeat([num_p, num_n2, 3, num_n1, 1]),
-                ]
-            ).reshape([4, -1])
-            pdU_2_indices10 = torch.stack(
-                [
-                    pdU_2_indices10[0] * 3 + pdU_2_indices10[1],
-                    pdU_2_indices10[2] * 3 + pdU_2_indices10[3],
-                ],
-                dim=0,
-            )
-            pdU_2_indices10[0] += index_start2
-            pdU_2_indices10[1] += index_start1
-
-            pdU_2_indices11 = torch.stack(
-                [
-                    self.surface_element2._elems[tri_ind[1]]
-                    .reshape([num_p, num_n2, 1, 1, 1])
-                    .repeat([1, 1, 3, num_n2, 3]),
-                    torch.arange(3, device=tri_ind.device)
-                    .reshape([1, 1, 3, 1, 1])
-                    .repeat([num_p, num_n2, 1, num_n2, 3]),
-                    self.surface_element2._elems[tri_ind[1]]
-                    .reshape([num_p, 1, 1, num_n2, 1])
-                    .repeat([1, num_n2, 3, 1, 3]),
-                    torch.arange(3, device=tri_ind.device)
-                    .reshape([1, 1, 1, 1, 3])
-                    .repeat([num_p, num_n2, 3, num_n2, 1]),
-                ]
-            ).reshape([4, -1])
-            pdU_2_indices11 = torch.stack(
-                [
-                    pdU_2_indices11[0] * 3 + pdU_2_indices11[1],
-                    pdU_2_indices11[2] * 3 + pdU_2_indices11[3],
-                ],
-                dim=0,
-            )
-            pdU_2_indices11[0] += index_start2
-            pdU_2_indices11[1] += index_start2
-
-            pdU_2_indices = torch.cat(
-                [pdU_2_indices00, pdU_2_indices01, pdU_2_indices10, pdU_2_indices11],
-                dim=1,
-            ).to(torch.get_default_device())
-
-            index_now += batch_size
-
-            pdU_indices_total.append(pdU_indices)
-            pdU_values_total.append(pdU_values)
-            pdU_2_indices_total.append(pdU_2_indices)
-            pdU_2_values_total.append(pdU_2_values)
-
-        pdU_indices = torch.cat(pdU_indices_total, dim=0)
-        pdU_values = torch.cat(pdU_values_total, dim=0)
-        pdU_2_indices = torch.cat(pdU_2_indices_total, dim=1)
-        pdU_2_values = torch.cat(pdU_2_values_total, dim=0)
-
-        return (
-            pdU_indices.flatten(),
-            -pdU_values.flatten(),
-            pdU_2_indices,
-            -pdU_2_values,
-        )
+        self.is_self_contact = False
+        first = assembly.get_instance(self.instance_name1)
+        second = assembly.get_instance(self.instance_name2)
+        self.surface_element1 = first.surfaces.get_elements(self.surface_name1)[0]
+        self.surface_element2 = second.surfaces.get_elements(self.surface_name2)[0]
+        self._filter_point_pairs(self.surface_element1, self.surface_element2, first.nodes, second.nodes)
 
     def set_required_DoFs(self, RGC_remain_index: list[np.ndarray]) -> list[np.ndarray]:
-        """
-        Modify the RGC_remain_index
-        """
-        instance1 = self._assembly.get_instance(self.instance_name1)
-        instance2 = self._assembly.get_instance(self.instance_name2)
-        RGC_remain_index[instance1._RGC_index][
-            self.surface_element1._elems.flatten().unique().cpu()
-        ] = True
-        RGC_remain_index[instance2._RGC_index][
-            self.surface_element2._elems.flatten().unique().cpu()
-        ] = True
+        first = self._assembly.get_instance(self.instance_name1)
+        second = self._assembly.get_instance(self.instance_name2)
+        RGC_remain_index[first._RGC_index][self.surface_element1._elems.flatten().unique().cpu()] = True
+        RGC_remain_index[second._RGC_index][self.surface_element2._elems.flatten().unique().cpu()] = True
         return RGC_remain_index

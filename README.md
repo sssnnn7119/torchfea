@@ -224,6 +224,7 @@ Useful references:
 - [`docs/structure.md`](docs/structure.md) — package architecture and data flow
 - [`docs/solver.md`](docs/solver.md) — nonlinear and dynamic solver details
 - [`docs/loads.md`](docs/loads.md) — load interface and examples
+- [`docs/contact_performance.md`](docs/contact_performance.md) — contact memory optimization and time/memory benchmarks
 - [`docs/materials.md`](docs/materials.md) — material models, theory, and parameters
 - [`docs/elements/elements_types_CHN.md`](docs/elements/elements_types_CHN.md) — element formulas and integration rules
 - [`docs/elements/isoparametric_and_quadrature_CHN.md`](docs/elements/isoparametric_and_quadrature_CHN.md) — mapping and quadrature details
