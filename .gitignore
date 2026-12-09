@@ -5,6 +5,10 @@ __pycache__/
 
 # C extensions
 *.so
+*.so.*
+*.dylib
+*.dll
+*.pyd
 *.npz
 .old/
 # paper

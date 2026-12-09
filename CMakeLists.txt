@@ -94,6 +94,8 @@ target_link_libraries(torchfea_kernel PUBLIC torch PRIVATE zip torchfea_zlib ${C
 
 option(TORCHFEA_BUILD_EXAMPLES "Build the kernel and C API pressure examples" ON)
 option(TORCHFEA_BUILD_CAPI "Build the C99-compatible shared library" ON)
+option(TORCHFEA_BUILD_CPP "Build the C++ wrapper over the public C API" ON)
+option(TORCHFEA_BUILD_PYTHON "Build the Python wrapper over the public C API" OFF)
 if(TORCHFEA_BUILD_CAPI)
     add_library(torchfea SHARED src/torchfea.cpp)
     target_compile_features(torchfea PRIVATE cxx_std_20)
@@ -116,19 +118,65 @@ if(TORCHFEA_BUILD_CAPI)
         target_link_libraries(pressure_test_c PRIVATE torchfea)
     endif()
     include(GNUInstallDirs)
-    install(TARGETS torchfea
+    install(TARGETS torchfea EXPORT TorchFEATargets
         RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
         LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
         ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
     install(FILES include/torchfea.h DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+    if(TORCHFEA_BUILD_CPP)
+        add_subdirectory(cpp)
+    endif()
+    if(TORCHFEA_BUILD_PYTHON)
+        add_subdirectory(python)
+    endif()
+    include(CMakePackageConfigHelpers)
+    configure_package_config_file(cmake/TorchFEAConfig.cmake.in
+        "${CMAKE_CURRENT_BINARY_DIR}/TorchFEAConfig.cmake"
+        INSTALL_DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/TorchFEA")
+    write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/TorchFEAConfigVersion.cmake"
+        VERSION 1.1.7 COMPATIBILITY SameMajorVersion)
+    install(EXPORT TorchFEATargets NAMESPACE TorchFEA::
+        DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/TorchFEA")
+    install(FILES "${CMAKE_CURRENT_BINARY_DIR}/TorchFEAConfig.cmake"
+        "${CMAKE_CURRENT_BINARY_DIR}/TorchFEAConfigVersion.cmake" cmake/find_libtorch.cmake
+        DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/TorchFEA")
+endif()
+
+if(TORCHFEA_BUILD_PYTHON AND NOT TORCHFEA_BUILD_CAPI)
+    message(FATAL_ERROR "The Python wrapper requires TORCHFEA_BUILD_CAPI=ON")
 endif()
 
 if(TORCHFEA_BUILD_EXAMPLES)
     add_subdirectory(example/kernel)
+    if(TARGET torchfea_cpp)
+        add_subdirectory(example/cpp)
+    endif()
 endif()
 
 include(CTest)
 if(BUILD_TESTING)
+    if(TARGET torchfea_cpp)
+        add_executable(test_cpp_wrapper tests/cpp/test_cpp_wrapper.cpp)
+        target_link_libraries(test_cpp_wrapper PRIVATE torchfea_cpp)
+        add_test(NAME cpp_wrapper COMMAND test_cpp_wrapper)
+        set_tests_properties(cpp_wrapper PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1")
+    endif()
+    if(TORCHFEA_BUILD_PYTHON)
+        add_test(NAME python_wrapper COMMAND "${TORCHFEA_PYTHON_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_bindings.py")
+        set_tests_properties(python_wrapper PROPERTIES
+            ENVIRONMENT "OMP_NUM_THREADS=1;PYTHONPATH=${TORCHFEA_PYTHON_PACKAGE_ROOT}")
+        if(TORCHFEA_BUILD_EXAMPLES AND TARGET torchfea_cpp)
+            add_test(NAME examples_agree COMMAND "${TORCHFEA_PYTHON_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_examples.py"
+                "$<TARGET_FILE:pressure_test_kernel>" "$<TARGET_FILE:pressure_test_c>"
+                "$<TARGET_FILE:pressure_test_cpp>"
+                "${CMAKE_CURRENT_SOURCE_DIR}/example/python/pressure_test.py"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/pressure.inp")
+            set_tests_properties(examples_agree PROPERTIES
+                ENVIRONMENT "OMP_NUM_THREADS=1;PYTHONPATH=${TORCHFEA_PYTHON_PACKAGE_ROOT}")
+        endif()
+    endif()
     if(TORCHFEA_BUILD_CAPI)
         add_executable(test_capi tests/cpp/test_capi.c)
         set_target_properties(test_capi PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)

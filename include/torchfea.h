@@ -370,6 +370,26 @@ extern "C"
     TORCHFEA_API torchfea_status torchfea_function_Tensor_to_libtorch(const torchfea_handle_tensor *p_tensor,
                                                                       void *p_destination);
 
+    /// Retains a live TensorImpl supplied by a shared-runtime PyTorch capsule.
+    ///
+    /// This is an opaque runtime bridge for ctypes. The pointer must come from PyTorch's
+    /// tensor-implementation capsule in the same LibTorch runtime, never from data_ptr().
+    /// Storage, view relationships and upstream autograd history are retained.
+    ///
+    /// @param[in] p_impl Borrowed live TensorImpl pointer; the source Tensor must outlive this call.
+    /// @param[out] p_out_tensor Owned retained Tensor wrapper, NULL on failure.
+    /// @return TORCHFEA_OK on success; otherwise an error status.
+    TORCHFEA_API torchfea_status torchfea_function_Tensor_from_tensor_impl(
+        const void *p_impl, torchfea_handle_tensor **p_out_tensor);
+
+    /// Borrows a live TensorImpl for PyTorch's tensor-implementation capsule consumer.
+    ///
+    /// @param[in] p_tensor Live Tensor wrapper in the same LibTorch runtime as PyTorch.
+    /// @param[out] p_out_impl Borrowed pointer valid while p_tensor remains alive; do not free it.
+    /// @return TORCHFEA_OK on success; otherwise an error status.
+    TORCHFEA_API torchfea_status torchfea_function_Tensor_get_tensor_impl(
+        const torchfea_handle_tensor *p_tensor, void **p_out_impl);
+
     /// Retains a compiled native extension object.
     ///
     /// @param[in] p_object Address of std::shared_ptr<torchfea::Serializable> with the same C++ ABI/runtime.

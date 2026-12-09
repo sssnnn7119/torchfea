@@ -10,6 +10,13 @@ references or exceptions. Exported model operations use
 initializers share the `torchfea_options_` prefix, such as
 `torchfea_options_static` and `torchfea_options_static_default`.
 
+Typed language facades live in [`cpp/`](../cpp/README.md) and
+[`python/`](../python/README.md). The C++ facade owns C handles through RAII;
+the Python facade uses `ctypes` with generated prototypes for the complete ABI.
+Both preserve live Tensor graphs in the shared LibTorch runtime. The Python
+TensorImpl capsule bridge is implemented by `Tensor_from_tensor_impl` and
+`Tensor_get_tensor_impl`; their pointers must originate in the matching runtime.
+
 Business function names follow renamed native classes, for example
 `torchfea_function_FeaInp_read_inp` and
 `torchfea_function_MaterialsBase_strain_energy_density_c3`. Their snake_case

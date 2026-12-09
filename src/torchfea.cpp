@@ -587,6 +587,31 @@ torchfea_status torchfea_function_Tensor_to_libtorch(const torchfea_handle_tenso
         });
 }
 
+torchfea_status torchfea_function_Tensor_from_tensor_impl(const void *p_impl,
+                                                         torchfea_handle_tensor **p_out_tensor)
+{
+    reset(p_out_tensor);
+    return guard(
+        [&]
+        {
+            required(p_out_tensor);
+            auto *impl = static_cast<c10::TensorImpl *>(const_cast<void *>(required(p_impl)));
+            auto retained = c10::intrusive_ptr<c10::TensorImpl, c10::UndefinedTensorImpl>::reclaim_copy(impl);
+            *p_out_tensor = new torchfea_handle_tensor{torch::Tensor::wrap_tensor_impl(std::move(retained))};
+        });
+}
+
+torchfea_status torchfea_function_Tensor_get_tensor_impl(const torchfea_handle_tensor *p_tensor,
+                                                        void **p_out_impl)
+{
+    reset(p_out_impl);
+    return guard(
+        [&]
+        {
+            *required(p_out_impl) = tensor(p_tensor).unsafeGetTensorImpl();
+        });
+}
+
 torchfea_status torchfea_function_Serializable_from_native(const void *p_object,
                                                            torchfea_handle_serializable **p_out_object)
 {

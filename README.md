@@ -55,6 +55,13 @@ The `torchfea_kernel` target is a static library. Native applications link it
 and include headers from `src/include/`; the bundled example demonstrates this
 in [example/kernel/CMakeLists.txt](example/kernel/CMakeLists.txt).
 
+The shared C API also has a [C++ facade](cpp/README.md) in `cpp/` and a
+[Python ctypes facade](python/README.md) in `python/`. C++ applications link
+`torchfea_cpp` and include `<torchfea/torchfea.h>`. For the Python development
+package, configure with `-DTORCHFEA_BUILD_PYTHON=ON` and build `torchfea_python`;
+import it with `PYTHONPATH=build/native/python`. Both facades call the public
+C API and preserve live Tensor graphs.
+
 CMake builds libzip and zlib from `thirdparty/` and uses the vendored Eigen and
 cKDTree sources. See [dependency sources, versions and licenses](thirdparty/README.md).
 On Linux, CMake can link the prebuilt libraries of a CUDA-enabled PyTorch
@@ -218,7 +225,11 @@ src/kernel/              # Matching implementations
   detail/                # NPZ implementation helpers
 example/kernel/          # C++ example calling the kernel directly
 example/c/               # C example calling the public C API
+example/cpp/             # C++ facade example over the public C API
+example/python/          # Python ctypes example over the public C API
 example/models/          # Shared input meshes
+cpp/                     # C++ facade headers, sources and binding generator
+python/                  # Python ctypes package and packaging adapter
 tests/cpp/               # C++ tests
 cmake/                   # LibTorch discovery
 thirdparty/              # Vendored native dependencies

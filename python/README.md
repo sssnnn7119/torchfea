@@ -1,0 +1,95 @@
+# Python facade using ctypes
+
+`python/torchfea` loads the shared C API library with `ctypes.CDLL`. It provides
+the model classes, options, solving, persistence, sparse operations and ordinary,
+single-state Jacobian and multistate Jacobian sensitivity callbacks. Tensor
+arguments and results are regular `torch.Tensor` objects.
+
+Build a development package with the active PyTorch environment:
+
+```sh
+cmake -S . -B build/native -DCMAKE_BUILD_TYPE=Release -DTORCHFEA_BUILD_PYTHON=ON
+cmake --build build/native --target torchfea_python
+PYTHONPATH=build/native/python python example/python/pressure_test.py \
+    example/models/C3D4.inp result.npz sensitivity.csv cpu
+```
+
+The Python target copies the `.py` files and C API shared library into
+`build/native/python/torchfea`. It can be built with `TORCHFEA_BUILD_CPP=OFF`.
+It requires no Python development headers or compiled Python extension.
+
+To install from the repository root, using the already installed PyTorch:
+
+```sh
+python -m pip install --no-build-isolation .
+```
+
+The platform wheel contains the ctypes sources and native C API runtime.
+PyTorch supplies LibTorch. Use the matching PyTorch installation when building
+and running the package. `CMAKE_ARGS` passes additional CMake configuration
+arguments, and `CMAKE_BUILD_PARALLEL_LEVEL` controls the native build parallelism.
+
+For an existing C API build, the source package can also be used directly:
+
+```sh
+PYTHONPATH=python TORCHFEA_LIBRARY=/path/to/libtorchfea.so python your_analysis.py
+```
+
+Library discovery checks `TORCHFEA_LIBRARY`, the package directory, checkout
+build directories and the system loader. Alternatively, call
+`torchfea.load_library(path)` before constructing objects. All C function
+signatures and option layouts come from `include/torchfea.h`.
+
+```python
+import torch
+import torchfea as fe
+
+fe.set_default_dtype(torch.float64)
+deck = fe.FeaInp()
+deck.read_inp("example/models/C3D4.inp")
+controller = deck.to_controller()
+assembly = controller.assembly
+options = fe.StaticOptions()
+options.m_tol_error = 1e-8
+solver = fe.StaticImplicitSolver(options)
+controller.solver = solver
+```
+
+See the complete pressure and coordinate sensitivity case in
+[`example/python/pressure_test.py`](../example/python/pressure_test.py). Its
+model, parameters and CSV columns match the kernel, C and C++ facade examples.
+
+Getters expose live Tensors and the most specific known model wrapper. Named
+registry getters retain their own C handles. `close()` and context managers
+release a Python reference without removing registered native objects. Errors
+raise `torchfea.Error` with the original C status in `m_status`. Exceptions from
+apply/objective callbacks retain their original Python type and traceback.
+
+The Tensor bridge retains PyTorch's TensorImpl capsule through two opaque C API
+functions. It preserves storage, views and upstream autograd history. This
+requires PyTorch's `_tensor_impl_raw_handle` and `_wrap_tensor_impl` hooks and
+the same LibTorch runtime as the C library; capability checks report unsupported
+PyTorch builds. These runtime hooks are exercised with PyTorch 2.9.1 by the
+binding tests.
+
+Numeric scalar and component-array constructors follow the C API's host-value
+contract. For differentiable load parameters, assign a live Tensor through
+`load.parameters` after constructing the load. Tensor-valued material and
+geometry inputs can be passed directly.
+
+For an objective constructed in Python from a solved state and an upstream
+non-leaf parameter, use the equilibrium VJP:
+
+```python
+# x is a caller leaf, and d = 1 + x.square() has been assigned as a model parameter.
+result = controller.solve()
+u = result.prepare_autograd()
+loss = u.square().sum() + d
+gradient, = solver.get_vjp(result, loss, [x])
+```
+
+`get_vjp` supports first derivatives. `get_sensitivity` creates a local design
+leaf, calls `apply(assembly, design)` and `objective(result, assembly)`, and
+returns a detached gradient with the design shape. Multistate Jacobian
+objectives receive an ordered list of results. To propagate a detached design
+gradient further upstream, use it as the seed in `torch.autograd.grad`.

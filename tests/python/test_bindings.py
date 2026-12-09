@@ -1,0 +1,213 @@
+"""Exercise ownership, caller graphs, adjoints and callbacks through the installed Python facade."""
+from pathlib import Path
+import ctypes
+import sys
+import tempfile
+import unittest
+
+import torch
+import torchfea as fe
+
+
+def make_model(p_x=.6, p_requires_grad=False):
+    """Build a one-free-coordinate tetrahedron using only the public facade."""
+    x = torch.tensor(p_x, dtype=torch.float64, requires_grad=p_requires_grad)
+    d = 1 + x.square()
+    assembly = fe.Assembly()
+    part = fe.Part(torch.tensor([[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]]))
+    element = fe.C3D4(torch.tensor([0], dtype=torch.int64), torch.tensor([[0, 1, 2, 3]], dtype=torch.int64))
+    material = fe.LinearElastic(d, torch.tensor(.25))
+    element.set_materials(material, "elastic")
+    part.add_element(element, "tet")
+    part.add_node_set("base", torch.tensor([0, 1, 2], dtype=torch.int64))
+    part.add_node_set("tip", torch.tensor([3], dtype=torch.int64))
+    part.add_surface_set("top", [(torch.tensor([0], dtype=torch.int64), 2)])
+    assembly.add_part(part, "solid")
+    zero = torch.zeros(3)
+    assembly.add_instance(fe.Instance("solid", zero, zero), "instance")
+    assembly.add_boundary(fe.BoundaryCondition("instance", "base"), "base")
+    assembly.add_boundary(fe.BoundaryCondition("instance", "tip", [0, 1]), "guide")
+    pressure = fe.Pressure("instance", "top", .02)
+    assembly.add_load(pressure, "pressure")
+    options = fe.StaticOptions()
+    options.m_tol_error = 1e-11
+    solver = fe.StaticImplicitSolver(options)
+    controller = fe.FEAController()
+    controller.assembly = assembly
+    controller.solver = solver
+    return controller, solver, material, pressure, x, d
+
+
+def objective_value(p_x, p_jacobian=False, p_multistep=False):
+    """Re-solve independent models for finite differences of displacement and load-Jacobian targets."""
+    controller, solver, material, pressure, x, d = make_model(p_x)
+    value = 0.
+    for force in ([.02, .035] if p_multistep else [.02]):
+        pressure.parameters = torch.tensor([force])
+        result = controller.solve(need_jacobian=p_jacobian)
+        assert result.converged
+        value += result.gc.square().sum().item()
+        if p_jacobian:
+            value += .05 * result.get_jacobian("pressure").square().sum().item()
+    return value if p_jacobian else value + d.item()
+
+
+class BindingTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        fe.set_default_dtype(torch.float64)
+        fe.set_num_threads(1)
+
+    def assert_derivative(self, p_actual, p_function):
+        """Compare an adjoint with independently solved central differences."""
+        step = 1e-5
+        expected = (p_function(.6 + step) - p_function(.6 - step)) / (2 * step)
+        self.assertAlmostEqual(p_actual.item(), expected, delta=2e-6 * max(1., abs(expected)))
+
+    def test_live_nonleaf_graph_and_equilibrium_vjp(self):
+        self.assertIsInstance(fe.load_library(), ctypes.CDLL)
+        self.assertNotIn('torchfea._torchfea', sys.modules)
+        controller, solver, material, pressure, x, d = make_model(p_requires_grad=True)
+        self.assertFalse(material.e.is_leaf)
+        self.assertEqual(material.e.data_ptr(), d.data_ptr())
+        self.assertAlmostEqual(torch.autograd.grad(material.e, x, retain_graph=True)[0].item(), 1.2)
+        result = controller.solve()
+        gc = result.prepare_autograd()
+        gradient, = solver.get_vjp(result, gc.square().sum() + d, [x])
+        self.assert_derivative(gradient, objective_value)
+        self.assertFalse(gradient.requires_grad)
+
+    def test_derived_registry_objects_and_invalid_types(self):
+        controller, solver, material, pressure, x, d = make_model()
+        retrieved = controller.assembly.get_part('solid').get_element('tet').get_material('elastic')
+        self.assertIsInstance(retrieved, fe.LinearElastic)
+        self.assertEqual(retrieved.e.data_ptr(), d.data_ptr())
+        self.assertIsInstance(controller.solver, fe.StaticImplicitSolver)
+        self.assertIsInstance(retrieved.as_type(fe.MaterialsBase), fe.MaterialsBase)
+        with self.assertRaises(fe.Error):
+            pressure.as_type(fe.LinearElastic)
+        with self.assertRaises(TypeError):
+            controller.set_solver(fe.Part(torch.zeros((1, 3))))
+        assembly = controller.assembly
+        assembly.add_reference_point(fe.ReferencePoint(torch.zeros(3)), 'rp')
+        assembly.add_constraint(fe.Couple('instance', 'tip', 'rp'), 'couple')
+        assembly.add_boundary(fe.BoundaryConditionRp('rp'), 'rp-guide')
+        self.assertIsInstance(assembly.get_constraint('couple'), fe.Couple)
+        self.assertIsInstance(assembly.get_boundary('rp-guide'), fe.BoundaryConditionRp)
+
+    def test_sensitivity_callbacks_and_retained_borrowed_objects(self):
+        controller, solver, material, pressure, x, d = make_model()
+        result = controller.solve()
+        state = {}
+        retained = []
+        def apply(p_assembly, p_leaf):
+            retained.append(p_assembly)
+            state["leaf"] = p_leaf
+            material.e = 1 + p_leaf.square()
+        def objective(p_result, p_assembly):
+            return p_result.gc.square().sum() + 1 + state["leaf"].square()
+        gradient = solver.get_sensitivity(result, x, apply, objective)
+        self.assert_derivative(gradient, objective_value)
+        self.assertEqual(tuple(retained[0].get_part("solid").nodes.shape), (4, 3))
+
+    def test_callback_exception_preserves_original_python_exception(self):
+        controller, solver, material, pressure, x, d = make_model()
+        result = controller.solve()
+        class CallbackFailure(ValueError):
+            pass
+        def apply(p_assembly, p_leaf):
+            raise CallbackFailure("original apply failure")
+        with self.assertRaisesRegex(CallbackFailure, "original apply failure"):
+            solver.get_sensitivity(result, x, apply, lambda p_result, p_assembly: p_result.gc.sum())
+        def apply_valid(p_assembly, p_leaf):
+            material.e = 1 + p_leaf.square()
+        def objective_failure(p_result, p_assembly):
+            raise CallbackFailure('original objective failure')
+        with self.assertRaisesRegex(CallbackFailure, 'original objective failure'):
+            solver.get_sensitivity(controller.solve(), x, apply_valid, objective_failure)
+
+    def test_model_factories_and_option_layouts(self):
+        scalar = lambda p_value: torch.tensor(p_value, dtype=torch.float64)
+        materials = [
+            fe.NeoHookean(scalar(2), scalar(10)), fe.NeoHookeanLnJ(scalar(2), scalar(10)),
+            fe.MooneyRivlin(scalar(.2), scalar(.1), scalar(10)),
+            fe.Yeoh(scalar(.2), scalar(.1), scalar(.01), scalar(10)),
+            fe.Gent(scalar(2), scalar(10), scalar(10)), fe.ArrudaBoyce(scalar(2), scalar(10), scalar(10)),
+            fe.Ogden(torch.tensor([2., 1.]), torch.tensor([1., 2.]), scalar(10)),
+        ]
+        for material in materials:
+            self.assertIsInstance(material, fe.MaterialsBase)
+            self.assertTrue(torch.isfinite(material.strain_energy_density_c3(torch.eye(3))).all())
+        for width in (4, 6, 8, 10, 15, 20):
+            element = getattr(fe, f'C3D{width}')(torch.tensor([0]), torch.arange(width).reshape(1, width))
+            self.assertIsInstance(element, fe.BaseElement)
+        for name, width in (('T3', 3), ('T6', 6), ('Q4', 4), ('Q8', 8)):
+            surface = getattr(fe, name)(torch.arange(width).reshape(1, width))
+            self.assertIsInstance(surface, fe.BaseSurface)
+        point = torch.tensor([0., 0., 0.])
+        loads = [
+            fe.ConcentrateForce('rp', [0., 1., 2.]), fe.Moment('rp', [0., 1., 2.]),
+            fe.BodyForce('instance', 'tet', [0., -1., 0.]), fe.PenaltyDof('rp', 0, 0., 2.),
+            fe.SpringRpRp('a', 'b', 2.), fe.SpringRpPoint('a', [0., 0., 0.], 2., 1.),
+            fe.SphericalJoint('a', 'b', point, 2.),
+            fe.SingleDoFJoint('a', 'b', point, torch.tensor([1., 0., 0., 0., 0., 0.]), 2.),
+            fe.Contact('a', 'surface', 'b', 'surface'), fe.ContactSelf('a', 'surface'),
+        ]
+        for load in loads:
+            self.assertIsInstance(load, fe.BaseLoad)
+        options = fe.ContactOptions.self_contact()
+        options.m_pair_batch_size = 17
+        self.assertIsInstance(fe.ContactSelf('a', 'surface', options), fe.ContactSelf)
+
+    def test_single_state_jacobian_sensitivity(self):
+        controller, solver, material, pressure, x, d = make_model()
+        result = controller.solve(need_jacobian=True)
+        def apply(p_assembly, p_leaf):
+            material.e = 1 + p_leaf.square()
+        def objective(p_result, p_assembly):
+            return p_result.gc.square().sum() + .05 * p_result.get_jacobian("pressure").square().sum()
+        gradient = solver.get_jacobian_sensitivity(result, x, ["pressure"], apply, objective)
+        self.assert_derivative(gradient, lambda p_x: objective_value(p_x, True))
+
+    def test_multistep_jacobian_sensitivity(self):
+        controller, solver, material, pressure, x, d = make_model()
+        states = []
+        for force in (.02, .035):
+            pressure.parameters = torch.tensor([force])
+            states.append(controller.solve(need_jacobian=True))
+        def apply(p_assembly, p_leaf):
+            material.e = 1 + p_leaf.square()
+        def objective(p_results, p_assembly):
+            return sum(p_result.gc.square().sum() + .05 * p_result.get_jacobian("pressure").square().sum()
+                       for p_result in p_results)
+        gradient = solver.get_jacobian_sensitivity_multistep(states, x, ["pressure"], apply, objective)
+        self.assert_derivative(gradient, lambda p_x: objective_value(p_x, True, True))
+
+    def test_lifetimes_errors_and_work_condition_roundtrip(self):
+        controller, solver, material, pressure, x, d = make_model()
+        result = controller.solve()
+        model_hash = controller.model_hash
+        with tempfile.TemporaryDirectory() as directory:
+            result_path = str(Path(directory) / "result.npz")
+            model_path = str(Path(directory) / "model.npz")
+            result.save(result_path)
+            controller.save_model(model_path)
+            pressure.parameters = torch.tensor([.09])
+            self.assertEqual(controller.model_hash, model_hash)
+            restored = fe.StaticResult.load(result_path)
+            controller.assembly.set_work_conditions(restored.work_conditions)
+            controller.initialize()
+            self.assertLess(controller.assembly.assemble_force(restored.gc).abs().max().item(), 1e-8)
+            self.assertEqual(fe.load_model(model_path).model_hash, model_hash)
+        part = controller.assembly.get_part("solid")
+        controller.close()
+        self.assertEqual(tuple(part.nodes.shape), (4, 3))
+        self.assertFalse(controller.is_open)
+        with self.assertRaisesRegex(fe.Error, "closed"):
+            controller.get_assembly()
+        with self.assertRaises(fe.Error):
+            part.get_element("missing")
+
+
+if __name__ == "__main__":
+    unittest.main()

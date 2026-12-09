@@ -1,0 +1,9 @@
+include CMakeLists.txt README.md setup.py
+recursive-include cmake *.cmake *.in
+recursive-include cpp *.h *.cpp *.py *.txt *.cmake *.md
+include cpp/.clang-format
+recursive-include python *.py *.h *.cpp *.txt *.md
+recursive-include include *.h
+graft src
+graft thirdparty
+global-exclude __pycache__ *.py[cod] *.o *.obj *.so *.so.* *.dll *.pyd *.dylib

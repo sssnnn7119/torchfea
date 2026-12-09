@@ -1,0 +1,24 @@
+*Heading
+** Small wedge shared by the pressure examples and binding regression checks.
+*Part, name=final_model
+*Node
+1, 0, 0, 0
+2, 10, 0, 0
+3, 0, 10, 0
+4, 0, 0, 80
+5, 10, 0, 80
+6, 0, 10, 80
+*Element, type=C3D6, elset=solid
+1, 1, 2, 3, 4, 5, 6
+*Nset, nset=surface_0_Bottom
+1, 2, 3
+*Nset, nset=surface_0_Head
+4, 5, 6
+*Surface, type=ELEMENT, name=surface_1_All
+1, S5
+*Solid Section, elset=solid, material=elastic
+,
+*End Part
+*Material, name=elastic
+*Elastic
+100000, 0.3
