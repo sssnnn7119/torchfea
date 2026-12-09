@@ -25,16 +25,34 @@ and sensitivity callbacks. Regenerate the declarations with
 VS Code settings add `python/` to the analysis search path; select the Python
 interpreter containing PyTorch to resolve its Tensor types.
 
-To install from the repository root, using the already installed PyTorch:
+To install from the repository root, first install PyTorch 2.9.1 in the active
+environment with the CPU or CUDA variant you need. Then run:
 
 ```sh
+python -m pip install "setuptools>=64" wheel "cmake>=3.20"
 python -m pip install --no-build-isolation .
 ```
 
+For an editable development installation in that same environment:
+
+```sh
+python -m pip install --no-build-isolation -e .
+python -c "import torchfea as fe; print(fe.load_library()._name)"
+```
+
+Editable installation builds the C API library next to `python/torchfea`'s
+Python files, including `torchfea.dll` on Windows. Python edits take effect
+immediately; rerun the installation after changing C++ sources. Both default
+and strict editable modes are supported.
+
 The platform wheel contains the ctypes sources and native C API runtime.
-PyTorch supplies LibTorch. Use the matching PyTorch installation when building
-and running the package. `CMAKE_ARGS` passes additional CMake configuration
-arguments, and `CMAKE_BUILD_PARALLEL_LEVEL` controls the native build parallelism.
+PyTorch 2.9.1 supplies LibTorch; the CPU/CUDA build is selected by the user's
+PyTorch installation. Use the matching PyTorch installation when building
+and running the package. `--no-build-isolation` builds against that environment's
+Torch. `CMAKE_ARGS` passes additional CMake configuration arguments, and
+`CMAKE_BUILD_PARALLEL_LEVEL` controls the native build parallelism.
+`TORCHFEA_BUILD_DIRECTORY` can select an existing CMake build directory to reuse
+compiled objects from the same Python and Torch environment.
 
 For an existing C API build, the source package can also be used directly:
 

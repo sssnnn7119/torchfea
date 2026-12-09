@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=64", "wheel", "torch>=2.0.0"]
+requires = ["setuptools>=64", "wheel", "cmake>=3.20", "torch==2.9.1"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -8,7 +8,7 @@ version = "2.0.0"
 description = "Finite-element models, static solving and adjoint sensitivities through the TorchFEA C API"
 readme = "README.md"
 requires-python = ">=3.12"
-dependencies = ["torch>=2.0.0"]
+dependencies = ["torch==2.9.1"]
 
 [tool.setuptools.packages.find]
 where = ["python"]

@@ -14,6 +14,8 @@
 所有平台统一使用 PyTorch 2.9.1 和 NumPy 2.x。macOS 仅构建和测试 Apple Silicon。
 
 原生任务编译内核、C API、C++/Python 封装和示例，运行 CTest。
+随后复用该构建目录检查 strict 和默认 editable 安装，确认动态库位于导入包内，
+并在两种安装方式下运行完整 Python 绑定测试。
 wheel 从同一个 sdist 构建，修复依赖后在独立环境验证包内动态库加载和自动微分。
 LibTorch 由 `torch` 依赖提供，不再打包一份相同运行库。wheel 使用 `py3-none-平台`
 标签；这里验证 Python 3.12，PyTorch 自身仍须支持使用者的 Python 版本。
