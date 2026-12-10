@@ -1,19 +1,19 @@
 """Check the VS Code Python handoff without configuring or compiling the project."""
 import json
-import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
+import venv
 
 
 ROOT = Path(__file__).resolve().parents[2]
-NODE = os.environ.get('TORCHFEA_TEST_NODE') or shutil.which('node')
 CMAKE = shutil.which('cmake')
 
 
-@unittest.skipUnless(NODE and CMAKE, 'VS Code handoff tests require Node and CMake script mode')
+@unittest.skipUnless(CMAKE, 'VS Code handoff tests require CMake script mode')
 class VSCodeTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix='torchfea vscode ')
@@ -22,16 +22,21 @@ class VSCodeTests(unittest.TestCase):
         self.m_vscode = self.m_root / '.vscode'
         self.m_vscode.mkdir()
         shutil.copy2(ROOT / '.vscode/python.cmake', self.m_vscode / 'python.cmake')
+        shutil.copy2(ROOT / '.vscode/select_python.cmake', self.m_vscode / 'select_python.cmake')
         self.m_cache = self.m_root / 'build/vscode-python.cmake'
         self.m_selected = self.m_root / 'selected.txt'
 
     def select(self, p_name):
-        python = self.m_root / p_name / 'python.exe'
-        python.parent.mkdir(parents=True, exist_ok=True)
-        python.touch()
-        subprocess.run([NODE, str(ROOT / '.vscode/select_python.cjs'),
-                        f'"{python}"', str(self.m_cache)], check=True, capture_output=True, text=True,
-                       env=dict(os.environ, ELECTRON_RUN_AS_NODE='1'))
+        environment = self.m_root / p_name
+        venv.create(environment, with_pip=False)
+        python = environment / ('Scripts/python.exe' if sys.platform == 'win32' else 'bin/python')
+        tasks = json.loads((ROOT / '.vscode/tasks.json').read_text(encoding='utf-8'))['tasks']
+        task = next(task for task in tasks if task['label'] == 'TorchFEA: Select Python for CMake')
+        arguments = [argument.replace('${workspaceFolder}', str(self.m_root)).replace(
+            '${command:python.interpreterPath}', f'"{python}"') for argument in task['args']]
+        result = subprocess.run([CMAKE, *arguments], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('CMake Python:', result.stdout)
         return python.as_posix()
 
     def load_selection(self):
@@ -70,7 +75,9 @@ class VSCodeTests(unittest.TestCase):
         tasks = json.loads((ROOT / '.vscode/tasks.json').read_text(encoding='utf-8'))['tasks']
         self.assertEqual(settings['cmake.cacheInit'], '${workspaceFolder}/.vscode/python.cmake')
         task = next(task for task in tasks if task['label'] == settings['cmake.preConfigureTask'])
-        self.assertEqual(task['args'][-1], '${workspaceFolder}/build/vscode-python.cmake')
+        self.assertEqual(task['command'], '${config:cmake.cmakePath}')
+        self.assertIn('-DTORCHFEA_PYTHON_CACHE:FILEPATH=${workspaceFolder}/build/vscode-python.cmake', task['args'])
+        self.assertEqual(task['args'][-1], '${workspaceFolder}/.vscode/select_python.cmake')
 
 
 if __name__ == '__main__':

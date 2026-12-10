@@ -4,17 +4,15 @@
         {
             "label": "TorchFEA: Select Python for CMake",
             "type": "process",
-            "command": "${execPath}",
+            "command": "${config:cmake.cmakePath}",
             "args": [
-                "${workspaceFolder}/.vscode/select_python.cjs",
-                "${command:python.interpreterPath}",
-                "${workspaceFolder}/build/vscode-python.cmake"
+                "-DTORCHFEA_PYTHON_CACHE:FILEPATH=${workspaceFolder}/build/vscode-python.cmake",
+                "-DTORCHFEA_SELECTED_PYTHON:STRING=${command:python.interpreterPath}",
+                "-P",
+                "${workspaceFolder}/.vscode/select_python.cmake"
             ],
             "options": {
-                "cwd": "${workspaceFolder}",
-                "env": {
-                    "ELECTRON_RUN_AS_NODE": "1"
-                }
+                "cwd": "${workspaceFolder}"
             },
             "problemMatcher": [],
             "presentation": {

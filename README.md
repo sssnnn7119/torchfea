@@ -57,8 +57,10 @@ In VS Code, install the recommended Python, CMake Tools and C/C++ extensions.
 click **CMake: Build**. A pre-configure task resolves Python in the task's workspace
 context and writes the selection to `build/vscode-python.cmake`. The tracked
 `.vscode/python.cmake` entry point loads it on every configure and reports how to
-repair a missing selection. The task uses VS Code's built-in Node runtime and
-handles quoted interpreter paths without invoking a shell.
+repair a missing selection. The task uses CMake script mode to start the selected
+Python directly; Node and VS Code's Electron executable are not needed.
+If CMake is not on `PATH`, set **CMake: Cmake Path** (`cmake.cmakePath`) to the
+absolute path of the installed CMake executable in VS Code's user settings.
 With older CMake Tools, first use **Tasks: Run Task → TorchFEA: Select Python for
 CMake**; rerun this task after changing interpreters. See the
 [CMake Tools 1.24 release notes](https://github.com/microsoft/vscode-cmake-tools/blob/main/CHANGELOG.md#124)
