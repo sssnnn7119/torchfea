@@ -8,6 +8,8 @@ const [selectedPython, cacheFile] = process.argv.slice(2);
 const python = selectedPython?.replace(/^"(.*)"$/, "$1");
 if (!python || !path.isAbsolute(python) || !fs.existsSync(python) || !cacheFile) {
     console.error("Select a Python interpreter with Python: Select Interpreter before configuring CMake.");
+    console.error(`Received interpreter: ${JSON.stringify(selectedPython ?? "")}`);
+    console.error(`Cache destination: ${JSON.stringify(cacheFile ?? "")}`);
     process.exit(1);
 }
 

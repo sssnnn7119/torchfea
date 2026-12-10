@@ -18,8 +18,9 @@
             },
             "problemMatcher": [],
             "presentation": {
-                "reveal": "silent",
-                "panel": "shared"
+                "reveal": "always",
+                "panel": "dedicated",
+                "clear": true
             }
         }
     ]

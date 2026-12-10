@@ -1,7 +1,7 @@
 {
     "cmake.buildDirectory": "${workspaceFolder}/build/vscode",
     "cmake.preConfigureTask": "TorchFEA: Select Python for CMake",
-    "cmake.cacheInit": "build/vscode-python.cmake",
+    "cmake.cacheInit": "${workspaceFolder}/.vscode/python.cmake",
     "cmake.configureOnOpen": true,
     "cmake.debugConfig": {
         "cwd": "${workspaceFolder}",

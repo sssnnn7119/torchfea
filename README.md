@@ -51,11 +51,18 @@ installation. Select an interpreter explicitly with
 `-DPython3_EXECUTABLE=/path/to/python` if needed. Use a fresh build directory
 when switching LibTorch installations.
 
-In VS Code, use **Python: Select Interpreter** to select the environment containing
-PyTorch. A pre-configure task resolves Python in the task's workspace context
-and writes the selection to `build/vscode-python.cmake`,
-which CMake reads as an initial cache on every configure. The task uses VS Code's
-built-in Node runtime and handles quoted interpreter paths without invoking a shell.
+In VS Code, install the recommended Python, CMake Tools and C/C++ extensions.
+**CMake Tools 1.24 or newer is required for automatic Python selection.** Use
+**Python: Select Interpreter** to select the environment containing PyTorch, then
+click **CMake: Build**. A pre-configure task resolves Python in the task's workspace
+context and writes the selection to `build/vscode-python.cmake`. The tracked
+`.vscode/python.cmake` entry point loads it on every configure and reports how to
+repair a missing selection. The task uses VS Code's built-in Node runtime and
+handles quoted interpreter paths without invoking a shell.
+With older CMake Tools, first use **Tasks: Run Task → TorchFEA: Select Python for
+CMake**; rerun this task after changing interpreters. See the
+[CMake Tools 1.24 release notes](https://github.com/microsoft/vscode-cmake-tools/blob/main/CHANGELOG.md#124)
+for the `preConfigureTask` requirement.
 After changing the compiler or Python environment, run **CMake: Delete Cache and
 Reconfigure**. Activating an environment in the integrated terminal does not
 select the Python interpreter for CMake Tools.
