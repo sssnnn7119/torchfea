@@ -1,4 +1,5 @@
-#include "converters/inp.h"
+#include "controller.h"
+#include "inp/inp.h"
 #include "detail/numpy_archive.h"
 #include "model/boundarys/boundary_condition.h"
 #include "model/boundarys/boundary_condition_rp.h"
@@ -25,13 +26,11 @@ int main(int p_argc, char **p_argv)
     for (const int width : {4, 6, 8, 10, 15, 20})
     {
         const auto name = "C3D" + std::to_string(width);
-        inp::FeaInp deck;
-        deck.read_inp(dir / "examples" / "element_test" / (name + ".inp"));
-        inp_to_controller(deck)->export_inp(dir / (name + ".actual"), false);
+        const auto deck = inp::FeaInp::from_inp(dir / "examples" / "element_test" / (name + ".inp"));
+        deck.to_controller()->export_inp(dir / (name + ".actual"), false);
     }
-    inp::FeaInp deck;
-    deck.read_inp(dir / "mixed.inp");
-    const auto controller = inp_to_controller(deck);
+    const auto deck = inp::FeaInp::from_inp(dir / "mixed.inp");
+    const auto controller = deck.to_controller();
     const auto &a = controller->m_assembly;
     a->add_instance(std::make_shared<Instance>("part", torch::tensor({0., 0., 2.})), "second \xe5\x90\x8d");
     a->add_reference_point(std::make_shared<ReferencePoint>(torch::tensor({1., 1., 1.})), "rp");

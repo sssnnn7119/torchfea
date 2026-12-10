@@ -12,14 +12,16 @@ add_subdirectory(thirdparty EXCLUDE_FROM_ALL)
 add_library(torchfea_kernel STATIC
     src/kernel/inp/records.cpp
     src/kernel/inp/parse.cpp
+    src/kernel/inp/mesh.cpp
+    src/kernel/inp/text.cpp
     src/kernel/inp/inp.cpp
+    src/kernel/inp/import.cpp
+    src/kernel/inp/export.cpp
     src/kernel/controller.cpp
     src/kernel/logging.cpp
     src/kernel/interfaces.cpp
     src/kernel/model_hash.cpp
     src/kernel/detail/numpy_archive.cpp
-    src/kernel/converters/inp.cpp
-    src/kernel/converters/export.cpp
     src/kernel/model/assembly.cpp
     src/kernel/model/boundarys/base.cpp
     src/kernel/model/boundarys/boundary_condition.cpp
@@ -192,7 +194,9 @@ if(BUILD_TESTING)
         endif()
         add_test(NAME capi COMMAND test_capi
             "${CMAKE_CURRENT_BINARY_DIR}/capi-model.npz"
-            "${CMAKE_CURRENT_BINARY_DIR}/capi-result.npz")
+            "${CMAKE_CURRENT_BINARY_DIR}/capi-result.npz"
+            "${CMAKE_CURRENT_BINARY_DIR}/capi-export.inp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/pressure.inp")
 
         add_executable(test_capi_autograd tests/cpp/test_capi_autograd.cpp)
         target_link_libraries(test_capi_autograd PRIVATE torchfea torchfea_kernel)
@@ -209,7 +213,7 @@ if(BUILD_TESTING)
 
     add_executable(test_inp tests/cpp/test_inp.cpp)
     target_link_libraries(test_inp PRIVATE torchfea_kernel)
-    add_test(NAME inp COMMAND test_inp)
+    add_test(NAME inp COMMAND test_inp "${CMAKE_CURRENT_BINARY_DIR}")
     set_tests_properties(inp PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1")
 
     add_executable(test_static_assembly tests/cpp/test_static_assembly.cpp)

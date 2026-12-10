@@ -38,8 +38,7 @@ apply; the source code contains no machine-specific SDK path.
 
 using namespace torchfea::cpp;
 
-FeaInp deck;
-deck.read_inp("example/models/C3D4.inp");
+const auto deck = FeaInp::from_inp("example/models/C3D4.inp");
 const auto controller = deck.to_controller();
 const auto assembly = controller.get_assembly();
 StaticOptions options;

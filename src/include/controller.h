@@ -1,6 +1,6 @@
 #pragma once
 
-#include "inp.h"
+#include "inp/inp.h"
 #include "model/assembly.h"
 #include "solver/base_solver.h"
 

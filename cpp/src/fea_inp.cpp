@@ -5,18 +5,6 @@
 
 namespace torchfea::cpp
 {
-    FeaInp::FeaInp()
-        : detail::Handle<torchfea_handle_fea_inp, torchfea_destroy_fea_inp>(
-              detail::Adopt{},
-              [&]() -> torchfea_handle_fea_inp *
-              {
-                  torchfea_handle_fea_inp *output = nullptr;
-                  detail::check(torchfea_create_fea_inp(&output));
-                  return output;
-              }())
-    {
-    }
-
     FeaInp FeaInp::from_controller(const FEAController &p_controller, bool p_native_interactions)
     {
         torchfea_handle_fea_inp *output = nullptr;
@@ -25,19 +13,11 @@ namespace torchfea::cpp
         return FeaInp::adopt(output);
     }
 
-    void FeaInp::append_line(const std::string &p_line) const
+    FeaInp FeaInp::from_inp(const std::string &p_path)
     {
-        detail::check(torchfea_function_FeaInp_append_line(this->native_handle(), p_line.c_str()));
-    }
-
-    void FeaInp::read_inp(const std::string &p_path) const
-    {
-        detail::check(torchfea_function_FeaInp_read_inp(this->native_handle(), p_path.c_str()));
-    }
-
-    void FeaInp::read_text(const std::string &p_text) const
-    {
-        detail::check(torchfea_function_FeaInp_read_text(this->native_handle(), p_text.c_str()));
+        torchfea_handle_fea_inp *output = nullptr;
+        detail::check(torchfea_function_FeaInp_from_inp(p_path.c_str(), &output));
+        return FeaInp::adopt(output);
     }
 
     FEAController FeaInp::to_controller(bool p_create_instances) const
@@ -48,19 +28,9 @@ namespace torchfea::cpp
         return FEAController::adopt(output);
     }
 
-    std::string FeaInp::to_text() const
+    void FeaInp::to_inp(const std::string &p_path) const
     {
-        return detail::read_string(
-            [&](char *p_buffer, size_t p_capacity, size_t *p_required)
-            {
-                return torchfea_function_FeaInp_to_text(
-                    this->native_handle(), p_buffer, p_capacity, p_required);
-            });
-    }
-
-    void FeaInp::write_inp(const std::string &p_path) const
-    {
-        detail::check(torchfea_function_FeaInp_write_inp(this->native_handle(), p_path.c_str()));
+        detail::check(torchfea_function_FeaInp_to_inp(this->native_handle(), p_path.c_str()));
     }
 
     FeaInp FeaInp::adopt(torchfea_handle_fea_inp *p_handle)

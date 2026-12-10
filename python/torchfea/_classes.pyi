@@ -1108,30 +1108,23 @@ class C3D20(Element3D):
 
 class FeaInp(_Object):
     """Shared FeaInp reference owned through the public C API."""
-    def __init__(self) -> None:
-        """Creates an empty source-preserving INP model."""
+    @staticmethod
+    def from_inp(path: str | PathLike[str]) -> FeaInp:
+        """Reads an Abaqus input file into a new INP model."""
+        ...
 
-    def read_inp(self, path: str | PathLike[str]) -> None:
-        """Read inp using the INP format model."""
-
-    def write_inp(self, path: str | PathLike[str]) -> None:
-        """Write inp using the INP format model."""
-
-    def read_text(self, text: str) -> None:
-        """Read text using the INP format model."""
-
-    def append_line(self, line: str) -> None:
-        """Append line using the INP format model."""
-
-    def to_text(self) -> str:
-        """Copies the rendered INP source text."""
+    def to_inp(self, path: str | PathLike[str]) -> None:
+        """Writes the model to an Abaqus input file."""
+        ...
 
     def to_controller(self, create_instances: bool = True) -> FEAController:
         """Imports INP solid parts into a native controller."""
+        ...
 
     @staticmethod
     def from_controller(controller: FEAController, native_interactions: bool = False) -> FeaInp:
         """Creates an editable static INP job from a native controller."""
+        ...
 
 
 class StaticResult(_Object):

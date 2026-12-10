@@ -251,7 +251,7 @@ int main(int p_argc, char **p_argv)
     struct ObjectiveContext context;
     int mode;
 
-    REQUIRE(p_argc == 3);
+    REQUIRE(p_argc == 5);
     CHECK(torchfea_function_Runtime_set_default_dtype(TORCHFEA_FLOAT64));
     CHECK(torchfea_function_Runtime_set_num_threads(1));
     CHECK(torchfea_create_fea_controller(&controller));
@@ -360,29 +360,21 @@ int main(int p_argc, char **p_argv)
         torchfea_handle_fea_inp *parsed = NULL;
         torchfea_handle_fea_controller *imported = NULL;
         torchfea_handle_assembly *imported_assembly = NULL;
-        size_t capacity = 0;
         size_t part_count = 0;
-        char *text = NULL;
+        REQUIRE(torchfea_function_FeaInp_from_inp(NULL, &parsed) == TORCHFEA_INVALID_ARGUMENT);
+        REQUIRE(parsed == NULL);
+        REQUIRE(torchfea_function_FeaInp_from_inp(p_argv[4], NULL) == TORCHFEA_INVALID_ARGUMENT);
         CHECK(torchfea_function_FeaInp_from_controller(controller, 0, &exported));
-        CHECK(torchfea_function_FeaInp_to_text(exported, NULL, 0, &capacity));
-        text = (char *)malloc(capacity);
-        REQUIRE(text != NULL);
-        CHECK(torchfea_function_FeaInp_to_text(exported, text, capacity, &capacity));
-        CHECK(torchfea_create_fea_inp(&parsed));
-        CHECK(torchfea_function_FeaInp_read_text(parsed, text));
+        CHECK(torchfea_function_FeaInp_to_inp(exported, p_argv[3]));
+        CHECK(torchfea_function_FeaInp_from_inp(p_argv[3], &parsed));
         REQUIRE(torchfea_function_FeaInp_to_controller(parsed, 1, &imported) == TORCHFEA_INVALID_ARGUMENT);
         REQUIRE(imported == NULL);
-        CHECK(torchfea_function_FeaInp_read_text(
-            parsed,
-            "*Part, name=solid\n*Node\n1,0,0,0\n2,1,0,0\n3,0,1,0\n4,0,0,1\n"
-            "*Element, type=C3D4, elset=tet\n41,1,2,3,4\n"
-            "*Solid Section, elset=tet, material=material\n,\n*End Part\n"
-            "*Material, name=material\n*Elastic\n15,.25\n"));
+        CHECK(torchfea_destroy_fea_inp(parsed));
+        CHECK(torchfea_function_FeaInp_from_inp(p_argv[4], &parsed));
         CHECK(torchfea_function_FeaInp_to_controller(parsed, 1, &imported));
         CHECK(torchfea_function_FEAController_get_assembly(imported, &imported_assembly));
         CHECK(torchfea_function_Assembly_get_object_count(imported_assembly, TORCHFEA_PARTS, &part_count));
         REQUIRE(part_count == 1);
-        free(text);
         CHECK(torchfea_destroy_assembly(imported_assembly));
         CHECK(torchfea_destroy_fea_controller(imported));
         CHECK(torchfea_destroy_fea_inp(parsed));

@@ -1,4 +1,5 @@
-#include "converters/inp.h"
+#include "controller.h"
+#include "inp/inp.h"
 #include "model/boundarys/boundary_condition.h"
 #include "model/constraints/couple.h"
 #include "model/instance.h"
@@ -29,9 +30,8 @@ int main(int p_argc, char **p_argv)
         const torch::Device device(p_argc > 4 ? p_argv[4] : "cpu");
         c10::set_default_dtype(c10::scalarTypeToTypeMeta(at::kDouble));
 
-        inp::FeaInp deck;
-        deck.read_inp(input);
-        const auto controller = from_inp(deck, false);
+        const auto deck = inp::FeaInp::from_inp(input);
+        const auto controller = deck.to_controller(false);
         const auto assembly = controller->m_assembly;
         const auto zero_placement = torch::zeros({3}, torch::kDouble);
         assembly->add_instance(std::make_shared<Instance>("final_model", zero_placement, zero_placement),

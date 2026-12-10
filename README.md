@@ -156,7 +156,8 @@ The separate PyTorch warning `No module named 'numpy'` can be resolved with
 Run from the repository root. This CPU example uses the bundled C3D4 model:
 
 ```cpp
-#include "converters/inp.h"
+#include "controller.h"
+#include "inp/inp.h"
 #include "model/boundarys/boundary_condition.h"
 #include "model/loads/pressure.h"
 #include "solver/static/solver.h"
@@ -168,9 +169,8 @@ int main()
 {
     c10::set_default_dtype(c10::scalarTypeToTypeMeta(at::kDouble));
 
-    torchfea::inp::FeaInp deck;
-    deck.read_inp("example/models/C3D4.inp");
-    const auto fe = torchfea::from_inp(deck);
+    const auto deck = torchfea::inp::FeaInp::from_inp("example/models/C3D4.inp");
+    const auto fe = deck.to_controller();
     fe->m_solver = std::make_shared<torchfea::StaticImplicitSolver>(10000, 1e-8);
 
     fe->m_assembly->add_load(
@@ -187,10 +187,13 @@ int main()
 }
 ```
 
-`from_inp()` imports solid parts, material assignments, sets and surfaces, and
+`FeaInp::to_controller()` imports solid parts, material assignments, sets and surfaces, and
 by default creates one identity-transform instance per part. Define analysis
 loads, boundaries and constraints through the native assembly API. Static job
 export uses `fe->export_inp("build/model.inp")`; unsupported mappings raise errors.
+
+Use `FeaInp::from_inp(path)` to open a deck and `deck.to_controller()` to import it.
+Use `FeaInp::from_controller(controller)` to create a static job and `deck.to_inp(path)` to write it.
 
 ### Pressure benchmark and debugging
 
@@ -286,8 +289,7 @@ Tests are enabled by default through CMake's `BUILD_TESTING` option. Set
 ```text
 src/include/             # C++ declarations and model interfaces
 src/kernel/              # Matching implementations
-  converters/            # INP/native model mappings and job export
-  inp/                   # INP records, parsing and writing
+  inp/                   # INP records, parsing, writing and native model conversion
   model/                 # Parts, instances, elements, materials and conditions
   solver/                # Sparse solver and static solve/result/sensitivity paths
   detail/                # NPZ implementation helpers

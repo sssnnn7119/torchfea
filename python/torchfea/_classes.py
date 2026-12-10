@@ -1262,41 +1262,23 @@ class C3D20(Element3D):
 
 class FeaInp(_Object):
     """Shared FeaInp reference owned through the public C API."""
+    @staticmethod
+    def from_inp(path):
+        """Reads an Abaqus input file into a new INP model."""
+        return _invoke('torchfea_function_FeaInp_from_inp', path)
 
-    def __init__(self):
-        """Creates an empty source-preserving INP model."""
-        self.m_handle = _invoke("torchfea_create_fea_inp").m_handle
-
-    def read_inp(self, path):
-        """Read inp using the INP format model."""
-        return _invoke("torchfea_function_FeaInp_read_inp", self, path)
-
-    def write_inp(self, path):
-        """Write inp using the INP format model."""
-        return _invoke("torchfea_function_FeaInp_write_inp", self, path)
-
-    def read_text(self, text):
-        """Read text using the INP format model."""
-        return _invoke("torchfea_function_FeaInp_read_text", self, text)
-
-    def append_line(self, line):
-        """Append line using the INP format model."""
-        return _invoke("torchfea_function_FeaInp_append_line", self, line)
-
-    def to_text(self):
-        """Copies the rendered INP source text."""
-        return _invoke("torchfea_function_FeaInp_to_text", self)
+    def to_inp(self, path):
+        """Writes the model to an Abaqus input file."""
+        return _invoke('torchfea_function_FeaInp_to_inp', self, path)
 
     def to_controller(self, create_instances=True):
         """Imports INP solid parts into a native controller."""
-        return _invoke("torchfea_function_FeaInp_to_controller", self, create_instances)
+        return _invoke('torchfea_function_FeaInp_to_controller', self, create_instances)
 
     @staticmethod
     def from_controller(controller, native_interactions=False):
         """Creates an editable static INP job from a native controller."""
-        return _invoke(
-            "torchfea_function_FeaInp_from_controller", controller, native_interactions
-        )
+        return _invoke('torchfea_function_FeaInp_from_controller', controller, native_interactions)
 
 
 class StaticResult(_Object):

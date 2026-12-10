@@ -2766,61 +2766,21 @@ extern "C"
                                                            torchfea_handle_tensor **p_out_gradient,
                                                            torchfea_handle_tensor **p_out_hessian);
 
-    /// Creates an empty source-preserving INP model.
+    /// Reads an Abaqus input file into a new INP model.
     ///
-    /// @param[out] p_out_inp Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_create_fea_inp(torchfea_handle_fea_inp **p_out_inp);
+    /// @param[in] p_path Required UTF-8 source file path.
+    /// @param[out] p_out_inp Owned INP handle on success, NULL on failure.
+    /// @return Status of the file read and parse.
+    TORCHFEA_API torchfea_status torchfea_function_FeaInp_from_inp(const char *p_path,
+                                                                   torchfea_handle_fea_inp **p_out_inp);
 
-    /// Read inp using the INP format model.
-    ///
-    /// @param[in] p_inp Live INP format model.
-    /// @param[in] p_path Required UTF-8 path.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_FeaInp_read_inp(const torchfea_handle_fea_inp *p_inp,
-                                                                    const char *p_path);
-
-    /// Write inp using the INP format model.
-    ///
-    /// @param[in] p_inp Live INP format model.
-    /// @param[in] p_path Required UTF-8 path.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_FeaInp_write_inp(const torchfea_handle_fea_inp *p_inp,
-                                                                     const char *p_path);
-
-    /// Read text using the INP format model.
-    ///
-    /// @param[in] p_inp Live INP format model.
-    /// @param[in] p_text Required UTF-8 text.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_FeaInp_read_text(const torchfea_handle_fea_inp *p_inp,
-                                                                     const char *p_text);
-
-    /// Append line using the INP format model.
-    ///
-    /// @param[in] p_inp Live INP format model.
-    /// @param[in] p_line Required UTF-8 line.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_FeaInp_append_line(const torchfea_handle_fea_inp *p_inp,
-                                                                       const char *p_line);
-
-    /// Copies the rendered INP source text.
+    /// Writes the model to an Abaqus input file.
     ///
     /// @param[in] p_inp Live INP model.
-    /// @param[out] p_buffer Caller buffer, or NULL with zero capacity to query size.
-    /// @param[in] p_capacity Buffer capacity in bytes.
-    /// @param[out] p_required Required capacity including NUL, also reported for small buffers.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_FeaInp_to_text(const torchfea_handle_fea_inp *p_inp,
-                                                                   char *p_buffer,
-                                                                   size_t p_capacity,
-                                                                   size_t *p_required);
+    /// @param[in] p_path Required UTF-8 destination file path.
+    /// @return Status of the file write.
+    TORCHFEA_API torchfea_status torchfea_function_FeaInp_to_inp(const torchfea_handle_fea_inp *p_inp,
+                                                                 const char *p_path);
 
     /// Imports INP solid parts into a native controller.
     ///

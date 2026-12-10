@@ -1,5 +1,4 @@
 #include "controller.h"
-#include "converters/inp.h"
 #include "model_hash.h"
 #include "detail/numpy_archive.h"
 #include "detail/tensor_graph.h"
@@ -164,6 +163,6 @@ namespace torchfea
     {
         this->to_inp(p_nlgeom, p_initial_increment, p_minimum_increment, p_maximum_increment,
                      p_maximum_increments, p_native_interactions)
-            .write_inp(p_path);
+            .to_inp(p_path);
     }
 } // namespace torchfea

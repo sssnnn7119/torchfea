@@ -70,8 +70,7 @@ import torch
 import torchfea as fe
 
 fe.set_default_dtype(torch.float64)
-deck = fe.FeaInp()
-deck.read_inp("example/models/C3D4.inp")
+deck = fe.FeaInp.from_inp("example/models/C3D4.inp")
 controller = deck.to_controller()
 assembly = controller.assembly
 options = fe.StaticOptions()

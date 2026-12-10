@@ -15,10 +15,6 @@ namespace torchfea::cpp
     class FeaInp : public detail::Handle<torchfea_handle_fea_inp, torchfea_destroy_fea_inp>
     {
     public:
-        /// Creates an empty source-preserving INP model.
-        ///
-        FeaInp();
-
         /// Adopts one owned C wrapper; do not pass a borrowed callback wrapper.
         ///
         /// @param[in] p_handle Required owned wrapper transferred to this object.
@@ -38,20 +34,11 @@ namespace torchfea::cpp
         /// @return Independent value or retained object reference.
         static FeaInp from_controller(const FEAController &p_controller, bool p_native_interactions = false);
 
-        /// Append line using the INP format model.
-        ///
-        /// @param[in] p_line Input line.
-        void append_line(const std::string &p_line) const;
-
-        /// Read inp using the INP format model.
+        /// Reads an Abaqus input file into a new INP model.
         ///
         /// @param[in] p_path Input path.
-        void read_inp(const std::string &p_path) const;
-
-        /// Read text using the INP format model.
-        ///
-        /// @param[in] p_text Input text.
-        void read_text(const std::string &p_text) const;
+        /// @return Independent value or retained object reference.
+        static FeaInp from_inp(const std::string &p_path);
 
         /// Imports INP solid parts into a native controller.
         ///
@@ -59,15 +46,10 @@ namespace torchfea::cpp
         /// @return Independent value or retained object reference.
         FEAController to_controller(bool p_create_instances = true) const;
 
-        /// Copies the rendered INP source text.
-        ///
-        /// @return Independent value or retained object reference.
-        std::string to_text() const;
-
-        /// Write inp using the INP format model.
+        /// Writes the model to an Abaqus input file.
         ///
         /// @param[in] p_path Input path.
-        void write_inp(const std::string &p_path) const;
+        void to_inp(const std::string &p_path) const;
 
     protected:
         /// Transfers an owned wrapper to the common lifetime implementation.

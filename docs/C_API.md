@@ -18,9 +18,10 @@ TensorImpl capsule bridge is implemented by `Tensor_from_tensor_impl` and
 `Tensor_get_tensor_impl`; their pointers must originate in the matching runtime.
 
 Business function names follow renamed native classes, for example
-`torchfea_function_FeaInp_read_inp` and
-`torchfea_function_MaterialsBase_strain_energy_density_c3`. Their snake_case
-handle, create and destroy names remain `fea_inp` and `materials_base`.
+`torchfea_function_FeaInp_from_inp` and
+`torchfea_function_MaterialsBase_strain_energy_density_c3`. Their handle types are
+`torchfea_handle_fea_inp` and `torchfea_handle_materials_base`. Create an INP handle
+with `FeaInp_from_inp` or `FeaInp_from_controller` and release it with `torchfea_destroy_fea_inp`.
 
 ## Build and link
 
@@ -144,7 +145,7 @@ synchronously on the calling thread and must not throw across the C ABI.
 ## Model construction and solving
 
 Set `torchfea_function_Runtime_set_default_dtype(TORCHFEA_FLOAT64)` before constructing
-models. Then either import an INP mesh using `torchfea_create_fea_inp`, `read_inp` and
+models. Then either import an INP mesh using `torchfea_function_FeaInp_from_inp` and
 `to_controller`, or construct the model directly:
 
 1. Create a controller, assembly and static solver; attach the latter two to the

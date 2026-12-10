@@ -219,7 +219,13 @@ class BindingTests(unittest.TestCase):
         controller, *_ = make_model()
         controller.initialize()
         deck = fe.FeaInp.from_controller(controller)
-        self.assertIn('C3D4', deck.to_text())
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'model.inp'
+            deck.to_inp(path)
+            self.assertIn('C3D4', path.read_text())
+            copy = Path(directory) / 'copy.inp'
+            fe.FeaInp.from_inp(path).to_inp(copy)
+            self.assertEqual(path.read_bytes(), copy.read_bytes())
 
     def test_sensitivity_callbacks_and_retained_borrowed_objects(self):
         controller, solver, material, pressure, x, d = make_model()

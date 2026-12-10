@@ -10,6 +10,8 @@
 
 #include <torch/script.h>
 
+#include <fstream>
+
 int main(int p_argc, char **p_argv)
 {
     using namespace torchfea;
@@ -54,7 +56,18 @@ int main(int p_argc, char **p_argv)
                 "tip-horizontal-force");
     controller.m_solver = std::make_shared<StaticImplicitSolver>(300, 1.e-7);
     const auto deck = controller.to_inp(false, .1, 1.e-6, .1, 1000, true);
-    TORCH_CHECK(deck.find("COUPLING").size() == 5 && deck.find("CONNECTOR SECTION").size() == 5);
+    const auto path = std::filesystem::path(p_argv[1]).replace_extension(".inp");
+    deck.to_inp(path);
+    std::ifstream job(path);
+    int coupling_count = 0;
+    int connector_count = 0;
+    for (std::string line; std::getline(job, line);)
+    {
+        const auto keyword = line.substr(0, line.find(','));
+        coupling_count += keyword == "*COUPLING";
+        connector_count += keyword == "*CONNECTOR SECTION";
+    }
+    TORCH_CHECK(coupling_count == 5 && connector_count == 5);
     controller.initialize();
     std::vector<torch::Tensor> initial_rgc;
     for (const auto &segment : controller.m_solver->m_RGC)

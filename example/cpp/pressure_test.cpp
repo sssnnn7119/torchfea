@@ -23,8 +23,7 @@ int main(int p_argc, char **p_argv)
         const std::string device = p_argc > 4 ? p_argv[4] : "cpu";
         Runtime::set_default_dtype(TORCHFEA_FLOAT64);
 
-        FeaInp deck;
-        deck.read_inp(input);
+        const auto deck = FeaInp::from_inp(input);
         const auto controller = deck.to_controller(false);
         const auto assembly = controller.get_assembly();
         const auto zero_placement = torch::zeros({3}, torch::kDouble);

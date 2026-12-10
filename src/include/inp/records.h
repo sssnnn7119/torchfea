@@ -3,10 +3,13 @@
 #include <torch/types.h>
 
 #include <array>
+#include <cstdint>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace torchfea::inp
@@ -20,10 +23,7 @@ namespace torchfea::inp
         /// Returns the uppercase Abaqus keyword.
         ///
         /// @return Keyword without a leading asterisk.
-        virtual std::string_view keyword() const
-        {
-            return {};
-        }
+        virtual std::string_view keyword() const = 0;
         /// Returns parameter names rendered from typed fields.
         ///
         /// @return Recognized option names with static storage duration.
@@ -67,6 +67,66 @@ namespace torchfea::inp
         ///
         /// @return Canonical header and data lines for the current field values.
         std::string _render() const;
+    };
+
+    /// An ordered sequence owning each of its keyword records.
+    class RecordList
+    {
+      public:
+        /// Constructs a keyword at the end of this sequence.
+        ///
+        /// @tparam T Concrete record type.
+        /// @param[in] p_args Arguments forwarded to its constructor.
+        /// @return The inserted record, valid until it is removed from the document.
+        template <class T, class... Args>
+        T &emplace(Args &&...p_args)
+        {
+            auto record = std::make_unique<T>(std::forward<Args>(p_args)...);
+            T &inserted = *record;
+            this->m_records.push_back(std::move(record));
+            return inserted;
+        }
+
+        /// Selects immediate children of the requested C++ type, in input order.
+        ///
+        /// @tparam T Record type to select.
+        /// @return Borrowed pointers valid while the selected records remain in the document.
+        template <class T>
+        std::vector<T *> select()
+        {
+            return this->select_records<T>();
+        }
+
+        /// Selects read-only immediate children of the requested C++ type.
+        ///
+        /// @tparam T Record type to select.
+        /// @return Borrowed pointers in input order.
+        template <class T>
+        std::vector<const T *> select() const
+        {
+            return this->select_records<const T>();
+        }
+
+        /// @return Concatenated record text in source order.
+        std::string to_text() const;
+
+        /// Exclusive ownership permits inserting, removing and moving complete blocks.
+        std::vector<std::unique_ptr<InpRecord>> m_records;
+
+      private:
+        template <class T>
+        std::vector<T *> select_records() const
+        {
+            std::vector<T *> result;
+            for (const auto &record : this->m_records)
+            {
+                if (auto *value = dynamic_cast<T *>(record.get()))
+                {
+                    result.push_back(value);
+                }
+            }
+            return result;
+        }
     };
 
     /// RawRecord keyword record.
@@ -199,8 +259,8 @@ namespace torchfea::inp
         std::optional<std::string> m_element_set;
     };
 
-    /// NodeSet keyword record.
-    class NodeSet : public InpRecord
+    /// Shared member syntax for Abaqus node and element sets.
+    class LabelSet : public InpRecord
     {
       public:
         /// Constructs the record from its typed Abaqus fields.
@@ -209,26 +269,11 @@ namespace torchfea::inp
         /// @param[in] p_members Set members as labels or nested set names.
         /// @param[in] p_generate Interpret members as start, end and stride triples.
         /// @param[in] p_instance Instance for this record.
-        explicit NodeSet(std::string p_name = "", std::vector<std::string> p_members = {},
+        explicit LabelSet(std::string p_name = "", std::vector<std::string> p_members = {},
                          bool p_generate = false, std::optional<std::string> p_instance = {})
             : m_name(std::move(p_name)), m_members(std::move(p_members)), m_generate(p_generate),
               m_instance(std::move(p_instance))
         {
-        }
-        /// Returns the keyword used in this record header.
-        ///
-        /// @return Abaqus keyword without a leading asterisk.
-        std::string_view keyword() const override
-        {
-            return "NSET";
-        }
-        /// Returns the header options represented by typed fields.
-        ///
-        /// @return Recognized parameter names used when merging source options.
-        std::span<const std::string_view> known_parameters() const override
-        {
-            static constexpr std::string_view names[]{"nset", "generate", "instance"};
-            return names;
         }
         /// Returns keyword options in Abaqus output order.
         ///
@@ -253,12 +298,34 @@ namespace torchfea::inp
         std::optional<std::string> m_instance;
     };
 
+    /// Abaqus node labels and nested node sets.
+    class NodeSet : public LabelSet
+    {
+      public:
+        using LabelSet::LabelSet;
+        /// Returns the keyword used in this record header.
+        ///
+        /// @return Abaqus keyword without a leading asterisk.
+        std::string_view keyword() const override
+        {
+            return "NSET";
+        }
+        /// Returns the header options represented by typed fields.
+        ///
+        /// @return Recognized parameter names used when merging source options.
+        std::span<const std::string_view> known_parameters() const override
+        {
+            static constexpr std::string_view names[]{"nset", "generate", "instance"};
+            return names;
+        }
+    };
+
     /// ElementSet keyword record.
-    class ElementSet : public NodeSet
+    class ElementSet : public LabelSet
     {
       public:
         /// Constructs the record with the inherited data fields.
-        using NodeSet::NodeSet;
+        using LabelSet::LabelSet;
         /// Returns the keyword used in this record header.
         ///
         /// @return Abaqus keyword without a leading asterisk.
@@ -407,12 +474,29 @@ namespace torchfea::inp
         std::string m_name;
     };
 
-    /// PartDefinition keyword record.
-    class PartDefinition : public NamedRecord
+    /// A named opening keyword, its ordered children and its optional closing keyword.
+    class NamedBlock : public NamedRecord
     {
       public:
-        /// Constructs the record with the inherited data fields.
-        using NamedRecord::NamedRecord;
+        /// @param[in] p_name Block name.
+        /// @param[in] p_end_name Closing keyword suffix, or empty for an implicitly closed block.
+        explicit NamedBlock(std::string p_name, std::string_view p_end_name = {});
+
+        /// @return Opening keyword, child records and original closing record when present.
+        std::string to_text() const override;
+
+        /// Records between this block's opening and closing keywords.
+        RecordList m_content;
+        /// Original closing keyword including its trailing comments. Materials close implicitly.
+        std::unique_ptr<InpRecord> m_end;
+    };
+
+    /// Part keyword record.
+    class Part : public NamedBlock
+    {
+      public:
+        /// @param[in] p_name Name in the opening keyword.
+        explicit Part(std::string p_name = "") : NamedBlock(std::move(p_name), "Part") {}
         /// Returns the keyword used in this record header.
         ///
         /// @return Abaqus keyword without a leading asterisk.
@@ -422,12 +506,12 @@ namespace torchfea::inp
         }
     };
 
-    /// MaterialDefinition keyword record.
-    class MaterialDefinition : public NamedRecord
+    /// Material keyword record.
+    class Material : public NamedBlock
     {
       public:
         /// Constructs the record with the inherited data fields.
-        using NamedRecord::NamedRecord;
+        using NamedBlock::NamedBlock;
         /// Returns the keyword used in this record header.
         ///
         /// @return Abaqus keyword without a leading asterisk.
@@ -437,12 +521,12 @@ namespace torchfea::inp
         }
     };
 
-    /// AssemblyDefinition keyword record.
-    class AssemblyDefinition : public NamedRecord
+    /// Assembly keyword record.
+    class Assembly : public NamedBlock
     {
       public:
-        /// Constructs the record with the inherited data fields.
-        using NamedRecord::NamedRecord;
+        /// @param[in] p_name Name in the opening keyword.
+        explicit Assembly(std::string p_name = "") : NamedBlock(std::move(p_name), "Assembly") {}
         /// Returns the keyword used in this record header.
         ///
         /// @return Abaqus keyword without a leading asterisk.
@@ -452,8 +536,8 @@ namespace torchfea::inp
         }
     };
 
-    /// StepDefinition keyword record.
-    class StepDefinition : public NamedRecord
+    /// Step keyword record.
+    class Step : public NamedBlock
     {
       public:
         /// Constructs the record from its typed Abaqus fields.
@@ -461,9 +545,9 @@ namespace torchfea::inp
         /// @param[in] p_name Name in the Abaqus keyword header.
         /// @param[in] p_nlgeom Enable geometric nonlinearity.
         /// @param[in] p_maximum_increments Maximum number of increments for the step.
-        explicit StepDefinition(std::string p_name = "", bool p_nlgeom = false,
+        explicit Step(std::string p_name = "", bool p_nlgeom = false,
                                 int64_t p_maximum_increments = 100)
-            : NamedRecord(std::move(p_name)), m_nlgeom(p_nlgeom), m_maximum_increments(p_maximum_increments)
+            : NamedBlock(std::move(p_name), "Step"), m_nlgeom(p_nlgeom), m_maximum_increments(p_maximum_increments)
         {
         }
         /// Returns the keyword used in this record header.
@@ -595,7 +679,7 @@ namespace torchfea::inp
     };
 
     /// Instance keyword record.
-    class Instance : public InpRecord
+    class Instance : public NamedBlock
     {
       public:
         /// Constructs the record from its typed Abaqus fields.
@@ -607,7 +691,7 @@ namespace torchfea::inp
         explicit Instance(std::string p_name = "", std::string p_part_name = "",
                           std::optional<std::array<double, 3>> p_translation = {},
                           std::optional<std::array<double, 7>> p_rotation = {})
-            : m_name(std::move(p_name)), m_part_name(std::move(p_part_name)),
+            : NamedBlock(std::move(p_name), "Instance"), m_part_name(std::move(p_part_name)),
               m_translation(std::move(p_translation)), m_rotation(std::move(p_rotation))
         {
         }
@@ -637,8 +721,6 @@ namespace torchfea::inp
         /// Returns the homogeneous translation and rotation matrix.
         torch::Tensor transform_matrix() const;
 
-        /// Name in the Abaqus keyword header.
-        std::string m_name;
         /// Part name for this record.
         std::string m_part_name;
         /// Instance translation before axis rotation.
@@ -1337,5 +1419,4 @@ namespace torchfea::inp
         /// Interaction property assignments in source order.
         std::vector<ContactProperty> m_assignments;
     };
-
 } // namespace torchfea::inp

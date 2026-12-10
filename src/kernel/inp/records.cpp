@@ -1,6 +1,6 @@
 #include "inp/records.h"
 
-#include "detail/inp_text.h"
+#include "inp/text.h"
 #include "utils/rotation.h"
 
 #include <algorithm>
@@ -9,6 +9,7 @@
 #include <limits>
 #include <numbers>
 #include <set>
+#include <stdexcept>
 
 namespace torchfea::inp
 {
@@ -29,29 +30,42 @@ namespace torchfea::inp
             {
                 entries.push_back(number(value));
             }
-            return detail::join(entries, ", ");
+            return text::join(entries, ", ");
         }
     } // namespace
 
-    std::vector<std::string> _fields(const std::string_view p_text)
+    std::string RecordList::to_text() const
     {
-        std::vector<std::string> result;
-        size_t start = 0;
-        // The Python lookahead counts quotation marks to the right of each comma.
-        bool quoted = std::count(p_text.begin(), p_text.end(), '"') % 2;
-        for (size_t i = 0; i < p_text.size(); ++i)
+        std::string result;
+        for (const auto &record : this->m_records)
         {
-            if (p_text[i] == '"')
+            if (!record)
             {
-                quoted = !quoted;
+                throw std::invalid_argument("Expected an INP record.");
             }
-            else if (p_text[i] == ',' && !quoted)
-            {
-                result.push_back(detail::trim(p_text.substr(start, i - start)));
-                start = i + 1;
-            }
+            result += record->to_text();
         }
-        result.push_back(detail::trim(p_text.substr(start)));
+        return result;
+    }
+
+    NamedBlock::NamedBlock(std::string p_name, const std::string_view p_end_name)
+        : NamedRecord(std::move(p_name))
+    {
+        if (!p_end_name.empty())
+        {
+            const std::string word = "End " + std::string(p_end_name);
+            this->m_end = std::make_unique<RawRecord>(text::upper(word), "*" + word + "\n");
+        }
+    }
+
+    std::string NamedBlock::to_text() const
+    {
+        auto result = this->InpRecord::to_text();
+        result += this->m_content.to_text();
+        if (this->m_end)
+        {
+            result += this->m_end->to_text();
+        }
         return result;
     }
 
@@ -61,14 +75,14 @@ namespace torchfea::inp
         auto header_text = this->m_source_header;
         std::erase(header_text, '\n');
         std::erase(header_text, '\r');
-        header_text = detail::trim(header_text);
-        const auto fields = header_text.empty() ? std::vector<std::string>{} : _fields(header_text.substr(1));
+        header_text = text::trim(header_text);
+        const auto fields = header_text.empty() ? std::vector<std::string>{} : text::_fields(header_text.substr(1));
         std::vector<std::string> extra;
         const auto known = this->known_parameters();
         for (size_t i = 1; i < fields.size(); ++i)
         {
             const auto &token = fields[i];
-            const auto key = detail::lower(detail::trim(token.substr(0, token.find('='))));
+            const auto key = text::lower(text::trim(token.substr(0, token.find('='))));
             if (std::find(known.begin(), known.end(), key) == known.end())
             {
                 extra.push_back(token);
@@ -116,12 +130,12 @@ namespace torchfea::inp
         const auto rendered = this->_render();
         if (!this->m_source_header.empty() && rendered == this->m_original_render)
         {
-            return this->m_source_header + detail::join(this->m_source_data, "");
+            return this->m_source_header + text::join(this->m_source_data, "");
         }
         std::string comments;
         for (const auto &line : this->m_source_data)
         {
-            if (detail::trim(line).starts_with("**"))
+            if (text::trim(line).starts_with("**"))
             {
                 comments += line;
             }
@@ -165,37 +179,37 @@ namespace torchfea::inp
             for (size_t start = 0; start < entries.size(); start += 16)
             {
                 const auto end = std::min(start + 16, entries.size());
-                result.push_back(detail::join({entries.begin() + start, entries.begin() + end}, ", ") +
+                result.push_back(text::join({entries.begin() + start, entries.begin() + end}, ", ") +
                                  (end < entries.size() ? "," : ""));
             }
         }
         return result;
     }
 
-    std::vector<std::string> NodeSet::data_lines() const
+    std::vector<std::string> LabelSet::data_lines() const
     {
         const size_t size = this->m_generate ? 3 : 16;
         std::vector<std::string> result;
         for (size_t i = 0; i < this->m_members.size(); i += size)
         {
             result.push_back(
-                detail::join({this->m_members.begin() + i,
+                text::join({this->m_members.begin() + i,
                               this->m_members.begin() + std::min(i + size, this->m_members.size())},
                              ", "));
         }
         return result;
     }
 
-    torch::Tensor NodeSet::numeric_labels() const
+    torch::Tensor LabelSet::numeric_labels() const
     {
         std::set<int64_t> result;
         if (this->m_generate)
         {
             for (size_t i = 0; i < this->m_members.size(); i += 3)
             {
-                const auto start = detail::integer(this->m_members.at(i));
-                const auto end = detail::integer(this->m_members.at(i + 1));
-                const auto step = detail::integer(this->m_members.at(i + 2));
+                const auto start = text::integer(this->m_members.at(i));
+                const auto end = text::integer(this->m_members.at(i + 1));
+                const auto step = text::integer(this->m_members.at(i + 2));
                 if (step == 0)
                 {
                     throw std::invalid_argument("Zero set generation stride.");
@@ -217,7 +231,7 @@ namespace torchfea::inp
         {
             for (const auto &member : this->m_members)
             {
-                result.insert(detail::integer(member));
+                result.insert(text::integer(member));
             }
         }
         return torch::tensor(std::vector<int64_t>(result.begin(), result.end()), torch::kLong);
@@ -356,7 +370,7 @@ namespace torchfea::inp
         return result;
     }
 
-    std::vector<std::pair<std::string, std::optional<std::string>>> StepDefinition::header_values() const
+    std::vector<std::pair<std::string, std::optional<std::string>>> Step::header_values() const
     {
         return {{"name", this->m_name},
                 {"nlgeom", this->m_nlgeom ? "YES" : "NO"},
@@ -366,8 +380,8 @@ namespace torchfea::inp
     std::vector<std::pair<std::string, std::optional<std::string>>> Hyperelastic::header_values() const
     {
         std::vector<std::pair<std::string, std::optional<std::string>>> result{
-            {detail::lower(this->m_model), std::nullopt}};
-        const auto model = detail::upper(this->m_model);
+            {text::lower(this->m_model), std::nullopt}};
+        const auto model = text::upper(this->m_model);
         if (model == "OGDEN" || model == "POLYNOMIAL" || model == "REDUCED POLYNOMIAL")
         {
             result.emplace_back("n", std::to_string(this->m_order));
@@ -378,7 +392,7 @@ namespace torchfea::inp
     std::vector<std::pair<std::string, std::optional<std::string>>> Output::header_values() const
     {
         std::vector<std::pair<std::string, std::optional<std::string>>> result{
-            {detail::lower(this->m_output_type), std::nullopt}};
+            {text::lower(this->m_output_type), std::nullopt}};
         if (this->m_frequency)
         {
             result.emplace_back("frequency", std::to_string(*this->m_frequency));
@@ -386,10 +400,10 @@ namespace torchfea::inp
         return result;
     }
 
-    std::vector<std::pair<std::string, std::optional<std::string>>> NodeSet::header_values() const
+    std::vector<std::pair<std::string, std::optional<std::string>>> LabelSet::header_values() const
     {
         std::vector<std::pair<std::string, std::optional<std::string>>> result{
-            {detail::lower(std::string(this->keyword())), this->m_name}};
+            {text::lower(std::string(this->keyword())), this->m_name}};
         if (this->m_generate)
         {
             result.emplace_back("generate", std::nullopt);
@@ -423,12 +437,12 @@ namespace torchfea::inp
 
     std::vector<std::string> NodeOutput::data_lines() const
     {
-        return {detail::join(this->m_variables, ", ")};
+        return {text::join(this->m_variables, ", ")};
     }
 
     std::vector<std::string> ElementOutput::data_lines() const
     {
-        return {detail::join(this->m_variables, ", ")};
+        return {text::join(this->m_variables, ", ")};
     }
 
     std::vector<std::string> Surface::data_lines() const
@@ -479,7 +493,7 @@ namespace torchfea::inp
         for (const auto &value : this->m_values)
         {
             result.push_back(value.m_constraint_type +
-                             (value.m_nodes.empty() ? "" : ", " + detail::join(value.m_nodes, ", ")));
+                             (value.m_nodes.empty() ? "" : ", " + text::join(value.m_nodes, ", ")));
         }
         return result;
     }

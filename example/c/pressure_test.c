@@ -88,8 +88,7 @@ int main(int p_argc, char **p_argv)
     int converged = 0;
 
     torchfea_function_Runtime_set_default_dtype(TORCHFEA_FLOAT64);
-    torchfea_create_fea_inp(&deck);
-    torchfea_function_FeaInp_read_inp(deck, input);
+    torchfea_function_FeaInp_from_inp(input, &deck);
     torchfea_function_FeaInp_to_controller(deck, 0, &controller);
     torchfea_function_FEAController_get_assembly(controller, &assembly);
     torchfea_create_tensor(

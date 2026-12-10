@@ -23,8 +23,7 @@ def main():
     print(f"TorchFEA native library: {fe.load_library()._name}", flush=True)
     print(fe.SparseSolver.pardiso_diagnostic(), flush=True)
 
-    deck = fe.FeaInp()
-    deck.read_inp(input_path)
+    deck = fe.FeaInp.from_inp(input_path)
     controller = deck.to_controller(False)
     assembly = controller.assembly
     zero_placement = torch.zeros(3, dtype=torch.float64)

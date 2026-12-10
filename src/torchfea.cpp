@@ -1,7 +1,7 @@
 #include "torchfea.h"
 
 #include "detail/model_types.h"
-#include "converters/inp.h"
+#include "inp/inp.h"
 #include "model/elements/dimension3/surfaces/t3.h"
 #include "model/elements/dimension3/surfaces/t6.h"
 #include "model/elements/dimension3/surfaces/q4.h"
@@ -47,7 +47,7 @@ struct torchfea_handle_sparse_solver
 /// Owns an INP format model across the C ABI.
 struct torchfea_handle_fea_inp
 {
-    std::shared_ptr<torchfea::inp::FeaInp> m_value;  ///< Retained format model.
+    std::shared_ptr<torchfea::inp::FeaInp> m_value;  ///< Retained INP model.
     bool m_owned = true;                              ///< True for caller-owned wrappers.
 };
 /// Owns a surface reference across the C ABI.
@@ -3876,65 +3876,25 @@ torchfea_status torchfea_function_BaseSurface_evaluate_shape_functions(
         });
 }
 
-torchfea_status torchfea_create_fea_inp(torchfea_handle_fea_inp **p_out_inp)
+torchfea_status torchfea_function_FeaInp_from_inp(const char *p_path, torchfea_handle_fea_inp **p_out_inp)
 {
     reset(p_out_inp);
     return guard(
         [&]
         {
             required(p_out_inp);
-            *required(p_out_inp) = new torchfea_handle_fea_inp{std::make_shared<torchfea::inp::FeaInp>()};
-        });
-}
-
-torchfea_status torchfea_function_FeaInp_read_inp(const torchfea_handle_fea_inp *p_inp, const char *p_path)
-{
-    return guard(
-        [&]
-        {
-            value(p_inp)->read_inp(
+            auto deck = torchfea::inp::FeaInp::from_inp(
                 std::filesystem::path(reinterpret_cast<const char8_t *>(required(p_path))));
+            *p_out_inp = new torchfea_handle_fea_inp{std::make_shared<torchfea::inp::FeaInp>(std::move(deck))};
         });
 }
 
-torchfea_status torchfea_function_FeaInp_write_inp(const torchfea_handle_fea_inp *p_inp, const char *p_path)
+torchfea_status torchfea_function_FeaInp_to_inp(const torchfea_handle_fea_inp *p_inp, const char *p_path)
 {
     return guard(
         [&]
         {
-            value(p_inp)->write_inp(
-                std::filesystem::path(reinterpret_cast<const char8_t *>(required(p_path))));
-        });
-}
-
-torchfea_status torchfea_function_FeaInp_read_text(const torchfea_handle_fea_inp *p_inp, const char *p_text)
-{
-    return guard(
-        [&]
-        {
-            value(p_inp)->read_text(required(p_text));
-        });
-}
-
-torchfea_status torchfea_function_FeaInp_append_line(const torchfea_handle_fea_inp *p_inp,
-                                                      const char *p_line)
-{
-    return guard(
-        [&]
-        {
-            value(p_inp)->append_line(required(p_line));
-        });
-}
-
-torchfea_status torchfea_function_FeaInp_to_text(const torchfea_handle_fea_inp *p_inp,
-                                                  char *p_buffer,
-                                                  const size_t p_capacity,
-                                                  size_t *p_required)
-{
-    return guard(
-        [&]
-        {
-            copy_string(value(p_inp)->to_text(), p_buffer, p_capacity, p_required);
+            value(p_inp)->to_inp(std::filesystem::path(reinterpret_cast<const char8_t *>(required(p_path))));
         });
 }
 
@@ -3948,7 +3908,7 @@ torchfea_status torchfea_function_FeaInp_to_controller(const torchfea_handle_fea
         {
             required(p_out_object);
             *required(p_out_object) = new torchfea_handle_fea_controller{
-                torchfea::from_inp(*value(p_inp), p_create_instances != 0)};
+                value(p_inp)->to_controller(p_create_instances != 0)};
         });
 }
 

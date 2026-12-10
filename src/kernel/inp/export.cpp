@@ -1,4 +1,7 @@
-#include "converters/inp.h"
+#include "inp/export.h"
+
+#include "controller.h"
+#include "inp/parse.h"
 
 #include "detail/registered_names.h"
 #include "model/boundarys/boundary_condition.h"
@@ -25,7 +28,6 @@
 #include "utils/rotation.h"
 
 #include <algorithm>
-#include <charconv>
 #include <cmath>
 #include <iomanip>
 #include <set>
@@ -108,6 +110,57 @@ namespace torchfea
             }
             return out.str();
         }
+
+        torch::Tensor _field(const torch::Tensor &p_value, const int64_t p_count, const int64_t p_gauss,
+                             const std::string &p_description)
+        {
+            const auto array = _array(p_value);
+            if (array.numel() == 1)
+            {
+                return torch::full({p_count}, array.item<double>(), torch::kDouble);
+            }
+            if (array.dim() == 1 && array.numel() == p_gauss)
+            {
+                if (!(array == array[0]).all().item<bool>())
+                {
+                    throw std::invalid_argument(p_description + ": Gauss-point variation.");
+                }
+                return torch::full({p_count}, array[0].item<double>(), torch::kDouble);
+            }
+            if (array.sizes() == at::IntArrayRef{p_count} || array.sizes() == at::IntArrayRef{1, p_count})
+            {
+                return array.reshape({p_count});
+            }
+            if (array.sizes() == at::IntArrayRef{p_gauss, p_count} &&
+                (array == array.slice(0, 0, 1)).all().item<bool>())
+            {
+                return array[0];
+            }
+            throw std::invalid_argument(p_description + ": unsupported parameter field shape.");
+        }
+
+        torch::Tensor _compressibility(const torch::Tensor &p_bulk)
+        {
+            if ((p_bulk <= 0).any().item<bool>())
+            {
+                throw std::invalid_argument("Hyperelastic bulk modulus must be positive.");
+            }
+            return 2. / p_bulk;
+        }
+
+        torch::Tensor _density(const torch::Tensor &p_value, const int64_t p_count)
+        {
+            auto array = _array(p_value).reshape({-1});
+            if (array.numel() == 1)
+            {
+                array = array.expand({p_count});
+            }
+            if (array.numel() != p_count || (array < 0).any().item<bool>())
+            {
+                throw std::invalid_argument("Density must be non-negative and scalar or element-wise.");
+            }
+            return array;
+        }
     } // namespace
 
     // Python _ControllerToInp. A leading underscore followed by a capital is reserved in C++.
@@ -120,13 +173,32 @@ namespace torchfea
               m_native_interactions(p_native_interactions)
         {
         }
-        void write(const std::vector<std::string> &p_lines)
-        {
-            for (const auto &line : p_lines)
-            {
-                this->m_model.append_line(line + "\n");
-            }
-        }
+        inp::RecordList build(double p_initial_increment, double p_minimum_increment, double p_maximum_increment,
+                              int64_t p_maximum_increments);
+
+      private:
+        const Assembly &m_assembly;
+        const bool m_nlgeom;
+        const bool m_native_interactions;
+        inp::RecordList m_records;
+        int64_t m_next_node = 1;
+        int64_t m_next_element = 1;
+        int64_t m_name_count = 0;
+        std::map<std::string, torch::Tensor> m_node_ids;
+        std::map<std::string, std::map<int64_t, int64_t>> m_element_ids;
+        std::map<std::pair<std::string, std::string>, std::string> m_block_sets;
+        std::map<std::pair<std::string, std::string>, std::string> m_node_sets;
+        std::map<std::pair<std::string, std::string>, std::string> m_surfaces;
+        std::map<std::string, int64_t> m_rp_ids;
+        std::map<std::pair<int64_t, int64_t>, double> m_fixed;
+        std::map<std::pair<int64_t, int64_t>, double> m_cload;
+        std::map<std::pair<int64_t, std::string>, double> m_dload;
+        std::map<std::string, double> m_dsload;
+        std::vector<std::unique_ptr<inp::Material>> m_materials;
+        std::set<std::string> m_notices;
+        std::set<int64_t> m_coupled_nodes;
+        std::set<std::pair<std::string, std::string>> m_contact_pairs;
+
         std::string name(const std::string &p_prefix)
         {
             ++this->m_name_count;
@@ -142,13 +214,13 @@ namespace torchfea
                 {
                     split = 240;
                 }
-                this->write({"** " + text.substr(0, split)});
+                this->m_records.emplace<inp::RawRecord>("COMMENT", "** " + text.substr(0, split) + "\n");
                 text.erase(0, split);
                 text.erase(0, text.find_first_not_of(' '));
             }
             if (!text.empty())
             {
-                this->write({"** " + text});
+                this->m_records.emplace<inp::RawRecord>("COMMENT", "** " + text + "\n");
             }
         }
         std::string set(const std::string &p_kind, const torch::Tensor &p_ids,
@@ -171,11 +243,11 @@ namespace torchfea
             }
             if (p_kind == "Nset")
             {
-                this->m_model.m_records.push_back(std::make_shared<inp::NodeSet>(*p_name, members));
+                this->m_records.emplace<inp::NodeSet>(*p_name, members);
             }
             else if (p_kind == "Elset")
             {
-                this->m_model.m_records.push_back(std::make_shared<inp::ElementSet>(*p_name, members));
+                this->m_records.emplace<inp::ElementSet>(*p_name, members);
             }
             else
             {
@@ -191,8 +263,7 @@ namespace torchfea
                 throw std::invalid_argument("Node coordinates must have three components.");
             }
             const auto label = this->m_next_node++;
-            this->m_model.m_records.push_back(
-                std::make_shared<inp::Nodes>(torch::tensor({label}, torch::kLong), point.reshape({1, 3})));
+            this->m_records.emplace<inp::Nodes>(torch::tensor({label}, torch::kLong), point.reshape({1, 3}));
             return label;
         }
         const Part &part(const std::string &p_instance_name) const
@@ -220,38 +291,11 @@ namespace torchfea
             }
             return nodes.index({indices});
         }
-        static torch::Tensor _field(const torch::Tensor &p_value, const BaseElement &p_block,
-                                    const std::string &p_description)
-        {
-            const auto array = _array(p_value);
-            const auto count = p_block.m_elems.size(0);
-            const auto gauss = p_block.m_cls.m_num_gaussian;
-            if (array.numel() == 1)
-            {
-                return torch::full({count}, array.item<double>(), torch::kDouble);
-            }
-            if (array.dim() == 1 && array.numel() == gauss)
-            {
-                if (!(array == array[0]).all().item<bool>())
-                {
-                    throw std::invalid_argument(p_description + ": Gauss-point variation.");
-                }
-                return torch::full({count}, array[0].item<double>(), torch::kDouble);
-            }
-            if (array.sizes() == at::IntArrayRef{count} || array.sizes() == at::IntArrayRef{1, count})
-            {
-                return array.reshape({count});
-            }
-            if (array.sizes() == at::IntArrayRef{gauss, count} &&
-                (array == array.slice(0, 0, 1)).all().item<bool>())
-            {
-                return array[0];
-            }
-            throw std::invalid_argument(p_description + ": unsupported parameter field shape.");
-        }
         std::pair<std::string, torch::Tensor> _material(const MaterialsBase &p_material,
                                                         const BaseElement &p_block)
         {
+            const auto count = p_block.m_elems.size(0);
+            const auto gauss = p_block.m_cls.m_num_gaussian;
             if (typeid(p_material) == typeid(LinearElastic))
             {
                 const auto &material = static_cast<const LinearElastic &>(p_material);
@@ -261,8 +305,8 @@ namespace torchfea
                         "LinearElastic is exported as Abaqus *ELASTIC (same E and nu); its finite-strain law "
                         "differs from torchfea's St Venant-Kirchhoff law.");
                 }
-                const std::vector<torch::Tensor> fields{_field(material.m_E, p_block, "E"),
-                                                        _field(material.m_nu, p_block, "nu")};
+                const std::vector<torch::Tensor> fields{_field(material.m_E, count, gauss, "E"),
+                                                        _field(material.m_nu, count, gauss, "nu")};
                 if ((fields[0] <= 0).any().item<bool>() || (fields[1] <= -1).any().item<bool>() ||
                     (fields[1] >= .5).any().item<bool>())
                 {
@@ -273,27 +317,27 @@ namespace torchfea
             if (typeid(p_material) == typeid(NeoHookean))
             {
                 const auto &material = static_cast<const NeoHookean &>(p_material);
-                const auto mu = _field(material.get_mu(), p_block, "mu");
-                const auto bulk = _field(material.get_kappa(), p_block, "kappa");
+                const auto mu = _field(material.get_mu(), count, gauss, "mu");
+                const auto bulk = _field(material.get_kappa(), count, gauss, "kappa");
                 return {"NeoHookean", torch::column_stack({mu / 2, _compressibility(bulk)})};
             }
             if (typeid(p_material) == typeid(MooneyRivlin))
             {
                 const auto &material = static_cast<const MooneyRivlin &>(p_material);
                 return {"MooneyRivlin",
-                        torch::column_stack({_field(material.m_c10, p_block, "c10"),
-                                             _field(material.m_c01, p_block, "c01"),
-                                             _compressibility(_field(material.m_kappa, p_block, "kappa"))})};
+                        torch::column_stack({_field(material.m_c10, count, gauss, "c10"),
+                                             _field(material.m_c01, count, gauss, "c01"),
+                                             _compressibility(_field(material.m_kappa, count, gauss, "kappa"))})};
             }
             if (typeid(p_material) == typeid(Yeoh))
             {
                 const auto &material = static_cast<const Yeoh &>(p_material);
-                const auto zeros = torch::zeros({p_block.m_elems.size(0)}, torch::kDouble);
+                const auto zeros = torch::zeros({count}, torch::kDouble);
                 return {"Yeoh",
                         torch::column_stack(
-                            {_field(material.m_c1, p_block, "c1"), _field(material.m_c2, p_block, "c2"),
-                             _field(material.m_c3, p_block, "c3"),
-                             _compressibility(_field(material.m_kappa, p_block, "kappa")), zeros, zeros})};
+                            {_field(material.m_c1, count, gauss, "c1"), _field(material.m_c2, count, gauss, "c2"),
+                             _field(material.m_c3, count, gauss, "c3"),
+                             _compressibility(_field(material.m_kappa, count, gauss, "kappa")), zeros, zeros})};
             }
             if (typeid(p_material) == typeid(Ogden))
             {
@@ -304,29 +348,21 @@ namespace torchfea
                 {
                     throw std::invalid_argument("Abaqus supports one to six Ogden terms.");
                 }
-                const auto bulk = _field(material.m_kappa, p_block, "kappa");
+                const auto bulk = _field(material.m_kappa, count, gauss, "kappa");
                 std::vector<torch::Tensor> columns;
                 for (int64_t i = 0; i < mu.numel(); ++i)
                 {
-                    columns.push_back(mu[i].expand({p_block.m_elems.size(0)}));
-                    columns.push_back(alpha[i].expand({p_block.m_elems.size(0)}));
+                    columns.push_back(mu[i].expand({count}));
+                    columns.push_back(alpha[i].expand({count}));
                 }
                 columns.push_back(_compressibility(bulk));
                 for (int64_t i = 1; i < mu.numel(); ++i)
                 {
-                    columns.push_back(torch::zeros({p_block.m_elems.size(0)}, torch::kDouble));
+                    columns.push_back(torch::zeros({count}, torch::kDouble));
                 }
                 return {"Ogden", torch::column_stack(columns)};
             }
             throw std::invalid_argument("Material has no supported Abaqus mapping.");
-        }
-        static torch::Tensor _compressibility(const torch::Tensor &p_bulk)
-        {
-            if ((p_bulk <= 0).any().item<bool>())
-            {
-                throw std::invalid_argument("Hyperelastic bulk modulus must be positive.");
-            }
-            return 2. / p_bulk;
         }
         void sections(const BaseElement &p_block, const torch::Tensor &p_ids)
         {
@@ -369,13 +405,12 @@ namespace torchfea
                     const auto material_name = this->name("MAT");
                     const auto region_name = this->set("Elset", torch::tensor(ids, torch::kLong));
                     this->comment("Material " + mat_name + ": " + keyword);
-                    this->m_model.m_records.push_back(
-                        std::make_shared<inp::SolidSection>(region_name, material_name));
-                    this->m_material_records.push_back(
-                        std::make_shared<inp::MaterialDefinition>(material_name));
+                    this->m_records.emplace<inp::SolidSection>(region_name, material_name);
+                    auto material = std::make_unique<inp::Material>(material_name);
+                    auto &properties = material->m_content;
                     if (keyword == "LinearElastic")
                     {
-                        this->m_material_records.push_back(std::make_shared<inp::Elastic>(row[0], row[1]));
+                        properties.emplace<inp::Elastic>(row[0], row[1]);
                     }
                     else
                     {
@@ -385,13 +420,14 @@ namespace torchfea
                                                                               : "OGDEN";
                         const int64_t order =
                             keyword == "Ogden" ? static_cast<const Ogden &>(*mat).m_mu.numel() : 1;
-                        this->m_material_records.push_back(std::make_shared<inp::Hyperelastic>(
-                            model, order, std::vector<double>(row.begin(), row.end() - 1)));
+                        properties.emplace<inp::Hyperelastic>(
+                            model, order, std::vector<double>(row.begin(), row.end() - 1));
                     }
                     if (row.back() > 0.)
                     {
-                        this->m_material_records.push_back(std::make_shared<inp::Density>(row.back()));
+                        properties.emplace<inp::Density>(row.back());
                     }
+                    this->m_materials.push_back(std::move(material));
                 }
             }
             if ((owners == -1).any().item<bool>())
@@ -399,20 +435,6 @@ namespace torchfea
                 throw std::invalid_argument("Every exported solid element needs a material assignment.");
             }
         }
-        static torch::Tensor _density(const torch::Tensor &p_value, const int64_t p_count)
-        {
-            auto array = _array(p_value).reshape({-1});
-            if (array.numel() == 1)
-            {
-                array = array.expand({p_count});
-            }
-            if (array.numel() != p_count || (array < 0).any().item<bool>())
-            {
-                throw std::invalid_argument("Density must be non-negative and scalar or element-wise.");
-            }
-            return array;
-        }
-
         void mesh();
         void couple(const torch::Tensor &p_node_ids, int64_t p_rp_id);
         void constraints();
@@ -425,27 +447,6 @@ namespace torchfea
         void loads();
         void step(double p_initial, double p_minimum, double p_maximum, int64_t p_increments);
 
-        const Assembly &m_assembly;
-        const bool m_nlgeom;
-        const bool m_native_interactions;
-        inp::FeaInp m_model;
-        int64_t m_next_node = 1;
-        int64_t m_next_element = 1;
-        int64_t m_name_count = 0;
-        std::map<std::string, torch::Tensor> m_node_ids;
-        std::map<std::string, std::map<int64_t, int64_t>> m_element_ids;
-        std::map<std::pair<std::string, std::string>, std::string> m_block_sets;
-        std::map<std::pair<std::string, std::string>, std::string> m_node_sets;
-        std::map<std::pair<std::string, std::string>, std::string> m_surfaces;
-        std::map<std::string, int64_t> m_rp_ids;
-        std::map<std::pair<int64_t, int64_t>, double> m_fixed;
-        std::map<std::pair<int64_t, int64_t>, double> m_cload;
-        std::map<std::pair<int64_t, std::string>, double> m_dload;
-        std::map<std::string, double> m_dsload;
-        std::vector<std::shared_ptr<inp::InpRecord>> m_material_records;
-        std::set<std::string> m_notices;
-        std::set<int64_t> m_coupled_nodes;
-        std::set<std::pair<std::string, std::string>> m_contact_pairs;
     };
     void ControllerToInp::mesh()
     {
@@ -470,7 +471,7 @@ namespace torchfea
                 torch::arange(this->m_next_node, this->m_next_node + nodes.size(0), torch::kLong);
             this->m_next_node += nodes.size(0);
             this->m_node_ids[instance_name] = labels;
-            this->m_model.m_records.push_back(std::make_shared<inp::Nodes>(labels, points));
+            this->m_records.emplace<inp::Nodes>(labels, points);
             this->set("Nset", labels);
             std::map<int64_t, int64_t> mapping;
             std::map<int64_t, int64_t> side_counts;
@@ -516,8 +517,7 @@ namespace torchfea
                 }
                 const auto elset = this->name("BLOCK");
                 this->m_block_sets[{instance_name, block_name}] = elset;
-                this->m_model.m_records.push_back(
-                    std::make_shared<inp::Elements>(element_type, ids, labels.index({connectivity}), elset));
+                this->m_records.emplace<inp::Elements>(element_type, ids, labels.index({connectivity}), elset);
                 this->sections(*block, ids);
             }
             if (mapping.empty())
@@ -576,8 +576,7 @@ namespace torchfea
                     {
                         entries.push_back({std::to_string(eid), "S" + std::to_string(side)});
                     }
-                    this->m_model.m_records.push_back(
-                        std::make_shared<inp::Surface>(name, "ELEMENT", entries));
+                    this->m_records.emplace<inp::Surface>(name, "ELEMENT", entries);
                 }
             }
         }
@@ -605,12 +604,10 @@ namespace torchfea
         this->m_coupled_nodes.insert(ids.begin(), ids.end());
         const auto nset = this->set("Nset", p_node_ids);
         const auto surface = this->name("COUPLING_SURF");
-        this->m_model.m_records.push_back(
-            std::make_shared<inp::Surface>(surface, "NODE", std::vector<inp::SurfaceEntry>{{nset, "1."}}));
+        this->m_records.emplace<inp::Surface>(surface, "NODE", std::vector<inp::SurfaceEntry>{{nset, "1."}});
         const auto name = this->name("COUPLING");
-        this->m_model.m_records.push_back(
-            std::make_shared<inp::Coupling>(name, std::to_string(p_rp_id), surface));
-        this->m_model.m_records.push_back(std::make_shared<inp::Kinematic>(1, 3));
+        this->m_records.emplace<inp::Coupling>(name, std::to_string(p_rp_id), surface);
+        this->m_records.emplace<inp::Kinematic>(1, 3);
     }
     void ControllerToInp::constraints()
     {
@@ -693,10 +690,9 @@ namespace torchfea
         const auto eid = this->m_next_element++;
         const auto name = this->name("SPRING");
         const auto spring_type = p_dof ? "SPRING1" : "SPRINGA";
-        this->m_model.m_records.push_back(
-            std::make_shared<inp::Elements>(spring_type, torch::tensor({eid}, torch::kLong),
-                                            torch::tensor(p_nodes, torch::kLong).unsqueeze(0), name));
-        this->m_model.m_records.push_back(std::make_shared<inp::Spring>(name, p_k, p_dof));
+        this->m_records.emplace<inp::Elements>(spring_type, torch::tensor({eid}, torch::kLong),
+                                            torch::tensor(p_nodes, torch::kLong).unsqueeze(0), name);
+        this->m_records.emplace<inp::Spring>(name, p_k, p_dof);
     }
     void ControllerToInp::penalty(const PenaltyDof &p_load)
     {
@@ -799,8 +795,7 @@ namespace torchfea
             second -= second.dot(axis) * axis;
             second /= second.norm();
             orientation = this->name("ORIENT");
-            this->m_model.m_records.push_back(
-                std::make_shared<inp::Orientation>(*orientation, axis_values(axis), axis_values(second)));
+            this->m_records.emplace<inp::Orientation>(*orientation, axis_values(axis), axis_values(second));
         }
         const auto point = _array(p_load.get_connection_point());
         std::vector<int64_t> nodes;
@@ -811,19 +806,17 @@ namespace torchfea
             if (!_array(rp->m_node).equal(point))
             {
                 const auto anchor = this->add_node(point);
-                this->m_model.m_records.push_back(std::make_shared<inp::MultiPointConstraint>(
-                    std::vector<inp::MpcValue>{{"BEAM", {std::to_string(anchor), std::to_string(node)}}}));
+                this->m_records.emplace<inp::MultiPointConstraint>(
+                    std::vector<inp::MpcValue>{{"BEAM", {std::to_string(anchor), std::to_string(node)}}});
                 node = anchor;
             }
             nodes.push_back(node);
         }
         const auto eid = this->m_next_element++;
         const auto elset = this->name("JOINT");
-        this->m_model.m_records.push_back(
-            std::make_shared<inp::Elements>("CONN3D2", torch::tensor({eid}, torch::kLong),
-                                            torch::tensor(nodes, torch::kLong).unsqueeze(0), elset));
-        this->m_model.m_records.push_back(
-            std::make_shared<inp::ConnectorSection>(elset, connection, orientation, orientation));
+        this->m_records.emplace<inp::Elements>("CONN3D2", torch::tensor({eid}, torch::kLong),
+                                            torch::tensor(nodes, torch::kLong).unsqueeze(0), elset);
+        this->m_records.emplace<inp::ConnectorSection>(elset, connection, orientation, orientation);
         this->m_notices.insert("native_interactions=True: penalty joints are exported as ideal "
                                "JOIN/HINGE/TRANSLATOR connectors; finite penalty stiffness is not retained.");
     }
@@ -935,8 +928,11 @@ namespace torchfea
             }
         }
         this->set("Elset", torch::tensor(ids, torch::kLong), "TF_SOLIDS");
-        auto &records = this->m_model.m_records;
-        records.insert(records.end(), this->m_material_records.begin(), this->m_material_records.end());
+        auto &records = this->m_records;
+        for (auto &material : this->m_materials)
+        {
+            records.m_records.push_back(std::move(material));
+        }
         for (const auto &notice : this->m_notices)
         {
             this->comment(notice);
@@ -951,14 +947,15 @@ namespace torchfea
                 pairs.push_back({first, second});
                 assignments.push_back({first, second, interaction});
             }
-            records.push_back(std::make_shared<inp::SurfaceInteraction>(interaction));
-            records.push_back(std::make_shared<inp::SurfaceBehavior>());
-            records.push_back(std::make_shared<inp::GeneralContact>());
-            records.push_back(std::make_shared<inp::ContactInclusions>(pairs));
-            records.push_back(std::make_shared<inp::ContactPropertyAssignment>(assignments));
+            records.emplace<inp::SurfaceInteraction>(interaction);
+            records.emplace<inp::SurfaceBehavior>();
+            records.emplace<inp::GeneralContact>();
+            records.emplace<inp::ContactInclusions>(pairs);
+            records.emplace<inp::ContactPropertyAssignment>(assignments);
         }
-        records.push_back(std::make_shared<inp::StepDefinition>("Static", this->m_nlgeom, p_increments));
-        records.push_back(std::make_shared<inp::Static>(p_initial, 1., p_minimum, p_maximum));
+        auto &step = records.emplace<inp::Step>("Static", this->m_nlgeom, p_increments);
+        auto &conditions = step.m_content;
+        conditions.emplace<inp::Static>(p_initial, 1., p_minimum, p_maximum);
         if (!this->m_fixed.empty())
         {
             std::vector<inp::BoundaryValue> values;
@@ -966,7 +963,7 @@ namespace torchfea
             {
                 values.push_back({std::to_string(key.first), key.second, key.second, value});
             }
-            records.push_back(std::make_shared<inp::Boundary>(values));
+            conditions.emplace<inp::Boundary>(values);
         }
         std::vector<inp::NodalForce> concentrated;
         for (const auto &[key, value] : this->m_cload)
@@ -978,7 +975,7 @@ namespace torchfea
         }
         if (!concentrated.empty())
         {
-            records.push_back(std::make_shared<inp::ConcentratedLoad>(concentrated));
+            conditions.emplace<inp::ConcentratedLoad>(concentrated);
         }
         std::vector<inp::DistributedForce> distributed;
         for (const auto &[key, value] : this->m_dload)
@@ -990,7 +987,7 @@ namespace torchfea
         }
         if (!distributed.empty())
         {
-            records.push_back(std::make_shared<inp::DistributedLoad>(distributed));
+            conditions.emplace<inp::DistributedLoad>(distributed);
         }
         std::vector<inp::DistributedForce> pressure;
         for (const auto &[surface, value] : this->m_dsload)
@@ -1002,19 +999,37 @@ namespace torchfea
         }
         if (!pressure.empty())
         {
-            records.push_back(std::make_shared<inp::SurfaceLoad>(pressure));
+            conditions.emplace<inp::SurfaceLoad>(pressure);
         }
-        records.push_back(std::make_shared<inp::Output>());
-        records.push_back(std::make_shared<inp::NodeOutput>());
-        records.push_back(
-            std::make_shared<inp::ElementOutput>(std::vector<std::string>{"S", "E"}, "TF_SOLIDS"));
-        records.push_back(std::make_shared<inp::RawRecord>("END STEP", "*End Step\n"));
+        conditions.emplace<inp::Output>();
+        conditions.emplace<inp::NodeOutput>();
+        conditions.emplace<inp::ElementOutput>(std::vector<std::string>{"S", "E"}, "TF_SOLIDS");
     }
 
-    inp::FeaInp controller_to_inp(const FEAController &p_controller, const bool p_nlgeom,
-                                   const double p_initial_increment, const double p_minimum_increment,
-                                   const double p_maximum_increment, const int64_t p_maximum_increments,
-                                   const bool p_native_interactions)
+    inp::RecordList ControllerToInp::build(const double p_initial_increment, const double p_minimum_increment,
+                                           const double p_maximum_increment, const int64_t p_maximum_increments)
+    {
+        this->m_records = inp::text::parse(
+            "*Heading\ntorchfea static analysis\n"
+            "** Units are inherited from the model; no unit conversion is performed.\n"
+            "** Flat assembly: instance transforms are included in nodal coordinates.\n"
+            "*Preprint, echo=NO, model=NO, history=NO, contact=NO\n");
+        this->mesh();
+        this->constraints();
+        this->boundary();
+        this->loads();
+        this->step(p_initial_increment, p_minimum_increment, p_maximum_increment, p_maximum_increments);
+        for (const auto &notice : this->m_notices)
+        {
+            TORCH_WARN(notice);
+        }
+        return std::move(this->m_records);
+    }
+
+    inp::RecordList inp::export_controller(const FEAController &p_controller, const bool p_nlgeom,
+                                           const double p_initial_increment, const double p_minimum_increment,
+                                           const double p_maximum_increment, const int64_t p_maximum_increments,
+                                           const bool p_native_interactions)
     {
         if (!p_controller.m_assembly)
         {
@@ -1035,20 +1050,7 @@ namespace torchfea
             throw std::invalid_argument("maximum_increments must be a positive integer.");
         }
         ControllerToInp deck(p_controller, p_nlgeom, p_native_interactions);
-        deck.write({"*Heading", "torchfea static analysis",
-                    "** Units are inherited from the model; no unit conversion is performed.",
-                    "** Flat assembly: instance transforms are included in nodal coordinates.",
-                    "*Preprint, echo=NO, model=NO, history=NO, contact=NO"});
-        deck.mesh();
-        deck.constraints();
-        deck.boundary();
-        deck.loads();
-        deck.step(p_initial_increment, p_minimum_increment, p_maximum_increment, p_maximum_increments);
-        for (const auto &notice : deck.m_notices)
-        {
-            TORCH_WARN(notice);
-        }
-        deck.m_model.refresh_views();
-        return std::move(deck.m_model);
+        return deck.build(p_initial_increment, p_minimum_increment, p_maximum_increment, p_maximum_increments);
     }
+
 } // namespace torchfea
