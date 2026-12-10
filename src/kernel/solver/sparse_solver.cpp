@@ -11,7 +11,9 @@
 #include <limits>
 #include <memory>
 #include <numeric>
+#include <optional>
 #include <stdexcept>
+#include <string>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -134,23 +136,55 @@ namespace torchfea
                                      const int *, const void *, const int *, const int *, int *,
                                      const int *, int *, const int *, void *, void *, int *);
 
-        /// Loads MKL on demand, so a SparseLU-only installation can run the same kernel.
+        /// Reads native environment paths without narrowing Windows Unicode names.
+        std::optional<std::filesystem::path> environment_path(const char *p_name)
+        {
+#ifdef _WIN32
+            const std::string name(p_name);
+            const std::wstring wide_name(name.begin(), name.end());
+            const auto value = _wgetenv(wide_name.c_str());
+#else
+            const auto value = std::getenv(p_name);
+#endif
+            if (value && *value)
+            {
+                return std::filesystem::path(value);
+            }
+            return {};
+        }
+
+        /// Loads MKL on demand, retaining its dependency directory for delayed DLL loads.
         class PardisoRuntime
         {
         public:
             explicit PardisoRuntime(const std::filesystem::path &p_path)
             {
 #ifdef _WIN32
-                this->m_library = LoadLibraryW(p_path.c_str());
+                DWORD flags = LOAD_LIBRARY_SEARCH_DEFAULT_DIRS;
+                if (p_path.is_absolute())
+                {
+                    flags |= LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR;
+                    this->m_directory = AddDllDirectory(p_path.parent_path().c_str());
+                }
+                this->m_library = LoadLibraryExW(p_path.c_str(), nullptr, flags);
                 if (this->m_library)
                 {
                     this->m_call = reinterpret_cast<PardisoCall>(GetProcAddress(this->m_library, "pardiso"));
+                }
+                if (!this->m_call)
+                {
+                    this->m_error = "WinError " + std::to_string(GetLastError());
                 }
 #else
                 this->m_library = dlopen(p_path.c_str(), RTLD_NOW | RTLD_LOCAL);
                 if (this->m_library)
                 {
                     this->m_call = reinterpret_cast<PardisoCall>(dlsym(this->m_library, "pardiso"));
+                }
+                if (!this->m_call)
+                {
+                    const auto error = dlerror();
+                    this->m_error = error ? error : "Missing pardiso symbol";
                 }
 #endif
             }
@@ -164,63 +198,128 @@ namespace torchfea
                     dlclose(this->m_library);
 #endif
                 }
+#ifdef _WIN32
+                if (this->m_directory)
+                {
+                    RemoveDllDirectory(this->m_directory);
+                }
+#endif
             }
             PardisoRuntime(const PardisoRuntime &) = delete;
             PardisoRuntime &operator=(const PardisoRuntime &) = delete;
 
-            PardisoCall m_call = nullptr;
+            PardisoCall m_call = nullptr;  ///< MKL's LP64 PARDISO entry point.
+            std::string m_error;           ///< Loader or missing-symbol diagnostic.
 
         private:
 #ifdef _WIN32
-            HMODULE m_library = nullptr;
+            HMODULE m_library = nullptr;                 ///< Owned native module reference.
+            DLL_DIRECTORY_COOKIE m_directory = nullptr;  ///< Dependency path retained for the module lifetime.
 #else
-            void *m_library = nullptr;
+            void *m_library = nullptr;  ///< Owned native module reference.
 #endif
         };
 
-        /// Returns the cached PARDISO entry point or null when MKL is unavailable.
-        std::shared_ptr<const PardisoRuntime> _pardiso_solver_class()
+        /// Cached runtime and the exact paths tried during its first lookup.
+        struct PardisoLookup
         {
-            static const auto runtime = []() -> std::shared_ptr<PardisoRuntime>
+            std::shared_ptr<const PardisoRuntime> m_runtime;  ///< Loaded MKL SDL, if available.
+            std::string m_diagnostic;                         ///< Successful path or loader errors.
+        };
+
+        const PardisoLookup &pardiso_runtime()
+        {
+            static const auto lookup = []
             {
-                if (const auto path = std::getenv("PYPARDISO_MKL_RT"))
-                {
-                    return std::make_shared<PardisoRuntime>(path);
-                }
 #ifdef _WIN32
-                const char *names[] = {"mkl_rt.dll", "mkl_rt.3.dll", "mkl_rt.2.dll", "mkl_rt.1.dll"};
+                constexpr std::array names{"mkl_rt.dll", "mkl_rt.3.dll", "mkl_rt.2.dll", "mkl_rt.1.dll"};
 #elif defined(__APPLE__)
-                const char *names[] = {"libmkl_rt.dylib"};
+                constexpr std::array names{"libmkl_rt.dylib"};
 #else
-                const char *names[] = {"libmkl_rt.so", "libmkl_rt.so.3", "libmkl_rt.so.2", "libmkl_rt.so.1"};
+                constexpr std::array names{"libmkl_rt.so", "libmkl_rt.so.3", "libmkl_rt.so.2", "libmkl_rt.so.1"};
 #endif
-                for (const auto name : names)
+                std::vector<std::filesystem::path> candidates;
+                if (const auto explicit_path = environment_path("PYPARDISO_MKL_RT"))
                 {
-                    auto library = std::make_shared<PardisoRuntime>(name);
-                    if (library->m_call)
-                    {
-                        return library;
-                    }
+                    candidates.push_back(*explicit_path);
                 }
-                if (const auto prefix = std::getenv("CONDA_PREFIX"); prefix && std::filesystem::path(prefix).is_absolute())
+                else
                 {
-#ifdef _WIN32
-                    const auto directory = std::filesystem::path(prefix) / "Library" / "bin";
-#else
-                    const auto directory = std::filesystem::path(prefix) / "lib";
-#endif
-                    for (const auto name : names)
+                    for (const auto variable : {"VIRTUAL_ENV", "CONDA_PREFIX", "MKLROOT"})
                     {
-                        auto library = std::make_shared<PardisoRuntime>(directory / name);
-                        if (library->m_call)
+                        if (const auto prefix = environment_path(variable); prefix && prefix->is_absolute())
                         {
-                            return library;
+#ifdef _WIN32
+                            const std::array directories{
+                                *prefix / "Library" / "bin", *prefix / "bin", *prefix / "redist" / "intel64"};
+#else
+                            const std::array directories{*prefix / "lib", *prefix / "lib" / "intel64"};
+#endif
+                            for (const auto &directory : directories)
+                            {
+                                for (const auto name : names)
+                                {
+                                    candidates.push_back(directory / name);
+                                }
+                            }
                         }
                     }
+                    for (const auto name : names)
+                    {
+                        candidates.emplace_back(name);
+                    }
+#ifdef _WIN32
+                    // Native applications may install MKL through PATH without a Python/Conda prefix.
+                    if (const auto search_path = environment_path("PATH"))
+                    {
+                        const auto &value = search_path->native();
+                        size_t offset = 0;
+                        while (offset <= value.size())
+                        {
+                            const auto end = value.find(L';', offset);
+                            auto entry = value.substr(offset, end == std::wstring::npos ? end : end - offset);
+                            if (entry.size() >= 2 && entry.front() == L'"' && entry.back() == L'"')
+                            {
+                                entry = entry.substr(1, entry.size() - 2);
+                            }
+                            const std::filesystem::path directory(entry);
+                            if (directory.is_absolute())
+                            {
+                                for (const auto name : names)
+                                {
+                                    candidates.push_back(directory / name);
+                                }
+                            }
+                            if (end == std::wstring::npos)
+                            {
+                                break;
+                            }
+                            offset = end + 1;
+                        }
+                    }
+#endif
                 }
-                return {};
+                PardisoLookup result;
+                for (const auto &path : candidates)
+                {
+                    const auto encoded = path.u8string();
+                    const std::string name(encoded.begin(), encoded.end());
+                    auto library = std::make_shared<PardisoRuntime>(path);
+                    if (library->m_call)
+                    {
+                        result.m_runtime = std::move(library);
+                        result.m_diagnostic = "Loaded MKL PARDISO: " + name;
+                        return result;
+                    }
+                    result.m_diagnostic += "\n  " + name + ": " + library->m_error;
+                }
+                result.m_diagnostic =
+                    "MKL PARDISO runtime unavailable. Install mkl in the active environment "
+                    "or set PYPARDISO_MKL_RT to the full runtime library path before loading TorchFEA. Tried:" +
+                    result.m_diagnostic;
+                return result;
             }();
-            return runtime && runtime->m_call ? runtime : nullptr;
+            return lookup;
         }
 #endif
     }
@@ -448,6 +547,40 @@ namespace torchfea
         return SparseSolver(matrix, p_backend);
     }
 
+    std::string SparseSolver::backend() const
+    {
+        const std::lock_guard lock(this->m_lock);
+        if (this->m_pardiso)
+        {
+            return "pardiso";
+        }
+        if (this->m_sparse_lu)
+        {
+            return "sparselu";
+        }
+        switch (this->m_backend.load())
+        {
+            case Backend::automatic:
+                return "auto";
+            case Backend::pardiso:
+                return "pardiso";
+            case Backend::scipy:
+                return "sparselu";
+            case Backend::cg:
+                return "cg";
+        }
+        throw std::logic_error("Invalid sparse solver backend.");
+    }
+
+    std::string SparseSolver::pardiso_diagnostic()
+    {
+#ifdef TORCHFEA_X86_PARDISO
+        return pardiso_runtime().m_diagnostic;
+#else
+        return "MKL PARDISO is unavailable on this processor architecture; use Eigen::SparseLU.";
+#endif
+    }
+
     void SparseSolver::factorize()
     {
         if (this->m_backend != Backend::cg)
@@ -466,7 +599,7 @@ namespace torchfea
         if (this->m_backend != Backend::scipy)
         {
 #ifdef TORCHFEA_X86_PARDISO
-            const auto factory = this->m_matrix.scalar_type() == at::kDouble ? _pardiso_solver_class() : nullptr;
+            const auto factory = this->m_matrix.scalar_type() == at::kDouble ? pardiso_runtime().m_runtime : nullptr;
             if (factory)
             {
                 try
@@ -484,7 +617,10 @@ namespace torchfea
 #endif
             if (this->m_backend == Backend::pardiso)
             {
-                throw std::runtime_error("PARDISO requires a working runtime and a float64 matrix");
+                throw std::runtime_error(
+                    "PARDISO requires a working runtime and a float64 matrix (matrix dtype: " +
+                    std::string(c10::toString(this->m_matrix.scalar_type())) + "). " +
+                    SparseSolver::pardiso_diagnostic());
             }
         }
         std::unique_ptr<DirectFactors> factors;

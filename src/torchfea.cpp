@@ -4495,6 +4495,18 @@ torchfea_status torchfea_function_SparseSolver_factorize(const torchfea_handle_s
         });
 }
 
+torchfea_status torchfea_function_SparseSolver_get_backend(
+    const torchfea_handle_sparse_solver *p_solver, char *p_buffer, const size_t p_capacity, size_t *p_required)
+{
+    return guard([&] { copy_string(value(p_solver)->backend(), p_buffer, p_capacity, p_required); });
+}
+
+torchfea_status torchfea_function_SparseSolver_pardiso_diagnostic(
+    char *p_buffer, const size_t p_capacity, size_t *p_required)
+{
+    return guard([&] { copy_string(torchfea::SparseSolver::pardiso_diagnostic(), p_buffer, p_capacity, p_required); });
+}
+
 torchfea_status torchfea_function_SparseSolver_solve(const torchfea_handle_sparse_solver *p_solver,
                                                      const torchfea_handle_tensor *p_rhs,
                                                      const torchfea_handle_tensor *p_initial,

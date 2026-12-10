@@ -118,3 +118,11 @@ leaf, calls `apply(assembly, design)` and `objective(result, assembly)`, and
 returns a detached gradient with the design shape. Multistate Jacobian
 objectives receive an ordered list of results. To propagate a detached design
 gradient further upstream, use it as the seed in `torch.autograd.grad`.
+
+On Windows/Linux x86_64, the package also installs the MKL runtime for PARDISO.
+The Python loader locates its DLL/shared library from the active installation's
+package records or prefix; pip, uv, Conda and user-site installs are supported.
+Use `fe.set_default_dtype(torch.float64)` before constructing an FEA model.
+`fe.SparseSolver.pardiso_diagnostic()` reports the runtime path or loading errors;
+a factorized solver's `backend` property reports the actual selected backend.
+An explicit `PYPARDISO_MKL_RT` overrides discovery and is never silently replaced.

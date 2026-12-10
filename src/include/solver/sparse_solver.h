@@ -31,6 +31,13 @@ namespace torchfea
         /// @return Solver retaining the assembled sparse matrix.
         static SparseSolver from_coo(const torch::Tensor &p_indices, const torch::Tensor &p_values,
                                      int64_t p_size, const std::string &p_backend = "auto");
+        /// Returns the requested backend before factorization and actual backend afterwards.
+        /// @return auto, pardiso, sparselu or cg.
+        std::string backend() const;
+        /// Reports the loaded MKL path or the paths and loader errors from discovery.
+        /// @return Diagnostic for this process's cached PARDISO runtime lookup.
+        static std::string pardiso_diagnostic();
+
         /// Prepares reusable direct factors on demand.
         void factorize();
         /// Solves for a vector or columns of right-hand sides.
@@ -66,7 +73,7 @@ namespace torchfea
         /// Active backend, including any automatic fallback.
         std::atomic<Backend> m_backend;
         /// Serializes factorization and use of the cached direct solver.
-        std::mutex m_lock;
+        mutable std::mutex m_lock;
         /// Reusable PARDISO direct factors.
         std::unique_ptr<DirectFactors> m_pardiso;
         /// Reusable SparseLU direct factors.

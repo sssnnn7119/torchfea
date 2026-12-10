@@ -1306,8 +1306,22 @@ class SparseSolver(_Object):
         """Prepares reusable direct factors."""
         ...
 
+    def get_backend(self) -> str:
+        """Returns the configured backend before factorization and actual backend afterwards."""
+        ...
+
+    @staticmethod
+    def pardiso_diagnostic() -> str:
+        """Reports the MKL runtime path or the paths and loader errors from discovery."""
+        ...
+
     def solve(self, rhs: torch.Tensor, initial: torch.Tensor | None = None, tolerance: float = 1e-3, maximum_iteration: int = 1500) -> torch.Tensor:
         """Solves a vector or column batch, preserving RHS dtype/device for floating inputs."""
+        ...
+
+    @property
+    def backend(self) -> str:
+        """Returns the configured backend before factorization and actual backend afterwards."""
         ...
 
 

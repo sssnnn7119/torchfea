@@ -7,3 +7,5 @@ recursive-include include *.h
 graft src
 graft thirdparty
 global-exclude __pycache__ *.py[cod] *.o *.obj *.so *.so.* *.dll *.pyd *.dylib
+
+include tests/python/test_pardiso.py

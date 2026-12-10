@@ -1053,10 +1053,20 @@ class SparseSolver(_Object):
         """Prepares reusable direct factors."""
         return _invoke('torchfea_function_SparseSolver_factorize', self)
 
+    def get_backend(self):
+        """Returns the configured backend before factorization and actual backend afterwards."""
+        return _invoke('torchfea_function_SparseSolver_get_backend', self)
+
+    @staticmethod
+    def pardiso_diagnostic():
+        """Reports the MKL runtime path or the paths and loader errors from discovery."""
+        return _invoke('torchfea_function_SparseSolver_pardiso_diagnostic')
+
     def solve(self, rhs, initial=None, tolerance=1e-3, maximum_iteration=1500):
         """Solves a vector or column batch, preserving RHS dtype/device for floating inputs."""
         return _invoke('torchfea_function_SparseSolver_solve', self, rhs, initial, tolerance, maximum_iteration)
 
+    backend = property(get_backend)
 
 
 class BaseSurface(_Object):

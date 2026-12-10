@@ -16,6 +16,25 @@ namespace torchfea::cpp
         return SparseSolver::adopt(output);
     }
 
+    std::string SparseSolver::pardiso_diagnostic()
+    {
+        return detail::read_string(
+            [&](char *p_buffer, size_t p_capacity, size_t *p_required)
+            {
+                return torchfea_function_SparseSolver_pardiso_diagnostic(p_buffer, p_capacity, p_required);
+            });
+    }
+
+    std::string SparseSolver::get_backend() const
+    {
+        return detail::read_string(
+            [&](char *p_buffer, size_t p_capacity, size_t *p_required)
+            {
+                return torchfea_function_SparseSolver_get_backend(
+                    this->native_handle(), p_buffer, p_capacity, p_required);
+            });
+    }
+
     void SparseSolver::factorize() const
     {
         detail::check(torchfea_function_SparseSolver_factorize(this->native_handle()));

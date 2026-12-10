@@ -1,5 +1,6 @@
 #include "solver/sparse_solver.h"
 
+#include <cstdlib>
 #include <stdexcept>
 
 namespace
@@ -36,7 +37,7 @@ namespace
     }
 
     /// Checks a vector and a block solve with one reusable factorization.
-    void test_direct(const std::string &p_backend)
+    void test_direct(const std::string &p_backend, const std::string &p_expected_backend = {})
     {
         const auto opts = torch::TensorOptions().dtype(torch::kFloat64);
         const auto indices = torch::tensor({{0, 0, 0, 1, 1}, {0, 0, 1, 0, 1}}, torch::kLong);
@@ -46,6 +47,15 @@ namespace
         const auto expected = torch::tensor({{1., 1.}, {0., 1.}}, opts);
         TORCH_CHECK(factors.solve(torch::empty({2, 0}, opts)).size(1) == 0);
         factors.factorize();
+        if (!p_expected_backend.empty())
+        {
+            TORCH_CHECK(factors.backend() == p_expected_backend, factors.backend(), "; ",
+                        torchfea::SparseSolver::pardiso_diagnostic());
+        }
+        if (p_backend == "pardiso")
+        {
+            TORCH_CHECK(factors.backend() == "pardiso");
+        }
         TORCH_CHECK(torch::allclose(factors.solve(rhs), expected));
         TORCH_CHECK(torch::allclose(factors.solve(rhs.select(1, 0).to(torch::kFloat)),
                                     expected.select(1, 0).to(torch::kFloat)));
@@ -129,15 +139,24 @@ int main(int p_argc, char **p_argv)
         if (std::string(p_argv[1]) == "missing-pardiso")
         {
             test_missing_pardiso();
-            test_direct("auto");
+            test_direct("auto", "sparselu");
             return 0;
         }
         test_direct(p_argv[1]);
         return 0;
     }
     test_csr_from_coo();
-    test_direct("auto");
-    test_direct("scipy");
+    const auto require_pardiso = std::getenv("TORCHFEA_REQUIRE_PARDISO");
+    if (require_pardiso && std::string(require_pardiso) == "1")
+    {
+        test_direct("pardiso", "pardiso");
+        test_direct("auto", "pardiso");
+    }
+    else
+    {
+        test_direct("auto");
+    }
+    test_direct("scipy", "sparselu");
     test_sparse_lu_types();
     test_sparse_lu_scaled_stiffness();
     test_cg();

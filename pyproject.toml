@@ -8,7 +8,10 @@ version = "2.0.0"
 description = "Finite-element models, static solving and adjoint sensitivities through the TorchFEA C API"
 readme = "README.md"
 requires-python = ">=3.12"
-dependencies = ["torch==2.9.1"]
+dependencies = [
+    "torch==2.9.1",
+    "mkl>=2025.0; (sys_platform == 'win32' and platform_machine == 'AMD64') or (sys_platform == 'linux' and platform_machine == 'x86_64')",
+]
 
 [tool.setuptools.packages.find]
 where = ["python"]

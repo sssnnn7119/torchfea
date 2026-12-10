@@ -16,6 +16,9 @@
 原生任务编译内核、C API、C++/Python 封装和示例，运行 CTest。
 随后复用该构建目录检查 strict 和默认 editable 安装，确认动态库位于导入包内，
 并在两种安装方式下运行完整 Python 绑定测试。
+Windows/Linux x86_64 原生任务安装 MKL，并强制验证 `auto` 和显式 `pardiso`
+实际选用 PARDISO，而不是仅验证回退求解成功。wheel 的独立安装测试同样验证
+运行库自动发现、多右端项、float32 回退，以及显式缺失 MKL 时的诊断。
 wheel 从同一个 sdist 构建，修复依赖后在独立环境验证包内动态库加载和自动微分。
 LibTorch 由 `torch` 依赖提供，不再打包一份相同运行库。wheel 使用 `py3-none-平台`
 标签；这里验证 Python 3.12，PyTorch 自身仍须支持使用者的 Python 版本。
@@ -25,7 +28,8 @@ LibTorch 由 `torch` 依赖提供，不再打包一份相同运行库。wheel �
 Linux x86_64、Linux ARM64 和 Windows x86_64 额外使用 `torch==2.9.1+cu128`
 测试。任务下载 CPU 构建任务产出的原始 wheel，用 `--no-index --no-deps` 安装，
 检查 Torch 确为 CUDA 12.8 构建、加载的是包内动态库，然后运行完整的
-`tests/python/test_bindings.py`，覆盖静力求解、自动微分、灵敏度和归档。
+`tests/python/test_bindings.py`，覆盖静力求解、自动微分、灵敏度和归档；
+x86_64 还运行 `tests/python/test_pardiso.py` 验证 MKL 与 CUDA 版 Torch 共存。
 此过程不重新编译 TorchFEA，验证同一份发布包可以搭配 CPU/CUDA 两种 Torch。
 [官方 CUDA wheel 列表](https://download.pytorch.org/whl/cu128/torch/)
 

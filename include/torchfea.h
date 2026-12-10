@@ -3134,6 +3134,25 @@ extern "C"
     TORCHFEA_API torchfea_status
     torchfea_function_SparseSolver_factorize(const torchfea_handle_sparse_solver *p_solver);
 
+    /// Returns the configured backend before factorization and actual backend afterwards.
+    ///
+    /// @param[in] p_solver Required live sparse solver.
+    /// @param[out] p_buffer UTF-8 buffer, or NULL for a length query.
+    /// @param[in] p_capacity Buffer capacity in bytes.
+    /// @param[out] p_required Required capacity including the terminator.
+    /// @return TORCHFEA_OK on success, otherwise a translated error status.
+    TORCHFEA_API torchfea_status torchfea_function_SparseSolver_get_backend(
+        const torchfea_handle_sparse_solver *p_solver, char *p_buffer, size_t p_capacity, size_t *p_required);
+
+    /// Reports the MKL runtime path or the paths and loader errors from discovery.
+    ///
+    /// @param[out] p_buffer UTF-8 buffer, or NULL for a length query.
+    /// @param[in] p_capacity Buffer capacity in bytes.
+    /// @param[out] p_required Required capacity including the terminator.
+    /// @return TORCHFEA_OK on success, otherwise a translated error status.
+    TORCHFEA_API torchfea_status torchfea_function_SparseSolver_pardiso_diagnostic(
+        char *p_buffer, size_t p_capacity, size_t *p_required);
+
     /// Solves a vector or column batch, preserving RHS dtype/device for floating inputs.
     ///
     /// @param[in] p_solver Live sparse solver.

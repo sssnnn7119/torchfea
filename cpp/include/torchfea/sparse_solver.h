@@ -39,6 +39,16 @@ namespace torchfea::cpp
                                      int64_t p_size,
                                      const std::string &p_backend = "auto");
 
+        /// Reports the MKL runtime path or the paths and loader errors from discovery.
+        ///
+        /// @return Independent value or retained object reference.
+        static std::string pardiso_diagnostic();
+
+        /// Returns the configured backend before factorization and actual backend afterwards.
+        ///
+        /// @return Independent value or retained object reference.
+        std::string get_backend() const;
+
         /// Prepares reusable direct factors.
         ///
         void factorize() const;

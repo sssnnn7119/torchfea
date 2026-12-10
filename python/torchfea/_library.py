@@ -12,6 +12,7 @@ import threading
 import torch
 
 from ._signatures import HANDLE_META, OPTION_FIELDS, SIGNATURES
+from ._runtime import prepare_runtime
 
 
 class Dtype(IntEnum):
@@ -148,10 +149,11 @@ def load_library(p_path=None):
             if p_path is not None and os.path.realpath(os.fspath(p_path)) != os.path.realpath(_library._name):
                 raise RuntimeError('Select the C API library before creating TorchFEA objects.')
             return _library
+        runtime_directories = prepare_runtime(Path(torch.__file__).resolve().parent)
         errors = []
         for candidate in _candidates(p_path):
             if os.name == 'nt':
-                for directory in (Path(candidate).resolve().parent, Path(torch.__file__).parent / 'lib'):
+                for directory in (Path(candidate).resolve().parent, *runtime_directories):
                     if directory.is_dir():
                         _dll_directories.append(os.add_dll_directory(str(directory)))
             try:

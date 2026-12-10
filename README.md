@@ -89,8 +89,30 @@ requires a compatible GPU and runtime. Use CPU float64 on macOS arm64.
 Direct solves run on CPU, sum duplicate COO entries and reuse a factorization
 for vector or multiple-column right-hand sides. Solutions for floating Tensor
 right-hand sides return to their original device and dtype. PARDISO support is
-compiled for x86 with GCC, Clang and MSVC; the optional MKL runtime is loaded on
-demand, including a search in the active Conda environment.
+compiled for x86 with GCC, Clang and MSVC. Python installations on Windows/Linux
+x86_64 install the MKL runtime dependency automatically. The loader uses the active
+pip, uv or Conda environment, including pip user installations; no PyPardiso package
+is required. ARM targets continue to use Eigen SparseLU.
+
+After updating TorchFEA, an existing environment can install the runtime with
+`python -m pip install mkl`. Restart Python and use float64 before constructing
+the model:
+
+```python
+import torch
+import torchfea as fe
+
+fe.set_default_dtype(torch.float64)
+print(fe.SparseSolver.pardiso_diagnostic())
+# After creating and factorizing a sparse solver:
+# print(solver.backend)  # pardiso, sparselu or cg
+```
+
+Native C++ applications can provide MKL through `VIRTUAL_ENV`, `CONDA_PREFIX`,
+`MKLROOT`, the Windows `PATH`, or the system loader. `PYPARDISO_MKL_RT` explicitly
+selects one runtime file and must be set before the first sparse factorization.
+An invalid explicit path reports its loader error when PARDISO is requested;
+`auto` still falls back to SparseLU. Float32 and complex matrices also use SparseLU.
 
 ## Quick start: INP model and static solve
 
