@@ -35,6 +35,9 @@ Linux x86_64、Linux ARM64 和 Windows x86_64 额外使用 `torch==2.9.1+cu128`
 `tests/python/test_bindings.py`，覆盖静力求解、自动微分、灵敏度和归档；
 x86_64 还运行 `tests/python/test_pardiso.py` 验证 MKL 与 CUDA 版 Torch 共存。
 此过程不重新编译 TorchFEA，验证同一份发布包可以搭配 CPU/CUDA 两种 Torch。
+另用 CUDA 版 Torch 的头文件和预编译库编译、运行一个小型 C++ 程序，
+指定不存在的 `nvcc` 路径并检查未启用 CUDA 编译语言，验证构建不依赖本机 CUDA Toolkit。
+程序检查 CPU 运算及 CUDA 后端注册；发现可用 GPU 时还执行一次 CUDA 运算。
 [官方 CUDA wheel 列表](https://download.pytorch.org/whl/cu128/torch/)
 
 这些普通 runner 没有 GPU，验证的是 CUDA 版 Torch 的安装、加载和 CPU 执行兼容性。

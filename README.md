@@ -82,8 +82,12 @@ C API and preserve live Tensor graphs.
 
 CMake builds libzip and zlib from `thirdparty/` and uses the vendored Eigen and
 cKDTree sources. See [dependency sources, versions and licenses](thirdparty/README.md).
-On Linux, CMake can link the prebuilt libraries of a CUDA-enabled PyTorch
-installation without requiring `nvcc` on the build machine. CUDA execution
+On Linux and Windows, CMake links the prebuilt libraries of a CUDA-enabled Python
+PyTorch installation without requiring a CUDA toolkit or `nvcc` on the build machine.
+On Windows, use MSVC or clang-cl and select **RelWithDebInfo** (the VS Code default)
+or **Release** with a release PyTorch wheel. A true Debug build requires a matching
+Debug LibTorch SDK; see [PyTorch's ABI requirements](https://docs.pytorch.org/cppdocs/installing.html).
+CUDA execution
 requires a compatible GPU and runtime. Use CPU float64 on macOS arm64.
 
 ### Sparse solver backends

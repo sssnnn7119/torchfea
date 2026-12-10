@@ -3,6 +3,18 @@
     "cmake.preConfigureTask": "TorchFEA: Select Python for CMake",
     "cmake.cacheInit": "${workspaceFolder}/.vscode/python.cmake",
     "cmake.configureOnOpen": true,
+    "cmake.defaultVariants": {
+        "buildType": {
+            "default": "reldeb",
+            "description": "Build configuration",
+            "choices": {
+                "reldeb": { "short": "RelWithDebInfo", "buildType": "RelWithDebInfo" },
+                "release": { "short": "Release", "buildType": "Release" },
+                "debug": { "short": "Debug", "buildType": "Debug" },
+                "minsize": { "short": "MinSizeRel", "buildType": "MinSizeRel" }
+            }
+        }
+    },
     "cmake.debugConfig": {
         "cwd": "${workspaceFolder}",
         "externalConsole": false,
