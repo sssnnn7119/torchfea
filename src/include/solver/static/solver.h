@@ -38,6 +38,12 @@ namespace torchfea
         /// @param[in] p_data Tagged solver attributes.
         /// @return The static solver with its archived iteration and continuation settings.
         static std::shared_ptr<StaticImplicitSolver> _deserialize(const c10::IValue &p_data);
+
+        /// Returns the backend used by the most recent Newton linear solve.
+        ///
+        /// @return not_run before a Newton linear solve; otherwise pardiso, sparselu or cg.
+        std::string linear_solver_backend() const;
+
         /// Advances the static load and stores the last accepted equilibrium state.
         ///
         /// @param[in] p_GC0 Initial reduced coordinates [n_free]. An undefined tensor selects the
@@ -131,6 +137,9 @@ namespace torchfea
         double m_maximum_step_length = 1e10;
         /// Consecutive previous step factors below 0.1 used to select the linear backend.
         int64_t m_low_alpha_count = 0;
+        /// Actual backend used by the most recent Newton linear solve; transient, not archived.
+        std::string m_linear_solver_backend = "not_run";
+
         /// Detaches tensor handles reachable from one model or result, preserving storage aliases.
         ///
         /// @tparam T Root model or result type.

@@ -114,6 +114,13 @@ print(fe.SparseSolver.pardiso_diagnostic())
 # print(solver.backend)  # pardiso, sparselu or cg
 ```
 
+The Newton iteration table reports the actual backend in its `backend` column.
+For a static solver, `solver.linear_solver_backend` returns the most recent Newton
+linear backend, or `not_run` before a linear solve. The Python pressure example
+also prints the Python executable, loaded TorchFEA library and MKL diagnostic.
+Automatic fallback reports its first runtime or factorization failure even when
+TorchFEA logging has not been enabled.
+
 Native C++ applications can provide MKL through `VIRTUAL_ENV`, `CONDA_PREFIX`,
 `MKLROOT`, the Windows `PATH`, or the system loader. `PYPARDISO_MKL_RT` explicitly
 selects one runtime file and must be set before the first sparse factorization.

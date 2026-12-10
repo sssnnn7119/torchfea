@@ -85,11 +85,17 @@ namespace torchfea
         restore("maximum_cutbacks", solver->m_maximum_cutbacks);
         return solver;
     }
+    std::string StaticImplicitSolver::linear_solver_backend() const
+    {
+        return this->m_linear_solver_backend;
+    }
+
     std::shared_ptr<BaseResult> StaticImplicitSolver::solve(const torch::Tensor &p_GC0,
                                                             const bool p_need_jacobian)
     {
         const auto t0 = seconds();
         TORCH_CHECK(this->m_assembly, "Solver must be initialized before solve.");
+        this->m_linear_solver_backend = "not_run";
         const auto GC0 = p_GC0.defined() ? p_GC0 : this->m_assembly->_RGC2GC(this->m_RGC);
         log_message(LogLevel::info, "------------------------ FEA Start ------------------------");
         auto solve_output = [&] {
@@ -317,9 +323,10 @@ namespace torchfea
                 << std::setw(8) << alpha << std::setw(8) << t4 - t00 << std::scientific << std::setprecision(4)
                 << std::setw(15) << current_energy << std::setw(15) << delta_energy << std::setw(15) << error
                 << std::fixed << std::setprecision(2) << std::setw(10) << t2 - t1 << std::setw(10) << t3 - t2
-                << std::setw(10) << t4 - t3 << std::setw(10) << t4 - t1;
+                << std::setw(10) << t4 - t3 << std::setw(10) << t4 - t1
+                << std::setw(10) << this->m_linear_solver_backend;
             std::cout << "    iter   alpha   total         energy   delta_energy          error"
-                         "     Ktime    linear    search      step\n"
+                         "     Ktime    linear    search      step   backend\n"
                       << row.str() << '\n' << std::flush;
             time_items["assemble"].push_back(t2 - t1);
             time_items["linear"].push_back(t3 - t2);
@@ -329,7 +336,7 @@ namespace torchfea
                 ", alpha:", alpha, ", total_time:", t4 - t00, std::scientific, std::setprecision(4),
                 ", energy:", current_energy, ", delta_energy:", delta_energy, ", error:", error,
                 std::fixed, std::setprecision(2), ", Ktime:", t2 - t1, ", linear:", t3 - t2,
-                ", search:", t4 - t3, ", step:", t4 - t1));
+                ", search:", t4 - t3, ", step:", t4 - t1, ", backend:", this->m_linear_solver_backend));
             if ((dGC.abs().max().item<double>() < p_tol_error &&
                  R.abs().max().item<double>() < p_tol_error) ||
                 R.abs().max().item<double>() < 1e-6)
@@ -386,6 +393,7 @@ namespace torchfea
         {
             auto solver = SparseSolver::from_coo(p_K_indices, K_values_preconditioned, p_R.numel());
             dx = solver.solve(R_preconditioned);
+            this->m_linear_solver_backend = solver.backend();
             this->m_low_alpha_count = 0;
         }
         else
@@ -394,6 +402,7 @@ namespace torchfea
                 this->m_low_alpha_count > 0 ? std::pair{1e-5, 3000} : std::pair{1e-3, 1200};
             auto solver = SparseSolver::from_coo(p_K_indices, K_values_preconditioned, p_R.numel(), "cg");
             dx = solver.solve(R_preconditioned, x0, tol, max_iter);
+            this->m_linear_solver_backend = solver.backend();
         }
         const auto result = dx.to(p_R.scalar_type()) / diag;
         return result;

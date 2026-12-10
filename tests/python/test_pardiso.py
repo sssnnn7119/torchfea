@@ -1,4 +1,5 @@
 """Require real MKL PARDISO on supported x86_64 Python installations."""
+import ctypes
 import os
 from pathlib import Path
 import platform
@@ -86,6 +87,13 @@ def check_threading_runtime():
     layer = os.environ.get('MKL_THREADING_LAYER') or 'TBB'
     diagnostic = fe.SparseSolver.pardiso_diagnostic()
     assert f'threading={layer}' in diagnostic, diagnostic
+    # Query MKL itself: a diagnostic label alone cannot distinguish TBB (4) from GNU (3).
+    runtime = ctypes.CDLL(os.environ['PYPARDISO_MKL_RT'])
+    get_layer = runtime.MKL_Set_Threading_Layer
+    get_layer.argtypes = [ctypes.c_int]
+    get_layer.restype = ctypes.c_int
+    actual = get_layer(-1)  # Invalid selection queries the current layer without changing it.
+    assert actual == {'TBB': 4, 'SEQUENTIAL': 1}[layer], (actual, diagnostic)
     assert os.environ.get('KMP_DUPLICATE_LIB_OK') == 'FALSE'
 
 

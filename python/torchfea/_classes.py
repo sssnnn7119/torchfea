@@ -226,6 +226,10 @@ class StaticImplicitSolver(BaseSolver):
         """Binds a previously initialized assembly and creates fresh initial solver coordinates."""
         return _invoke('torchfea_function_StaticImplicitSolver_initialize', self, assembly)
 
+    def get_linear_solver_backend(self):
+        """Returns the actual backend used by the most recent Newton linear solve, or not_run."""
+        return _invoke('torchfea_function_StaticImplicitSolver_get_linear_solver_backend', self)
+
     def solve(self, gc0=None, need_jacobian=False):
         """Solves using an initialized assembly; controller.solve also assigns model hashes."""
         return _invoke('torchfea_function_StaticImplicitSolver_solve', self, gc0, need_jacobian)
@@ -250,6 +254,7 @@ class StaticImplicitSolver(BaseSolver):
         """Computes the detached total design gradient through synchronous apply and objective callbacks."""
         return _special_call('torchfea_function_StaticImplicitSolver_get_jacobian_sensitivity_multistep', self, results, design_vars, load_names, apply, objective)
 
+    linear_solver_backend = property(get_linear_solver_backend)
 
 
 class WorkCondition(Serializable):

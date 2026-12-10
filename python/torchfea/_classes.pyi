@@ -264,6 +264,10 @@ class StaticImplicitSolver(BaseSolver):
         """Binds a previously initialized assembly and creates fresh initial solver coordinates."""
         ...
 
+    def get_linear_solver_backend(self) -> str:
+        """Returns the actual backend used by the most recent Newton linear solve, or not_run."""
+        ...
+
     def solve(self, gc0: torch.Tensor | None = None, need_jacobian: bool = False) -> StaticResult:
         """Solves using an initialized assembly; controller.solve also assigns model hashes."""
         ...
@@ -286,6 +290,11 @@ class StaticImplicitSolver(BaseSolver):
 
     def get_jacobian_sensitivity_multistep(self, results: Sequence[StaticResult], design_vars: torch.Tensor, load_names: Sequence[str], apply: Callable[[Assembly, torch.Tensor], None], objective: Callable[[list[StaticResult], Assembly], torch.Tensor]) -> torch.Tensor:
         """Computes the detached total design gradient through synchronous apply and objective callbacks."""
+        ...
+
+    @property
+    def linear_solver_backend(self) -> str:
+        """Returns the actual backend used by the most recent Newton linear solve, or not_run."""
         ...
 
 

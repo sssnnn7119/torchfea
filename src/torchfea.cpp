@@ -4024,6 +4024,17 @@ torchfea_status torchfea_function_StaticImplicitSolver_initialize(
         });
 }
 
+torchfea_status torchfea_function_StaticImplicitSolver_get_linear_solver_backend(
+    const torchfea_handle_static_implicit_solver *p_solver, char *p_buffer,
+    const size_t p_capacity, size_t *p_required)
+{
+    return guard([&]
+    {
+        copy_string(object<torchfea::StaticImplicitSolver>(p_solver)->linear_solver_backend(),
+                    p_buffer, p_capacity, p_required);
+    });
+}
+
 torchfea_status torchfea_function_StaticImplicitSolver_solve(
     const torchfea_handle_static_implicit_solver *p_solver,
     const torchfea_handle_tensor *p_gc0,

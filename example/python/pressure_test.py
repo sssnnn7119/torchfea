@@ -17,6 +17,11 @@ def main():
     Path(sensitivity_path).parent.mkdir(parents=True, exist_ok=True)
     device = sys.argv[4] if len(sys.argv) > 4 else "cpu"
     fe.set_default_dtype(torch.float64)
+    print(f"Python: {sys.executable}", flush=True)
+    print(f"Torch: {torch.__version__}; device: {device}; dtype: {torch.get_default_dtype()}", flush=True)
+    print(f"TorchFEA Python: {fe.__file__}", flush=True)
+    print(f"TorchFEA native library: {fe.load_library()._name}", flush=True)
+    print(fe.SparseSolver.pardiso_diagnostic(), flush=True)
 
     deck = fe.FeaInp()
     deck.read_inp(input_path)
@@ -43,7 +48,10 @@ def main():
 
     controller.initialize()
     controller.change_device(device)
-    result = controller.solve(initialize=False)
+    try:
+        result = controller.solve(initialize=False)
+    finally:
+        print(f"Last Newton linear solver backend: {solver.linear_solver_backend}", flush=True)
     print(f"Converged: {'yes' if result.converged else 'no'}")
     if not result.converged:
         return 1

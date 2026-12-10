@@ -22,6 +22,7 @@ Windows/Linux x86_64 原生任务安装 MKL，并强制验证 `auto` 和显式 `
 另在独立进程中交替执行 40 次 PyTorch 运算、自动微分和 PARDISO 分解求解，
 关闭 OpenMP 重复加载豁免，检查默认 TBB 线程层及显式 SEQUENTIAL 配置，
 覆盖 Windows 延迟触发的 OpenMP 运行库冲突。
+测试直接查询 MKL 的实际线程层编号，避免仅凭诊断字符串误判 TBB/GNU。
 wheel 从同一个 sdist 构建，修复依赖后在独立环境验证包内动态库加载和自动微分。
 LibTorch 由 `torch` 依赖提供，不再打包一份相同运行库。wheel 使用 `py3-none-平台`
 标签；这里验证 Python 3.12，PyTorch 自身仍须支持使用者的 Python 版本。

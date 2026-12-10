@@ -17,6 +17,16 @@ namespace torchfea::cpp
     {
     }
 
+    std::string StaticImplicitSolver::get_linear_solver_backend() const
+    {
+        return detail::read_string(
+            [&](char *p_buffer, size_t p_capacity, size_t *p_required)
+            {
+                return torchfea_function_StaticImplicitSolver_get_linear_solver_backend(
+                    this->native_handle(), p_buffer, p_capacity, p_required);
+            });
+    }
+
     void StaticImplicitSolver::get_jacobian(const StaticResult &p_result,
                                             const std::vector<std::string> &p_load_names) const
     {

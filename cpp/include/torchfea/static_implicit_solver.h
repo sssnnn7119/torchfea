@@ -33,6 +33,11 @@ namespace torchfea::cpp
         /// @return C++ reference retaining the native object.
         static StaticImplicitSolver retain(const torchfea_handle_static_implicit_solver *p_handle);
 
+        /// Returns the actual backend used by the most recent Newton linear solve, or not_run.
+        ///
+        /// @return Independent value or retained object reference.
+        std::string get_linear_solver_backend() const;
+
         /// Computes equilibrium displacement derivatives with respect to load parameters.
         ///
         /// @param[in] p_result Borrowed model reference; registrations retain their own native ownership.

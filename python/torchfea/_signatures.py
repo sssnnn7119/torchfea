@@ -642,6 +642,13 @@ SIGNATURES = {'torchfea_function_Runtime_set_default_dtype': [('torchfea_dtype',
  'torchfea_function_StaticImplicitSolver_initialize': [('const torchfea_handle_static_implicit_solver *',
                                                         'p_solver'),
                                                        ('const torchfea_handle_assembly *', 'p_assembly')],
+ 'torchfea_function_StaticImplicitSolver_get_linear_solver_backend': [('const '
+                                                                       'torchfea_handle_static_implicit_solver '
+                                                                       '*',
+                                                                       'p_solver'),
+                                                                      ('char *', 'p_buffer'),
+                                                                      ('size_t', 'p_capacity'),
+                                                                      ('size_t *', 'p_required')],
  'torchfea_function_StaticImplicitSolver_solve': [('const torchfea_handle_static_implicit_solver *',
                                                    'p_solver'),
                                                   ('const torchfea_handle_tensor *', 'p_gc0'),

@@ -233,7 +233,7 @@ namespace torchfea
                     return;
                 }
                 // MKL_THREADING_TBB from the public SDL ABI; no MKL SDK is needed to build.
-                constexpr int tbb_threading = 3;
+                constexpr int tbb_threading = 4;
                 using SetThreadingLayer = int (*)(int);
 #ifdef _WIN32
                 const auto set_layer = reinterpret_cast<SetThreadingLayer>(
@@ -663,6 +663,12 @@ namespace torchfea
                     std::string(c10::toString(this->m_matrix.scalar_type())) + "). " +
                     SparseSolver::pardiso_diagnostic());
             }
+#ifdef TORCHFEA_X86_PARDISO
+            else if (this->m_matrix.scalar_type() == at::kDouble && !pardiso_runtime().m_runtime)
+            {
+                TORCH_WARN_ONCE("Using Eigen SparseLU instead of PARDISO. ", SparseSolver::pardiso_diagnostic());
+            }
+#endif
         }
         std::unique_ptr<DirectFactors> factors;
         switch (sparse_lu_dtype(this->m_matrix.scalar_type()))
@@ -686,6 +692,7 @@ namespace torchfea
         }
         log_message(LogLevel::warning, c10::str("PARDISO failed, retrying this matrix with Eigen::SparseLU: ",
                                               p_error.what()));
+        TORCH_WARN_ONCE("PARDISO failed, retrying this matrix with Eigen::SparseLU: ", p_error.what());
         this->m_backend = Backend::scipy;
     }
 

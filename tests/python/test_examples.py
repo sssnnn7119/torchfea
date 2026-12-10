@@ -34,6 +34,11 @@ def main():
                 raise RuntimeError(f'Example {command} exited with {completed.returncode}.\n'
                                    f'stdout:\n{completed.stdout}\nstderr:\n{completed.stderr}')
             assert 'Converged: yes' in completed.stdout
+            assert re.search(r'\bstep\s+backend\b', completed.stdout), completed.stdout
+            if command[0] == sys.executable:
+                assert 'TorchFEA native library:' in completed.stdout, completed.stdout
+                backend = re.search(r'Last Newton linear solver backend: (\S+)', completed.stdout)
+                assert backend and backend[1] in ('pardiso', 'sparselu'), completed.stdout
             rotation = float(re.search(r'Head reference-point rotation about y: (\S+) rad', completed.stdout)[1])
             with csv_path.open(newline='') as source:
                 reader = csv.DictReader(source)

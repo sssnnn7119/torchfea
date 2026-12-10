@@ -2877,6 +2877,17 @@ extern "C"
     TORCHFEA_API torchfea_status torchfea_function_StaticImplicitSolver_initialize(
         const torchfea_handle_static_implicit_solver *p_solver, const torchfea_handle_assembly *p_assembly);
 
+    /// Returns the actual backend used by the most recent Newton linear solve, or not_run.
+    ///
+    /// @param[in] p_solver Required live static solver.
+    /// @param[out] p_buffer UTF-8 buffer, or NULL for a length query.
+    /// @param[in] p_capacity Buffer capacity in bytes.
+    /// @param[out] p_required Required capacity including the terminator.
+    /// @return TORCHFEA_OK on success, otherwise a translated error status.
+    TORCHFEA_API torchfea_status torchfea_function_StaticImplicitSolver_get_linear_solver_backend(
+        const torchfea_handle_static_implicit_solver *p_solver, char *p_buffer,
+        size_t p_capacity, size_t *p_required);
+
     /// Solves using an initialized assembly; controller.solve also assigns model hashes.
     ///
     /// Inspect StaticResult_get_converged() even when this call returns TORCHFEA_OK.
