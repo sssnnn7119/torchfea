@@ -75,6 +75,8 @@ extern "C"
     typedef struct torchfea_handle_model torchfea_handle_reference_point;
     /// Retained opaque BaseElement handle; registrations share native ownership.
     typedef struct torchfea_handle_model torchfea_handle_base_element;
+    /// Retained opaque Element3D handle; registrations share native ownership.
+    typedef struct torchfea_handle_model torchfea_handle_element_3d;
     /// Retained opaque MaterialsBase handle; registrations share native ownership.
     typedef struct torchfea_handle_model torchfea_handle_materials_base;
     /// Retained opaque BaseLoad handle; registrations share native ownership.
@@ -3273,6 +3275,264 @@ extern "C"
     /// diagnostics.
     TORCHFEA_API torchfea_status torchfea_function_StaticResult_get_total_time(
         const torchfea_handle_static_result *p_result, double *p_out_seconds);
+
+    /// Reports the number of registered element entries.
+    ///
+    /// @param[in] p_part Required live part.
+    /// @param[out] p_out_count Required output; registered element count, or zero on failure.
+    /// @return TORCHFEA_OK on success; otherwise a status with thread-local diagnostics.
+    TORCHFEA_API torchfea_status torchfea_function_Part_get_element_count(const torchfea_handle_part *p_part,
+                                                                          size_t *p_out_count);
+
+    /// Copies a registered element name in registration order.
+    ///
+    /// @param[in] p_part Required live part.
+    /// @param[in] p_index Zero-based index in registration order.
+    /// @param[out] p_buffer UTF-8 destination; NULL with zero capacity queries the required size.
+    /// @param[in] p_capacity Destination capacity in bytes.
+    /// @param[out] p_required Required byte count including NUL.
+    /// @return TORCHFEA_OK on success; otherwise a status with thread-local diagnostics.
+    TORCHFEA_API torchfea_status torchfea_function_Part_get_element_name(const torchfea_handle_part *p_part,
+                                                                         size_t p_index,
+                                                                         char *p_buffer,
+                                                                         size_t p_capacity,
+                                                                         size_t *p_required);
+
+    /// Reports the number of registered node-set entries.
+    ///
+    /// @param[in] p_part Required live part.
+    /// @param[out] p_out_count Required output; registered node-set count, or zero on failure.
+    /// @return TORCHFEA_OK on success; otherwise a status with thread-local diagnostics.
+    TORCHFEA_API torchfea_status torchfea_function_Part_get_node_set_count(const torchfea_handle_part *p_part,
+                                                                           size_t *p_out_count);
+
+    /// Copies a registered node-set name in registration order.
+    ///
+    /// @param[in] p_part Required live part.
+    /// @param[in] p_index Zero-based index in registration order.
+    /// @param[out] p_buffer UTF-8 destination; NULL with zero capacity queries the required size.
+    /// @param[in] p_capacity Destination capacity in bytes.
+    /// @param[out] p_required Required byte count including NUL.
+    /// @return TORCHFEA_OK on success; otherwise a status with thread-local diagnostics.
+    TORCHFEA_API torchfea_status torchfea_function_Part_get_node_set_name(const torchfea_handle_part *p_part,
+                                                                          size_t p_index,
+                                                                          char *p_buffer,
+                                                                          size_t p_capacity,
+                                                                          size_t *p_required);
+
+    /// Reports the number of registered element-set entries.
+    ///
+    /// @param[in] p_part Required live part.
+    /// @param[out] p_out_count Required output; registered element-set count, or zero on failure.
+    /// @return TORCHFEA_OK on success; otherwise a status with thread-local diagnostics.
+    TORCHFEA_API torchfea_status
+    torchfea_function_Part_get_element_set_count(const torchfea_handle_part *p_part, size_t *p_out_count);
+
+    /// Copies a registered element-set name in registration order.
+    ///
+    /// @param[in] p_part Required live part.
+    /// @param[in] p_index Zero-based index in registration order.
+    /// @param[out] p_buffer UTF-8 destination; NULL with zero capacity queries the required size.
+    /// @param[in] p_capacity Destination capacity in bytes.
+    /// @param[out] p_required Required byte count including NUL.
+    /// @return TORCHFEA_OK on success; otherwise a status with thread-local diagnostics.
+    TORCHFEA_API torchfea_status
+    torchfea_function_Part_get_element_set_name(const torchfea_handle_part *p_part,
+                                                size_t p_index,
+                                                char *p_buffer,
+                                                size_t p_capacity,
+                                                size_t *p_required);
+
+    /// Reports the number of registered surface-set entries.
+    ///
+    /// @param[in] p_part Required live part.
+    /// @param[out] p_out_count Required output; registered surface-set count, or zero on failure.
+    /// @return TORCHFEA_OK on success; otherwise a status with thread-local diagnostics.
+    TORCHFEA_API torchfea_status
+    torchfea_function_Part_get_surface_set_count(const torchfea_handle_part *p_part, size_t *p_out_count);
+
+    /// Copies a registered surface-set name in registration order.
+    ///
+    /// @param[in] p_part Required live part.
+    /// @param[in] p_index Zero-based index in registration order.
+    /// @param[out] p_buffer UTF-8 destination; NULL with zero capacity queries the required size.
+    /// @param[in] p_capacity Destination capacity in bytes.
+    /// @param[out] p_required Required byte count including NUL.
+    /// @return TORCHFEA_OK on success; otherwise a status with thread-local diagnostics.
+    TORCHFEA_API torchfea_status
+    torchfea_function_Part_get_surface_set_name(const torchfea_handle_part *p_part,
+                                                size_t p_index,
+                                                char *p_buffer,
+                                                size_t p_capacity,
+                                                size_t *p_required);
+
+    /// Copies the exterior-surface registry key; the key may be empty.
+    ///
+    /// @param[in] p_part Required live part.
+    /// @param[out] p_buffer UTF-8 destination; NULL with zero capacity queries size.
+    /// @param[in] p_capacity Destination capacity in bytes.
+    /// @param[out] p_required Required byte count including NUL.
+    /// @return TORCHFEA_OK on success; otherwise a status with thread-local diagnostics.
+    TORCHFEA_API torchfea_status torchfea_function_Part_get_exterior_surface(
+        const torchfea_handle_part *p_part, char *p_buffer, size_t p_capacity, size_t *p_required);
+
+    /// Selects the exterior-surface key without replacing any named selection.
+    ///
+    /// @param[in] p_part Required live part.
+    /// @param[in] p_name Required UTF-8 key; surrounding whitespace is removed; empty is allowed.
+    /// @return TORCHFEA_OK on success; otherwise a status with thread-local diagnostics.
+    TORCHFEA_API torchfea_status
+    torchfea_function_Part_set_exterior_surface(const torchfea_handle_part *p_part, const char *p_name);
+
+    /// Reports the three-state enabled flag without changing the work condition.
+    ///
+    /// @param[in] p_object Required live assembly object.
+    /// @param[out] p_out_enabled Required output: -1 for unset, 0 for disabled, 1 for enabled; zero on
+    /// failure.
+    /// @return TORCHFEA_OK on success; otherwise a status with thread-local diagnostics.
+    TORCHFEA_API torchfea_status
+    torchfea_function_BaseObj_get_enabled(const torchfea_handle_base_obj *p_object, int *p_out_enabled);
+
+    /// Copies the shared part registry name associated with the instance.
+    ///
+    /// @param[in] p_instance Required live instance; initialization is not required.
+    /// @param[out] p_buffer UTF-8 destination; NULL with zero capacity queries size.
+    /// @param[in] p_capacity Destination capacity in bytes.
+    /// @param[out] p_required Required byte count including NUL.
+    /// @return TORCHFEA_OK on success; otherwise a status with thread-local diagnostics.
+    TORCHFEA_API torchfea_status torchfea_function_Instance_get_part_name(
+        const torchfea_handle_instance *p_instance, char *p_buffer, size_t p_capacity, size_t *p_required);
+
+    /// Retains the linked part; initialization must have resolved the instance part name.
+    ///
+    /// @param[in] p_instance Required instance linked by assembly initialization.
+    /// @param[out] p_out_part Required output; owned retained part handle, or NULL on failure.
+    /// @return TORCHFEA_OK on success; otherwise a status with thread-local diagnostics.
+    TORCHFEA_API torchfea_status torchfea_function_Instance_get_part(
+        const torchfea_handle_instance *p_instance, torchfea_handle_part **p_out_part);
+
+    /// Copies the instance translation.
+    ///
+    /// @param[in] p_object Required live object of the declared native type.
+    /// @param[out] p_out_tensor Required output; owned Tensor handle, or NULL on failure. Independent [3]
+    /// translation, retaining dtype, device and autograd history.
+    /// @return TORCHFEA_OK on success; otherwise a status with thread-local diagnostics.
+    TORCHFEA_API torchfea_status torchfea_function_Instance_get_translation(
+        const torchfea_handle_instance *p_object, torchfea_handle_tensor **p_out_tensor);
+
+    /// Copies the instance rotation.
+    ///
+    /// @param[in] p_object Required live object of the declared native type.
+    /// @param[out] p_out_tensor Required output; owned Tensor handle, or NULL on failure. Independent [3]
+    /// rotation vector in radians, retaining dtype, device and autograd history.
+    /// @return TORCHFEA_OK on success; otherwise a status with thread-local diagnostics.
+    TORCHFEA_API torchfea_status torchfea_function_Instance_get_rotation(
+        const torchfea_handle_instance *p_object, torchfea_handle_tensor **p_out_tensor);
+
+    /// Copies the instance rotation matrix.
+    ///
+    /// @param[in] p_object Required live object of the declared native type.
+    /// @param[out] p_out_tensor Required output; owned Tensor handle, or NULL on failure. Independent [3, 3]
+    /// rotation matrix, identity for zero rotation, retaining dtype, device and autograd history.
+    /// @return TORCHFEA_OK on success; otherwise a status with thread-local diagnostics.
+    TORCHFEA_API torchfea_status torchfea_function_Instance_get_rotation_matrix(
+        const torchfea_handle_instance *p_object, torchfea_handle_tensor **p_out_tensor);
+
+    /// Copies element labels in connectivity-row order.
+    ///
+    /// @param[in] p_object Required live object of the declared native type.
+    /// @param[out] p_out_tensor Required output; owned Tensor handle, or NULL on failure. Independent integer
+    /// labels [element], in connectivity-row order.
+    /// @return TORCHFEA_OK on success; otherwise a status with thread-local diagnostics.
+    TORCHFEA_API torchfea_status torchfea_function_BaseElement_get_element_labels(
+        const torchfea_handle_base_element *p_object, torchfea_handle_tensor **p_out_tensor);
+
+    /// Copies zero-based element connectivity without exposing writable topology.
+    ///
+    /// @param[in] p_object Required live object of the declared native type.
+    /// @param[out] p_out_tensor Required output; owned Tensor handle, or NULL on failure. Independent integer
+    /// connectivity [element, local_node], using zero-based node rows.
+    /// @return TORCHFEA_OK on success; otherwise a status with thread-local diagnostics.
+    TORCHFEA_API torchfea_status torchfea_function_BaseElement_get_connectivity(
+        const torchfea_handle_base_element *p_object, torchfea_handle_tensor **p_out_tensor);
+
+    /// Copies initialized reference-volume integration weights while retaining their graph.
+    ///
+    /// @param[in] p_object Required live object of the declared native type.
+    /// @param[out] p_out_tensor Required output; owned Tensor handle, or NULL on failure. Reference-volume
+    /// weights [quadrature_point, element], retaining geometry autograd history; initialize first.
+    /// @return TORCHFEA_OK on success; otherwise a status with thread-local diagnostics.
+    TORCHFEA_API torchfea_status torchfea_function_BaseElement_get_gaussian_weights(
+        const torchfea_handle_base_element *p_object, torchfea_handle_tensor **p_out_tensor);
+
+    /// Evaluates integration-point positions in the supplied nodal coordinate frame.
+    ///
+    /// @param[in] p_object Required live object of the declared native type.
+    /// @param[in] p_nodes Required nodal coordinates [node, xyz]; use instance.nodes for global positions.
+    /// @param[out] p_out_tensor Required output; owned Tensor handle, or NULL on failure. Coordinates
+    /// [quadrature_point, element, xyz], in the supplied coordinate frame and tensor options.
+    /// @return TORCHFEA_OK on success; otherwise a status with thread-local diagnostics.
+    TORCHFEA_API torchfea_status
+    torchfea_function_BaseElement_get_gaussian_points(const torchfea_handle_base_element *p_object,
+                                                      const torchfea_handle_tensor *p_nodes,
+                                                      torchfea_handle_tensor **p_out_tensor);
+
+    /// Evaluates the local deformation gradient at integration points.
+    ///
+    /// @param[in] p_object Required live object of the declared native type.
+    /// @param[in] p_displacement Required local nodal displacements [node, xyz]; remove instance placement
+    /// rotation first.
+    /// @param[out] p_out_tensor Required output; owned Tensor handle, or NULL on failure. F
+    /// [quadrature_point, element, spatial_axis, reference_axis]. Part-local frame, current dtype/device and
+    /// autograd history are retained.
+    /// @return TORCHFEA_OK on success; otherwise a status with thread-local diagnostics.
+    TORCHFEA_API torchfea_status
+    torchfea_function_Element3D_get_deformation_gradient(const torchfea_handle_element_3d *p_object,
+                                                         const torchfea_handle_tensor *p_displacement,
+                                                         torchfea_handle_tensor **p_out_tensor);
+
+    /// Evaluates the local reference-volume strain energy density at integration points.
+    ///
+    /// @param[in] p_object Required live object of the declared native type.
+    /// @param[in] p_displacement Required local nodal displacements [node, xyz]; remove instance placement
+    /// rotation first.
+    /// @param[out] p_out_tensor Required output; owned Tensor handle, or NULL on failure. Reference-volume
+    /// energy density [quadrature_point, element]. Part-local frame, current dtype/device and autograd
+    /// history are retained.
+    /// @return TORCHFEA_OK on success; otherwise a status with thread-local diagnostics.
+    TORCHFEA_API torchfea_status
+    torchfea_function_Element3D_get_strain_energy_density(const torchfea_handle_element_3d *p_object,
+                                                          const torchfea_handle_tensor *p_displacement,
+                                                          torchfea_handle_tensor **p_out_tensor);
+
+    /// Evaluates the local first Piola-Kirchhoff stress at integration points.
+    ///
+    /// @param[in] p_object Required live object of the declared native type.
+    /// @param[in] p_displacement Required local nodal displacements [node, xyz]; remove instance placement
+    /// rotation first.
+    /// @param[out] p_out_tensor Required output; owned Tensor handle, or NULL on failure. P
+    /// [quadrature_point, element, spatial_axis, reference_axis], not its transpose. Part-local frame,
+    /// current dtype/device and autograd history are retained.
+    /// @return TORCHFEA_OK on success; otherwise a status with thread-local diagnostics.
+    TORCHFEA_API torchfea_status
+    torchfea_function_Element3D_get_first_piola_stress(const torchfea_handle_element_3d *p_object,
+                                                       const torchfea_handle_tensor *p_displacement,
+                                                       torchfea_handle_tensor **p_out_tensor);
+
+    /// Evaluates the local Cauchy stress at integration points.
+    ///
+    /// @param[in] p_object Required live object of the declared native type.
+    /// @param[in] p_displacement Required local nodal displacements [node, xyz]; remove instance placement
+    /// rotation first.
+    /// @param[out] p_out_tensor Required output; owned Tensor handle, or NULL on failure. Cauchy stress
+    /// [quadrature_point, element, 3, 3]; nonpositive det(F) is rejected. Part-local frame, current
+    /// dtype/device and autograd history are retained.
+    /// @return TORCHFEA_OK on success; otherwise a status with thread-local diagnostics.
+    TORCHFEA_API torchfea_status
+    torchfea_function_Element3D_get_cauchy_stress(const torchfea_handle_element_3d *p_object,
+                                                  const torchfea_handle_tensor *p_displacement,
+                                                  torchfea_handle_tensor **p_out_tensor);
+
 
 #ifdef __cplusplus
 }  // extern "C"

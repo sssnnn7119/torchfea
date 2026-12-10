@@ -25,11 +25,11 @@ namespace torchfea
         /// Reads allowed relative-motion direction.
         ///
         /// @return View of the stored allowed relative-motion direction.
-        torch::Tensor free_direction() const;
+        torch::Tensor get_free_direction() const;
         /// Updates allowed relative-motion direction.
         ///
         /// @param[in] p_value New allowed relative-motion direction.
-        void free_direction(const torch::Tensor &p_value);
+        void set_free_direction(const torch::Tensor &p_value);
 
     private:
         /// Projects motion onto the penalized components.

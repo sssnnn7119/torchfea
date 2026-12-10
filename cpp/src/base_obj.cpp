@@ -3,6 +3,13 @@
 
 namespace torchfea::cpp
 {
+    std::optional<bool> BaseObj::get_enabled() const
+    {
+        int output{};
+        detail::check(torchfea_function_BaseObj_get_enabled(this->native_handle(), &output));
+        return output < 0 ? std::optional<bool>{} : std::optional<bool>{output != 0};
+    }
+
     void BaseObj::set_enabled(std::optional<bool> p_enabled) const
     {
         detail::check(torchfea_function_BaseObj_set_enabled(this->native_handle(),

@@ -14,6 +14,7 @@ namespace torchfea::cpp
     class Instance;
     class ReferencePoint;
     class BaseElement;
+    class Element3D;
     class MaterialsBase;
     class BaseLoad;
     class ContinuousLoad;

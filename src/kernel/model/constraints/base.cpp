@@ -19,7 +19,7 @@ namespace torchfea
                                                           bool p_if_onlyforce) const
     {
         const auto R = torch::sparse_coo_tensor(torch::empty({1, 0}, torch::kLong), torch::empty({0}),
-                                                {this->assembly()->m_RGC_list_indexStart.back()});
+                                                {this->get_assembly()->m_RGC_list_indexStart.back()});
         if (p_if_onlyforce)
         {
             return {R};

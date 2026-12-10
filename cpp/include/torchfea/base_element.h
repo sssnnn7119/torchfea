@@ -28,6 +28,11 @@ namespace torchfea::cpp
         /// @return C++ reference retaining the native object.
         static BaseElement retain(const torchfea_handle_base_element *p_handle);
 
+        /// Copies zero-based element connectivity without exposing writable topology.
+        ///
+        /// @return Independent Tensor snapshot retaining its dtype, device and autograd history.
+        torch::Tensor get_connectivity() const;
+
         /// Retains the assigned density Tensor.
         ///
         /// @return Live Tensor output sharing native storage and autograd history.
@@ -37,6 +42,22 @@ namespace torchfea::cpp
         ///
         /// @param[in] p_density Live Tensor data; storage and autograd history are retained during the call.
         void set_density(const torch::Tensor &p_density) const;
+
+        /// Copies element labels in connectivity-row order.
+        ///
+        /// @return Independent Tensor snapshot retaining its dtype, device and autograd history.
+        torch::Tensor get_element_labels() const;
+
+        /// Evaluates integration-point positions in the supplied nodal coordinate frame.
+        ///
+        /// @param[in] p_nodes Live Tensor data; storage and autograd history are retained during the call.
+        /// @return Computed Tensor retaining its input dtype, device and autograd history.
+        torch::Tensor get_gaussian_points(const torch::Tensor &p_nodes) const;
+
+        /// Copies initialized reference-volume integration weights while retaining their graph.
+        ///
+        /// @return Independent Tensor snapshot retaining its dtype, device and autograd history.
+        torch::Tensor get_gaussian_weights() const;
 
         /// Retains an assigned material.
         ///

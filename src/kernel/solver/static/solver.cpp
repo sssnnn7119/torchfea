@@ -85,7 +85,7 @@ namespace torchfea
         restore("maximum_cutbacks", solver->m_maximum_cutbacks);
         return solver;
     }
-    std::string StaticImplicitSolver::linear_solver_backend() const
+    std::string StaticImplicitSolver::get_linear_solver_backend() const
     {
         return this->m_linear_solver_backend;
     }
@@ -138,7 +138,7 @@ namespace torchfea
         {
             if (const auto continuous = std::dynamic_pointer_cast<ContinuousLoad>(load))
             {
-                continuous->continuation_factor(p_factor);
+                continuous->set_continuation_factor(p_factor);
             }
         }
     }
@@ -393,7 +393,7 @@ namespace torchfea
         {
             auto solver = SparseSolver::from_coo(p_K_indices, K_values_preconditioned, p_R.numel());
             dx = solver.solve(R_preconditioned);
-            this->m_linear_solver_backend = solver.backend();
+            this->m_linear_solver_backend = solver.get_backend();
             this->m_low_alpha_count = 0;
         }
         else
@@ -402,7 +402,7 @@ namespace torchfea
                 this->m_low_alpha_count > 0 ? std::pair{1e-5, 3000} : std::pair{1e-3, 1200};
             auto solver = SparseSolver::from_coo(p_K_indices, K_values_preconditioned, p_R.numel(), "cg");
             dx = solver.solve(R_preconditioned, x0, tol, max_iter);
-            this->m_linear_solver_backend = solver.backend();
+            this->m_linear_solver_backend = solver.get_backend();
         }
         const auto result = dx.to(p_R.scalar_type()) / diag;
         return result;

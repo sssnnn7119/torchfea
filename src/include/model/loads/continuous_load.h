@@ -15,11 +15,11 @@ namespace torchfea
         /// Accesses the scalar multiplier for this load.
         ///
         /// @return Scalar multiplier applied to the current load response.
-        const std::variant<double, torch::Tensor> &continuation_factor() const;
+        const std::variant<double, torch::Tensor> &get_continuation_factor() const;
         /// Accesses the scalar multiplier for this load.
         ///
         /// @param[in] p_value Scalar multiplier applied to the current load response.
-        void continuation_factor(std::variant<double, torch::Tensor> p_value);
+        void set_continuation_factor(std::variant<double, torch::Tensor> p_value);
         /// Evaluates the external force and its tangent in global coordinates.
         ///
         /// @param[in] p_RGC Full coordinate blocks in assembly order, with nodal blocks [n, 3] and

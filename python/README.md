@@ -90,6 +90,39 @@ release a Python reference without removing registered native objects. Errors
 raise `torchfea.Error` with the original C status in `m_status`. Exceptions from
 apply/objective callbacks retain their original Python type and traceback.
 
+Model inspection and postprocessing use public queries:
+
+```python
+assembly = controller.assembly
+instance = assembly.get_instance("final_model")
+part = instance.part  # Requires assembly initialization; retains the native part.
+names = [part.get_element_name(index) for index in range(part.element_count)]
+node_sets = [part.get_node_set_name(index) for index in range(part.node_set_count)]
+element_sets = [part.get_element_set_name(index) for index in range(part.element_set_count)]
+surface_sets = [part.get_surface_set_name(index) for index in range(part.surface_set_count)]
+
+blocks = assembly.gc_to_rgc(result.gc)
+rotation = instance.rotation_matrix  # Identity matrix for a zero rotation.
+local_displacement = blocks[instance.rgc_index] @ rotation
+element = part.get_element(names[0])  # Concrete C3D* object, also an Element3D.
+labels, connectivity = element.element_labels, element.connectivity
+points = element.get_gaussian_points(instance.nodes)  # Global positions [G, E, 3].
+weights = element.gaussian_weights                    # Reference volumes [G, E].
+energy = element.get_strain_energy_density(local_displacement)
+deformation = element.get_deformation_gradient(local_displacement)
+piola = element.get_first_piola_stress(local_displacement)
+stress_local = element.get_cauchy_stress(local_displacement)
+stress_global = rotation @ stress_local @ rotation.T
+```
+
+Part names enumerate registration order. `part.exterior_surface` is writable;
+`instance.part_name`, `translation` and `rotation` expose the placement, and
+`instance.enabled` preserves `True`, `False` and `None`. Connectivity, element
+labels and pose Tensors are independent snapshots. Geometry and physical-field
+results retain their autograd history. Reinitialize the part after changing
+its reference nodes. Full layouts, coordinate frames and C contracts are
+documented in [`docs/C_API.md`](../docs/C_API.md#mesh-inspection-and-integration-point-results).
+
 The Tensor bridge retains PyTorch's TensorImpl capsule through two opaque C API
 functions. It preserves storage, views and upstream autograd history. This
 requires PyTorch's `_tensor_impl_raw_handle` and `_wrap_tensor_impl` hooks and

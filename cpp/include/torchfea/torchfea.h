@@ -14,6 +14,7 @@
 #include "torchfea/instance.h"
 #include "torchfea/reference_point.h"
 #include "torchfea/base_element.h"
+#include "torchfea/element_3d.h"
 #include "torchfea/materials_base.h"
 #include "torchfea/base_load.h"
 #include "torchfea/continuous_load.h"

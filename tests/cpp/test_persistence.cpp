@@ -136,7 +136,7 @@ int main(int p_argc, char **p_argv)
     load->m_parameters = (design * 2).reshape({1});
     controller->change_device(torch::kCPU);
     TORCH_CHECK(torch::autograd::grad({load->m_parameters.sum()}, {design}).at(0).item<double>() == 2.);
-    load->pressure(.05);
+    load->set_pressure(.05);
     TORCH_CHECK(controller->get_model_hash() == model_hash);
     controller->save_model(dir / "cpp-model");
     const auto saved = load_model(dir / "cpp-model.npz");

@@ -353,7 +353,7 @@ namespace torchfea
             tensor("_elems", obj->m_elems);
             fields.insert("materials", objects(obj->m_materials, obj->m_material_order));
             fields.insert("material_element_indices", arrays(obj->m_material_element_indices));
-            tensor("_density", obj->density());
+            tensor("_density", obj->get_density());
             excluded({"_index_matrix_coalesce"});
         }
         else if (const auto *obj = dynamic_cast<const WorkCondition *>(this))
@@ -488,8 +488,8 @@ namespace torchfea
         else if (const auto *obj = dynamic_cast<const NeoHookean *>(this))
         {
             put("type", obj->m_type);
-            tensor("_mu", obj->mu());
-            tensor("_kappa", obj->kappa());
+            tensor("_mu", obj->get_mu());
+            tensor("_kappa", obj->get_kappa());
         }
         else if (const auto *obj = dynamic_cast<const Ogden *>(this))
         {
@@ -780,7 +780,7 @@ namespace torchfea
                                                                 item.value().toTensor());
                 }
             }
-            element->density(tensor("_density"));
+            element->set_density(tensor("_density"));
             result = element;
         }
         else if (name == "WorkCondition")

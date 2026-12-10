@@ -13,21 +13,21 @@ namespace torchfea
         this->m_instance_name = std::move(p_instance_name);
         this->m_parameters = torch::tensor({p_pressure}, torch::kDouble).flatten();
     }
-    torch::Tensor Pressure::pressure() const
+    torch::Tensor Pressure::get_pressure() const
     {
         return this->m_parameters[0];
     }
-    void Pressure::pressure(const double p_value)
+    void Pressure::set_pressure(const double p_value)
     {
         this->m_parameters = torch::tensor({p_value}, torch::kDouble).flatten();
     }
     void Pressure::initialize(Assembly &p_assembly)
     {
         this->ContinuousLoad::initialize(p_assembly);
-        this->m_load_index = this->assembly()->get_instance(this->m_instance_name)->m_RGC_index;
-        const auto index_offset = this->assembly()->m_RGC_list_indexStart.at(this->m_load_index);
+        this->m_load_index = this->get_assembly()->get_instance(this->m_instance_name)->m_RGC_index;
+        const auto index_offset = this->get_assembly()->m_RGC_list_indexStart.at(this->m_load_index);
         this->m_surface_element =
-            p_assembly.get_instance(this->m_instance_name)->surfaces().get_elements(this->m_surface_set);
+            p_assembly.get_instance(this->m_instance_name)->get_surfaces().get_elements(this->m_surface_set);
         std::vector<torch::Tensor> _Vdot_indices;
         for (const auto &surf_elem : this->m_surface_element)
         {
@@ -50,7 +50,7 @@ namespace torchfea
                                                         const bool p_if_onlyforce) const
     {
         const auto node_pos =
-            this->assembly()->get_instance(this->m_instance_name)->nodes() + p_RGC.at(this->m_load_index);
+            this->get_assembly()->get_instance(this->m_instance_name)->get_nodes() + p_RGC.at(this->m_load_index);
         torch::Tensor Vdot_values;
         torch::Tensor Vdot_2_values;
 
@@ -93,15 +93,15 @@ namespace torchfea
         }
         if (p_if_onlyforce)
         {
-            return {this->m_Vdot_indices.flatten(), -this->pressure() * Vdot_values.flatten()};
+            return {this->m_Vdot_indices.flatten(), -this->get_pressure() * Vdot_values.flatten()};
         }
-        return {this->m_Vdot_indices.flatten(), -this->pressure() * Vdot_values.flatten(),
-                this->m_Vdot_2_indices, -this->pressure() * Vdot_2_values.flatten()};
+        return {this->m_Vdot_indices.flatten(), -this->get_pressure() * Vdot_values.flatten(),
+                this->m_Vdot_2_indices, -this->get_pressure() * Vdot_2_values.flatten()};
     }
     torch::Tensor Pressure::_get_potential_energy(const std::vector<torch::Tensor> &p_RGC) const
     {
         const auto node_pos =
-            this->assembly()->get_instance(this->m_instance_name)->nodes() + p_RGC.at(this->m_load_index);
+            this->get_assembly()->get_instance(this->m_instance_name)->get_nodes() + p_RGC.at(this->m_load_index);
         auto V = torch::scalar_tensor(0, node_pos.options());
         for (size_t surf_ind = 0; surf_ind < this->m_surface_element.size(); ++surf_ind)
         {
@@ -126,7 +126,7 @@ namespace torchfea
             const auto V_now = surf_elem->m_gaussian_weight.view({-1, 1}) * r_added_gaussian.det();
             V += V_now.sum() / 3.;
         }
-        return -this->pressure() * V;
+        return -this->get_pressure() * V;
     }
     std::vector<torch::Tensor> &Pressure::set_required_DoFs(
         std::vector<torch::Tensor> &p_RGC_remain_index) const

@@ -26,19 +26,19 @@ namespace torchfea
         /// Reads penalty stiffness.
         ///
         /// @return View of the stored penalty stiffness.
-        torch::Tensor k() const;
+        torch::Tensor get_k() const;
         /// Updates penalty stiffness.
         ///
         /// @param[in] p_value New penalty stiffness.
-        void k(double p_value);
+        void set_k(double p_value);
         /// Reads global anchor position.
         ///
         /// @return View of the stored global anchor position.
-        torch::Tensor connection_point() const;
+        torch::Tensor get_connection_point() const;
         /// Updates global anchor position.
         ///
         /// @param[in] p_value New global anchor position.
-        void connection_point(const torch::Tensor &p_value);
+        void set_connection_point(const torch::Tensor &p_value);
 
         /// Resolves model references and prepares global coordinate indices.
         ///

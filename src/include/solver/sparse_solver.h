@@ -33,7 +33,7 @@ namespace torchfea
                                      int64_t p_size, const std::string &p_backend = "auto");
         /// Returns the requested backend before factorization and actual backend afterwards.
         /// @return auto, pardiso, sparselu or cg.
-        std::string backend() const;
+        std::string get_backend() const;
         /// Reports the loaded MKL path or the paths and loader errors from discovery.
         /// @return Diagnostic for this process's cached PARDISO runtime lookup.
         static std::string pardiso_diagnostic();

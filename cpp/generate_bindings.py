@@ -20,7 +20,7 @@ PARENTS = {
     "Serializable": None, "FEAController": "Serializable", "Assembly": "Serializable",
     "BaseSolver": "Serializable", "StaticImplicitSolver": "BaseSolver", "WorkCondition": "Serializable",
     "BaseObj": "Serializable", "Part": "Serializable", "Instance": "BaseObj", "ReferencePoint": "BaseObj",
-    "BaseElement": "Serializable", "MaterialsBase": "Serializable", "BaseLoad": "BaseObj",
+    "BaseElement": "Serializable", "Element3D": "BaseElement", "MaterialsBase": "Serializable", "BaseLoad": "BaseObj",
     "ContinuousLoad": "BaseLoad", "BaseConstraint": "BaseObj", "BaseBoundary": "BaseObj",
     "BoundaryCondition": "BaseBoundary", "BoundaryConditionRp": "BaseBoundary", "Couple": "BaseConstraint",
     "Pressure": "ContinuousLoad", "ConcentrateForce": "ContinuousLoad", "Moment": "ContinuousLoad",
@@ -30,7 +30,7 @@ PARENTS = {
     "LinearElastic": "MaterialsBase", "NeoHookean": "MaterialsBase", "NeoHookeanLnJ": "NeoHookean",
     "MooneyRivlin": "MaterialsBase", "Yeoh": "MaterialsBase", "Gent": "MaterialsBase",
     "ArrudaBoyce": "MaterialsBase", "Ogden": "MaterialsBase",
-    **{name: "BaseElement" for name in ("C3D4", "C3D10", "C3D6", "C3D15", "C3D8", "C3D20")},
+    **{name: "Element3D" for name in ("C3D4", "C3D10", "C3D6", "C3D15", "C3D8", "C3D20")},
     "FeaInp": None, "StaticResult": None, "SparseSolver": None, "BaseSurface": None,
     **{name: "BaseSurface" for name in ("T3", "T6", "Q4", "Q8")},
 }
@@ -250,7 +250,10 @@ for function in FUNCTIONS:
                 scalar = p.type.removesuffix('*').strip()
                 prelude.append(f'{scalar} {variable}{{}};')
                 expressions[p.name] = '&' + variable
-                returns.append(('bool' if p.name == 'p_out_converged' else scalar, f'static_cast<bool>({variable})' if p.name == 'p_out_converged' else variable))
+                if p.name == 'p_out_enabled':
+                    returns.append(('std::optional<bool>', f'{variable} < 0 ? std::optional<bool>{{}} : std::optional<bool>{{{variable} != 0}}'))
+                else:
+                    returns.append(('bool' if p.name == 'p_out_converged' else scalar, f'static_cast<bool>({variable})' if p.name == 'p_out_converged' else variable))
         call = ', '.join(expressions[p.name] for p in function.params)
         prelude.append(f'detail::check({name}({call}));')
         if constructor:
@@ -327,6 +330,14 @@ def contract(method):
         lines.append(f'        /// @param[in] {a.name} {desc}')
     if not method.constructor and method.result != 'void':
         desc='Live Tensor output sharing native storage and autograd history.' if 'torch::Tensor' in method.result else 'Independent value or retained object reference.'
+        if (method.cls, method.name) in {
+            ('BaseElement', 'get_element_labels'), ('BaseElement', 'get_connectivity'),
+            ('BaseElement', 'get_gaussian_weights'), ('Instance', 'get_translation'),
+            ('Instance', 'get_rotation'), ('Instance', 'get_rotation_matrix'),
+        }:
+            desc='Independent Tensor snapshot retaining its dtype, device and autograd history.'
+        elif method.cls == 'Element3D' or (method.cls, method.name) == ('BaseElement', 'get_gaussian_points'):
+            desc='Computed Tensor retaining its input dtype, device and autograd history.'
         if 'sensitivity' in method.name: desc='Detached total gradient with the design Tensor shape.'
         lines.append('        /// @return '+desc)
     return '\n'.join(lines)+'\n'

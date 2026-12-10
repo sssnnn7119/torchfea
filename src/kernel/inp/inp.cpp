@@ -59,7 +59,7 @@ namespace torchfea::inp
         }
     } // namespace
 
-    torch::Tensor Parts::nodes() const
+    torch::Tensor Parts::get_nodes() const
     {
         std::vector<torch::Tensor> blocks;
         for (const auto &block : this->m_node_blocks)

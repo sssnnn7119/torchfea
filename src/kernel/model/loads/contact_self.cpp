@@ -33,14 +33,14 @@ namespace torchfea
         this->m_surface_name1 = this->m_surface_name2 = this->m_surface_name;
         this->m_instance_name1 = this->m_instance_name2 = this->m_instance_name;
         const auto instance = p_assembly.get_instance(this->m_instance_name);
-        this->m_surface_element = instance->surfaces().get_elements(this->m_surface_name).at(0);
+        this->m_surface_element = instance->get_surfaces().get_elements(this->m_surface_name).at(0);
         this->m_surface_element1 = this->m_surface_element2 = this->m_surface_element;
-        this->_filter_point_pairs(*this->m_surface_element, *this->m_surface_element, instance->nodes());
+        this->_filter_point_pairs(*this->m_surface_element, *this->m_surface_element, instance->get_nodes());
     }
     std::vector<torch::Tensor> &ContactSelf::set_required_DoFs(
         std::vector<torch::Tensor> &p_RGC_remain_index) const
     {
-        const auto instance = this->assembly()->get_instance(this->m_instance_name);
+        const auto instance = this->get_assembly()->get_instance(this->m_instance_name);
         auto &mask = p_RGC_remain_index.at(instance->m_RGC_index);
         mask.index_fill_(0, this->m_surface_element->m_elems.flatten().to(mask.device(), torch::kLong), true);
         return p_RGC_remain_index;
@@ -54,7 +54,7 @@ namespace torchfea
         this->ContactBase::_filter_point_pairs(p_surface_element1, p_surface_element2, p_nodes1, p_nodes1,
                                                this->m_initial_detact_ratio);
         const torch::NoGradGuard guard;
-        const auto initial = this->assembly()->get_instance(this->m_instance_name)->nodes();
+        const auto initial = this->get_assembly()->get_instance(this->m_instance_name)->get_nodes();
         auto normal = p_surface_element1.get_gaussian_normal(initial);
         normal = normal / normal.norm(2, -1, true);
         const auto position = p_surface_element1.gaussian_points_position(initial);

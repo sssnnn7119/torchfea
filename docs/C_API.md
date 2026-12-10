@@ -214,6 +214,51 @@ DoFs, contact, work conditions, sparse solvers, and INP/NPZ operations. See the
 public header for signatures and the [pure C integration test](../tests/cpp/test_capi.c)
 for a complete tetrahedral model and material sensitivity callbacks.
 
+## Mesh inspection and integration-point results
+
+`Part_get_element_count/name`, `Part_get_node_set_count/name`,
+`Part_get_element_set_count/name` and `Part_get_surface_set_count/name` enumerate
+registered entries. Indices are zero-based and follow the native registration
+order. Name getters use the standard UTF-8 size-query protocol. The
+`Part_get_exterior_surface` and `Part_set_exterior_surface` functions access the
+exterior-set key without changing the named sets.
+
+`BaseElement_get_element_labels` and `BaseElement_get_connectivity` return
+independent Tensor snapshots. Connectivity contains zero-based node rows;
+element labels belong to a separate numbering domain. Changing these snapshots
+does not modify native topology or invalidate assembly caches.
+
+`Instance_get_part_name`, `Instance_get_translation`, `Instance_get_rotation`
+and `Instance_get_rotation_matrix` describe the placement. Translation and
+rotation are `[3]`; rotation is an exponential-coordinate vector in radians.
+The `[3, 3]` matrix maps local vectors to global vectors and is the identity for
+zero rotation. Pose Tensors are independent copies. `Instance_get_part` returns
+an owned retained part handle after assembly initialization has resolved its
+name. `BaseObj_get_enabled` reports `-1`, `0` or `1` for unset, disabled and
+enabled; the C++ and Python facades expose `optional<bool>` and `bool | None`.
+
+All solid facade classes now inherit `Element3D`, which inherits `BaseElement`.
+The following queries preserve Tensor dtype, device and autograd history:
+
+| Public method | Tensor layout and meaning |
+| --- | --- |
+| `BaseElement_get_gaussian_points(nodes)` | `[G, E, 3]` positions in the supplied nodal coordinate frame |
+| `BaseElement_get_gaussian_weights()` | `[G, E]` reference-volume integration weights |
+| `Element3D_get_deformation_gradient(displacement)` | `[G, E, 3, 3]` deformation gradient F |
+| `Element3D_get_strain_energy_density(displacement)` | `[G, E]` energy per reference volume |
+| `Element3D_get_first_piola_stress(displacement)` | `[G, E, 3, 3]` first Piola stress P, with spatial then reference axes |
+| `Element3D_get_cauchy_stress(displacement)` | `[G, E, 3, 3]` Cauchy stress P F^T / det(F) |
+
+Names in this table follow the `torchfea_function_` prefix. `G` is the
+quadrature-point axis and `E` is the connectivity-row axis. Initialize the part
+before reading weights or evaluating physical fields, and reinitialize after
+replacing its reference nodes. Supply **local nodal displacements**, rather than
+deformed positions. For an instance rotation R, convert global displacements
+with `U_local = U_global @ R`, and rotate local Cauchy stress to the global frame
+with `R @ sigma_local @ R.T`. Cauchy stress rejects nonpositive det(F). These
+queries use the existing constitutive algorithms and do not change the model,
+work condition or solver state.
+
 ## Tensor storage and automatic differentiation
 
 `torchfea_create_tensor` copies a contiguous host buffer to independent storage. Shape

@@ -1916,7 +1916,7 @@ torchfea_status torchfea_function_Instance_get_nodes(const torchfea_handle_insta
         {
             required(p_out_tensor);
             *required(p_out_tensor) =
-                new torchfea_handle_tensor{object<torchfea::Instance>(p_object)->nodes()};
+                new torchfea_handle_tensor{object<torchfea::Instance>(p_object)->get_nodes()};
         });
 }
 
@@ -2298,7 +2298,7 @@ torchfea_status torchfea_function_BaseElement_set_density(const torchfea_handle_
     return guard(
         [&]
         {
-            object<torchfea::BaseElement>(p_element)->density(tensor(p_density));
+            object<torchfea::BaseElement>(p_element)->set_density(tensor(p_density));
         });
 }
 
@@ -2311,7 +2311,7 @@ torchfea_status torchfea_function_BaseElement_get_density(const torchfea_handle_
         {
             required(p_out_tensor);
             *required(p_out_tensor) =
-                new torchfea_handle_tensor{object<torchfea::BaseElement>(p_element)->density()};
+                new torchfea_handle_tensor{object<torchfea::BaseElement>(p_element)->get_density()};
         });
 }
 
@@ -2434,7 +2434,7 @@ torchfea_status torchfea_function_NeoHookean_get_mu(const torchfea_handle_neo_ho
         {
             required(p_out_tensor);
             *required(p_out_tensor) =
-                new torchfea_handle_tensor{object<torchfea::NeoHookean>(p_object)->mu()};
+                new torchfea_handle_tensor{object<torchfea::NeoHookean>(p_object)->get_mu()};
         });
 }
 
@@ -2444,7 +2444,7 @@ torchfea_status torchfea_function_NeoHookean_set_mu(const torchfea_handle_neo_ho
     return guard(
         [&]
         {
-            object<torchfea::NeoHookean>(p_object)->mu(tensor(p_value));
+            object<torchfea::NeoHookean>(p_object)->set_mu(tensor(p_value));
         });
 }
 
@@ -2457,7 +2457,7 @@ torchfea_status torchfea_function_NeoHookean_get_kappa(const torchfea_handle_neo
         {
             required(p_out_tensor);
             *required(p_out_tensor) =
-                new torchfea_handle_tensor{object<torchfea::NeoHookean>(p_object)->kappa()};
+                new torchfea_handle_tensor{object<torchfea::NeoHookean>(p_object)->get_kappa()};
         });
 }
 
@@ -2467,7 +2467,7 @@ torchfea_status torchfea_function_NeoHookean_set_kappa(const torchfea_handle_neo
     return guard(
         [&]
         {
-            object<torchfea::NeoHookean>(p_object)->kappa(tensor(p_value));
+            object<torchfea::NeoHookean>(p_object)->set_kappa(tensor(p_value));
         });
 }
 
@@ -2507,7 +2507,7 @@ torchfea_status torchfea_function_NeoHookeanLnJ_get_mu(const torchfea_handle_neo
         {
             required(p_out_tensor);
             *required(p_out_tensor) =
-                new torchfea_handle_tensor{object<torchfea::NeoHookeanLnJ>(p_object)->mu()};
+                new torchfea_handle_tensor{object<torchfea::NeoHookeanLnJ>(p_object)->get_mu()};
         });
 }
 
@@ -2517,7 +2517,7 @@ torchfea_status torchfea_function_NeoHookeanLnJ_set_mu(const torchfea_handle_neo
     return guard(
         [&]
         {
-            object<torchfea::NeoHookeanLnJ>(p_object)->mu(tensor(p_value));
+            object<torchfea::NeoHookeanLnJ>(p_object)->set_mu(tensor(p_value));
         });
 }
 
@@ -2530,7 +2530,7 @@ torchfea_status torchfea_function_NeoHookeanLnJ_get_kappa(const torchfea_handle_
         {
             required(p_out_tensor);
             *required(p_out_tensor) =
-                new torchfea_handle_tensor{object<torchfea::NeoHookeanLnJ>(p_object)->kappa()};
+                new torchfea_handle_tensor{object<torchfea::NeoHookeanLnJ>(p_object)->get_kappa()};
         });
 }
 
@@ -2540,7 +2540,7 @@ torchfea_status torchfea_function_NeoHookeanLnJ_set_kappa(const torchfea_handle_
     return guard(
         [&]
         {
-            object<torchfea::NeoHookeanLnJ>(p_object)->kappa(tensor(p_value));
+            object<torchfea::NeoHookeanLnJ>(p_object)->set_kappa(tensor(p_value));
         });
 }
 
@@ -3562,7 +3562,7 @@ torchfea_status torchfea_function_ContactBase_get_penalty_distance_f(
         {
             required(p_out_tensor);
             *required(p_out_tensor) =
-                new torchfea_handle_tensor{object<torchfea::ContactBase>(p_object)->penalty_distance_f()};
+                new torchfea_handle_tensor{object<torchfea::ContactBase>(p_object)->get_penalty_distance_f()};
         });
 }
 
@@ -3572,7 +3572,7 @@ torchfea_status torchfea_function_ContactBase_set_penalty_distance_f(
     return guard(
         [&]
         {
-            object<torchfea::ContactBase>(p_object)->penalty_distance_f(tensor(p_value));
+            object<torchfea::ContactBase>(p_object)->set_penalty_distance_f(tensor(p_value));
         });
 }
 
@@ -3585,7 +3585,7 @@ torchfea_status torchfea_function_ContactBase_get_penalty_factor_f(
         {
             required(p_out_tensor);
             *required(p_out_tensor) =
-                new torchfea_handle_tensor{object<torchfea::ContactBase>(p_object)->penalty_factor_f()};
+                new torchfea_handle_tensor{object<torchfea::ContactBase>(p_object)->get_penalty_factor_f()};
         });
 }
 
@@ -3595,7 +3595,7 @@ torchfea_status torchfea_function_ContactBase_set_penalty_factor_f(
     return guard(
         [&]
         {
-            object<torchfea::ContactBase>(p_object)->penalty_factor_f(tensor(p_value));
+            object<torchfea::ContactBase>(p_object)->set_penalty_factor_f(tensor(p_value));
         });
 }
 
@@ -3608,7 +3608,7 @@ torchfea_status torchfea_function_ContactBase_get_penalty_start_g(
         {
             required(p_out_tensor);
             *required(p_out_tensor) =
-                new torchfea_handle_tensor{object<torchfea::ContactBase>(p_object)->penalty_start_g()};
+                new torchfea_handle_tensor{object<torchfea::ContactBase>(p_object)->get_penalty_start_g()};
         });
 }
 
@@ -3618,7 +3618,7 @@ torchfea_status torchfea_function_ContactBase_set_penalty_start_g(
     return guard(
         [&]
         {
-            object<torchfea::ContactBase>(p_object)->penalty_start_g(tensor(p_value));
+            object<torchfea::ContactBase>(p_object)->set_penalty_start_g(tensor(p_value));
         });
 }
 
@@ -3631,7 +3631,7 @@ torchfea_status torchfea_function_ContactBase_get_penalty_end_g(const torchfea_h
         {
             required(p_out_tensor);
             *required(p_out_tensor) =
-                new torchfea_handle_tensor{object<torchfea::ContactBase>(p_object)->penalty_end_g()};
+                new torchfea_handle_tensor{object<torchfea::ContactBase>(p_object)->get_penalty_end_g()};
         });
 }
 
@@ -3641,7 +3641,7 @@ torchfea_status torchfea_function_ContactBase_set_penalty_end_g(const torchfea_h
     return guard(
         [&]
         {
-            object<torchfea::ContactBase>(p_object)->penalty_end_g(tensor(p_value));
+            object<torchfea::ContactBase>(p_object)->set_penalty_end_g(tensor(p_value));
         });
 }
 
@@ -3654,7 +3654,7 @@ torchfea_status torchfea_function_ContactBase_get_penalty_threshold_h(
         {
             required(p_out_tensor);
             *required(p_out_tensor) =
-                new torchfea_handle_tensor{object<torchfea::ContactBase>(p_object)->penalty_threshold_h()};
+                new torchfea_handle_tensor{object<torchfea::ContactBase>(p_object)->get_penalty_threshold_h()};
         });
 }
 
@@ -3664,7 +3664,7 @@ torchfea_status torchfea_function_ContactBase_set_penalty_threshold_h(
     return guard(
         [&]
         {
-            object<torchfea::ContactBase>(p_object)->penalty_threshold_h(tensor(p_value));
+            object<torchfea::ContactBase>(p_object)->set_penalty_threshold_h(tensor(p_value));
         });
 }
 
@@ -3677,7 +3677,7 @@ torchfea_status torchfea_function_ContactBase_get_penalty_ratio_h(
         {
             required(p_out_tensor);
             *required(p_out_tensor) =
-                new torchfea_handle_tensor{object<torchfea::ContactBase>(p_object)->penalty_ratio_h()};
+                new torchfea_handle_tensor{object<torchfea::ContactBase>(p_object)->get_penalty_ratio_h()};
         });
 }
 
@@ -3687,7 +3687,7 @@ torchfea_status torchfea_function_ContactBase_set_penalty_ratio_h(
     return guard(
         [&]
         {
-            object<torchfea::ContactBase>(p_object)->penalty_ratio_h(tensor(p_value));
+            object<torchfea::ContactBase>(p_object)->set_penalty_ratio_h(tensor(p_value));
         });
 }
 
@@ -3697,7 +3697,7 @@ torchfea_status torchfea_function_ContinuousLoad_set_continuation_factor(
     return guard(
         [&]
         {
-            object<torchfea::ContinuousLoad>(p_object)->continuation_factor(p_factor);
+            object<torchfea::ContinuousLoad>(p_object)->set_continuation_factor(p_factor);
         });
 }
 
@@ -4030,7 +4030,7 @@ torchfea_status torchfea_function_StaticImplicitSolver_get_linear_solver_backend
 {
     return guard([&]
     {
-        copy_string(object<torchfea::StaticImplicitSolver>(p_solver)->linear_solver_backend(),
+        copy_string(object<torchfea::StaticImplicitSolver>(p_solver)->get_linear_solver_backend(),
                     p_buffer, p_capacity, p_required);
     });
 }
@@ -4509,7 +4509,7 @@ torchfea_status torchfea_function_SparseSolver_factorize(const torchfea_handle_s
 torchfea_status torchfea_function_SparseSolver_get_backend(
     const torchfea_handle_sparse_solver *p_solver, char *p_buffer, const size_t p_capacity, size_t *p_required)
 {
-    return guard([&] { copy_string(value(p_solver)->backend(), p_buffer, p_capacity, p_required); });
+    return guard([&] { copy_string(value(p_solver)->get_backend(), p_buffer, p_capacity, p_required); });
 }
 
 torchfea_status torchfea_function_SparseSolver_pardiso_diagnostic(
@@ -4663,5 +4663,326 @@ torchfea_status torchfea_function_StaticResult_get_total_time(const torchfea_han
         {
             required(p_out_seconds);
             *p_out_seconds = value(p_result)->m_total_time;
+        });
+}
+
+torchfea_status torchfea_function_Part_get_element_count(const torchfea_handle_part *p_part,
+                                                         size_t *p_out_count)
+{
+    reset(p_out_count);
+    return guard(
+        [&]
+        {
+            required(p_out_count);
+            *p_out_count = object<torchfea::Part>(p_part)->get_element_names().size();
+        });
+}
+
+torchfea_status torchfea_function_Part_get_element_name(
+    const torchfea_handle_part *p_part, size_t p_index, char *p_buffer, size_t p_capacity, size_t *p_required)
+{
+    reset(p_required);
+    return guard(
+        [&]
+        {
+            copy_string(object<torchfea::Part>(p_part)->get_element_names().at(p_index),
+                        p_buffer,
+                        p_capacity,
+                        p_required);
+        });
+}
+
+torchfea_status torchfea_function_Part_get_node_set_count(const torchfea_handle_part *p_part,
+                                                          size_t *p_out_count)
+{
+    reset(p_out_count);
+    return guard(
+        [&]
+        {
+            required(p_out_count);
+            *p_out_count = object<torchfea::Part>(p_part)->get_node_set_names().size();
+        });
+}
+
+torchfea_status torchfea_function_Part_get_node_set_name(
+    const torchfea_handle_part *p_part, size_t p_index, char *p_buffer, size_t p_capacity, size_t *p_required)
+{
+    reset(p_required);
+    return guard(
+        [&]
+        {
+            copy_string(object<torchfea::Part>(p_part)->get_node_set_names().at(p_index),
+                        p_buffer,
+                        p_capacity,
+                        p_required);
+        });
+}
+
+torchfea_status torchfea_function_Part_get_element_set_count(const torchfea_handle_part *p_part,
+                                                             size_t *p_out_count)
+{
+    reset(p_out_count);
+    return guard(
+        [&]
+        {
+            required(p_out_count);
+            *p_out_count = object<torchfea::Part>(p_part)->get_element_set_names().size();
+        });
+}
+
+torchfea_status torchfea_function_Part_get_element_set_name(
+    const torchfea_handle_part *p_part, size_t p_index, char *p_buffer, size_t p_capacity, size_t *p_required)
+{
+    reset(p_required);
+    return guard(
+        [&]
+        {
+            copy_string(object<torchfea::Part>(p_part)->get_element_set_names().at(p_index),
+                        p_buffer,
+                        p_capacity,
+                        p_required);
+        });
+}
+
+torchfea_status torchfea_function_Part_get_surface_set_count(const torchfea_handle_part *p_part,
+                                                             size_t *p_out_count)
+{
+    reset(p_out_count);
+    return guard(
+        [&]
+        {
+            required(p_out_count);
+            *p_out_count = object<torchfea::Part>(p_part)->get_surface_set_names().size();
+        });
+}
+
+torchfea_status torchfea_function_Part_get_surface_set_name(
+    const torchfea_handle_part *p_part, size_t p_index, char *p_buffer, size_t p_capacity, size_t *p_required)
+{
+    reset(p_required);
+    return guard(
+        [&]
+        {
+            copy_string(object<torchfea::Part>(p_part)->get_surface_set_names().at(p_index),
+                        p_buffer,
+                        p_capacity,
+                        p_required);
+        });
+}
+
+torchfea_status torchfea_function_Part_get_exterior_surface(const torchfea_handle_part *p_part,
+                                                            char *p_buffer,
+                                                            size_t p_capacity,
+                                                            size_t *p_required)
+{
+    reset(p_required);
+    return guard(
+        [&]
+        {
+            copy_string(object<torchfea::Part>(p_part)->get_exterior_surface(), p_buffer, p_capacity, p_required);
+        });
+}
+
+torchfea_status torchfea_function_Part_set_exterior_surface(const torchfea_handle_part *p_part,
+                                                            const char *p_name)
+{
+    return guard(
+        [&]
+        {
+            object<torchfea::Part>(p_part)->set_exterior_surface(required(p_name));
+        });
+}
+
+torchfea_status torchfea_function_BaseObj_get_enabled(const torchfea_handle_base_obj *p_object,
+                                                      int *p_out_enabled)
+{
+    reset(p_out_enabled);
+    return guard(
+        [&]
+        {
+            required(p_out_enabled);
+            const auto enabled = object<torchfea::BaseObj>(p_object)->m_enabled;
+            *p_out_enabled = enabled ? static_cast<int>(*enabled) : -1;
+        });
+}
+
+torchfea_status torchfea_function_Instance_get_part_name(const torchfea_handle_instance *p_instance,
+                                                         char *p_buffer,
+                                                         size_t p_capacity,
+                                                         size_t *p_required)
+{
+    reset(p_required);
+    return guard(
+        [&]
+        {
+            copy_string(
+                object<torchfea::Instance>(p_instance)->m_part_name, p_buffer, p_capacity, p_required);
+        });
+}
+
+torchfea_status torchfea_function_Instance_get_part(const torchfea_handle_instance *p_instance,
+                                                    torchfea_handle_part **p_out_part)
+{
+    reset(p_out_part);
+    return guard(
+        [&]
+        {
+            required(p_out_part);
+            const auto part = object<torchfea::Instance>(p_instance)->m_part;
+            if (!part)
+            {
+                throw std::logic_error("Initialize the assembly before querying the linked part.");
+            }
+            *p_out_part = new torchfea_handle_part{part};
+        });
+}
+
+torchfea_status torchfea_function_Instance_get_translation(const torchfea_handle_instance *p_object,
+                                                           torchfea_handle_tensor **p_out_tensor)
+{
+    reset(p_out_tensor);
+    return guard(
+        [&]
+        {
+            required(p_out_tensor);
+            *p_out_tensor = new torchfea_handle_tensor{object<torchfea::Instance>(p_object)->get_translation()};
+        });
+}
+
+torchfea_status torchfea_function_Instance_get_rotation(const torchfea_handle_instance *p_object,
+                                                        torchfea_handle_tensor **p_out_tensor)
+{
+    reset(p_out_tensor);
+    return guard(
+        [&]
+        {
+            required(p_out_tensor);
+            *p_out_tensor = new torchfea_handle_tensor{object<torchfea::Instance>(p_object)->get_rotation()};
+        });
+}
+
+torchfea_status torchfea_function_Instance_get_rotation_matrix(const torchfea_handle_instance *p_object,
+                                                               torchfea_handle_tensor **p_out_tensor)
+{
+    reset(p_out_tensor);
+    return guard(
+        [&]
+        {
+            required(p_out_tensor);
+            *p_out_tensor =
+                new torchfea_handle_tensor{object<torchfea::Instance>(p_object)->get_rotation_matrix()};
+        });
+}
+
+torchfea_status torchfea_function_BaseElement_get_element_labels(const torchfea_handle_base_element *p_object,
+                                                                 torchfea_handle_tensor **p_out_tensor)
+{
+    reset(p_out_tensor);
+    return guard(
+        [&]
+        {
+            required(p_out_tensor);
+            *p_out_tensor =
+                new torchfea_handle_tensor{object<torchfea::BaseElement>(p_object)->get_element_labels()};
+        });
+}
+
+torchfea_status torchfea_function_BaseElement_get_connectivity(const torchfea_handle_base_element *p_object,
+                                                               torchfea_handle_tensor **p_out_tensor)
+{
+    reset(p_out_tensor);
+    return guard(
+        [&]
+        {
+            required(p_out_tensor);
+            *p_out_tensor =
+                new torchfea_handle_tensor{object<torchfea::BaseElement>(p_object)->get_connectivity()};
+        });
+}
+
+torchfea_status torchfea_function_BaseElement_get_gaussian_weights(
+    const torchfea_handle_base_element *p_object, torchfea_handle_tensor **p_out_tensor)
+{
+    reset(p_out_tensor);
+    return guard(
+        [&]
+        {
+            required(p_out_tensor);
+            *p_out_tensor =
+                new torchfea_handle_tensor{object<torchfea::BaseElement>(p_object)->get_gaussian_weights()};
+        });
+}
+
+torchfea_status torchfea_function_BaseElement_get_gaussian_points(
+    const torchfea_handle_base_element *p_object,
+    const torchfea_handle_tensor *p_nodes,
+    torchfea_handle_tensor **p_out_tensor)
+{
+    reset(p_out_tensor);
+    return guard(
+        [&]
+        {
+            required(p_out_tensor);
+            *p_out_tensor = new torchfea_handle_tensor{
+                object<torchfea::BaseElement>(p_object)->get_gaussian_points(tensor(p_nodes))};
+        });
+}
+
+torchfea_status torchfea_function_Element3D_get_deformation_gradient(
+    const torchfea_handle_element_3d *p_object,
+    const torchfea_handle_tensor *p_displacement,
+    torchfea_handle_tensor **p_out_tensor)
+{
+    reset(p_out_tensor);
+    return guard(
+        [&]
+        {
+            required(p_out_tensor);
+            *p_out_tensor = new torchfea_handle_tensor{
+                object<torchfea::Element3D>(p_object)->get_deformation_gradient(tensor(p_displacement))};
+        });
+}
+
+torchfea_status torchfea_function_Element3D_get_strain_energy_density(
+    const torchfea_handle_element_3d *p_object,
+    const torchfea_handle_tensor *p_displacement,
+    torchfea_handle_tensor **p_out_tensor)
+{
+    reset(p_out_tensor);
+    return guard(
+        [&]
+        {
+            required(p_out_tensor);
+            *p_out_tensor = new torchfea_handle_tensor{
+                object<torchfea::Element3D>(p_object)->get_potential_energy_density(tensor(p_displacement))};
+        });
+}
+
+torchfea_status torchfea_function_Element3D_get_first_piola_stress(
+    const torchfea_handle_element_3d *p_object,
+    const torchfea_handle_tensor *p_displacement,
+    torchfea_handle_tensor **p_out_tensor)
+{
+    reset(p_out_tensor);
+    return guard(
+        [&]
+        {
+            required(p_out_tensor);
+            *p_out_tensor = new torchfea_handle_tensor{
+                object<torchfea::Element3D>(p_object)->get_first_piola_stress(tensor(p_displacement))};
+        });
+}
+
+torchfea_status torchfea_function_Element3D_get_cauchy_stress(const torchfea_handle_element_3d *p_object,
+                                                              const torchfea_handle_tensor *p_displacement,
+                                                              torchfea_handle_tensor **p_out_tensor)
+{
+    reset(p_out_tensor);
+    return guard(
+        [&]
+        {
+            required(p_out_tensor);
+            *p_out_tensor = new torchfea_handle_tensor{
+                object<torchfea::Element3D>(p_object)->get_cauchy_stress(tensor(p_displacement))};
         });
 }

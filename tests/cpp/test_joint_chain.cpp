@@ -30,7 +30,7 @@ int main(int p_argc, char **p_argv)
         const auto element = initialize_element("C3D4", fixture.attr("labels" + suffix).toTensor(),
                                                 fixture.attr("cells" + suffix).toTensor());
         element->set_materials(std::make_shared<LinearElastic>(2.e10, .30));
-        element->density(torch::tensor(780.));
+        element->set_density(torch::tensor(780.));
         part->add_element(element, "C3D4");
         part->add_node_set("all", fixture.attr("all" + suffix).toTensor());
         a->add_part(part, part_name);

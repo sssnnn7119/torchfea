@@ -25,6 +25,23 @@ namespace torchfea::cpp
         return BaseElement::adopt(output);
     }
 
+    size_t Part::get_element_count() const
+    {
+        size_t output{};
+        detail::check(torchfea_function_Part_get_element_count(this->native_handle(), &output));
+        return output;
+    }
+
+    std::string Part::get_element_name(size_t p_index) const
+    {
+        return detail::read_string(
+            [&](char *p_buffer, size_t p_capacity, size_t *p_required)
+            {
+                return torchfea_function_Part_get_element_name(
+                    this->native_handle(), p_index, p_buffer, p_capacity, p_required);
+            });
+    }
+
     torch::Tensor Part::get_element_set(const std::string &p_name) const
     {
         detail::TensorOutput output;
@@ -33,12 +50,61 @@ namespace torchfea::cpp
         return output.value();
     }
 
+    size_t Part::get_element_set_count() const
+    {
+        size_t output{};
+        detail::check(torchfea_function_Part_get_element_set_count(this->native_handle(), &output));
+        return output;
+    }
+
+    std::string Part::get_element_set_name(size_t p_index) const
+    {
+        return detail::read_string(
+            [&](char *p_buffer, size_t p_capacity, size_t *p_required)
+            {
+                return torchfea_function_Part_get_element_set_name(
+                    this->native_handle(), p_index, p_buffer, p_capacity, p_required);
+            });
+    }
+
+    std::string Part::get_exterior_surface() const
+    {
+        return detail::read_string(
+            [&](char *p_buffer, size_t p_capacity, size_t *p_required)
+            {
+                return torchfea_function_Part_get_exterior_surface(
+                    this->native_handle(), p_buffer, p_capacity, p_required);
+            });
+    }
+
+    void Part::set_exterior_surface(const std::string &p_name) const
+    {
+        detail::check(torchfea_function_Part_set_exterior_surface(this->native_handle(), p_name.c_str()));
+    }
+
     torch::Tensor Part::get_node_set(const std::string &p_name) const
     {
         detail::TensorOutput output;
         detail::check(
             torchfea_function_Part_get_node_set(this->native_handle(), p_name.c_str(), output.address()));
         return output.value();
+    }
+
+    size_t Part::get_node_set_count() const
+    {
+        size_t output{};
+        detail::check(torchfea_function_Part_get_node_set_count(this->native_handle(), &output));
+        return output;
+    }
+
+    std::string Part::get_node_set_name(size_t p_index) const
+    {
+        return detail::read_string(
+            [&](char *p_buffer, size_t p_capacity, size_t *p_required)
+            {
+                return torchfea_function_Part_get_node_set_name(
+                    this->native_handle(), p_index, p_buffer, p_capacity, p_required);
+            });
     }
 
     torch::Tensor Part::get_nodes() const
@@ -68,6 +134,23 @@ namespace torchfea::cpp
         detail::check(
             torchfea_function_Part_get_surface_count(this->native_handle(), p_name.c_str(), &output));
         return output;
+    }
+
+    size_t Part::get_surface_set_count() const
+    {
+        size_t output{};
+        detail::check(torchfea_function_Part_get_surface_set_count(this->native_handle(), &output));
+        return output;
+    }
+
+    std::string Part::get_surface_set_name(size_t p_index) const
+    {
+        return detail::read_string(
+            [&](char *p_buffer, size_t p_capacity, size_t *p_required)
+            {
+                return torchfea_function_Part_get_surface_set_name(
+                    this->native_handle(), p_index, p_buffer, p_capacity, p_required);
+            });
     }
 
     void Part::add_element(const BaseElement &p_element, const std::string &p_name) const

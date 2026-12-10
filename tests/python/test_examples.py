@@ -16,11 +16,13 @@ def main():
     """Run all four entry points and compare their saved states and coordinate sensitivities."""
     kernel, c_api, cpp, python_script, fixture = [str(Path(value).resolve()) for value in sys.argv[1:]]
     commands = [[kernel], [c_api], [cpp], [sys.executable, python_script]]
-    environment = dict(os.environ, OMP_NUM_THREADS='1')
     fe.set_default_dtype(torch.float64)
     fe.set_num_threads(1)
     runtime_paths = [str(Path(fe.load_library()._name).resolve().parent),
                      str(Path(torch.__file__).resolve().parent / 'lib')]
+    # Loading the Python facade may discover MKL and set PYPARDISO_MKL_RT.
+    # The native examples need that same environment for backend-identical comparisons.
+    environment = dict(os.environ, OMP_NUM_THREADS='1')
     environment['PATH'] = os.pathsep.join(filter(None, (*runtime_paths, environment.get('PATH'))))
     with tempfile.TemporaryDirectory(prefix='torchfea-examples-') as temporary:
         directory = Path(temporary)

@@ -32,75 +32,75 @@ namespace torchfea
         /// Reads the exponential penalty amplitude.
         ///
         /// @return Scalar view into the parameter vector.
-        torch::Tensor penalty_distance_f() const;
+        torch::Tensor get_penalty_distance_f() const;
         /// Updates the exponential penalty amplitude.
         ///
         /// @param[in] p_value New scalar parameter, preserving its autograd history.
-        void penalty_distance_f(const torch::Tensor &p_value);
+        void set_penalty_distance_f(const torch::Tensor &p_value);
         /// Updates the exponential penalty amplitude.
         ///
         /// @param[in] p_value New scalar parameter.
-        void penalty_distance_f(double p_value);
+        void set_penalty_distance_f(double p_value);
         /// Reads the exponential penalty rate.
         ///
         /// @return Scalar view into the parameter vector.
-        torch::Tensor penalty_factor_f() const;
+        torch::Tensor get_penalty_factor_f() const;
         /// Updates the exponential penalty rate.
         ///
         /// @param[in] p_value New scalar parameter, preserving its autograd history.
-        void penalty_factor_f(const torch::Tensor &p_value);
+        void set_penalty_factor_f(const torch::Tensor &p_value);
         /// Updates the exponential penalty rate.
         ///
         /// @param[in] p_value New scalar parameter.
-        void penalty_factor_f(double p_value);
+        void set_penalty_factor_f(double p_value);
         /// Reads the normal dot product at the start of the angular transition.
         ///
         /// @return Scalar view into the parameter vector.
-        torch::Tensor penalty_start_g() const;
+        torch::Tensor get_penalty_start_g() const;
         /// Updates the normal dot product at the start of the angular transition.
         ///
         /// @param[in] p_value New scalar parameter, preserving its autograd history.
-        void penalty_start_g(const torch::Tensor &p_value);
+        void set_penalty_start_g(const torch::Tensor &p_value);
         /// Updates the normal dot product at the start of the angular transition.
         ///
         /// @param[in] p_value New scalar parameter.
-        void penalty_start_g(double p_value);
+        void set_penalty_start_g(double p_value);
         /// Reads the normal dot product at the end of the angular transition.
         ///
         /// @return Scalar view into the parameter vector.
-        torch::Tensor penalty_end_g() const;
+        torch::Tensor get_penalty_end_g() const;
         /// Updates the normal dot product at the end of the angular transition.
         ///
         /// @param[in] p_value New scalar parameter, preserving its autograd history.
-        void penalty_end_g(const torch::Tensor &p_value);
+        void set_penalty_end_g(const torch::Tensor &p_value);
         /// Updates the normal dot product at the end of the angular transition.
         ///
         /// @param[in] p_value New scalar parameter.
-        void penalty_end_g(double p_value);
+        void set_penalty_end_g(double p_value);
         /// Reads the distance cutoff.
         ///
         /// @return Scalar view into the parameter vector.
-        torch::Tensor penalty_threshold_h() const;
+        torch::Tensor get_penalty_threshold_h() const;
         /// Updates the distance cutoff.
         ///
         /// @param[in] p_value New scalar parameter, preserving its autograd history.
-        void penalty_threshold_h(const torch::Tensor &p_value);
+        void set_penalty_threshold_h(const torch::Tensor &p_value);
         /// Updates the distance cutoff.
         ///
         /// @param[in] p_value New scalar parameter.
-        void penalty_threshold_h(double p_value);
+        void set_penalty_threshold_h(double p_value);
         /// Reads the transition width as a fraction of the distance cutoff.
         ///
         /// @return Scalar view into the parameter vector.
-        torch::Tensor penalty_ratio_h() const;
+        torch::Tensor get_penalty_ratio_h() const;
         /// Updates the transition width as a fraction of the distance cutoff.
         ///
         /// @param[in] p_value New scalar parameter, preserving its autograd history.
-        void penalty_ratio_h(const torch::Tensor &p_value);
+        void set_penalty_ratio_h(const torch::Tensor &p_value);
         /// Updates the transition width as a fraction of the distance cutoff.
         ///
         /// @param[in] p_value New scalar parameter.
-        void penalty_ratio_h(double p_value);
+        void set_penalty_ratio_h(double p_value);
 
         /// Detaches tensors retained by this load after differentiation.
         ///

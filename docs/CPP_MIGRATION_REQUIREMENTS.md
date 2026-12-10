@@ -24,6 +24,8 @@
 
 `FEAController`、`SingleDoFJoint`、`SparseLU` 明确保留现有拼写。
 
+已确认的属性访问命名调整：原生 C++ 的同名 getter/setter 重载统一改成 `get_xxx()` / `set_xxx(...)`，覆盖密度、NeoHookean 材料参数、实例外表面、载荷、延续因子、接触、罚函数、弹簧和关节参数。相关只读模型属性也使用 `get_` 前缀，包括部件单元名称、实例节点/单元/曲面/节点集合、装配引用和实际线性后端。`Instance` 原有的 `set_nodes()` 是节点集合查询，改名为 `get_node_sets()`。此次调整保持返回类型、Tensor 共享或副本语义、存档字段名和数值算法不变；C API、C++ 包装与 Python 的现有公开名称保持不变。
+
 已确认的 C++ 基础冗余清理例外：`FEAController` 的 `model_hash` 属性适配只保留等价的 `get_model_hash()` 入口，设备转移实现合入 `change_device()`。`BaseBoundary`、`BaseConstraint`、`BaseLoad` 和 `Instance` 中仅调用父类的覆写，以及 `BaseBoundary` 与父类实现相同的默认覆写，直接继承父类方法。`Instance::extract_surfaces`、`StaticImplicitSolver::get_total_energy` 和 `get_stiffness_matrix` 直接返回被调用函数的结果，省去临时变量或原样解包再组装。上述清理保持数值算法、直接继承关系、虚函数行为、对象共享关系和序列化字段不变。
 
 `Assembly` 的初始化辅助步骤直接作为本类的私有非静态成员函数，通过 `this->` 访问成员，不再保留 Python 的 `_Initializer` 嵌套类型。`initialize()` 按原顺序调用实例与部件关联、坐标布局建立、对象初始化、启用对象收集和自由度定义。命名注册表已由 `std::map` 按键排序，移除空的 `_sort_objects` 步骤。

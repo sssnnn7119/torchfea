@@ -27,7 +27,7 @@ namespace torchfea
         /// Returns the live node field, including node replacements made after initialization.
         ///
         /// @return Current nodal coordinate tensor sharing the retained storage.
-        torch::Tensor nodes() const;
+        torch::Tensor get_nodes() const;
 
       private:
         friend class Part;
@@ -58,7 +58,27 @@ namespace torchfea
         /// Lists the element blocks in the order used for integration and assembly.
         ///
         /// @return Element names in registration order.
-        std::vector<std::string> element_names() const;
+        std::vector<std::string> get_element_names() const;
+        /// Lists node sets in registration order.
+        ///
+        /// @return Independent copy of the registered node-set names.
+        std::vector<std::string> get_node_set_names() const;
+        /// Lists element sets in registration order.
+        ///
+        /// @return Independent copy of the registered element-set names.
+        std::vector<std::string> get_element_set_names() const;
+        /// Lists surface sets in registration order.
+        ///
+        /// @return Independent copy of the registered surface-set names.
+        std::vector<std::string> get_surface_set_names() const;
+        /// Returns the registry key used for the exterior surface.
+        ///
+        /// @return Current exterior-surface key, which may be empty.
+        const std::string &get_exterior_surface() const;
+        /// Selects the exterior-surface key without changing the named selections.
+        ///
+        /// @param[in] p_name Key to store; leading and trailing whitespace is removed.
+        void set_exterior_surface(const std::string &p_name);
 
         /// Initializes the element blocks, then the named surfaces.
         void initialize();

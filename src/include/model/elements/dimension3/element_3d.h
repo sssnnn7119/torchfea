@@ -32,6 +32,17 @@ namespace torchfea
         /// @param[in] p_U Nodal displacement tensor [node, xyz].
         /// @return Deformation gradients [quadrature point, element, 3, 3].
         torch::Tensor get_deformation_gradient(const torch::Tensor &p_U) const;
+        /// Evaluates first Piola-Kirchhoff stress in the part's reference frame.
+        ///
+        /// @param[in] p_U Local nodal displacements [node, xyz], excluding instance placement.
+        /// @return P [quadrature_point, element, spatial_axis, reference_axis], retaining its graph.
+        torch::Tensor get_first_piola_stress(const torch::Tensor &p_U) const;
+        /// Evaluates Cauchy stress in the part's reference frame.
+        ///
+        /// @param[in] p_U Local nodal displacements [node, xyz], excluding instance placement.
+        /// @return Sigma [quadrature_point, element, 3, 3], retaining its autograd history.
+        /// @throws std::invalid_argument If any deformation gradient has nonpositive determinant.
+        torch::Tensor get_cauchy_stress(const torch::Tensor &p_U) const;
         /// Accumulates the energy density of the assigned materials.
         ///
         /// @param[in] p_U Nodal displacement tensor [node, xyz].

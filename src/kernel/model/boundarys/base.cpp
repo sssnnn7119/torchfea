@@ -12,9 +12,9 @@ namespace torchfea
     {
         if (p_if_onlyforce)
         {
-            return {torch::zeros({this->assembly()->m_RGC_list_indexStart.back()})};
+            return {torch::zeros({this->get_assembly()->m_RGC_list_indexStart.back()})};
         }
-        return {torch::zeros({this->assembly()->m_RGC_list_indexStart.back()}),
+        return {torch::zeros({this->get_assembly()->m_RGC_list_indexStart.back()}),
                 torch::zeros({2, 0}, torch::kLong), torch::zeros({0})};
     }
 } // namespace torchfea

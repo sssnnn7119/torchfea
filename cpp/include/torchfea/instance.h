@@ -44,6 +44,31 @@ namespace torchfea::cpp
         /// @return Live Tensor output sharing native storage and autograd history.
         torch::Tensor get_nodes() const;
 
+        /// Retains the linked part; initialization must have resolved the instance part name.
+        ///
+        /// @return Independent value or retained object reference.
+        Part get_part() const;
+
+        /// Copies the shared part registry name associated with the instance.
+        ///
+        /// @return Independent value or retained object reference.
+        std::string get_part_name() const;
+
+        /// Copies the instance rotation.
+        ///
+        /// @return Independent Tensor snapshot retaining its dtype, device and autograd history.
+        torch::Tensor get_rotation() const;
+
+        /// Copies the instance rotation matrix.
+        ///
+        /// @return Independent Tensor snapshot retaining its dtype, device and autograd history.
+        torch::Tensor get_rotation_matrix() const;
+
+        /// Copies the instance translation.
+        ///
+        /// @return Independent Tensor snapshot retaining its dtype, device and autograd history.
+        torch::Tensor get_translation() const;
+
     protected:
         /// Transfers an owned wrapper to the common lifetime implementation.
         ///

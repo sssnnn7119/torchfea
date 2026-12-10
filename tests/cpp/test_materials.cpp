@@ -76,7 +76,7 @@ int main()
     TORCH_CHECK(torch::allclose(grad, 2 * x * (I1bar - 3).sum(0)));
 
     torchfea::NeoHookean neo(0.6, 4.5);
-    TORCH_CHECK(neo.mu().scalar_type() == at::kFloat);
-    neo.mu(c10);
-    TORCH_CHECK(neo.mu().is_same(c10));
+    TORCH_CHECK(neo.get_mu().scalar_type() == at::kFloat);
+    neo.set_mu(c10);
+    TORCH_CHECK(neo.get_mu().is_same(c10));
 }

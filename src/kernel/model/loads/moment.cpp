@@ -10,11 +10,11 @@ namespace torchfea
         this->m_rp_name = std::move(p_rp_name);
         this->m_parameters = torch::tensor(p_moment, torch::kDouble);
     }
-    torch::Tensor Moment::moment() const
+    torch::Tensor Moment::get_moment() const
     {
         return this->m_parameters;
     }
-    void Moment::moment(const torch::Tensor &p_value)
+    void Moment::set_moment(const torch::Tensor &p_value)
     {
         this->m_parameters = p_value.to(torch::kDouble);
     }
@@ -31,13 +31,13 @@ namespace torchfea
     {
         if (p_if_onlyforce)
         {
-            return {this->m_indices_force, this->moment()};
+            return {this->m_indices_force, this->get_moment()};
         }
-        return {this->m_indices_force, this->moment(), torch::zeros({2, 0}, torch::kInt), torch::zeros({0})};
+        return {this->m_indices_force, this->get_moment(), torch::zeros({2, 0}, torch::kInt), torch::zeros({0})};
     }
     torch::Tensor Moment::_get_potential_energy(const std::vector<torch::Tensor> &p_RGC) const
     {
-        return (this->moment() * p_RGC.at(this->m_rp_index).index({Slice(3, None)})).sum();
+        return (this->get_moment() * p_RGC.at(this->m_rp_index).index({Slice(3, None)})).sum();
     }
     std::vector<torch::Tensor> &Moment::set_required_DoFs(
         std::vector<torch::Tensor> &p_RGC_remain_index) const

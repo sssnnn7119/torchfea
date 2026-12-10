@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <c10/util/hash.h>
+#include <stdexcept>
 #include <unordered_map>
 
 namespace torchfea
@@ -209,6 +210,24 @@ namespace torchfea
         F.index({Slice(), Slice(), 1, 1}) += 1;
         F.index({Slice(), Slice(), 2, 2}) += 1;
         return F;
+    }
+
+    torch::Tensor Element3D::get_first_piola_stress(const torch::Tensor &p_U) const
+    {
+        return this->components_Solid(p_U).first.transpose(-1, -2);
+    }
+
+    torch::Tensor Element3D::get_cauchy_stress(const torch::Tensor &p_U) const
+    {
+        const auto deformation_gradient = this->get_deformation_gradient(p_U);
+        const auto determinant = deformation_gradient.det();
+        if ((determinant <= 0).any().item<bool>())
+        {
+            throw std::invalid_argument("Cauchy stress requires positive deformation determinants.");
+        }
+        const auto first_piola = this->get_first_piola_stress(p_U);
+        return torch::matmul(first_piola, deformation_gradient.transpose(-1, -2)) /
+               determinant.unsqueeze(-1).unsqueeze(-1);
     }
 
     void Element3D::init_subclass(ElementClassData &p_cls)

@@ -30,7 +30,7 @@ namespace torchfea
             torch::tensor({1.0, 1.0, 1.0, 1.0}, torch::TensorOptions().device(p_part.m_nodes.device()));
         this->m_num_nodes_per_elem = 4;
         this->m_num_gaussian = 4;
-        this->_pre_load_gaussian(pp, this->m_part->nodes());
+        this->_pre_load_gaussian(pp, this->m_part->get_nodes());
     }
     torch::Tensor Q4::trimesh() const
     {

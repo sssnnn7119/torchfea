@@ -31,12 +31,12 @@ namespace torchfea
                                       ? Rotation::from_rotvec(this->m_rotation).as_matrix()
                                       : torch::Tensor{};
     }
-    const std::string &Instance::exterior_surface() const
+    const std::string &Instance::get_exterior_surface() const
     {
         TORCH_CHECK(this->m_part, "Instance is not linked to a Part yet");
         return this->m_part->m_exterior_surface;
     }
-    void Instance::exterior_surface(const std::string &p_name)
+    void Instance::set_exterior_surface(const std::string &p_name)
     {
         TORCH_CHECK(this->m_part, "Instance is not linked to a Part yet");
         const auto first = p_name.find_first_not_of(" \t\r\n");
@@ -44,22 +44,38 @@ namespace torchfea
             first == std::string::npos ? ""
                                        : p_name.substr(first, p_name.find_last_not_of(" \t\r\n") - first + 1);
     }
-    const std::map<std::string, std::shared_ptr<BaseElement>> &Instance::elems() const
+    const std::map<std::string, std::shared_ptr<BaseElement>> &Instance::get_elements() const
     {
         TORCH_CHECK(this->m_part);
         return this->m_part->m_elems;
     }
-    torch::Tensor Instance::nodes() const
+    torch::Tensor Instance::get_nodes() const
     {
         TORCH_CHECK(this->m_part);
         return this->_transform(this->m_part->m_nodes, this->m_rotation) + this->m_translation.unsqueeze(0);
     }
-    const Surfaces &Instance::surfaces() const
+
+    torch::Tensor Instance::get_translation() const
+    {
+        return this->m_translation.clone();
+    }
+
+    torch::Tensor Instance::get_rotation() const
+    {
+        return this->m_rotation.clone();
+    }
+
+    torch::Tensor Instance::get_rotation_matrix() const
+    {
+        return this->m_rotation_matrix.defined() ? this->m_rotation_matrix.clone()
+                                                : torch::eye(3, this->m_rotation.options());
+    }
+    const Surfaces &Instance::get_surfaces() const
     {
         TORCH_CHECK(this->m_part);
         return this->m_part->m_surfaces;
     }
-    const std::map<std::string, torch::Tensor> &Instance::set_nodes() const
+    const std::map<std::string, torch::Tensor> &Instance::get_node_sets() const
     {
         TORCH_CHECK(this->m_part);
         return this->m_part->m_set_nodes;
@@ -76,7 +92,7 @@ namespace torchfea
     std::vector<torch::Tensor> &Instance::set_required_DoFs(
         std::vector<torch::Tensor> &p_RGC_remain_index) const
     {
-        for (const auto &name : this->m_part->element_names())
+        for (const auto &name : this->m_part->get_element_names())
         {
             const auto &e = this->m_part->m_elems.at(name);
             p_RGC_remain_index.at(this->m_RGC_index) =

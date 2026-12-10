@@ -12,7 +12,7 @@ namespace torchfea
     {
     }
 
-    torch::Tensor SurfacePartReference::nodes() const
+    torch::Tensor SurfacePartReference::get_nodes() const
     {
         const std::lock_guard lock(this->m_mutex);
         return this->m_part ? this->m_part->m_nodes : this->m_retained_nodes;
@@ -31,14 +31,42 @@ namespace torchfea
         this->m_surface_reference->m_part = nullptr;
     }
 
-    std::vector<std::string> Part::element_names() const
+    std::vector<std::string> Part::get_element_names() const
     {
         return detail::registered_names(this->m_elems, this->m_element_order);
     }
 
+    std::vector<std::string> Part::get_node_set_names() const
+    {
+        return detail::registered_names(this->m_set_nodes, this->m_node_set_order);
+    }
+
+    std::vector<std::string> Part::get_element_set_names() const
+    {
+        return detail::registered_names(this->m_set_elements, this->m_element_set_order);
+    }
+
+    std::vector<std::string> Part::get_surface_set_names() const
+    {
+        return this->m_surfaces.keys();
+    }
+
+    const std::string &Part::get_exterior_surface() const
+    {
+        return this->m_exterior_surface;
+    }
+
+    void Part::set_exterior_surface(const std::string &p_name)
+    {
+        const auto first = p_name.find_first_not_of(" \t\r\n");
+        this->m_exterior_surface = first == std::string::npos
+                                      ? ""
+                                      : p_name.substr(first, p_name.find_last_not_of(" \t\r\n") - first + 1);
+    }
+
     void Part::initialize()
     {
-        for (const auto &name : this->element_names())
+        for (const auto &name : this->get_element_names())
         {
             const auto &e = this->m_elems.at(name);
             e->initialize(this->m_nodes);
@@ -146,7 +174,7 @@ namespace torchfea
     torch::Tensor Part::refine_RGC(const torch::Tensor &p_RGC) const
     {
         auto RGC_out = p_RGC;
-        for (const auto &name : this->element_names())
+        for (const auto &name : this->get_element_names())
         {
             const auto &e = this->m_elems.at(name);
             RGC_out = e->refine_RGC(RGC_out, this->m_nodes);
@@ -161,7 +189,7 @@ namespace torchfea
         {
             const auto &elem_ind = surf_index.first;
             surf_ind = surf_index.second;
-            for (const auto &name : this->element_names())
+            for (const auto &name : this->get_element_names())
             {
                 const auto &e = this->m_elems.at(name);
                 const auto &block = dynamic_cast<const Element3D &>(*e);
@@ -186,7 +214,7 @@ namespace torchfea
                                          const torch::Tensor &p_rotation_matrix) const
     {
         auto p = torch::tensor(0., torch::TensorOptions().device(p_RGC.device()));
-        for (const auto &name : this->element_names())
+        for (const auto &name : this->get_element_names())
         {
             const auto &e = this->m_elems.at(name);
             p = p + e->potential_Energy(p_RGC, p_rotation_matrix);
@@ -200,7 +228,7 @@ namespace torchfea
         std::vector<torch::Tensor> K_indices_list;
         std::vector<torch::Tensor> R_values_list;
         std::vector<torch::Tensor> R_indices_list;
-        for (const auto &name : this->element_names())
+        for (const auto &name : this->get_element_names())
         {
             const auto &e = this->m_elems.at(name);
             const auto result = e->structural_Force(p_RGC, p_rotation_matrix);
@@ -224,7 +252,7 @@ namespace torchfea
     {
         std::vector<torch::Tensor> R_values_list;
         std::vector<torch::Tensor> R_indices_list;
-        for (const auto &name : this->element_names())
+        for (const auto &name : this->get_element_names())
         {
             const auto &e = this->m_elems.at(name);
             const auto result = e->structural_Force(p_RGC, p_rotation_matrix, true);

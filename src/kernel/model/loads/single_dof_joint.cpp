@@ -15,11 +15,11 @@ namespace torchfea
         }
         this->m_parameters = torch::cat({this->m_parameters, direction.clone()});
     }
-    torch::Tensor SingleDoFJoint::free_direction() const
+    torch::Tensor SingleDoFJoint::get_free_direction() const
     {
         return this->m_parameters.slice(0, 4, 10);
     }
-    void SingleDoFJoint::free_direction(const torch::Tensor &p_value)
+    void SingleDoFJoint::set_free_direction(const torch::Tensor &p_value)
     {
         const auto direction = p_value.to(this->m_parameters.options());
         if (direction.sizes() != at::IntArrayRef{6} || !direction.isfinite().all().item<bool>() ||
@@ -31,13 +31,13 @@ namespace torchfea
     }
     torch::Tensor SingleDoFJoint::_constrained_motion(const torch::Tensor &p_motion) const
     {
-        const auto direction = this->free_direction().to(p_motion.options());
+        const auto direction = this->get_free_direction().to(p_motion.options());
         return p_motion - direction * (p_motion.matmul(direction) / direction.matmul(direction));
     }
     std::tuple<torch::Tensor, torch::Tensor, torch::Tensor> SingleDoFJoint::_constrain_derivatives(
         const torch::Tensor &p_motion, const torch::Tensor &p_jacobian, const torch::Tensor &p_hessian) const
     {
-        const auto direction = this->free_direction().to(p_motion.options());
+        const auto direction = this->get_free_direction().to(p_motion.options());
         const auto projector = torch::eye(6, p_motion.options()) -
                                torch::outer(direction, direction) / direction.matmul(direction);
         return {projector.matmul(p_motion), projector.matmul(p_jacobian),

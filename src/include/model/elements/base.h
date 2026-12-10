@@ -44,11 +44,24 @@ namespace torchfea
         /// Returns the assigned density tensor with its autograd history.
         ///
         /// @return Stored density tensor sharing its original storage and autograd history.
-        torch::Tensor density() const;
+        torch::Tensor get_density() const;
         /// Stores the supplied density tensor.
         ///
         /// @param[in] p_value Assigned mass density tensor.
-        void density(torch::Tensor p_value);
+        void set_density(torch::Tensor p_value);
+        /// Copies the element labels in connectivity-row order.
+        ///
+        /// @return Independent integer Tensor [element], retaining its original dtype and device.
+        torch::Tensor get_element_labels() const;
+        /// Copies the zero-based node rows of each element.
+        ///
+        /// @return Independent integer Tensor [element, local_node]; edits do not change topology.
+        torch::Tensor get_connectivity() const;
+        /// Copies the integration weights of the initialized reference geometry.
+        ///
+        /// @return Tensor [quadrature_point, element], retaining geometry autograd history.
+        /// @throws std::logic_error If the element has not been initialized.
+        torch::Tensor get_gaussian_weights() const;
 
         /// Assigns a material to the block or to local element indices.
         ///

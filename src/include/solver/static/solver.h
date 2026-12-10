@@ -42,7 +42,7 @@ namespace torchfea
         /// Returns the backend used by the most recent Newton linear solve.
         ///
         /// @return not_run before a Newton linear solve; otherwise pardiso, sparselu or cg.
-        std::string linear_solver_backend() const;
+        std::string get_linear_solver_backend() const;
 
         /// Advances the static load and stores the last accepted equilibrium state.
         ///

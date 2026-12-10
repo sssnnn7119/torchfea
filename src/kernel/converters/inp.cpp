@@ -21,7 +21,7 @@ namespace torchfea
         }
         for (const auto &source : p_inp.m_part)
         {
-            const auto nodes = source.nodes();
+            const auto nodes = source.get_nodes();
             if (!nodes.size(0))
             {
                 throw std::invalid_argument("Part '" + source.m_name + "' has no numeric nodes.");
@@ -136,7 +136,7 @@ namespace torchfea
                 {
                     throw std::invalid_argument("Unassigned solid section in part '" + source.m_name + "'.");
                 }
-                element->density(density);
+                element->set_density(density);
                 part_now->add_element(element, element_type);
             }
             for (const auto &surface : source.m_surfaces)

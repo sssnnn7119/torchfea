@@ -78,8 +78,8 @@ namespace
         const auto jacobian = result->m_jacobian.at("contact");
         const auto apply = [](Assembly &p_assembly, const torch::Tensor &p_design) {
             const auto contact = std::dynamic_pointer_cast<Contact>(p_assembly.get_load("contact"));
-            contact->penalty_distance_f(p_design.square() *
-                                        (contact->penalty_factor_f().item<double>() / 4.));
+            contact->set_penalty_distance_f(p_design.square() *
+                                        (contact->get_penalty_factor_f().item<double>() / 4.));
         };
         const auto sensitivity =
             solver.get_sensitivity(*result, torch::tensor(.2), apply,
@@ -91,8 +91,8 @@ namespace
         TORCH_CHECK(torch::allclose(sensitivity, .4 * jacobian[0][0], 1e-8, 1e-11));
         const auto first_parameters = result->m_work_conditions.value().m_load_info.at("contact").clone();
         load->m_parameters = load->m_parameters.detach().clone();
-        load->penalty_factor_f(5.5);
-        load->penalty_distance_f(.2 * .2 * 5.5 / 4.);
+        load->set_penalty_factor_f(5.5);
+        load->set_penalty_distance_f(.2 * .2 * 5.5 / 4.);
         a->initialize();
         solver.initialize(a);
         const auto second = std::dynamic_pointer_cast<StaticResult>(solver.solve({}, true));

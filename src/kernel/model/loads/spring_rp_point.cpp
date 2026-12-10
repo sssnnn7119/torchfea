@@ -35,8 +35,8 @@ namespace torchfea
     std::vector<torch::Tensor> SpringRpPoint::_get_stiffness(const std::vector<torch::Tensor> &p_RGC,
                                                                const bool p_if_onlyforce) const
     {
-        const auto rp = this->assembly()->get_reference_point(this->m_rp_name);
-        const auto x = rp->m_node.to(this->assembly()->m_device).to(c10::get_default_dtype_as_scalartype()) +
+        const auto rp = this->get_assembly()->get_reference_point(this->m_rp_name);
+        const auto x = rp->m_node.to(this->get_assembly()->m_device).to(c10::get_default_dtype_as_scalartype()) +
                        p_RGC.at(this->m_rp_index).slice(0, 0, 3);
 
         const auto d = this->m_point - x;
@@ -71,8 +71,8 @@ namespace torchfea
     }
     torch::Tensor SpringRpPoint::_get_potential_energy(const std::vector<torch::Tensor> &p_RGC) const
     {
-        const auto rp = this->assembly()->get_reference_point(this->m_rp_name);
-        const auto x = rp->m_node.to(this->assembly()->m_device).to(c10::get_default_dtype_as_scalartype()) +
+        const auto rp = this->get_assembly()->get_reference_point(this->m_rp_name);
+        const auto x = rp->m_node.to(this->get_assembly()->m_device).to(c10::get_default_dtype_as_scalartype()) +
                        p_RGC.at(this->m_rp_index).slice(0, 0, 3);
         const auto l = torch::linalg_norm(this->m_point - x);
         return -0.5 * this->m_k * (l - this->m_rest_length).pow(2);

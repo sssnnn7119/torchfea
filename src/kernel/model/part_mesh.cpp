@@ -167,7 +167,7 @@ namespace torchfea
         static const std::map<std::string, std::string> supported_conversion{
             {"C3D4", "C3D10"}, {"C3D6", "C3D15"}, {"C3D8", "C3D20"}, {"C3D8R", "C3D20"}};
         std::vector<std::tuple<std::string, std::string, std::shared_ptr<BaseElement>>> selected;
-        const auto reserved_new_names = this->element_names();
+        const auto reserved_new_names = this->get_element_names();
         for (size_t i = 0; i < p_element_name_list.size(); ++i)
         {
             const auto &old_name = p_element_name_list[i];
@@ -246,7 +246,7 @@ namespace torchfea
             const auto new_connectivity =
                 _build_quadratic_connectivity(old_type, element->m_elems, edge_to_mid_index);
             const auto new_element = initialize_element(new_type, element->m_elems_index, new_connectivity);
-            new_element->density(element->density());
+            new_element->set_density(element->get_density());
             new_element->m_materials = element->m_materials;
             new_element->m_material_order = element->m_material_order;
             for (const auto &[name, indices] : element->m_material_element_indices)
@@ -306,7 +306,7 @@ namespace torchfea
         }
         std::map<std::string, std::vector<std::shared_ptr<BaseElement>>> elements_by_type;
         std::vector<std::string> type_order;
-        for (const auto &name : this->element_names())
+        for (const auto &name : this->get_element_names())
         {
             const auto &element = this->m_elems.at(name);
             const auto elem_type = element_class_name(*element);

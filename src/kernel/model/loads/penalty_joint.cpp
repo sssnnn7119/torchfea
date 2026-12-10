@@ -154,11 +154,11 @@ namespace torchfea
         this->m_rp_name2 = std::move(p_rp_name2);
         this->m_parameters = torch::cat({torch::tensor({p_k}, point.options()), point.clone()});
     }
-    torch::Tensor PenaltyJoint::k() const
+    torch::Tensor PenaltyJoint::get_k() const
     {
         return this->m_parameters[0];
     }
-    void PenaltyJoint::k(const double p_value)
+    void PenaltyJoint::set_k(const double p_value)
     {
         if (!std::isfinite(p_value) || p_value <= 0)
         {
@@ -166,11 +166,11 @@ namespace torchfea
         }
         this->m_parameters[0] = p_value;
     }
-    torch::Tensor PenaltyJoint::connection_point() const
+    torch::Tensor PenaltyJoint::get_connection_point() const
     {
         return this->m_parameters.slice(0, 1, 4);
     }
-    void PenaltyJoint::connection_point(const torch::Tensor &p_value)
+    void PenaltyJoint::set_connection_point(const torch::Tensor &p_value)
     {
         const auto point = p_value.to(this->m_parameters.options());
         if (point.sizes() != at::IntArrayRef{3} || !point.isfinite().all().item<bool>())
@@ -200,7 +200,7 @@ namespace torchfea
     }
     torch::Tensor PenaltyJoint::_relative_motion(const torch::Tensor &p_q1, const torch::Tensor &p_q2) const
     {
-        const auto point = this->connection_point().to(p_q1.options());
+        const auto point = this->get_connection_point().to(p_q1.options());
         const auto node1 = this->m_node1.to(p_q1.options());
         const auto node2 = this->m_node2.to(p_q1.options());
         const auto rotation1 = Rotation::from_rotvec(p_q1.index({Slice(3, None)}));
@@ -219,7 +219,7 @@ namespace torchfea
         const auto q1 = p_coordinates.index({Slice(None, 6)});
         const auto q2 = p_coordinates.index({Slice(6, None)});
         const auto q = p_coordinates.reshape({2, 6});
-        const auto point = this->connection_point().to(p_coordinates.options());
+        const auto point = this->get_connection_point().to(p_coordinates.options());
         const auto nodes = torch::stack({this->m_node1, this->m_node2}).to(p_coordinates.options());
         // Apply matrix_derivatives to both reference points in the Python vmap order.
         const auto [r1, dr1, ddr1] = Rotation::matrix_derivatives(q[0].slice(0, 3));
@@ -265,7 +265,7 @@ namespace torchfea
         const auto motion = this->_relative_motion(p_coordinates.index({Slice(None, 6)}),
                                                    p_coordinates.index({Slice(6, None)}));
         const auto constrained = this->_constrained_motion(motion);
-        const auto k = this->k().to(p_coordinates.options());
+        const auto k = this->get_k().to(p_coordinates.options());
         return 0.5 * k * constrained.matmul(constrained);
     }
     torch::Tensor PenaltyJoint::_constrained_motion(const torch::Tensor &p_motion) const
@@ -286,7 +286,7 @@ namespace torchfea
         torch::Tensor constrained;
         std::tie(constrained, jacobian, motion_hessian) =
             this->_constrain_derivatives(motion, jacobian, motion_hessian);
-        const auto k = this->k().to(coordinates.options());
+        const auto k = this->get_k().to(coordinates.options());
         const auto force = -k * jacobian.t().matmul(constrained);
         if (p_if_onlyforce)
         {

@@ -45,7 +45,7 @@ int main(int p_argc, char **p_argv)
         std::make_shared<SingleDoFJoint>("a", "b", anchor, torch::tensor({1., -.5, .2, .7, -.3, .4}), 3.),
         "slider");
     a->initialize();
-    pressure->continuation_factor(.35);
+    pressure->set_continuation_factor(.35);
     std::optional<torch::jit::Module> fixture;
     if (p_argc > 1)
     {
@@ -125,12 +125,12 @@ int main(int p_argc, char **p_argv)
     const auto rest = spring->get_stiffness(reference);
     TORCH_CHECK(torch::count_nonzero(rest[1]).item<int64_t>() == 0);
     TORCH_CHECK(spring->get_potential_energy(reference).item<double>() == 0.);
-    check("inferred_length", spring->rest_length());
+    check("inferred_length", spring->get_rest_length());
     check("inferred_ki", rest[2]);
     check("inferred_kv", rest[3]);
 
     const auto length = torch::tensor(1.25).requires_grad_(true);
-    spring->rest_length(length);
+    spring->set_rest_length(length);
     const auto updated = spring->get_stiffness(reference);
     TORCH_CHECK(torch::equal(updated[0], rest[0]) && torch::equal(updated[2], rest[2]));
     TORCH_CHECK(updated[1].abs().sum().item<double>() > 0.);
@@ -148,7 +148,7 @@ int main(int p_argc, char **p_argv)
                     "guide_a");
     a->add_boundary(std::make_shared<BoundaryConditionRp>("b", std::vector<int64_t>{0, 1, 2, 3, 4}),
                     "guide_b");
-    pressure->pressure(.05);
+    pressure->set_pressure(.05);
     a->initialize();
     StaticImplicitSolver solver(10000, 1e-5, .5);
     solver.initialize(a);

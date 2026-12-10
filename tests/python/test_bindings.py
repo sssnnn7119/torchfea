@@ -79,6 +79,124 @@ class BindingTests(unittest.TestCase):
         self.assert_derivative(gradient, objective_value)
         self.assertFalse(gradient.requires_grad)
 
+    def test_public_mesh_registries_placement_and_enabled_queries(self):
+        nodes = torch.tensor([[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]])
+        connectivity = torch.tensor([[0, 1, 2, 3]], dtype=torch.int64)
+        part = fe.Part(nodes)
+        element = fe.C3D4(torch.tensor([41]), connectivity)
+        part.add_element(element, 'z-block')
+        part.add_element(element, 'a-block')
+        self.assertEqual([part.get_element_name(index) for index in range(part.element_count)],
+                         ['z-block', 'a-block'])
+        part.delete_element('a-block')
+        for name in ('z-set', '顶面'):
+            part.add_node_set(name, torch.tensor([0, 1, 2]))
+            part.add_element_set(name, torch.tensor([0]))
+            part.add_surface_set(name, [(torch.tensor([41]), 0)])
+        for category in ('node_set', 'element_set', 'surface_set'):
+            count = getattr(part, 'get_' + category + '_count')()
+            self.assertEqual([getattr(part, 'get_' + category + '_name')(index) for index in range(count)],
+                             ['z-set', '顶面'])
+            with self.assertRaises(fe.Error):
+                getattr(part, 'get_' + category + '_name')(count)
+        part.exterior_surface = '  z-set  '
+        self.assertEqual(part.exterior_surface, 'z-set')
+        self.assertIsInstance(part.get_element('z-block'), fe.Element3D)
+        element.element_labels.fill_(-1)
+        element.connectivity.fill_(-1)
+        self.assertTrue(torch.equal(element.element_labels, torch.tensor([41])))
+        self.assertTrue(torch.equal(element.connectivity, connectivity))
+
+        translation = torch.tensor([1., 2., 3.])
+        rotation = torch.tensor([0., 0., torch.pi / 2])
+        instance = fe.Instance('solid', translation, rotation)
+        self.assertEqual(instance.part_name, 'solid')
+        with self.assertRaisesRegex(fe.Error, 'Initialize the assembly'):
+            instance.get_part()
+        for enabled in (False, None, True):
+            instance.enabled = enabled
+            self.assertIs(instance.enabled, enabled)
+        instance.translation.fill_(999)
+        instance.rotation.fill_(999)
+        self.assertTrue(torch.equal(instance.translation, translation))
+        self.assertTrue(torch.equal(instance.rotation, rotation))
+        matrix = torch.tensor([[0., -1., 0.], [1., 0., 0.], [0., 0., 1.]])
+        self.assertTrue(torch.allclose(instance.rotation_matrix, matrix, atol=1e-14))
+        self.assertTrue(torch.equal(fe.Instance('solid').rotation_matrix, torch.eye(3)))
+        assembly = fe.Assembly()
+        assembly.add_part(part, 'solid')
+        assembly.add_instance(instance, 'placed')
+        assembly.initialize()
+        retained = instance.part
+        instance.close()
+        part.close()
+        assembly.close()
+        self.assertTrue(torch.equal(retained.nodes, nodes))
+
+        library = fe.load_library()
+        output = ctypes.c_void_p(123)
+        self.assertNotEqual(library.torchfea_function_BaseElement_get_connectivity(
+            retained._borrow(), ctypes.byref(output)), 0)
+        self.assertIsNone(output.value)
+        count = ctypes.c_size_t(123)
+        self.assertNotEqual(library.torchfea_function_Part_get_element_count(None, ctypes.byref(count)), 0)
+        self.assertEqual(count.value, 0)
+        required = ctypes.c_size_t(123)
+        self.assertNotEqual(library.torchfea_function_Part_get_node_set_name(
+            retained._borrow(), 99, None, 0, ctypes.byref(required)), 0)
+        self.assertEqual(required.value, 0)
+        flag = ctypes.c_int(123)
+        self.assertNotEqual(library.torchfea_function_BaseObj_get_enabled(
+            retained._borrow(), ctypes.byref(flag)), 0)
+        self.assertEqual(flag.value, 0)
+
+    def test_integration_point_results_and_upstream_gradients(self):
+        nodes = torch.tensor([[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]],
+                             requires_grad=True)
+        modulus = torch.tensor(12., requires_grad=True)
+        material = fe.LinearElastic(modulus, torch.tensor(.25))
+        part = fe.Part(nodes)
+        element = fe.C3D4(torch.tensor([41]), torch.tensor([[0, 1, 2, 3]]))
+        element.set_materials(material, 'elastic')
+        part.add_element(element, 'tet')
+        with self.assertRaisesRegex(fe.Error, 'Initialize the element'):
+            element.get_gaussian_weights()
+        part.initialize()
+        element = part.get_element('tet')
+        points = element.get_gaussian_points(nodes)
+        weights = element.gaussian_weights
+        self.assertEqual(tuple(points.shape), (1, 1, 3))
+        self.assertTrue(torch.allclose(points, nodes.mean(0).reshape(1, 1, 3)))
+        self.assertTrue(torch.allclose(weights, torch.tensor([[1. / 6]])))
+        point_grad, = torch.autograd.grad(points.sum(), nodes, retain_graph=True)
+        self.assertTrue(torch.allclose(point_grad, torch.full_like(nodes, .25)))
+        volume_grad, = torch.autograd.grad(weights.sum(), nodes, retain_graph=True)
+        shape_grad = torch.tensor([[-1., -1., -1.], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]])
+        self.assertTrue(torch.allclose(volume_grad, shape_grad / 6))
+
+        reference_f = torch.tensor([[1.1, .2, 0.], [-.1, .95, 0.], [0., 0., 1.05]])
+        displacement = (nodes.detach() @ (reference_f - torch.eye(3)).T).requires_grad_()
+        reference_f = reference_f.reshape(1, 1, 3, 3).requires_grad_()
+        reference_energy = material.strain_energy_density_c3(reference_f)
+        reference_piola, = torch.autograd.grad(reference_energy.sum(), reference_f, create_graph=True)
+        gradient = element.get_deformation_gradient(displacement)
+        energy = element.get_strain_energy_density(displacement)
+        piola = element.get_first_piola_stress(displacement)
+        cauchy = element.get_cauchy_stress(displacement)
+        expected_cauchy = reference_piola @ reference_f.transpose(-1, -2) / reference_f.det()[..., None, None]
+        self.assertTrue(torch.allclose(gradient, reference_f, atol=1e-12))
+        self.assertTrue(torch.allclose(energy, reference_energy, atol=1e-12))
+        self.assertTrue(torch.allclose(piola, reference_piola, atol=1e-12))
+        self.assertTrue(torch.allclose(cauchy, expected_cauchy, atol=1e-12))
+        self.assertTrue(torch.allclose(cauchy, cauchy.transpose(-1, -2), atol=1e-12))
+        actual_grad, = torch.autograd.grad(piola.sum(), modulus, retain_graph=True)
+        expected_grad, = torch.autograd.grad(reference_piola.sum(), modulus, retain_graph=True)
+        self.assertTrue(torch.allclose(actual_grad, expected_grad, atol=1e-12))
+        displacement_grad, = torch.autograd.grad(energy.sum(), displacement, retain_graph=True)
+        self.assertTrue(torch.allclose(displacement_grad, shape_grad @ reference_piola[0, 0].T, atol=1e-12))
+        with self.assertRaisesRegex(fe.Error, 'positive deformation'):
+            element.get_cauchy_stress(nodes.detach() @ torch.diag(torch.tensor([-2., 0., 0.])))
+
     def test_derived_registry_objects_and_invalid_types(self):
         controller, solver, material, pressure, x, d = make_model()
         retrieved = controller.assembly.get_part('solid').get_element('tet').get_material('elastic')

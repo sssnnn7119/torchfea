@@ -22,12 +22,12 @@ namespace torchfea
         this->m_kappa = std::get<torch::Tensor>(p_kappa);
     }
 
-    torch::Tensor NeoHookean::mu() const
+    torch::Tensor NeoHookean::get_mu() const
     {
         return this->m_mu;
     }
 
-    void NeoHookean::mu(std::variant<double, torch::Tensor> p_value)
+    void NeoHookean::set_mu(std::variant<double, torch::Tensor> p_value)
     {
         if (std::holds_alternative<double>(p_value))
         {
@@ -36,12 +36,12 @@ namespace torchfea
         this->m_mu = std::get<torch::Tensor>(p_value);
     }
 
-    torch::Tensor NeoHookean::kappa() const
+    torch::Tensor NeoHookean::get_kappa() const
     {
         return this->m_kappa;
     }
 
-    void NeoHookean::kappa(std::variant<double, torch::Tensor> p_value)
+    void NeoHookean::set_kappa(std::variant<double, torch::Tensor> p_value)
     {
         if (std::holds_alternative<double>(p_value))
         {
@@ -54,7 +54,7 @@ namespace torchfea
     {
         const auto J = p_F.det();
         const auto I1 = torch::pow(p_F, 2).sum({-1, -2}) * torch::pow(J, -2 / 3.0);
-        const auto W = this->mu() / 2 * (I1 - 3) + this->kappa() / 2 * torch::pow(J - 1, 2);
+        const auto W = this->get_mu() / 2 * (I1 - 3) + this->get_kappa() / 2 * torch::pow(J - 1, 2);
         return W;
     }
 
@@ -78,15 +78,15 @@ namespace torchfea
 
         torch::Tensor mu;
         torch::Tensor kappa;
-        if (this->mu().dim() == 0 || this->mu().numel() == 1)
+        if (this->get_mu().dim() == 0 || this->get_mu().numel() == 1)
         {
-            mu = this->mu().view({1, 1, 1, 1});
-            kappa = this->kappa().view({1, 1, 1, 1});
+            mu = this->get_mu().view({1, 1, 1, 1});
+            kappa = this->get_kappa().view({1, 1, 1, 1});
         }
         else
         {
-            mu = this->mu().view({this->mu().size(0), this->mu().size(1), 1, 1});
-            kappa = this->kappa().view({this->kappa().size(0), this->kappa().size(1), 1, 1});
+            mu = this->get_mu().view({this->get_mu().size(0), this->get_mu().size(1), 1, 1});
+            kappa = this->get_kappa().view({this->get_kappa().size(0), this->get_kappa().size(1), 1, 1});
         }
 
         const auto muJneg = mu * p_Jneg;

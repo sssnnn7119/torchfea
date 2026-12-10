@@ -39,17 +39,60 @@ namespace torchfea::cpp
         /// @return Independent value or retained object reference.
         BaseElement get_element(const std::string &p_name) const;
 
+        /// Reports the number of registered element entries.
+        ///
+        /// @return Independent value or retained object reference.
+        size_t get_element_count() const;
+
+        /// Copies a registered element name in registration order.
+        ///
+        /// @param[in] p_index Input index.
+        /// @return Independent value or retained object reference.
+        std::string get_element_name(size_t p_index) const;
+
         /// Retains indices of a named element set.
         ///
         /// @param[in] p_name Input name.
         /// @return Live Tensor output sharing native storage and autograd history.
         torch::Tensor get_element_set(const std::string &p_name) const;
 
+        /// Reports the number of registered element-set entries.
+        ///
+        /// @return Independent value or retained object reference.
+        size_t get_element_set_count() const;
+
+        /// Copies a registered element-set name in registration order.
+        ///
+        /// @param[in] p_index Input index.
+        /// @return Independent value or retained object reference.
+        std::string get_element_set_name(size_t p_index) const;
+
+        /// Copies the exterior-surface registry key; the key may be empty.
+        ///
+        /// @return Independent value or retained object reference.
+        std::string get_exterior_surface() const;
+
+        /// Selects the exterior-surface key without replacing any named selection.
+        ///
+        /// @param[in] p_name Input name.
+        void set_exterior_surface(const std::string &p_name) const;
+
         /// Retains indices of a named node set.
         ///
         /// @param[in] p_name Input name.
         /// @return Live Tensor output sharing native storage and autograd history.
         torch::Tensor get_node_set(const std::string &p_name) const;
+
+        /// Reports the number of registered node-set entries.
+        ///
+        /// @return Independent value or retained object reference.
+        size_t get_node_set_count() const;
+
+        /// Copies a registered node-set name in registration order.
+        ///
+        /// @param[in] p_index Input index.
+        /// @return Independent value or retained object reference.
+        std::string get_node_set_name(size_t p_index) const;
 
         /// Retains the live nodes Tensor.
         ///
@@ -73,6 +116,17 @@ namespace torchfea::cpp
         /// @param[in] p_name Input name.
         /// @return Independent value or retained object reference.
         size_t get_surface_count(const std::string &p_name) const;
+
+        /// Reports the number of registered surface-set entries.
+        ///
+        /// @return Independent value or retained object reference.
+        size_t get_surface_set_count() const;
+
+        /// Copies a registered surface-set name in registration order.
+        ///
+        /// @param[in] p_index Input index.
+        /// @return Independent value or retained object reference.
+        std::string get_surface_set_name(size_t p_index) const;
 
         /// Registers a shared solid element block.
         ///

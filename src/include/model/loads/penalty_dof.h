@@ -35,19 +35,19 @@ namespace torchfea
         /// Accesses the stiffness of the penalty force.
         ///
         /// @return Scalar penalty stiffness.
-        torch::Tensor k() const;
+        torch::Tensor get_k() const;
         /// Accesses the stiffness of the penalty force.
         ///
         /// @param[in] p_value Scalar penalty stiffness.
-        void k(const torch::Tensor &p_value);
+        void set_k(const torch::Tensor &p_value);
         /// Accesses the prescribed local coordinate.
         ///
         /// @return Prescribed value of the selected coordinate.
-        torch::Tensor target() const;
+        torch::Tensor get_target() const;
         /// Accesses the prescribed local coordinate.
         ///
         /// @param[in] p_value Prescribed value of the selected coordinate.
-        void target(const torch::Tensor &p_value);
+        void set_target(const torch::Tensor &p_value);
         /// Name of the object whose local coordinate is selected.
         std::string m_obj_name;
         /// Zero-based flattened coordinate index within the selected object.

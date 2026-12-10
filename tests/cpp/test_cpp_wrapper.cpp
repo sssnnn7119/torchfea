@@ -75,6 +75,50 @@ int main()
     using namespace torchfea::cpp;
     Runtime::set_default_dtype(TORCHFEA_FLOAT64);
     Runtime::set_num_threads(1);
+    {
+        const auto model = make_model(.6, false);
+        const auto assembly = model.m_controller.get_assembly();
+        const auto part = assembly.get_part("solid");
+        TORCH_CHECK(part.get_element_count() == 1 && part.get_element_name(0) == "tet");
+        TORCH_CHECK(part.get_node_set_count() == 2 && part.get_node_set_name(0) == "base");
+        TORCH_CHECK(part.get_surface_set_count() == 1 && part.get_surface_set_name(0) == "top");
+        part.add_element_set("selection", torch::tensor({0}, torch::kLong));
+        TORCH_CHECK(part.get_element_set_count() == 1 && part.get_element_set_name(0) == "selection");
+        part.set_exterior_surface(" top ");
+        TORCH_CHECK(part.get_exterior_surface() == "top");
+        const auto instance = assembly.get_instance("instance");
+        TORCH_CHECK(instance.get_part_name() == "solid");
+        instance.set_enabled(std::nullopt);
+        TORCH_CHECK(!instance.get_enabled().has_value());
+        instance.set_enabled(false);
+        TORCH_CHECK(instance.get_enabled().has_value() && !*instance.get_enabled());
+        instance.set_enabled(true);
+        TORCH_CHECK(torch::equal(instance.get_translation(), torch::zeros({3}, torch::kDouble)));
+        TORCH_CHECK(torch::equal(instance.get_rotation_matrix(), torch::eye(3, torch::kDouble)));
+        model.m_controller.initialize();
+        TORCH_CHECK(torch::equal(instance.get_part().get_nodes(), part.get_nodes()));
+        const auto element = part.get_element("tet").as<Element3D>();
+        element.get_connectivity().fill_(-1);
+        TORCH_CHECK(torch::equal(element.get_connectivity(), torch::tensor({{0, 1, 2, 3}}, torch::kLong)));
+        TORCH_CHECK(torch::equal(element.get_element_labels(), torch::tensor({0}, torch::kLong)));
+        const auto displacement = part.get_nodes() * .03;
+        const auto deformation_gradient = element.get_deformation_gradient(displacement);
+        const auto first_piola = element.get_first_piola_stress(displacement);
+        const auto sigma = element.get_cauchy_stress(displacement);
+        TORCH_CHECK(torch::allclose(deformation_gradient, torch::eye(3, torch::kDouble) * 1.03));
+        TORCH_CHECK(torch::allclose(sigma,
+                                    torch::matmul(first_piola, deformation_gradient.transpose(-1, -2)) /
+                                        deformation_gradient.det().unsqueeze(-1).unsqueeze(-1)));
+        TORCH_CHECK(torch::allclose(element.get_strain_energy_density(displacement),
+                                    model.m_material.strain_energy_density_c3(deformation_gradient)));
+        TORCH_CHECK(std::abs(element.get_gaussian_weights().sum().item<double>() - 1. / 6) < 1e-12);
+        TORCH_CHECK(torch::allclose(element.get_gaussian_points(part.get_nodes()),
+                                    part.get_nodes().mean(0).reshape({1, 1, 3})));
+        size_t required = 99;
+        TORCH_CHECK(torchfea_function_Part_get_element_name(
+                        part.native_handle(), 99, nullptr, 0, &required) == TORCHFEA_NOT_FOUND);
+        TORCH_CHECK(required == 0);
+    }
     constexpr double step = 1e-5;
     const auto expected = (objective_value(.6 + step) - objective_value(.6 - step)) / (2 * step);
     {

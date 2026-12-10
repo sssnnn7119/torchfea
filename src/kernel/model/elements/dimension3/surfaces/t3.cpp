@@ -23,6 +23,6 @@ namespace torchfea
             torch::tensor({0.5}, torch::TensorOptions().device(p_part.m_nodes.device()));
         this->m_num_nodes_per_elem = 3;
         this->m_num_gaussian = 1;
-        this->_pre_load_gaussian(pp, this->m_part->nodes());
+        this->_pre_load_gaussian(pp, this->m_part->get_nodes());
     }
 } // namespace torchfea

@@ -3,7 +3,7 @@
 #include "torchfea/detail/handle.h"
 #include "torchfea/forward.h"
 #include "torchfea/options.h"
-#include "torchfea/base_element.h"
+#include "torchfea/element_3d.h"
 
 #include <array>
 #include <functional>
@@ -13,7 +13,7 @@
 namespace torchfea::cpp
 {
     /// Shared C3D20 reference implemented exclusively through the public C API.
-    class C3D20 : public BaseElement
+    class C3D20 : public Element3D
     {
     public:
         /// Creates a C3D20 object.

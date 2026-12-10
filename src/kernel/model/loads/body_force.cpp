@@ -22,26 +22,26 @@ namespace torchfea
     {
         this->ContinuousLoad::initialize(p_assembly);
         this->m_element = std::dynamic_pointer_cast<Element3D>(
-            p_assembly.get_instance(this->m_instance_name)->elems().at(this->m_element_name));
+            p_assembly.get_instance(this->m_instance_name)->get_elements().at(this->m_element_name));
         TORCH_CHECK(this->m_element);
         const auto instance = p_assembly.get_instance(this->m_instance_name);
         this->m_pdU_indices = torch::stack({this->m_element->m_elems * 3, this->m_element->m_elems * 3 + 1,
                                             this->m_element->m_elems * 3 + 2},
                                            -1)
-                                  .to(instance->nodes().device())
+                                  .to(instance->get_nodes().device())
                                   .to(torch::kLong) +
                               instance->m_index_start;
         this->m_pdU_values =
-            torch::einsum("i, ge, gea->eai", {this->force_density(), this->m_element->m_gaussian_weight,
+            torch::einsum("i, ge, gea->eai", {this->get_force_density(), this->m_element->m_gaussian_weight,
                                               this->m_element->m_shape_function_d0_gaussian})
                 .flatten();
         this->m_instance_RGC_index = instance->m_RGC_index;
     }
-    torch::Tensor BodyForce::force_density() const
+    torch::Tensor BodyForce::get_force_density() const
     {
         return this->m_parameters;
     }
-    void BodyForce::force_density(const torch::Tensor &p_value)
+    void BodyForce::set_force_density(const torch::Tensor &p_value)
     {
         this->m_parameters = p_value.to(torch::kDouble);
     }
@@ -60,7 +60,7 @@ namespace torchfea
     torch::Tensor BodyForce::_get_potential_energy(const std::vector<torch::Tensor> &p_RGC) const
     {
         const auto U = p_RGC.at(this->m_instance_RGC_index) +
-                       this->assembly()->get_instance(this->m_instance_name)->nodes();
+                       this->get_assembly()->get_instance(this->m_instance_name)->get_nodes();
         const auto &elems = this->m_element;
         auto displacement_gaussian =
             torch::zeros({elems->m_cls.m_num_gaussian, elems->m_elems.size(0), 3}, U.device());
@@ -73,7 +73,7 @@ namespace torchfea
                                U.index({elems->m_elems.index({Slice(), i})})});
         }
         const auto potential_energy = torch::einsum(
-            "gei, i, ge->", {displacement_gaussian, this->force_density(), elems->m_gaussian_weight});
+            "gei, i, ge->", {displacement_gaussian, this->get_force_density(), elems->m_gaussian_weight});
         return potential_energy;
     }
     std::vector<torch::Tensor> &BodyForce::set_required_DoFs(

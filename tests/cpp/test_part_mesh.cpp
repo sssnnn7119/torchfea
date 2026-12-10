@@ -38,11 +38,11 @@ int main(int p_argc, char **p_argv)
     const auto density = torch::tensor(3.).requires_grad_();
     const auto material = std::make_shared<torchfea::LinearElastic>(torch::tensor(10.), torch::tensor(.3));
     const auto old = part.m_elems.at("tet");
-    old->density(density);
+    old->set_density(density);
     old->set_materials(material, "one", torch::tensor({1}));
     part.convert_linear_to_quadratic_elements({"tet", "wedge", "b"}, {"tet", "wedge2", "b"});
     const auto block = part.m_elems.at("tet");
-    TORCH_CHECK(block->density().is_same(density) && block->m_materials.at("one") == material);
+    TORCH_CHECK(block->get_density().is_same(density) && block->m_materials.at("one") == material);
     old->m_material_element_indices.at("one").zero_();
     TORCH_CHECK(block->m_material_element_indices.at("one").item<int64_t>() == 1);
     TORCH_CHECK(part.m_mid_pt_idxmap_torch.equal(fixture.attr("midpoints").toTensor()));

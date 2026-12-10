@@ -19,7 +19,7 @@ namespace torchfea::inp
         /// Returns zero-based labels and Cartesian coordinates as an [N, 4] tensor.
         ///
         /// @return Rows containing the node label followed by x, y and z.
-        torch::Tensor nodes() const;
+        torch::Tensor get_nodes() const;
         /// Resolves node labels across repeated or nested node sets.
         ///
         /// @param[in] p_name Node set name.

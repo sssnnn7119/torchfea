@@ -19,26 +19,26 @@ namespace torchfea
     {
         this->BaseConstraint::initialize(p_assembly);
         this->m_node_lookup = torch::Tensor{};
-        this->m_indexNodes = std::get<0>(this->assembly()
+        this->m_indexNodes = std::get<0>(this->get_assembly()
                                              ->get_instance(this->m_instance_name)
-                                             ->set_nodes()
+                                             ->get_node_sets()
                                              .at(this->m_set_nodes_name)
                                              .sort());
-        this->m_rp_index = this->assembly()->get_reference_point(this->m_rp_name)->m_RGC_index;
-        this->m_couple_index = this->assembly()->get_instance(this->m_instance_name)->m_RGC_index;
-        const auto instance = this->assembly()->get_instance(this->m_instance_name);
+        this->m_rp_index = this->get_assembly()->get_reference_point(this->m_rp_name)->m_RGC_index;
+        this->m_couple_index = this->get_assembly()->get_instance(this->m_instance_name)->m_RGC_index;
+        const auto instance = this->get_assembly()->get_instance(this->m_instance_name);
         this->m_instance_RGC_index = instance->m_RGC_index;
-        const auto index_global = instance->nodes().index({this->m_indexNodes});
-        this->m_ref_location = index_global - this->assembly()->get_reference_point(this->m_rp_name)->m_node;
+        const auto index_global = instance->get_nodes().index({this->m_indexNodes});
+        this->m_ref_location = index_global - this->get_assembly()->get_reference_point(this->m_rp_name)->m_node;
     }
     torch::Tensor Couple::get_input_dofs() const
     {
-        const auto start = this->assembly()->m_RGC_list_indexStart.at(this->m_rp_index);
+        const auto start = this->get_assembly()->m_RGC_list_indexStart.at(this->m_rp_index);
         return torch::arange(start, start + 6, torch::kLong);
     }
     torch::Tensor Couple::get_output_dofs() const
     {
-        const auto start = this->assembly()->m_RGC_list_indexStart.at(this->m_instance_RGC_index);
+        const auto start = this->get_assembly()->m_RGC_list_indexStart.at(this->m_instance_RGC_index);
         return (start + this->m_indexNodes.unsqueeze(1) * 3 + torch::arange(3, torch::kLong)).reshape(-1);
     }
     std::vector<torch::Tensor> &Couple::modify_RGC(std::vector<torch::Tensor> &p_RGC) const
@@ -67,7 +67,7 @@ namespace torchfea
         {
             throw std::invalid_argument("K_indices and K_values must be provided when if_onlyforce is False");
         }
-        const auto &starts = this->assembly()->m_RGC_list_indexStart;
+        const auto &starts = this->get_assembly()->m_RGC_list_indexStart;
         const auto node_start = starts.at(this->m_instance_RGC_index);
         const auto rp_start = starts.at(this->m_rp_index);
         const auto nodes = this->m_indexNodes.to(p_R0.device(), torch::kLong);

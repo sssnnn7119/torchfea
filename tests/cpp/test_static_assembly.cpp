@@ -78,7 +78,7 @@ int main(int p_argc, char **p_argv)
     check("mask", a->m_RGC_remain_index_flatten);
     check("starts", torch::tensor(a->m_RGC_list_indexStart));
     check("gc_starts", torch::tensor(a->m_GC_list_indexStart));
-    check("instance_nodes", a->get_instance("ins")->nodes());
+    check("instance_nodes", a->get_instance("ins")->get_nodes());
     check("R0", R0);
     check("Ki0", Ki0);
     check("Kv0", Kv0);
@@ -154,7 +154,7 @@ int main(int p_argc, char **p_argv)
     const auto stopped = std::dynamic_pointer_cast<StaticResult>(stopped_solver.solve(initial));
     TORCH_CHECK(!stopped->m_converged && torch::equal(stopped->m_GC, initial));
     const auto load = std::dynamic_pointer_cast<ContinuousLoad>(a->get_load("force"));
-    const auto factor = std::get<double>(load->continuation_factor());
+    const auto factor = std::get<double>(load->get_continuation_factor());
     TORCH_CHECK(factor == 0.);
     check("cutback_solution", stopped->m_GC);
     check("cutback_factor", torch::scalar_tensor(factor, initial.options()));

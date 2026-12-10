@@ -5,6 +5,7 @@ from enum import IntEnum
 from os import PathLike
 from types import TracebackType
 from typing import Any, Literal, Self, TypeVar
+
 import torch
 
 class Dtype(IntEnum):
@@ -55,7 +56,6 @@ class ContactOptions(Structure):
 
 def load_library(p_path: str | PathLike[str] | None = None) -> CDLL:
     """Find and load the C API runtime, or select it before creating objects."""
-    ...
 
 class Runtime:
     @staticmethod
@@ -63,13 +63,15 @@ class Runtime:
     @staticmethod
     def set_num_threads(thread_count: int) -> None: ...
 
-_Model = TypeVar('_Model', bound='_Object')
+_Model = TypeVar("_Model", bound=_Object)
 
 class _Owned:
     m_pointer: int | None
     m_library: CDLL
     m_destroy: Callable[..., int]
-    def __init__(self, p_pointer: int | None, p_library: CDLL, p_destroy: str) -> None: ...
+    def __init__(
+        self, p_pointer: int | None, p_library: CDLL, p_destroy: str
+    ) -> None: ...
     def release(self) -> int | None: ...
 
 class _Object:
@@ -77,23 +79,28 @@ class _Object:
     def _borrow(self) -> int: ...
     def close(self) -> None:
         """Release this reference; registrations and other retained wrappers remain alive."""
-        ...
     @property
     def is_open(self) -> bool: ...
     def __enter__(self) -> Self: ...
-    def __exit__(self, p_type: type[BaseException] | None, p_value: BaseException | None,
-                 p_traceback: TracebackType | None) -> Literal[False]: ...
+    def __exit__(
+        self,
+        p_type: type[BaseException] | None,
+        p_value: BaseException | None,
+        p_traceback: TracebackType | None,
+    ) -> Literal[False]: ...
     def as_type(self, p_class: type[_Model]) -> _Model:
         """Retain a typed Serializable view after checking the native inheritance chain."""
-        ...
 
 # Internal dispatch remains dynamic; the model stubs supply each public result type.
 ApplyCallback: Any
 ObjectiveCallback: Any
+
 def get_library() -> CDLL: ...
 def _check(p_library: CDLL, p_status: int) -> None: ...
 def _invoke(p_function: str, *p_values: Any) -> Any: ...
 def _register_classes(p_values: dict[str, Any]) -> None: ...
-def _borrowed(p_class_name: str, p_pointer: int | None, p_dynamic: bool = True) -> Any: ...
+def _borrowed(
+    p_class_name: str, p_pointer: int | None, p_dynamic: bool = True
+) -> Any: ...
 def _tensor_owner(p_tensor: torch.Tensor | None) -> _Owned | None: ...
 def _tensor_value(p_handle: int | None) -> torch.Tensor: ...

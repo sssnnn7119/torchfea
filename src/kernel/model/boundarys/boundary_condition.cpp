@@ -17,8 +17,8 @@ namespace torchfea
     {
         this->BaseBoundary::initialize(p_assembly);
         this->m_index_nodes =
-            this->assembly()->get_instance(this->m_instance_name)->set_nodes().at(this->m_set_nodes_name);
-        this->m_constraint_index = this->assembly()->get_instance(this->m_instance_name)->m_RGC_index;
+            this->get_assembly()->get_instance(this->m_instance_name)->get_node_sets().at(this->m_set_nodes_name);
+        this->m_constraint_index = this->get_assembly()->get_instance(this->m_instance_name)->m_RGC_index;
     }
     std::vector<torch::Tensor> &BoundaryCondition::modify_RGC(std::vector<torch::Tensor> &p_RGC) const
     {

@@ -22,11 +22,11 @@ namespace torchfea
         /// Reads pressure magnitude.
         ///
         /// @return View of the stored pressure magnitude.
-        torch::Tensor pressure() const;
+        torch::Tensor get_pressure() const;
         /// Updates pressure magnitude.
         ///
         /// @param[in] p_value New pressure magnitude.
-        void pressure(double p_value);
+        void set_pressure(double p_value);
 
         /// Resolves model references and prepares global coordinate indices.
         ///

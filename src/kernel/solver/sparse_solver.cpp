@@ -588,7 +588,7 @@ namespace torchfea
         return SparseSolver(matrix, p_backend);
     }
 
-    std::string SparseSolver::backend() const
+    std::string SparseSolver::get_backend() const
     {
         const std::lock_guard lock(this->m_lock);
         if (this->m_pardiso)

@@ -25,16 +25,16 @@ namespace torchfea
         this->m_is_self_contact = false;
         const auto first = p_assembly.get_instance(this->m_instance_name1);
         const auto second = p_assembly.get_instance(this->m_instance_name2);
-        this->m_surface_element1 = first->surfaces().get_elements(this->m_surface_name1).at(0);
-        this->m_surface_element2 = second->surfaces().get_elements(this->m_surface_name2).at(0);
-        this->_filter_point_pairs(*this->m_surface_element1, *this->m_surface_element2, first->nodes(),
-                                  second->nodes());
+        this->m_surface_element1 = first->get_surfaces().get_elements(this->m_surface_name1).at(0);
+        this->m_surface_element2 = second->get_surfaces().get_elements(this->m_surface_name2).at(0);
+        this->_filter_point_pairs(*this->m_surface_element1, *this->m_surface_element2, first->get_nodes(),
+                                  second->get_nodes());
     }
     std::vector<torch::Tensor> &Contact::set_required_DoFs(
         std::vector<torch::Tensor> &p_RGC_remain_index) const
     {
-        const auto first = this->assembly()->get_instance(this->m_instance_name1);
-        const auto second = this->assembly()->get_instance(this->m_instance_name2);
+        const auto first = this->get_assembly()->get_instance(this->m_instance_name1);
+        const auto second = this->get_assembly()->get_instance(this->m_instance_name2);
         auto &first_mask = p_RGC_remain_index.at(first->m_RGC_index);
         first_mask.index_fill_(0, this->m_surface_element1->m_elems.flatten().to(first_mask.device(), torch::kLong), true);
         auto &second_mask = p_RGC_remain_index.at(second->m_RGC_index);

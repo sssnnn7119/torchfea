@@ -412,6 +412,8 @@ def _invoke(p_function, *p_values):
         elif 'torchfea_handle_' in kind:
             cls = next(cls for cls, meta in HANDLE_META.items() if meta[0] == kind.replace('*', '').strip())
             result.append(_adopt(cls, owner))
+        elif name == 'p_out_enabled':
+            result.append(None if slot.value < 0 else bool(slot.value))
         else:
             result.append(bool(slot.value) if name == 'p_out_converged' else slot.value)
     if not result:

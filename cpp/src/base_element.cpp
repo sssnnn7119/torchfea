@@ -5,6 +5,14 @@
 
 namespace torchfea::cpp
 {
+    torch::Tensor BaseElement::get_connectivity() const
+    {
+        detail::TensorOutput output;
+        detail::check(
+            torchfea_function_BaseElement_get_connectivity(this->native_handle(), output.address()));
+        return output.value();
+    }
+
     torch::Tensor BaseElement::get_density() const
     {
         detail::TensorOutput output;
@@ -17,6 +25,31 @@ namespace torchfea::cpp
         const detail::TensorArgument p_density_value(p_density);
         detail::check(
             torchfea_function_BaseElement_set_density(this->native_handle(), p_density_value.get()));
+    }
+
+    torch::Tensor BaseElement::get_element_labels() const
+    {
+        detail::TensorOutput output;
+        detail::check(
+            torchfea_function_BaseElement_get_element_labels(this->native_handle(), output.address()));
+        return output.value();
+    }
+
+    torch::Tensor BaseElement::get_gaussian_points(const torch::Tensor &p_nodes) const
+    {
+        const detail::TensorArgument p_nodes_value(p_nodes);
+        detail::TensorOutput output;
+        detail::check(torchfea_function_BaseElement_get_gaussian_points(
+            this->native_handle(), p_nodes_value.get(), output.address()));
+        return output.value();
+    }
+
+    torch::Tensor BaseElement::get_gaussian_weights() const
+    {
+        detail::TensorOutput output;
+        detail::check(
+            torchfea_function_BaseElement_get_gaussian_weights(this->native_handle(), output.address()));
+        return output.value();
     }
 
     MaterialsBase BaseElement::get_material(const std::string &p_name) const

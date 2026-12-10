@@ -22,19 +22,19 @@ namespace torchfea
         /// Accesses the material parameter.
         ///
         /// @return The stored shear modulus tensor.
-        torch::Tensor mu() const;
+        torch::Tensor get_mu() const;
         /// Accesses the material parameter.
         ///
         /// @param[in] p_value Shear modulus or Ogden shear coefficients, in stress units.
-        void mu(std::variant<double, torch::Tensor> p_value);
+        void set_mu(std::variant<double, torch::Tensor> p_value);
         /// Accesses the material parameter.
         ///
         /// @return The stored bulk modulus tensor.
-        torch::Tensor kappa() const;
+        torch::Tensor get_kappa() const;
         /// Accesses the material parameter.
         ///
         /// @param[in] p_value Bulk modulus in stress units.
-        void kappa(std::variant<double, torch::Tensor> p_value);
+        void set_kappa(std::variant<double, torch::Tensor> p_value);
         /// Returns the energy density for the supplied deformation gradients.
         ///
         /// @param[in] p_F Deformation gradients [quadrature point, element, 3, 3].

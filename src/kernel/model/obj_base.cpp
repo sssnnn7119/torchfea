@@ -26,7 +26,7 @@ namespace torchfea
     void BaseObj::reinitialize(const std::vector<torch::Tensor> &p_RGC)
     {
     }
-    std::shared_ptr<Assembly> BaseObj::assembly() const
+    std::shared_ptr<Assembly> BaseObj::get_assembly() const
     {
         return std::shared_ptr<Assembly>(this->m_assembly);
     }

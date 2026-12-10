@@ -10,11 +10,11 @@ namespace torchfea
         this->m_rp_name = std::move(p_rp_name);
         this->m_parameters = torch::tensor(p_force, torch::kDouble);
     }
-    torch::Tensor ConcentrateForce::force() const
+    torch::Tensor ConcentrateForce::get_force() const
     {
         return this->m_parameters;
     }
-    void ConcentrateForce::force(const torch::Tensor &p_value)
+    void ConcentrateForce::set_force(const torch::Tensor &p_value)
     {
         this->m_parameters = p_value.to(torch::kDouble);
     }
@@ -31,13 +31,13 @@ namespace torchfea
     {
         if (p_if_onlyforce)
         {
-            return {this->m_indices_force, this->force()};
+            return {this->m_indices_force, this->get_force()};
         }
-        return {this->m_indices_force, this->force(), torch::zeros({2, 0}, torch::kInt), torch::zeros({0})};
+        return {this->m_indices_force, this->get_force(), torch::zeros({2, 0}, torch::kInt), torch::zeros({0})};
     }
     torch::Tensor ConcentrateForce::_get_potential_energy(const std::vector<torch::Tensor> &p_RGC) const
     {
-        return (this->force() * p_RGC.at(this->m_rp_index).index({Slice(0, 3)})).sum();
+        return (this->get_force() * p_RGC.at(this->m_rp_index).index({Slice(0, 3)})).sum();
     }
     std::vector<torch::Tensor> &ConcentrateForce::set_required_DoFs(
         std::vector<torch::Tensor> &p_RGC_remain_index) const

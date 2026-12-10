@@ -15,27 +15,27 @@ namespace torchfea
         const auto rl = p_rest_length.value_or(-1.0);
         this->m_parameters = torch::tensor({p_k, rl}, torch::kDouble);
     }
-    torch::Tensor SpringRpRp::k() const
+    torch::Tensor SpringRpRp::get_k() const
     {
         return this->m_parameters[0];
     }
-    void SpringRpRp::k(const double p_value)
+    void SpringRpRp::set_k(const double p_value)
     {
-        this->k(torch::scalar_tensor(p_value, this->m_parameters.options()));
+        this->set_k(torch::scalar_tensor(p_value, this->m_parameters.options()));
     }
-    void SpringRpRp::k(const torch::Tensor &p_value)
+    void SpringRpRp::set_k(const torch::Tensor &p_value)
     {
         this->m_parameters[0] = p_value;
     }
-    torch::Tensor SpringRpRp::rest_length() const
+    torch::Tensor SpringRpRp::get_rest_length() const
     {
         return this->m_parameters[1];
     }
-    void SpringRpRp::rest_length(const double p_value)
+    void SpringRpRp::set_rest_length(const double p_value)
     {
-        this->rest_length(torch::scalar_tensor(p_value, this->m_parameters.options()));
+        this->set_rest_length(torch::scalar_tensor(p_value, this->m_parameters.options()));
     }
-    void SpringRpRp::rest_length(const torch::Tensor &p_value)
+    void SpringRpRp::set_rest_length(const torch::Tensor &p_value)
     {
         this->m_parameters[1] = p_value;
     }
@@ -52,23 +52,23 @@ namespace torchfea
             torch::arange(s1, s1 + 3, torch::TensorOptions().device(p_assembly.m_device).dtype(torch::kLong));
         this->m_idx_tr2 =
             torch::arange(s2, s2 + 3, torch::TensorOptions().device(p_assembly.m_device).dtype(torch::kLong));
-        if (this->rest_length().item<double>() < 0)
+        if (this->get_rest_length().item<double>() < 0)
         {
             const auto p1 = rp1->m_node.to(p_assembly.m_device).to(c10::get_default_dtype_as_scalartype());
             const auto p2 = rp2->m_node.to(p_assembly.m_device).to(c10::get_default_dtype_as_scalartype());
-            this->rest_length(torch::linalg_norm(p2 - p1).item<double>());
+            this->set_rest_length(torch::linalg_norm(p2 - p1).item<double>());
         }
     }
     std::vector<torch::Tensor> SpringRpRp::_get_stiffness(const std::vector<torch::Tensor> &p_RGC,
                                                             const bool p_if_onlyforce) const
     {
-        const auto rp1 = this->assembly()->get_reference_point(this->m_rp_name1);
-        const auto rp2 = this->assembly()->get_reference_point(this->m_rp_name2);
+        const auto rp1 = this->get_assembly()->get_reference_point(this->m_rp_name1);
+        const auto rp2 = this->get_assembly()->get_reference_point(this->m_rp_name2);
         const auto x1 =
-            rp1->m_node.to(this->assembly()->m_device).to(c10::get_default_dtype_as_scalartype()) +
+            rp1->m_node.to(this->get_assembly()->m_device).to(c10::get_default_dtype_as_scalartype()) +
             p_RGC.at(this->m_rp_index1).slice(0, 0, 3);
         const auto x2 =
-            rp2->m_node.to(this->assembly()->m_device).to(c10::get_default_dtype_as_scalartype()) +
+            rp2->m_node.to(this->get_assembly()->m_device).to(c10::get_default_dtype_as_scalartype()) +
             p_RGC.at(this->m_rp_index2).slice(0, 0, 3);
 
         const auto d = x2 - x1;
@@ -87,7 +87,7 @@ namespace torchfea
             return {F_indices, F_values, K_indices, K_values};
         }
         const auto n = d / l;
-        const auto f = this->k() * (l - this->rest_length()) * n;
+        const auto f = this->get_k() * (l - this->get_rest_length()) * n;
         const auto f1 = f;
         const auto f2 = -f;
         const auto F_indices = torch::cat({this->m_idx_tr1, this->m_idx_tr2}, 0);
@@ -96,7 +96,7 @@ namespace torchfea
         {
             return {F_indices, F_values};
         }
-        const auto K_block = _spring_tangent_block(d, this->k(), this->rest_length());
+        const auto K_block = _spring_tangent_block(d, this->get_k(), this->get_rest_length());
         const auto rows11 = this->m_idx_tr1.repeat_interleave(3);
         const auto cols11 = this->m_idx_tr1.repeat({3});
         const auto rows12 = this->m_idx_tr1.repeat_interleave(3);
@@ -115,16 +115,16 @@ namespace torchfea
     }
     torch::Tensor SpringRpRp::_get_potential_energy(const std::vector<torch::Tensor> &p_RGC) const
     {
-        const auto rp1 = this->assembly()->get_reference_point(this->m_rp_name1);
-        const auto rp2 = this->assembly()->get_reference_point(this->m_rp_name2);
+        const auto rp1 = this->get_assembly()->get_reference_point(this->m_rp_name1);
+        const auto rp2 = this->get_assembly()->get_reference_point(this->m_rp_name2);
         const auto x1 =
-            rp1->m_node.to(this->assembly()->m_device).to(c10::get_default_dtype_as_scalartype()) +
+            rp1->m_node.to(this->get_assembly()->m_device).to(c10::get_default_dtype_as_scalartype()) +
             p_RGC.at(this->m_rp_index1).slice(0, 0, 3);
         const auto x2 =
-            rp2->m_node.to(this->assembly()->m_device).to(c10::get_default_dtype_as_scalartype()) +
+            rp2->m_node.to(this->get_assembly()->m_device).to(c10::get_default_dtype_as_scalartype()) +
             p_RGC.at(this->m_rp_index2).slice(0, 0, 3);
         const auto l = torch::linalg_norm(x2 - x1);
-        return -0.5 * this->k() * (l - this->rest_length()).pow(2);
+        return -0.5 * this->get_k() * (l - this->get_rest_length()).pow(2);
     }
     std::vector<torch::Tensor> &SpringRpRp::set_required_DoFs(
         std::vector<torch::Tensor> &p_RGC_remain_index) const

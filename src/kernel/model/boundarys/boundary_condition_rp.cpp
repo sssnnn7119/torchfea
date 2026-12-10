@@ -12,7 +12,7 @@ namespace torchfea
     void BoundaryConditionRp::initialize(Assembly &p_assembly)
     {
         this->BaseBoundary::initialize(p_assembly);
-        this->m_constraint_index = this->assembly()->get_reference_point(this->m_rp_name)->m_RGC_index;
+        this->m_constraint_index = this->get_assembly()->get_reference_point(this->m_rp_name)->m_RGC_index;
     }
     std::vector<torch::Tensor> &BoundaryConditionRp::modify_RGC(std::vector<torch::Tensor> &p_RGC) const
     {

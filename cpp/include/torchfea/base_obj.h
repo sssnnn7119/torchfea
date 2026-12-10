@@ -28,6 +28,11 @@ namespace torchfea::cpp
         /// @return C++ reference retaining the native object.
         static BaseObj retain(const torchfea_handle_base_obj *p_handle);
 
+        /// Reports the three-state enabled flag without changing the work condition.
+        ///
+        /// @return Independent value or retained object reference.
+        std::optional<bool> get_enabled() const;
+
         /// Sets a model object activation flag.
         ///
         /// @param[in] p_enabled Input enabled.

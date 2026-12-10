@@ -273,8 +273,8 @@ namespace torchfea
             if (typeid(p_material) == typeid(NeoHookean))
             {
                 const auto &material = static_cast<const NeoHookean &>(p_material);
-                const auto mu = _field(material.mu(), p_block, "mu");
-                const auto bulk = _field(material.kappa(), p_block, "kappa");
+                const auto mu = _field(material.get_mu(), p_block, "mu");
+                const auto bulk = _field(material.get_kappa(), p_block, "kappa");
                 return {"NeoHookean", torch::column_stack({mu / 2, _compressibility(bulk)})};
             }
             if (typeid(p_material) == typeid(MooneyRivlin))
@@ -337,7 +337,7 @@ namespace torchfea
             {
                 throw std::invalid_argument("Abaqus export requires one material per element.");
             }
-            const auto density = p_block.density().defined() ? _density(p_block.density(), count)
+            const auto density = p_block.get_density().defined() ? _density(p_block.get_density(), count)
                                                              : torch::zeros({count}, torch::kDouble);
             const auto names = detail::registered_names(p_block.m_materials, p_block.m_material_order);
             for (size_t index = 0; index < names.size(); ++index)
@@ -732,9 +732,9 @@ namespace torchfea
         {
             throw std::invalid_argument("PenaltyDof on coupled nodes must be applied at the RP for export.");
         }
-        const auto k = _scalar(p_load.k(), "penalty stiffness");
+        const auto k = _scalar(p_load.get_k(), "penalty stiffness");
         this->spring({node}, k, dof);
-        this->m_cload[{node, dof}] += k * _scalar(p_load.target(), "penalty target");
+        this->m_cload[{node, dof}] += k * _scalar(p_load.get_target(), "penalty target");
         if (dof > 3 && this->m_nlgeom)
         {
             this->m_notices.insert("Abaqus rotational springs differ from a quadratic rotation-vector "
@@ -765,7 +765,7 @@ namespace torchfea
             }
         }
         const auto length = (x2 - x1).to(torch::kDouble).norm().item<double>();
-        const auto rest_length = pair ? pair->rest_length() : point->m_rest_length;
+        const auto rest_length = pair ? pair->get_rest_length() : point->m_rest_length;
         auto rest = rest_length.defined() ? _scalar(rest_length, "rest length") : length;
         if (rest < 0)
         {
@@ -775,7 +775,7 @@ namespace torchfea
         {
             throw std::invalid_argument("SPRINGA export requires a nonzero, initially stress-free spring.");
         }
-        this->spring({a, b}, _scalar(pair ? pair->k() : point->m_k, "spring stiffness"));
+        this->spring({a, b}, _scalar(pair ? pair->get_k() : point->m_k, "spring stiffness"));
     }
     void ControllerToInp::joint(const PenaltyJoint &p_load)
     {
@@ -784,7 +784,7 @@ namespace torchfea
         if (typeid(p_load) == typeid(SingleDoFJoint))
         {
             const auto direction =
-                _array(static_cast<const SingleDoFJoint &>(p_load).free_direction()).to(torch::kDouble);
+                _array(static_cast<const SingleDoFJoint &>(p_load).get_free_direction()).to(torch::kDouble);
             const auto translation = direction.slice(0, 0, 3).norm().item<double>();
             const auto rotation = direction.slice(0, 3).norm().item<double>();
             if (translation > 0 && rotation > 0)
@@ -802,7 +802,7 @@ namespace torchfea
             this->m_model.m_records.push_back(
                 std::make_shared<inp::Orientation>(*orientation, axis_values(axis), axis_values(second)));
         }
-        const auto point = _array(p_load.connection_point());
+        const auto point = _array(p_load.get_connection_point());
         std::vector<int64_t> nodes;
         for (const auto &rp_name : {p_load.m_rp_name1, p_load.m_rp_name2})
         {
@@ -862,7 +862,7 @@ namespace torchfea
                 const auto *moment = dynamic_cast<const Moment *>(load.get());
                 const auto node = this->m_rp_ids.at(force ? force->m_rp_name : moment->m_rp_name);
                 const auto offset = force ? 1 : 4;
-                const auto values = entries<double>(_array(force ? force->force() : moment->moment()));
+                const auto values = entries<double>(_array(force ? force->get_force() : moment->get_moment()));
                 if (values.size() != 3)
                 {
                     throw std::invalid_argument("Force and moment loads require three components.");
@@ -876,7 +876,7 @@ namespace torchfea
             {
                 const auto &pressure = static_cast<const Pressure &>(*load);
                 this->m_dsload[this->m_surfaces.at({pressure.m_instance_name, pressure.m_surface_set})] +=
-                    _scalar(pressure.pressure(), "pressure");
+                    _scalar(pressure.get_pressure(), "pressure");
             }
             else if (type == typeid(BodyForce))
             {
@@ -884,7 +884,7 @@ namespace torchfea
                 const auto &part = this->part(body.m_instance_name);
                 const auto &block = part.m_elems.at(body.m_element_name);
                 const auto &mapping = this->m_element_ids.at(body.m_instance_name);
-                const auto values = entries<double>(_array(body.force_density()));
+                const auto values = entries<double>(_array(body.get_force_density()));
                 if (values.size() != 3)
                 {
                     throw std::invalid_argument("Body force requires three components.");

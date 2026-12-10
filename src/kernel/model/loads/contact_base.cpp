@@ -452,75 +452,75 @@ namespace torchfea
         this->m_mesh_size = p_mesh_size;
         this->m_pair_batch_size = p_pair_batch_size;
     }
-    torch::Tensor ContactBase::penalty_distance_f() const
+    torch::Tensor ContactBase::get_penalty_distance_f() const
     {
         return this->m_parameters[0];
     }
-    void ContactBase::penalty_distance_f(const torch::Tensor &p_value)
+    void ContactBase::set_penalty_distance_f(const torch::Tensor &p_value)
     {
         this->m_parameters[0] = p_value;
     }
-    void ContactBase::penalty_distance_f(const double p_value)
+    void ContactBase::set_penalty_distance_f(const double p_value)
     {
         this->m_parameters[0] = p_value;
     }
-    torch::Tensor ContactBase::penalty_factor_f() const
+    torch::Tensor ContactBase::get_penalty_factor_f() const
     {
         return this->m_parameters[1];
     }
-    void ContactBase::penalty_factor_f(const torch::Tensor &p_value)
+    void ContactBase::set_penalty_factor_f(const torch::Tensor &p_value)
     {
         this->m_parameters[1] = p_value;
     }
-    void ContactBase::penalty_factor_f(const double p_value)
+    void ContactBase::set_penalty_factor_f(const double p_value)
     {
         this->m_parameters[1] = p_value;
     }
-    torch::Tensor ContactBase::penalty_start_g() const
+    torch::Tensor ContactBase::get_penalty_start_g() const
     {
         return this->m_parameters[2];
     }
-    void ContactBase::penalty_start_g(const torch::Tensor &p_value)
+    void ContactBase::set_penalty_start_g(const torch::Tensor &p_value)
     {
         this->m_parameters[2] = p_value;
     }
-    void ContactBase::penalty_start_g(const double p_value)
+    void ContactBase::set_penalty_start_g(const double p_value)
     {
         this->m_parameters[2] = p_value;
     }
-    torch::Tensor ContactBase::penalty_end_g() const
+    torch::Tensor ContactBase::get_penalty_end_g() const
     {
         return this->m_parameters[3];
     }
-    void ContactBase::penalty_end_g(const torch::Tensor &p_value)
+    void ContactBase::set_penalty_end_g(const torch::Tensor &p_value)
     {
         this->m_parameters[3] = p_value;
     }
-    void ContactBase::penalty_end_g(const double p_value)
+    void ContactBase::set_penalty_end_g(const double p_value)
     {
         this->m_parameters[3] = p_value;
     }
-    torch::Tensor ContactBase::penalty_threshold_h() const
+    torch::Tensor ContactBase::get_penalty_threshold_h() const
     {
         return this->m_parameters[4];
     }
-    void ContactBase::penalty_threshold_h(const torch::Tensor &p_value)
+    void ContactBase::set_penalty_threshold_h(const torch::Tensor &p_value)
     {
         this->m_parameters[4] = p_value;
     }
-    void ContactBase::penalty_threshold_h(const double p_value)
+    void ContactBase::set_penalty_threshold_h(const double p_value)
     {
         this->m_parameters[4] = p_value;
     }
-    torch::Tensor ContactBase::penalty_ratio_h() const
+    torch::Tensor ContactBase::get_penalty_ratio_h() const
     {
         return this->m_parameters[5];
     }
-    void ContactBase::penalty_ratio_h(const torch::Tensor &p_value)
+    void ContactBase::set_penalty_ratio_h(const torch::Tensor &p_value)
     {
         this->m_parameters[5] = p_value;
     }
-    void ContactBase::penalty_ratio_h(const double p_value)
+    void ContactBase::set_penalty_ratio_h(const double p_value)
     {
         this->m_parameters[5] = p_value;
     }
@@ -544,7 +544,7 @@ namespace torchfea
         const torch::NoGradGuard guard;
         const auto mid1 = p_surface_element1.gaussian_points_position(p_nodes1).mean(0).cpu();
         const auto radius =
-            (p_max_search_length_ratio * this->penalty_threshold_h() + this->m_mesh_size).item<double>();
+            (p_max_search_length_ratio * this->get_penalty_threshold_h() + this->m_mesh_size).item<double>();
         const MidpointTree tree1(mid1);
         torch::Tensor pairs;
         if (this->m_is_self_contact)
@@ -566,10 +566,10 @@ namespace torchfea
     std::pair<torch::Tensor, torch::Tensor> ContactBase::_configuration(
         const std::vector<torch::Tensor> &p_RGC) const
     {
-        const auto first = this->assembly()->get_instance(this->m_instance_name1);
-        const auto second = this->assembly()->get_instance(this->m_instance_name2);
-        const auto y1 = first->nodes() + p_RGC.at(first->m_RGC_index);
-        const auto y2 = this->m_is_self_contact ? y1 : second->nodes() + p_RGC.at(second->m_RGC_index);
+        const auto first = this->get_assembly()->get_instance(this->m_instance_name1);
+        const auto second = this->get_assembly()->get_instance(this->m_instance_name2);
+        const auto y1 = first->get_nodes() + p_RGC.at(first->m_RGC_index);
+        const auto y2 = this->m_is_self_contact ? y1 : second->get_nodes() + p_RGC.at(second->m_RGC_index);
         this->_filter_point_pairs(*this->m_surface_element1, *this->m_surface_element2, y1, y2);
         return {y1, y2};
     }
@@ -658,10 +658,10 @@ namespace torchfea
             }
             return {empty, values, empty.reshape({2, 0}), values};
         }
-        const auto first = this->assembly()->get_instance(this->m_instance_name1);
-        const auto second = this->assembly()->get_instance(this->m_instance_name2);
-        const auto start1 = this->assembly()->m_RGC_list_indexStart.at(first->m_RGC_index);
-        const auto start2 = this->assembly()->m_RGC_list_indexStart.at(second->m_RGC_index);
+        const auto first = this->get_assembly()->get_instance(this->m_instance_name1);
+        const auto second = this->get_assembly()->get_instance(this->m_instance_name2);
+        const auto start1 = this->get_assembly()->m_RGC_list_indexStart.at(first->m_RGC_index);
+        const auto start2 = this->get_assembly()->m_RGC_list_indexStart.at(second->m_RGC_index);
         const auto components = torch::arange(3, y1.options().dtype(torch::kLong));
         std::vector<torch::Tensor> force_indices, force_values, tangent_indices, tangent_values;
         const bool use_checkpoint = this->_requires_graph(y1, y2);

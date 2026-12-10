@@ -25,12 +25,31 @@ namespace torchfea
             cls.m_gaussian_coordinates.to(p_elems.device()).to(c10::get_default_dtype_as_scalartype());
     }
 
-    torch::Tensor BaseElement::density() const
+    torch::Tensor BaseElement::get_density() const
     {
         return this->m_density;
     }
 
-    void BaseElement::density(torch::Tensor p_value)
+    torch::Tensor BaseElement::get_element_labels() const
+    {
+        return this->m_elems_index.clone();
+    }
+
+    torch::Tensor BaseElement::get_connectivity() const
+    {
+        return this->m_elems.clone();
+    }
+
+    torch::Tensor BaseElement::get_gaussian_weights() const
+    {
+        if (!this->m_gaussian_weight.defined())
+        {
+            throw std::logic_error("Initialize the element before reading integration weights.");
+        }
+        return this->m_gaussian_weight.clone();
+    }
+
+    void BaseElement::set_density(torch::Tensor p_value)
     {
         this->m_density = p_value;
     }

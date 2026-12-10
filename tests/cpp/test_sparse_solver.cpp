@@ -49,12 +49,12 @@ namespace
         factors.factorize();
         if (!p_expected_backend.empty())
         {
-            TORCH_CHECK(factors.backend() == p_expected_backend, factors.backend(), "; ",
+            TORCH_CHECK(factors.get_backend() == p_expected_backend, factors.get_backend(), "; ",
                         torchfea::SparseSolver::pardiso_diagnostic());
         }
         if (p_backend == "pardiso")
         {
-            TORCH_CHECK(factors.backend() == "pardiso");
+            TORCH_CHECK(factors.get_backend() == "pardiso");
         }
         TORCH_CHECK(torch::allclose(factors.solve(rhs), expected));
         TORCH_CHECK(torch::allclose(factors.solve(rhs.select(1, 0).to(torch::kFloat)),
@@ -97,7 +97,7 @@ namespace
         {
             auto solver = torchfea::SparseSolver::from_coo(indices, values, size, "pardiso");
             solver.factorize();
-            TORCH_CHECK(solver.backend() == "pardiso");
+            TORCH_CHECK(solver.get_backend() == "pardiso");
             TORCH_CHECK(torch::allclose(solver.solve(rhs), expected));
             TORCH_CHECK(torch::isfinite(dense.matmul(dense)).all().item<bool>());
         }

@@ -32,11 +32,11 @@ namespace torchfea
         /// Accesses the uniform force per unit reference volume.
         ///
         /// @return Global force per unit reference volume, in xyz order.
-        torch::Tensor force_density() const;
+        torch::Tensor get_force_density() const;
         /// Accesses the uniform force per unit reference volume.
         ///
         /// @param[in] p_value Global force per unit reference volume, in xyz order.
-        void force_density(const torch::Tensor &p_value);
+        void set_force_density(const torch::Tensor &p_value);
         /// Detaches this object's tensor attributes for the solver cleanup traversal.
         ///
         /// @param[in,out] p_graph Traversal retaining object identities and shared storage.

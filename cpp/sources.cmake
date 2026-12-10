@@ -11,6 +11,7 @@ set(TORCHFEA_CPP_GENERATED_SOURCES
     src/instance.cpp
     src/reference_point.cpp
     src/base_element.cpp
+    src/element_3d.cpp
     src/materials_base.cpp
     src/base_load.cpp
     src/continuous_load.cpp

@@ -27,28 +27,40 @@ namespace torchfea
         /// Accesses the name of the part's exterior surface.
         ///
         /// @return Name of the linked part's exterior surface.
-        const std::string &exterior_surface() const;
+        const std::string &get_exterior_surface() const;
         /// Accesses the name of the part's exterior surface.
         ///
         /// @param[in] p_name Registry key identifying the selected object.
-        void exterior_surface(const std::string &p_name);
+        void set_exterior_surface(const std::string &p_name);
         /// Accesses the element blocks of the shared part.
         ///
         /// @return The part's element registry, borrowed from the shared part.
-        const std::map<std::string, std::shared_ptr<BaseElement>> &elems() const;
+        const std::map<std::string, std::shared_ptr<BaseElement>> &get_elements() const;
         /// Evaluates the translated and rotated nodal coordinates.
         ///
         /// @return Global nodal positions [n, 3] in the instance frame transformed to assembly
         ///     coordinates.
-        torch::Tensor nodes() const;
+        torch::Tensor get_nodes() const;
+        /// Copies the instance placement translation.
+        ///
+        /// @return Independent Tensor [3], retaining its dtype, device and autograd history.
+        torch::Tensor get_translation() const;
+        /// Copies the instance placement rotation vector.
+        ///
+        /// @return Independent Tensor [3], in radians, retaining its dtype, device and graph.
+        torch::Tensor get_rotation() const;
+        /// Copies the placement rotation matrix, including the identity placement.
+        ///
+        /// @return Independent Tensor [3, 3] mapping local vectors to global vectors.
+        torch::Tensor get_rotation_matrix() const;
         /// Accesses the named surfaces of the shared part.
         ///
         /// @return The surface sets of the linked part.
-        const Surfaces &surfaces() const;
+        const Surfaces &get_surfaces() const;
         /// Accesses the node sets of the shared part.
         ///
         /// @return The part's node-set registry with zero-based local node indices.
-        const std::map<std::string, torch::Tensor> &set_nodes() const;
+        const std::map<std::string, torch::Tensor> &get_node_sets() const;
         /// Updates the per-block masks for this object's coordinate requirements.
         ///
         /// @param[in,out] p_RGC_remain_index Per-block Boolean masks marking retained degrees of

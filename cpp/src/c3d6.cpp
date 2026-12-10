@@ -4,16 +4,16 @@
 namespace torchfea::cpp
 {
     C3D6::C3D6(const torch::Tensor &p_labels, const torch::Tensor &p_connectivity)
-        : BaseElement(detail::Adopt{},
-                      [&]() -> torchfea_handle_c3d6 *
-                      {
-                          const detail::TensorArgument p_labels_value(p_labels);
-                          const detail::TensorArgument p_connectivity_value(p_connectivity);
-                          torchfea_handle_c3d6 *output = nullptr;
-                          detail::check(torchfea_create_c3d6(
-                              p_labels_value.get(), p_connectivity_value.get(), &output));
-                          return output;
-                      }())
+        : Element3D(detail::Adopt{},
+                    [&]() -> torchfea_handle_c3d6 *
+                    {
+                        const detail::TensorArgument p_labels_value(p_labels);
+                        const detail::TensorArgument p_connectivity_value(p_connectivity);
+                        torchfea_handle_c3d6 *output = nullptr;
+                        detail::check(
+                            torchfea_create_c3d6(p_labels_value.get(), p_connectivity_value.get(), &output));
+                        return output;
+                    }())
     {
     }
 
@@ -29,7 +29,7 @@ namespace torchfea::cpp
         return C3D6::adopt(output);
     }
 
-    C3D6::C3D6(detail::Adopt p_adopt, torchfea_handle_c3d6 *p_handle) : BaseElement(p_adopt, p_handle)
+    C3D6::C3D6(detail::Adopt p_adopt, torchfea_handle_c3d6 *p_handle) : Element3D(p_adopt, p_handle)
     {
     }
 

@@ -19,11 +19,11 @@ namespace torchfea
         /// Accesses the generalized reference-point moment.
         ///
         /// @return Three generalized moments conjugate to reference-point rotation.
-        torch::Tensor moment() const;
+        torch::Tensor get_moment() const;
         /// Accesses the generalized reference-point moment.
         ///
         /// @param[in] p_value Three generalized moments conjugate to reference-point rotation.
-        void moment(const torch::Tensor &p_value);
+        void set_moment(const torch::Tensor &p_value);
         /// Binds the object to its model and initializes its coordinate indices.
         ///
         /// @param[in] p_assembly Assembly that owns the model registries and coordinate layout.

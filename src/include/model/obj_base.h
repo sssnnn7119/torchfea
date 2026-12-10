@@ -57,6 +57,6 @@ namespace torchfea
         /// Obtains the assembly that initialized this object.
         ///
         /// @return A checked reference to the live parent assembly.
-        std::shared_ptr<class Assembly> assembly() const;
+        std::shared_ptr<class Assembly> get_assembly() const;
     };
 } // namespace torchfea

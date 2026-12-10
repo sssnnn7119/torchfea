@@ -19,11 +19,11 @@ namespace torchfea
         /// Accesses the global reference-point force.
         ///
         /// @return Three global Cartesian force components.
-        torch::Tensor force() const;
+        torch::Tensor get_force() const;
         /// Accesses the global reference-point force.
         ///
         /// @param[in] p_value Three global Cartesian force components.
-        void force(const torch::Tensor &p_value);
+        void set_force(const torch::Tensor &p_value);
         /// Binds the object to its model and initializes its coordinate indices.
         ///
         /// @param[in] p_assembly Assembly that owns the model registries and coordinate layout.

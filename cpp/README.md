@@ -70,6 +70,17 @@ normal facade objects and live Tensors. Callback exceptions are rethrown after
 returning through the C ABI. Ordinary and Jacobian sensitivity gradients are
 detached, matching the kernel contract.
 
+Part registries are enumerable through `get_element_count/name`,
+`get_node_set_count/name`, `get_element_set_count/name` and
+`get_surface_set_count/name`. Instances expose their part name, linked part,
+placement and optional enabled state. Solid classes inherit `Element3D`;
+`part.get_element(name).as<Element3D>()` exposes deformation gradients, energy
+density, first Piola stress and Cauchy stress. `BaseElement` provides element
+labels, connectivity, integration-point positions and reference-volume weights.
+Topology and pose getters return independent snapshots; physical-field outputs
+retain their autograd history. See the [inspection contracts](../docs/C_API.md#mesh-inspection-and-integration-point-results)
+for layouts, initialization requirements and local/global frame conversions.
+
 `generate_bindings.py` reads the C header and generates the per-class C++ files,
 the ctypes class declarations and ABI signatures. After changing the C API, run
 `python cpp/generate_bindings.py` from the root; generation requires

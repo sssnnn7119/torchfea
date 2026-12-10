@@ -121,7 +121,7 @@ namespace torchfea
             if (part->m_exterior_surface == "extern" && !part->m_surfaces.contains("extern"))
             {
                 std::vector<std::pair<torch::Tensor, int64_t>> boundary;
-                for (const auto &key : part->element_names())
+                for (const auto &key : part->get_element_names())
                 {
                     const auto &element = dynamic_cast<const Element3D &>(*part->m_elems.at(key));
                     const auto faces = element.extract_boundary_surface_set();

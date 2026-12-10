@@ -4,11 +4,11 @@
 
 namespace torchfea
 {
-    const std::variant<double, torch::Tensor> &ContinuousLoad::continuation_factor() const
+    const std::variant<double, torch::Tensor> &ContinuousLoad::get_continuation_factor() const
     {
         return this->m_continuation_factor;
     }
-    void ContinuousLoad::continuation_factor(std::variant<double, torch::Tensor> p_value)
+    void ContinuousLoad::set_continuation_factor(std::variant<double, torch::Tensor> p_value)
     {
         if (const auto *value = std::get_if<torch::Tensor>(&p_value))
         {
@@ -18,11 +18,11 @@ namespace torchfea
     }
     torch::Tensor ContinuousLoad::_factor_like(const torch::Tensor &p_reference) const
     {
-        if (const auto *value = std::get_if<torch::Tensor>(&this->continuation_factor()))
+        if (const auto *value = std::get_if<torch::Tensor>(&this->get_continuation_factor()))
         {
             return value->to(p_reference.options());
         }
-        return torch::scalar_tensor(std::get<double>(this->continuation_factor()), p_reference.options());
+        return torch::scalar_tensor(std::get<double>(this->get_continuation_factor()), p_reference.options());
     }
     std::vector<torch::Tensor> ContinuousLoad::get_stiffness(const std::vector<torch::Tensor> &p_RGC,
                                                              bool p_if_onlyforce) const

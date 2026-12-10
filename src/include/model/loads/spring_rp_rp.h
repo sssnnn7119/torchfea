@@ -25,27 +25,27 @@ namespace torchfea
         /// Reads axial stiffness.
         ///
         /// @return View of the stored axial stiffness.
-        torch::Tensor k() const;
+        torch::Tensor get_k() const;
         /// Updates axial stiffness.
         ///
         /// @param[in] p_value New axial stiffness.
-        void k(const torch::Tensor &p_value);
+        void set_k(const torch::Tensor &p_value);
         /// Sets the axial stiffness from a scalar.
         ///
         /// @param[in] p_value New axial stiffness.
-        void k(double p_value);
+        void set_k(double p_value);
         /// Reads unstretched length.
         ///
         /// @return View of the stored unstretched length.
-        torch::Tensor rest_length() const;
+        torch::Tensor get_rest_length() const;
         /// Updates the unstretched length used by the next force, tangent and energy evaluation.
         ///
         /// @param[in] p_value New unstretched length.
-        void rest_length(const torch::Tensor &p_value);
+        void set_rest_length(const torch::Tensor &p_value);
         /// Sets the unstretched length from a scalar.
         ///
         /// @param[in] p_value New unstretched length.
-        void rest_length(double p_value);
+        void set_rest_length(double p_value);
 
         /// Resolves model references and prepares global coordinate indices.
         ///

@@ -101,7 +101,7 @@ namespace torchfea
     {
         TORCH_CHECK(this->m_part, "Surface must be initialized before evaluating geometry.");
         auto gaussian_points =
-            torch::zeros({this->m_num_gaussian, this->m_elems.size(0), 3}, this->m_part->nodes().options());
+            torch::zeros({this->m_num_gaussian, this->m_elems.size(0), 3}, this->m_part->get_nodes().options());
         for (int64_t a = 0; a < this->m_num_nodes_per_elem; ++a)
         {
             gaussian_points +=
@@ -114,7 +114,7 @@ namespace torchfea
     {
         TORCH_CHECK(this->m_part, "Surface must be initialized before evaluating geometry.");
         auto rdu = torch::zeros({this->m_num_gaussian, this->m_elems.size(0), 3, 2},
-                                this->m_part->nodes().options());
+                                this->m_part->get_nodes().options());
         for (int64_t a = 0; a < this->m_num_nodes_per_elem; ++a)
         {
             rdu += torch::einsum("gm, ei->geim",
