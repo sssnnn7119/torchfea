@@ -76,6 +76,38 @@ namespace
         throw std::runtime_error("Explicit PARDISO unexpectedly succeeded");
     }
 
+    /// Exercises both runtimes repeatedly, including delayed parallel initialization.
+    void test_pardiso_threading()
+    {
+        const auto opts = torch::TensorOptions().dtype(torch::kFloat64);
+        const auto dense = torch::full({256, 256}, 0.5, opts);
+        TORCH_CHECK(torch::isfinite(dense.matmul(dense)).all().item<bool>());
+        constexpr int size = 512;
+        const auto diagonal = torch::arange(size, torch::kLong);
+        const auto edges = torch::arange(size - 1, torch::kLong);
+        const auto indices = torch::cat({torch::stack({diagonal, diagonal}),
+            torch::stack({edges, edges + 1}), torch::stack({edges + 1, edges})}, 1);
+        const auto values = torch::cat({torch::full({size}, 4., opts),
+            torch::full({2 * (size - 1)}, -1., opts)});
+        const auto expected = torch::ones({size}, opts);
+        auto rhs = torch::full({size}, 2., opts);
+        rhs[0] = 3.;
+        rhs[-1] = 3.;
+        for (int iteration = 0; iteration < 40; ++iteration)
+        {
+            auto solver = torchfea::SparseSolver::from_coo(indices, values, size, "pardiso");
+            solver.factorize();
+            TORCH_CHECK(solver.backend() == "pardiso");
+            TORCH_CHECK(torch::allclose(solver.solve(rhs), expected));
+            TORCH_CHECK(torch::isfinite(dense.matmul(dense)).all().item<bool>());
+        }
+        const auto layer = std::getenv("MKL_THREADING_LAYER");
+        if (!layer || !*layer)
+        {
+            TORCH_CHECK(torchfea::SparseSolver::pardiso_diagnostic().find("threading=TBB") != std::string::npos);
+        }
+    }
+
     /// Checks Eigen::SparseLU precision selection on real and complex systems.
     void test_sparse_lu_types()
     {
@@ -149,6 +181,7 @@ int main(int p_argc, char **p_argv)
     const auto require_pardiso = std::getenv("TORCHFEA_REQUIRE_PARDISO");
     if (require_pardiso && std::string(require_pardiso) == "1")
     {
+        test_pardiso_threading();
         test_direct("pardiso", "pardiso");
         test_direct("auto", "pardiso");
     }

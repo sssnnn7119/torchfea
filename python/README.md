@@ -126,3 +126,7 @@ Use `fe.set_default_dtype(torch.float64)` before constructing an FEA model.
 `fe.SparseSolver.pardiso_diagnostic()` reports the runtime path or loading errors;
 a factorized solver's `backend` property reports the actual selected backend.
 An explicit `PYPARDISO_MKL_RT` overrides discovery and is never silently replaced.
+PARDISO uses MKL's TBB threading layer by default to retain parallel factorization
+without loading a second Intel OpenMP runtime alongside PyTorch. An explicit
+`MKL_THREADING_LAYER` set before starting Python is respected; the selected layer
+appears in `pardiso_diagnostic()`.

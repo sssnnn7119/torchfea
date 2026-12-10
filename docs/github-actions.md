@@ -19,6 +19,9 @@
 Windows/Linux x86_64 原生任务安装 MKL，并强制验证 `auto` 和显式 `pardiso`
 实际选用 PARDISO，而不是仅验证回退求解成功。wheel 的独立安装测试同样验证
 运行库自动发现、多右端项、float32 回退，以及显式缺失 MKL 时的诊断。
+另在独立进程中交替执行 40 次 PyTorch 运算、自动微分和 PARDISO 分解求解，
+关闭 OpenMP 重复加载豁免，检查默认 TBB 线程层及显式 SEQUENTIAL 配置，
+覆盖 Windows 延迟触发的 OpenMP 运行库冲突。
 wheel 从同一个 sdist 构建，修复依赖后在独立环境验证包内动态库加载和自动微分。
 LibTorch 由 `torch` 依赖提供，不再打包一份相同运行库。wheel 使用 `py3-none-平台`
 标签；这里验证 Python 3.12，PyTorch 自身仍须支持使用者的 Python 版本。

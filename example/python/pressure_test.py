@@ -5,16 +5,17 @@ import sys
 from pathlib import Path
 
 import torch
-
 import torchfea as fe
 
 
 def main():
     """Solve pressure equilibrium and export all derivatives of the reference point's y rotation."""
     input_path = sys.argv[1] if len(sys.argv) > 1 else "example/models/C3D4.inp"
-    sensitivity_path = sys.argv[3] if len(sys.argv) > 3 else "build/pressure_sensitivity.csv"
+    sensitivity_path = (
+        sys.argv[3] if len(sys.argv) > 3 else "build/pressure_sensitivity.csv"
+    )
     Path(sensitivity_path).parent.mkdir(parents=True, exist_ok=True)
-    device = sys.argv[4] if len(sys.argv) > 4 else "cuda"
+    device = sys.argv[4] if len(sys.argv) > 4 else "cpu"
     fe.set_default_dtype(torch.float64)
 
     deck = fe.FeaInp()

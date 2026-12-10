@@ -47,9 +47,52 @@ class PardisoTests(unittest.TestCase):
         environment['TORCHFEA_TEST_MISSING_MKL'] = '1'
         subprocess.run([sys.executable, '-I', __file__, '--missing-runtime'], env=environment, check=True)
 
+    def test_pytorch_and_pardiso_threading_coexist_in_fresh_process(self):
+        for layer in (None, 'SEQUENTIAL'):
+            with self.subTest(layer=layer or 'default TBB'):
+                environment = os.environ.copy()
+                environment['KMP_DUPLICATE_LIB_OK'] = 'FALSE'
+                environment['OMP_NUM_THREADS'] = '2'
+                environment['MKL_NUM_THREADS'] = '2'
+                environment.pop('MKL_THREADING_LAYER', None)
+                if layer:
+                    environment['MKL_THREADING_LAYER'] = layer
+                subprocess.run([sys.executable, '-I', __file__, '--threading-runtime'],
+                               env=environment, check=True)
+
+
+def check_threading_runtime():
+    """Initialize Torch's runtime first, then alternate dense work and fresh PARDISO factors."""
+    torch.set_num_threads(2)
+    dense = torch.full((256, 256), 0.5, dtype=torch.float64, requires_grad=True)
+    torch.autograd.grad((dense @ dense).square().mean(), dense)
+    size = 512
+    diagonal = torch.arange(size)
+    edges = torch.arange(size - 1)
+    indices = torch.cat((torch.stack((diagonal, diagonal)),
+                         torch.stack((edges, edges + 1)), torch.stack((edges + 1, edges))), dim=1)
+    values = torch.cat((torch.full((size,), 4., dtype=torch.float64),
+                        torch.full((2 * (size - 1),), -1., dtype=torch.float64)))
+    expected = torch.ones(size, dtype=torch.float64)
+    rhs = torch.full((size,), 2., dtype=torch.float64)
+    rhs[0] = rhs[-1] = 3.
+    for _ in range(40):
+        factors = fe.SparseSolver.from_coo(indices, values, size, 'pardiso')
+        factors.factorize()
+        assert factors.backend == 'pardiso', fe.SparseSolver.pardiso_diagnostic()
+        assert torch.allclose(factors.solve(rhs), expected)
+        gradient, = torch.autograd.grad((dense @ dense).square().mean(), dense)
+        assert torch.isfinite(gradient).all()
+    layer = os.environ.get('MKL_THREADING_LAYER') or 'TBB'
+    diagnostic = fe.SparseSolver.pardiso_diagnostic()
+    assert f'threading={layer}' in diagnostic, diagnostic
+    assert os.environ.get('KMP_DUPLICATE_LIB_OK') == 'FALSE'
+
 
 if __name__ == '__main__':
-    if '--missing-runtime' in sys.argv:
+    if '--threading-runtime' in sys.argv:
+        check_threading_runtime()
+    elif '--missing-runtime' in sys.argv:
         factors = solver()
         factors.factorize()
         assert factors.backend == 'sparselu', factors.backend

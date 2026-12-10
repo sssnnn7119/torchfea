@@ -94,6 +94,12 @@ x86_64 install the MKL runtime dependency automatically. The loader uses the act
 pip, uv or Conda environment, including pip user installations; no PyPardiso package
 is required. ARM targets continue to use Eigen SparseLU.
 
+PARDISO defaults to MKL's TBB threading layer, retaining parallel factorization
+without loading another Intel OpenMP runtime alongside PyTorch. An explicit
+`MKL_THREADING_LAYER` set before starting the process is respected. The selected
+layer is included in `pardiso_diagnostic()`. See
+[MKL threading layers](https://www.intel.com/content/www/us/en/docs/onemkl/developer-reference-c/2025-0/mkl-set-threading-layer.html).
+
 After updating TorchFEA, an existing environment can install the runtime with
 `python -m pip install mkl`. Restart Python and use float64 before constructing
 the model:
@@ -113,6 +119,17 @@ Native C++ applications can provide MKL through `VIRTUAL_ENV`, `CONDA_PREFIX`,
 selects one runtime file and must be set before the first sparse factorization.
 An invalid explicit path reports its loader error when PARDISO is requested;
 `auto` still falls back to SparseLU. Float32 and complex matrices also use SparseLU.
+
+For an older installation reporting Windows `OMP: Error #15`, select TBB before
+starting Python, then update TorchFEA for the automatic default:
+
+```powershell
+$env:MKL_THREADING_LAYER = "TBB"
+python example/python/pressure_test.py
+```
+
+The separate PyTorch warning `No module named 'numpy'` can be resolved with
+`python -m pip install numpy` in the same environment.
 
 ## Quick start: INP model and static solve
 

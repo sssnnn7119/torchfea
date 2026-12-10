@@ -187,6 +187,10 @@ namespace torchfea
                     this->m_error = error ? error : "Missing pardiso symbol";
                 }
 #endif
+                if (this->m_call)
+                {
+                    this->configure_threading();
+                }
             }
             ~PardisoRuntime()
             {
@@ -208,8 +212,9 @@ namespace torchfea
             PardisoRuntime(const PardisoRuntime &) = delete;
             PardisoRuntime &operator=(const PardisoRuntime &) = delete;
 
-            PardisoCall m_call = nullptr;  ///< MKL's LP64 PARDISO entry point.
-            std::string m_error;           ///< Loader or missing-symbol diagnostic.
+            PardisoCall m_call = nullptr;   ///< MKL's LP64 PARDISO entry point.
+            std::string m_error;            ///< Loader or missing-symbol diagnostic.
+            std::string m_threading_layer;  ///< Selected SDL threading layer.
 
         private:
 #ifdef _WIN32
@@ -218,6 +223,41 @@ namespace torchfea
 #else
             void *m_library = nullptr;  ///< Owned native module reference.
 #endif
+
+            /// Selects parallel TBB before the first MKL call, preserving an explicit user choice.
+            void configure_threading()
+            {
+                if (const auto layer = std::getenv("MKL_THREADING_LAYER"); layer && *layer)
+                {
+                    this->m_threading_layer = layer;
+                    return;
+                }
+                // MKL_THREADING_TBB from the public SDL ABI; no MKL SDK is needed to build.
+                constexpr int tbb_threading = 3;
+                using SetThreadingLayer = int (*)(int);
+#ifdef _WIN32
+                const auto set_layer = reinterpret_cast<SetThreadingLayer>(
+                    GetProcAddress(this->m_library, "MKL_Set_Threading_Layer"));
+#else
+                const auto set_layer = reinterpret_cast<SetThreadingLayer>(
+                    dlsym(this->m_library, "MKL_Set_Threading_Layer"));
+#endif
+                if (!set_layer)
+                {
+                    this->m_call = nullptr;
+                    this->m_error = "MKL runtime is missing MKL_Set_Threading_Layer";
+                    return;
+                }
+                const int selected = set_layer(tbb_threading);
+                if (selected != tbb_threading)
+                {
+                    this->m_call = nullptr;
+                    this->m_error = "MKL cannot select TBB threading (current layer: " +
+                        std::to_string(selected) + "). Set MKL_THREADING_LAYER before starting the process.";
+                    return;
+                }
+                this->m_threading_layer = "TBB";
+            }
         };
 
         /// Cached runtime and the exact paths tried during its first lookup.
@@ -308,7 +348,8 @@ namespace torchfea
                     if (library->m_call)
                     {
                         result.m_runtime = std::move(library);
-                        result.m_diagnostic = "Loaded MKL PARDISO: " + name;
+                        result.m_diagnostic = "Loaded MKL PARDISO: " + name +
+                            " (threading=" + result.m_runtime->m_threading_layer + ")";
                         return result;
                     }
                     result.m_diagnostic += "\n  " + name + ": " + library->m_error;
