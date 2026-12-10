@@ -48,6 +48,7 @@
 | `src/kernel/<模块>/` | C++ 实现，按私有头文件的相对路径组织 |
 | `tests/cpp/` | C++ 测试文件，命名为 `test_<主题>.cpp` |
 
+- 模型目录沿用原内核层级。实体单元放在 `model/elements/dimension3/`，面单元在其 `surfaces/` 子目录，本构材料在 `model/elements/materials/`。载荷、约束和边界条件分别使用 `model/loads/`、`model/constraints/` 和 `model/boundarys/`。同一类别的公开基类放在该目录的 `base.h`，每个具体类型使用独立的同名头文件和源文件。
 - 每个可独立使用的类或共享类型有自己的头文件。例如，`src/include/model/node_set.h` 的非内联实现放在 `src/kernel/model/node_set.cpp`。只服务于一个类的辅助类型可放在该类的 `private` 区。
 - 每个实现文件首先包含自身对应的头文件。随后依次包含项目内头文件、LibTorch 等第三方头文件和标准库头文件，各组之间留一空行。私有头文件从 `src/include/` 根目录引用，如 `#include "model/node_set.h"`。
 - 头文件直接包含其声明所需的依赖。仅在实现中使用的依赖放进 `.cpp`。私有头文件使用 `#pragma once`，公开 C 头文件使用 `TORCHFEA_H` 宏保护。

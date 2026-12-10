@@ -1,0 +1,58 @@
+#pragma once
+#include "model/assembler.h"
+#include "solver/static/result.h"
+#include <functional>
+#include <optional>
+
+namespace torchfea
+{
+    /// Newton convergence and adaptive load increments.
+    struct StaticOptions
+    {
+        int m_maximum_iteration = 10000;    ///< Maximum Newton iterations per trial.
+        double m_tolerance = 1e-5;          ///< Equilibrium residual tolerance.
+        double m_initial_increment = 1.;    ///< Initial load fraction.
+        double m_maximum_increment = 1.;    ///< Largest load fraction per trial.
+        double m_minimum_increment = 1e-4;  ///< Smallest retry fraction.
+        double m_cutback_factor = .5;       ///< Step reduction after a failed trial.
+        double m_growth_factor = 1.5;       ///< Step growth after a successful trial.
+        int m_maximum_cutbacks = 12;        ///< Maximum consecutive cutbacks.
+    };
+    /// Solves the named work-condition tree on an assembler.
+    class StaticImplicitSolver
+    {
+    public:
+        /// @param[in] p_options Newton and continuation controls.
+        explicit StaticImplicitSolver(StaticOptions p_options = {});
+        /// @param[in] p_step Named target for this step.
+        /// @param[in] p_parent Earlier step name. Defaults to the previous step.
+        void add_step(WorkCondition p_step, std::optional<std::string> p_parent = {});
+        /// @param[in,out] p_assembler Runtime receiving each step.
+        /// @param[in] p_gc0 Optional root initial guess.
+        /// @return Results in insertion order. A skipped descendant has undefined coordinates.
+        std::vector<StaticResult> solve(Assembler &p_assembler, const torch::Tensor &p_gc0 = {});
+        /// @param[in] p_name Name of an existing step.
+        /// @return Target parameters and latest converged coordinates.
+        const WorkCondition &get_step(const std::string &p_name) const;
+        /// @param[in,out] p_assembler Runtime holding the graph-connected design inputs.
+        /// @param[in] p_name Converged target for the objective.
+        /// @param[in] p_design Caller tensor used by the model's parameters.
+        /// @param[in] p_objective Scalar objective of the runtime and reduced coordinates.
+        /// @return Total design gradient including implicit equilibrium response.
+        torch::Tensor get_sensitivity(
+            Assembler &p_assembler,
+            const std::string &p_name,
+            const torch::Tensor &p_design,
+            const std::function<torch::Tensor(const Assembler &, const torch::Tensor &)> &p_objective);
+
+    private:
+        StaticOptions m_options;                       ///< Newton and increment controls.
+        std::vector<WorkCondition> m_steps;            ///< Insertion-ordered conditions.
+        std::vector<std::optional<size_t>> m_parents;  ///< Earlier parent indices.
+        std::map<std::string, size_t> m_indices;       ///< Lookup by unique name.
+        std::vector<StaticResult> m_results;           ///< States of the last solve.
+        const Assembler *m_runtime = nullptr;          ///< Runtime of the latest solve.
+        uint64_t m_revision = 0;                       ///< Geometry revision at equilibrium.
+        bool _iterate(const Assembler &p_assembler, torch::Tensor &p_gc) const;
+    };
+}  // namespace torchfea

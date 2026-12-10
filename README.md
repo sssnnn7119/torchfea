@@ -2,13 +2,17 @@
 
 **Developed by Zenan Song**
 
-TorchFEA is a C++ finite-element kernel built on LibTorch for nonlinear
-three-dimensional solid mechanics. It provides model construction, static
-assembly and solving, result persistence, and automatic differentiation for
-Jacobian and adjoint sensitivity calculations. Models can be built directly
-through the C++ API or imported from Abaqus-style INP solid meshes.
+On the `rebuildcpp` branch the native kernel is being rewritten. The current executable example builds a C3D4 pressure problem from mesh and problem definitions, constructs an independent assembler, and solves it on the CPU.
 
-## Current capabilities
+```sh
+cmake -S . -B build/native -DCMAKE_BUILD_TYPE=Release
+cmake --build build/native --config Release
+ctest --test-dir build/native -C Release --output-on-failure
+```
+
+CMake discovers an external LibTorch SDK or PyTorch in the selected Python environment. The example target is `pressure_test`. The tests cover solid quadrature, rigid coupling, force and tangent assembly, branched static steps and adjoint sensitivities. The C and Python wrappers, INP conversion, persistence and the full material and load libraries described below belong to the previous implementation.
+
+## Previous implementation
 
 - Nonlinear three-dimensional solid mechanics using LibTorch tensors and
   float64 analysis coordinates

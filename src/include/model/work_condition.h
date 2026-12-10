@@ -1,0 +1,14 @@
+#pragma once
+#include "model/loads/base.h"
+#include <map>
+namespace torchfea
+{
+    /// Absolute target loads and accepted reduced coordinates for one solve step.
+    struct WorkCondition
+    {
+        std::string m_name;  ///< Unique step name in the solver.
+        std::map<std::string, std::shared_ptr<const LoadParameters>>
+            m_load_parameters;  ///< Named load targets.
+        torch::Tensor m_gc;     ///< Converged reduced displacement, undefined before convergence.
+    };
+}  // namespace torchfea
