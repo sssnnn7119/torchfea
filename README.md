@@ -49,7 +49,7 @@ and include the native headers from `src/include/`.
 [C3D4 input deck](example/models/C3D4.inp) with one Part, 20,723 nodes and 94,240
 tetrahedral elements:
 
-- Import the mesh, named sets, Abaqus surface definitions and NeoHookean material.
+- Import the mesh, material, instances, reference point, coupling, fixed boundary and pressure definition from INP.
 - Fix `surface_0_Bottom` and couple `surface_0_Head` to a reference point at `(0,0,80)`.
 - Apply pressure `0.06` to `surface_1_All` and solve in float64.
 - Compute the derivative of the reference point's y rotation with respect to
@@ -92,7 +92,7 @@ into PartParameters; sensitivity is evaluated against that original Tensor.
 | Assembly | Shared-part instances, reference points, rigid coupling, zero node and reference-point boundaries |
 | Loads and solving | Follower pressure, named work-condition tree, Newton iteration, line search and load cutback |
 | Sensitivity | Adjoint gradient of a scalar objective with respect to original Tensor inputs |
-| INP | Source-preserving read/write, solid-part import, sets, element surfaces and material section partitioning |
+| INP | Four document/model conversion entry points, part and assembly import, and static job export |
 
 The sparse direct solver discovers MKL PARDISO dynamically and falls back to
 Eigen SparseLU. The current Newton path uses automatic backend selection. Direct
@@ -106,14 +106,15 @@ prepared calculation data. Work conditions update load runtimes through
 
 ## Next interfaces
 
-INP conversion currently imports Part definitions and materials. Analysis setup
-uses the native assembly and work-condition interfaces, as shown in the example.
+INP conversion imports Parts and supported assembly definitions. The caller configures
+the Solver and work conditions after import, as shown in the example. `FeaInp` exposes
+`from_controller`, `to_controller`, `from_inp` and `to_inp`.
 The following modules remain to be migrated:
 
 - Model and result persistence, model identity, and restart from saved results.
 - Named result queries, work-condition state restoration and integration-point postprocessing.
 - Additional constitutive laws, loads, constraints and contact.
-- Native-model INP job export, C API, C++ facade and Python ctypes packaging.
+- C API, C++ facade and Python ctypes packaging.
 
 The existing Python packaging files describe the previous implementation; the
 current build entry point is CMake. See the [C3D4 capability review](docs/ARCHITECTURE.md#原-c3d4-算例所需能力)

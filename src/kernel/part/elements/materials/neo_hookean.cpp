@@ -21,7 +21,7 @@ namespace torchfea
         TORCH_CHECK(p_parameters.m_mu.defined() && p_parameters.m_mu.is_floating_point() &&
                         p_parameters.m_kappa.defined() && p_parameters.m_kappa.is_floating_point(),
                     "Neo-Hookean moduli must be floating tensors.");
-        const auto device = p_device.value_or(p_parameters.m_mu.device());
+        const auto device = p_device.value_or(torch::Device(torch::kCPU));
         NeoHookeanRuntime runtime;
         runtime.m_mu = p_parameters.m_mu.to(device).clone();
         runtime.m_kappa = p_parameters.m_kappa.to(device).clone();

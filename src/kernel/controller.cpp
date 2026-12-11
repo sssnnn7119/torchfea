@@ -22,6 +22,11 @@ namespace torchfea
 
     FEAController::~FEAController() = default;
 
+    const std::map<std::string, std::shared_ptr<Part>> &FEAController::get_parts() const
+    {
+        return this->m_parts;
+    }
+
     Part &FEAController::get_part(const std::string &p_name)
     {
         return *this->m_parts.at(p_name);

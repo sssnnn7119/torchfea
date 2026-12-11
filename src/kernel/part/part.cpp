@@ -78,9 +78,15 @@ namespace torchfea
     }
     void Part::update(const std::optional<torch::Device> p_device)
     {
+        const auto &parameters = this->_get_parameters();
+        const auto previous =
+            this->m_prepared_nodes.defined() && this->m_prepared_nodes.is_same(parameters.m_nodes)
+                ? this->get_runtime()
+                : std::shared_ptr<const PartRuntime>{};
         auto runtime = std::make_shared<PartRuntime>();
-        runtime->update(this->get_definition(), this->_get_parameters(), p_device, this->get_runtime());
+        runtime->update(this->get_definition(), parameters, p_device, previous);
         this->get_runtime() = std::move(runtime);
+        this->m_prepared_nodes = parameters.m_nodes;
     }
     void PartRuntime::update(const PartDefinition &p_definition, const PartParameters &p_parameters,
                              const std::optional<torch::Device> p_device,
@@ -105,10 +111,11 @@ namespace torchfea
                 groups[node_count].push_back(std::move(face));
             }
         }
-        const auto device = p_device.value_or(nodes.device());
+        const auto reference_nodes =
+            nodes.to(p_device.value_or(torch::Device(torch::kCPU)), torch::kDouble).clone();
+        const auto device = reference_nodes.device();
         const auto &cached = p_previous;
-        bool unchanged = cached && cached->m_nodes.is_same(nodes) &&
-                         cached->m_reference_nodes.device() == device &&
+        bool unchanged = cached && cached->m_reference_nodes.device() == device &&
                          cached->m_surfaces.size() == selections.size();
         for (const auto &[name, groups] : selections)
         {
@@ -140,8 +147,7 @@ namespace torchfea
             }
         }
         PartRuntime runtime;
-        runtime.m_nodes = nodes;
-        runtime.m_reference_nodes = nodes.to(device, torch::kDouble).clone();
+        runtime.m_reference_nodes = reference_nodes;
         for (const auto &[name, block] : p_definition.m_elements)
         {
             TORCH_CHECK(block, "Missing element block: ", name);

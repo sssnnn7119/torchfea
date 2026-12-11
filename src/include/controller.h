@@ -29,6 +29,11 @@ namespace torchfea
         /// Destroys the solver, then the assembly with its runtime, then the named source parts.
         ~FEAController();
 
+        /// Borrows the named part registry for model inspection and conversion.
+        ///
+        /// @return Registry borrowed for this controller's lifetime.
+        const std::map<std::string, std::shared_ptr<Part>> &get_parts() const;
+
         /// Looks up a registered source part for model edits.
         ///
         /// @param[in] p_name Registered part name; unknown names raise std::out_of_range.

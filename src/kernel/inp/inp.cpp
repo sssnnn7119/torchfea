@@ -2,6 +2,7 @@
 
 #include "controller.h"
 #include "inp/import.h"
+#include "inp/export.h"
 #include "inp/parse.h"
 
 #include <fstream>
@@ -14,14 +15,13 @@ namespace torchfea::inp
     {
     }
 
-    RecordList &FeaInp::get_content()
+    FeaInp FeaInp::from_controller(const FEAController &p_controller, const bool p_nlgeom,
+                                   const double p_initial_increment, const double p_minimum_increment,
+                                   const double p_maximum_increment, const int64_t p_maximum_increments,
+                                   const bool p_native_interactions)
     {
-        return this->m_content;
-    }
-
-    const RecordList &FeaInp::get_content() const
-    {
-        return this->m_content;
+        return FeaInp(export_controller(p_controller, p_nlgeom, p_initial_increment, p_minimum_increment,
+                                        p_maximum_increment, p_maximum_increments, p_native_interactions));
     }
 
     FeaInp FeaInp::from_inp(const std::filesystem::path &p_path)
@@ -33,26 +33,10 @@ namespace torchfea::inp
         return FeaInp(text::parse(source));
     }
 
-    std::map<std::string, std::shared_ptr<torchfea::Part>> FeaInp::to_parts() const
-    {
-        return import_parts(this->m_content);
-    }
-
     std::unique_ptr<FEAController> FeaInp::to_controller(const bool p_create_instance,
-                                                         const StaticOptions p_options,
                                                          const torch::Device p_device) const
     {
-        auto parts = this->to_parts();
-        AssemblyDefinition definition;
-        if (p_create_instance)
-        {
-            for (const auto &[name, part] : parts)
-            {
-                definition.m_instances.emplace(name, std::pair{std::make_unique<InstanceDefinition>(part),
-                                                               std::make_unique<InstanceParameters>()});
-            }
-        }
-        return std::make_unique<FEAController>(std::move(definition), std::move(parts), p_options, p_device);
+        return import_controller(this->m_content, p_create_instance, p_device);
     }
 
     void FeaInp::to_inp(const std::filesystem::path &p_path) const

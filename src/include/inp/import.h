@@ -1,18 +1,18 @@
 #pragma once
 
+#include "controller.h"
 #include "inp/records.h"
-#include "part/part.h"
 
-#include <map>
 #include <memory>
-#include <string>
 
 namespace torchfea::inp
 {
-    /// Converts part-based solid meshes and their section materials to native model inputs.
+    /// Converts supported Abaqus geometry and assembly conditions to native model inputs.
     ///
-    /// @param[in] p_content Document records containing parts and referenced material definitions.
-    /// @return Named CPU float64 parts; node rows are zero-based and element labels are Abaqus labels minus
-    /// one.
-    std::map<std::string, std::shared_ptr<torchfea::Part>> import_parts(const RecordList &p_content);
+    /// @param[in] p_content Parsed source document, including part, assembly and step records.
+    /// @param[in] p_create_instance Imports assembly conditions when true; otherwise registers only parts.
+    /// @param[in] p_device Calculation device for prepared runtimes.
+    /// @return Controller owning imported parts, assembly and an unconfigured default solver.
+    std::unique_ptr<FEAController> import_controller(const RecordList &p_content, bool p_create_instance,
+                                                     torch::Device p_device);
 }  // namespace torchfea::inp

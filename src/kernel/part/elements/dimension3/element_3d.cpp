@@ -70,17 +70,18 @@ namespace torchfea
         const auto element_nodes =
             p_nodes.index_select(0, nodes.flatten()).view({nodes.size(0), nodes.size(1), 3});
         const auto derivatives = rule.m_derivatives.to(p_nodes);
+        const auto weights = rule.m_weights.to(p_nodes);
         const auto jacobian = torch::einsum("eai,qaj->eqij", {element_nodes, derivatives});
         const auto det = torch::linalg_det(jacobian);
         TORCH_CHECK(det.gt(0).all().item<bool>(), "Nonpositive reference volume in solid element.");
         const auto indices = nodes.unsqueeze(-1) * 3 + torch::arange(3, nodes.options()) + p_offset;
         Element3DRuntime runtime;
-        runtime.m_quadrature = rule;
+        runtime.m_quadrature = {derivatives, weights};
         runtime.m_jacobian = jacobian;
         runtime.m_indices = indices;
         runtime.m_tangent_indices = ForceAndTangent::coo_indices(indices.flatten(1));
         runtime.m_gradients = torch::einsum("qaj,eqji->eqai", {derivatives, torch::linalg_inv(jacobian)});
-        runtime.m_weights = det * rule.m_weights.to(p_nodes);
+        runtime.m_weights = det * weights;
         runtime.m_material = definition.m_material->build_runtime(p_nodes.device());
         *this = std::move(runtime);
     }

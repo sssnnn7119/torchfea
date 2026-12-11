@@ -29,7 +29,8 @@ namespace torchfea
     }
 
     AssemblyRuntime::AssemblyRuntime(const Assembly &p_assembly, const torch::Device p_device)
-        : m_assembly(p_assembly), m_device(p_device)
+        : m_assembly(p_assembly),
+          m_device(torch::empty({0}, torch::TensorOptions().device(p_device)).device())
     {
     }
     const ReferencePointRuntime &AssemblyRuntime::get_reference_point(const std::string &p_name) const

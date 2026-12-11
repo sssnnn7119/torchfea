@@ -16,7 +16,7 @@ namespace torchfea
     /// Differentiable shear and bulk moduli in the model's stress units.
     struct NeoHookeanParameters final : ComponentParameters
     {
-        /// Copies the moduli into independent parameter storage, retaining their graphs.
+        /// Copies the moduli into independent CPU parameter storage, retaining their graphs.
         ///
         /// @param[in] p_mu Positive shear modulus, scalar or broadcastable to [element,quadrature].
         /// @param[in] p_kappa Positive bulk modulus with the same broadcasting convention.
@@ -47,7 +47,7 @@ namespace torchfea
         /// Copies the material inputs to the calculation device.
         ///
         /// @param[in] p_parameters Floating shear and bulk modulus inputs.
-        /// @param[in] p_device Calculation device; omission uses the shear modulus input device.
+        /// @param[in] p_device Runtime calculation device; omission uses CPU.
         void update(const NeoHookeanParameters &p_parameters, std::optional<torch::Device> p_device = {});
 
         /// Evaluates the original isochoric and volumetric energy density.
@@ -80,7 +80,7 @@ namespace torchfea
 
         /// Refreshes the runtime moduli from the model parameters.
         ///
-        /// @param[in] p_device Calculation device; omission uses the shear modulus input device.
+        /// @param[in] p_device Runtime calculation device; omission uses CPU.
         void update(std::optional<torch::Device> p_device = {});
     };
 }  // namespace torchfea

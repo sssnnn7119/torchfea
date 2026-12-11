@@ -16,6 +16,7 @@ add_library(torchfea_kernel STATIC
     src/kernel/part/elements/materials/neo_hookean.cpp
     src/kernel/inp/inp.cpp
     src/kernel/inp/import.cpp
+    src/kernel/inp/export.cpp
     src/kernel/inp/mesh.cpp
     src/kernel/inp/parse.cpp
     src/kernel/inp/records.cpp

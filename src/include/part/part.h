@@ -52,7 +52,7 @@ namespace torchfea
     /// Geometric design inputs of a shared reference mesh.
     struct PartParameters final : ComponentParameters
     {
-        /// Copies the reference geometry into isolated tensor storage.
+        /// Copies the reference geometry into isolated CPU tensor storage.
         ///
         /// @param[in] p_nodes Floating reference coordinates [node,3], copied with their graph.
         explicit PartParameters(const torch::Tensor &p_nodes) : m_nodes(_clone_tensor(p_nodes))
@@ -73,7 +73,6 @@ namespace torchfea
     class PartRuntime
     {
     public:
-        torch::Tensor m_nodes;  ///< Source identity used only during update to validate reference caches.
         torch::Tensor m_reference_nodes;  ///< Independent float64 calculation coordinates [node,3], retaining
                                           ///< the input graph.
         std::vector<std::unique_ptr<const BaseElementRuntime>>
@@ -85,8 +84,8 @@ namespace torchfea
         ///
         /// @param[in] p_definition Source topology, element types and material assignments.
         /// @param[in] p_parameters Reference-coordinate inputs copied before numerical preparation.
-        /// @param[in] p_device Calculation device; omission uses the coordinate input device.
-        /// @param[in] p_previous Optional immutable snapshot supplying reusable surface caches.
+        /// @param[in] p_device Calculation device; omission uses CPU.
+        /// @param[in] p_previous Optional snapshot prepared from the same coordinate parameter storage.
         void update(const PartDefinition &p_definition, const PartParameters &p_parameters,
                     std::optional<torch::Device> p_device = {},
                     std::shared_ptr<const PartRuntime> p_previous = {});
@@ -101,7 +100,7 @@ namespace torchfea
 
         /// Copies the reference node coordinates and preserves their autograd graph.
         ///
-        /// @return Independent graph-connected copy of reference nodes [node,3].
+        /// @return Independent graph-connected CPU copy of reference nodes [node,3].
         torch::Tensor get_nodes() const;
 
         /// Retains the shared reference surface blocks for one named Abaqus selection.
@@ -118,8 +117,11 @@ namespace torchfea
 
         /// Refreshes the shared part-reference element and surface calculation snapshot.
         ///
-        /// @param[in] p_device Calculation device; omission uses the source coordinate device.
+        /// @param[in] p_device Runtime calculation device; omission uses CPU.
         /// Unchanged reference surfaces are reused while element material snapshots are refreshed.
         void update(std::optional<torch::Device> p_device = {});
+
+    private:
+        torch::Tensor m_prepared_nodes;  ///< CPU parameter identity associated with the published snapshot.
     };
 }  // namespace torchfea

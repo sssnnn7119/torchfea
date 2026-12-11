@@ -16,21 +16,21 @@ namespace torchfea
         virtual ~ComponentDefinition() = default;
     };
 
-    /// Base of parameter records whose data members are exclusively tensors.
+    /// Base of model input records whose tensor fields use independent CPU storage.
     struct ComponentParameters
     {
         /// Releases the tensor-only parameter record.
         virtual ~ComponentParameters() = default;
 
     protected:
-        /// Copies an optional tensor while preserving its autograd history.
+        /// Copies an optional tensor to CPU while preserving its autograd history.
         ///
         /// @param[in] p_value Input tensor, optionally undefined for an omitted parameter.
-        /// @return Independent storage retaining the input's autograd history.
+        /// @return Independent CPU storage retaining the input's dtype and autograd history.
         static torch::Tensor _clone_tensor(const torch::Tensor &p_value)
         {
             const at::AutoGradMode guard(true);
-            return p_value.defined() ? p_value.clone() : torch::Tensor{};
+            return p_value.defined() ? p_value.to(torch::kCPU).clone() : torch::Tensor{};
         }
     };
 
@@ -140,7 +140,7 @@ namespace torchfea
 
         /// Copies the current parameter record for external queries.
         ///
-        /// @return Parameter record with independent tensor storage and preserved autograd history.
+        /// @return Parameter record with independent CPU tensor storage and preserved autograd history.
         P get_parameters() const
         {
             return this->m_parameters.clone();
@@ -191,7 +191,7 @@ namespace torchfea
 
     private:
         D m_definition;  ///< Persistent topology and references.
-        P m_parameters;  ///< Tensor-only inputs with independent, graph-connected storage.
+        P m_parameters;  ///< Tensor-only inputs with independent, graph-connected CPU storage.
         R m_runtime;     ///< Caches owned by this computation component.
     };
 }  // namespace torchfea

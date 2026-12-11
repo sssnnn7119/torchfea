@@ -161,7 +161,7 @@ namespace torchfea
 
         /// Reports the device used by this calculation runtime.
         ///
-        /// @return Runtime tensor device.
+        /// @return Resolved tensor device, with the current accelerator index fixed at construction.
         torch::Device get_device() const
         {
             return this->m_device;
@@ -242,14 +242,14 @@ namespace torchfea
             torch::Tensor m_inverse;  ///< Full-to-reduced index, -1 for fixed components.
         };
         const Assembly &m_assembly;    ///< Borrowed owner, valid for this runtime's entire lifetime.
-        const torch::Device m_device;  ///< Computation device fixed by the owning assembly.
+        const torch::Device m_device;  ///< Resolved tensor device fixed by the owning assembly.
         uint64_t m_revision = 0;       ///< Incremented after a successful geometry update.
         State m_state;  ///< Prepared components and equation layout replaced after a successful update.
 
         /// Constructs the calculation runtime borrowing its owning assembly.
         ///
         /// @param[in] p_assembly Owning model, valid for this runtime's entire lifetime.
-        /// @param[in] p_device Device for assembled geometry, coordinates and forces.
+        /// @param[in] p_device Requested device; an unspecified accelerator index resolves to the current one.
         AssemblyRuntime(const Assembly &p_assembly, torch::Device p_device);
 
         /// Rebuilds prepared components and numbering, retaining previous data if preparation fails.

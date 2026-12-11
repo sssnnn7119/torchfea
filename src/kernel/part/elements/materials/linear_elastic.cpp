@@ -38,7 +38,7 @@ namespace torchfea
         TORCH_CHECK(parameters.m_E.defined() && parameters.m_E.is_floating_point() &&
                         parameters.m_nu.defined() && parameters.m_nu.is_floating_point(),
                     "Elastic constants must be floating tensors.");
-        const auto device = p_device.value_or(parameters.m_E.device());
+        const auto device = p_device.value_or(torch::Device(torch::kCPU));
         LinearElasticRuntime runtime;
         runtime.m_E = parameters.m_E.to(device).clone();
         runtime.m_nu = parameters.m_nu.to(device).clone();

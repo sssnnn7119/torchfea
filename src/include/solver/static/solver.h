@@ -28,6 +28,17 @@ namespace torchfea
         /// @param[in] p_options Newton and continuation controls.
         explicit StaticImplicitSolver(StaticOptions p_options = {});
 
+        /// Lists registered work conditions in their solve order.
+        ///
+        /// @return Independent sequence of step names.
+        std::vector<std::string> get_step_names() const;
+
+        /// Looks up a work condition's parent in the task tree.
+        ///
+        /// @param[in] p_name Registered work-condition name.
+        /// @return Parent name, or no value for a root condition.
+        std::optional<std::string> get_parent(const std::string &p_name) const;
+
         /// Registers an absolute load target and its earlier parent step.
         ///
         /// @param[in] p_step Named target for this step.

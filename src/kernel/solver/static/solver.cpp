@@ -15,6 +15,20 @@ namespace torchfea
                         p_options.m_maximum_cutbacks >= 0,
                     "Invalid static options.");
     }
+    std::vector<std::string> StaticImplicitSolver::get_step_names() const
+    {
+        std::vector<std::string> names;
+        for (const auto &step : this->m_steps)
+        {
+            names.push_back(step.m_name);
+        }
+        return names;
+    }
+    std::optional<std::string> StaticImplicitSolver::get_parent(const std::string &p_name) const
+    {
+        const auto parent = this->m_parents.at(this->m_indices.at(p_name));
+        return parent ? std::optional<std::string>(this->m_steps.at(*parent).m_name) : std::nullopt;
+    }
     void StaticImplicitSolver::add_step(WorkCondition p_step, std::optional<std::string> p_parent)
     {
         TORCH_CHECK(!p_step.m_name.empty() && !this->m_indices.contains(p_step.m_name),

@@ -4,50 +4,43 @@
 #include "inp/records.h"
 
 #include <filesystem>
-#include <map>
+#include <cstdint>
 #include <memory>
-#include <string>
 
 namespace torchfea::inp
 {
-    /// Source-preserving Abaqus document with solid-part conversion to the native model.
+    /// Source-preserving Abaqus document with native model and assembly conversion.
     class FeaInp
     {
     public:
-        /// Takes ownership of an editable document's records.
+        /// Exports the undeformed model and its registered static work conditions as an Abaqus job.
         ///
-        /// @param[in] p_content Ordered keyword records; omission creates an empty document.
-        explicit FeaInp(RecordList p_content = {});
-
-        /// Borrows the document records for editing and subsequent INP output.
-        ///
-        /// @return Records borrowed until document destruction or replacement.
-        RecordList &get_content();
-
-        /// Borrows the document records for read-only inspection.
-        ///
-        /// @return Records borrowed until document destruction or replacement.
-        const RecordList &get_content() const;
+        /// @param[in] p_controller Native model, placements, conditions and solver targets to export.
+        /// @param[in] p_nlgeom Enables finite-displacement kinematics in exported steps.
+        /// @param[in] p_initial_increment Initial load increment for exported static steps.
+        /// @param[in] p_minimum_increment Minimum increment for exported static steps.
+        /// @param[in] p_maximum_increment Maximum increment for exported static steps.
+        /// @param[in] p_maximum_increments Accepted increment limit for exported static steps.
+        /// @param[in] p_native_interactions Allows native interaction mappings when available.
+        /// @return Owned INP document describing supported model and analysis definitions.
+        static FeaInp from_controller(const FEAController &p_controller, bool p_nlgeom = true,
+                                      double p_initial_increment = .1, double p_minimum_increment = 1e-6,
+                                      double p_maximum_increment = .1, int64_t p_maximum_increments = 1000,
+                                      bool p_native_interactions = false);
 
         /// Reads an Abaqus input deck, preserving unchanged records and unknown keywords.
         ///
         /// @param[in] p_path Source INP file; failure to read raises std::ios_base::failure.
-        /// @return Parsed editable document retaining the original text.
+        /// @return Parsed document retaining the original text.
         static FeaInp from_inp(const std::filesystem::path &p_path);
 
-        /// Converts solid parts, sections, named selections and supported materials.
+        /// Imports model geometry, placements, constraints, boundaries and load definitions.
         ///
-        /// @return Independently owned CPU float64 parts, ready for placement and runtime preparation.
-        std::map<std::string, std::shared_ptr<torchfea::Part>> to_parts() const;
-
-        /// Imports parts into a controller with optional identity placements.
-        ///
-        /// @param[in] p_create_instance Create one identity-transform instance per imported part.
-        /// @param[in] p_options Static solver settings for the new controller.
+        /// @param[in] p_create_instance Import the assembly and its conditions; false imports only registered
+        /// parts.
         /// @param[in] p_device Calculation device for prepared runtimes.
-        /// @return Controller owning the parts, assembly and solver; define work conditions before solving.
+        /// @return Controller owning the imported model and a default solver without work conditions.
         std::unique_ptr<FEAController> to_controller(bool p_create_instance = true,
-                                                     StaticOptions p_options = {},
                                                      torch::Device p_device = torch::kCPU) const;
 
         /// Writes the document, preserving the source text of unchanged records.
@@ -57,5 +50,10 @@ namespace torchfea::inp
 
     private:
         RecordList m_content;  ///< Ordered source-preserving records owned by this document.
+
+        /// Takes ownership of parsed or exported document records.
+        ///
+        /// @param[in] p_content Ordered keyword records transferred into this document.
+        explicit FeaInp(RecordList p_content);
     };
 }  // namespace torchfea::inp

@@ -2,13 +2,16 @@
 #include "assembly/assembly.h"
 #include "assembly/loads/pressure.h"
 #include "part/elements/dimension3/c3d4.h"
+#include "part/elements/dimension3/surfaces/base_surface.h"
 #include "part/elements/materials/linear_elastic.h"
 
 #include <c10/util/Exception.h>
 #include <torch/csrc/autograd/autograd.h>
+#include <torch/cuda.h>
 
 #include <utility>
 #include <type_traits>
+#include <vector>
 
 namespace
 {
@@ -363,6 +366,87 @@ namespace
         return definition;
     }
 
+    /// Verifies CPU model inputs and consistently placed runtime copies preserve their gradients.
+    void check_runtime_devices()
+    {
+        using namespace torchfea;
+        std::vector<torch::Device> devices{torch::Device("cpu"), torch::Device("cpu:0")};
+        if (torch::cuda::is_available())
+        {
+            devices.emplace_back("cuda");
+            devices.push_back(torch::empty({0}, torch::TensorOptions().device(torch::kCUDA)).device());
+        }
+        for (const auto &requested : devices)
+        {
+            const auto nodes =
+                torch::cat({torch::zeros({1, 3}, torch::kDouble), torch::eye(3, torch::kDouble)})
+                    .to(requested)
+                    .requires_grad_(true);
+            const auto input_options = torch::TensorOptions().dtype(torch::kDouble).device(requested);
+            const auto modulus = torch::tensor(10., input_options).requires_grad_(true);
+            const auto poisson_ratio = torch::tensor(.25, input_options);
+            const auto material = std::make_shared<LinearElastic>(
+                LinearElasticDefinition{}, LinearElasticParameters(modulus, poisson_ratio));
+            PartDefinition definition;
+            definition.m_elements.emplace(
+                "tet", std::make_unique<C3D4>(ElementDefinition({0}, {{0, 1, 2, 3}}, material)));
+            definition.m_surfaces.emplace("face",
+                                          std::vector<std::pair<std::vector<int64_t>, int64_t>>{{{0}, 2}});
+            const auto part = std::make_shared<Part>(std::move(definition), PartParameters(nodes));
+            TORCH_CHECK(part->get_nodes().device().is_cpu());
+            TORCH_CHECK(material->get_parameters().m_E.device().is_cpu());
+            TORCH_CHECK(material->get_parameters().m_nu.device().is_cpu());
+            const InstanceParameters placement(torch::zeros({3}, input_options),
+                                               torch::zeros({3}, input_options));
+            const ReferencePointParameters point(nodes[0]);
+            const auto pressure = torch::tensor(.7, input_options).requires_grad_(true);
+            const PressureParameters target(pressure);
+            TORCH_CHECK(placement.m_translation.device().is_cpu() && placement.m_rotation.device().is_cpu());
+            TORCH_CHECK(point.m_node.device().is_cpu() && target.m_pressure.device().is_cpu());
+            FEAController controller(make_instance_definition(part), {{"part", part}}, {}, requested);
+            const auto &runtime = controller.get_assembly().get_runtime();
+            const auto device = runtime.get_device();
+            const auto snapshot = runtime.get_instance("first").get_part_runtime();
+            TORCH_CHECK(device == runtime.get_initial_gc().device());
+            TORCH_CHECK(device == snapshot->m_reference_nodes.device());
+            TORCH_CHECK(device == runtime.get_instance("second").get_nodes().device());
+            TORCH_CHECK(snapshot == runtime.get_instance("second").get_part_runtime());
+            TORCH_CHECK(requested.is_cuda() ? device.has_index() : device == torch::Device("cpu"));
+            if (requested.is_cuda() && requested.has_index())
+            {
+                TORCH_CHECK(device == requested);
+            }
+            const auto *solid = dynamic_cast<const Element3DRuntime *>(snapshot->m_elements.front().get());
+            TORCH_CHECK(solid && solid->m_quadrature.m_derivatives.device() == device);
+            TORCH_CHECK(solid->m_quadrature.m_weights.device() == device);
+            TORCH_CHECK(solid->m_jacobian.device() == device && solid->m_gradients.device() == device);
+            const auto *elastic = dynamic_cast<const LinearElasticRuntime *>(solid->m_material.get());
+            TORCH_CHECK(elastic && elastic->m_E.device() == device && elastic->m_nu.device() == device);
+            const auto &surface = *snapshot->m_surfaces.at("face").front();
+            TORCH_CHECK(surface.m_nodes.device() == device && surface.m_shape.device() == device);
+            TORCH_CHECK(surface.m_weights.device() == device && surface.m_indices.device() == device);
+            Pressure load(PressureDefinition("first", "face"), target);
+            load.update(runtime);
+            TORCH_CHECK(load.get_parameters().m_pressure.device().is_cpu());
+            TORCH_CHECK(load.get_runtime().m_pressure.device() == device);
+            const auto energy =
+                load.get_runtime().get_potential_energy(runtime.gc_to_rgc(runtime.get_initial_gc()));
+            const auto load_gradient = torch::autograd::grad({energy}, {pressure}, {}, true).front();
+            TORCH_CHECK(torch::allclose(load_gradient, energy.to(pressure) / pressure));
+            const auto gradient =
+                torch::autograd::grad({runtime.get_instance("first").get_nodes().sum()}, {nodes}, {}, true)
+                    .front();
+            TORCH_CHECK(torch::allclose(gradient, torch::ones_like(nodes)));
+            controller.get_assembly().update();
+            TORCH_CHECK(runtime.get_device() == device);
+            TORCH_CHECK(runtime.get_instance("first").get_part_runtime()->m_reference_nodes.device() ==
+                        device);
+            TORCH_CHECK(snapshot->m_reference_nodes.device() == device);
+            TORCH_CHECK(runtime.get_instance("first").get_part_runtime()->m_surfaces.at("face").front() ==
+                        snapshot->m_surfaces.at("face").front());
+        }
+    }
+
     /// Verifies independent element geometry, numbering and material caches across instances and assembly
     /// runtimes.
     void check_instance_runtimes()
@@ -454,6 +538,7 @@ int main()
     check_runtime_parameter_copies();
     check_standalone_runtimes();
     check_assembly_lifetime();
+    check_runtime_devices();
     check_instance_runtimes();
     check_controller_lifetime();
 }

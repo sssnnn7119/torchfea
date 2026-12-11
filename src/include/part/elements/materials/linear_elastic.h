@@ -16,7 +16,7 @@ namespace torchfea
     /// Independently differentiable elastic constants.
     struct LinearElasticParameters final : ComponentParameters
     {
-        /// Copies independently differentiable elastic constants into isolated storage.
+        /// Copies independently differentiable elastic constants into isolated CPU storage.
         ///
         /// @param[in] p_E Young's modulus, scalar or broadcastable to [element,quadrature].
         /// @param[in] p_nu Poisson's ratio with the same broadcast convention.
@@ -46,7 +46,7 @@ namespace torchfea
         /// Copies material inputs into independent constitutive calculation storage.
         ///
         /// @param[in] p_parameters Elastic input tensors copied with their autograd graphs.
-        /// @param[in] p_device Calculation device; omission uses the Young's modulus input device.
+        /// @param[in] p_device Runtime calculation device; omission uses CPU.
         void update(const LinearElasticParameters &p_parameters, std::optional<torch::Device> p_device = {});
 
         /// Evaluates stored energy density at solid integration points.
@@ -79,7 +79,7 @@ namespace torchfea
 
         /// Copies the elastic inputs into independent runtime storage without changing constitutive formulas.
         ///
-        /// @param[in] p_device Calculation device; omission uses the Young's modulus input device.
+        /// @param[in] p_device Runtime calculation device; omission uses CPU.
         void update(std::optional<torch::Device> p_device = {});
     };
 }  // namespace torchfea
