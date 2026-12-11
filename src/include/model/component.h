@@ -65,8 +65,8 @@ namespace torchfea
 
         /// Replaces the definition for the next runtime update.
         ///
-        /// @param[in] p_definition New definition of the same concrete type.
-        virtual void set_definition(const ComponentDefinition &p_definition) = 0;
+        /// @param[in,out] p_definition Same concrete definition, transferring owned inputs with std::move.
+        virtual void set_definition(ComponentDefinition &&p_definition) = 0;
 
         /// Copies a parameter record of the expected type into this component.
         ///
@@ -122,12 +122,12 @@ namespace torchfea
 
         /// Replaces the definition for the next runtime update.
         ///
-        /// @param[in] p_definition New definition of the same concrete type.
-        void set_definition(const ComponentDefinition &p_definition) final
+        /// @param[in,out] p_definition Same concrete definition, transferring owned inputs with std::move.
+        void set_definition(ComponentDefinition &&p_definition) final
         {
-            const auto *definition = dynamic_cast<const D *>(&p_definition);
+            auto *definition = dynamic_cast<D *>(&p_definition);
             TORCH_CHECK(definition, "Unexpected component definition type.");
-            this->m_definition = *definition;
+            this->m_definition = std::move(*definition);
         }
 
         /// Copies the current parameter record for external queries.

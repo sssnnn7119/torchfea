@@ -21,6 +21,12 @@ add_library(torchfea_kernel STATIC
     src/kernel/model/elements/dimension3/c3d10.cpp
     src/kernel/model/elements/dimension3/c3d15.cpp
     src/kernel/model/elements/dimension3/c3d20.cpp
+    src/kernel/model/elements/dimension3/surfaces/surfaces.cpp
+    src/kernel/model/elements/dimension3/surfaces/base_surface.cpp
+    src/kernel/model/elements/dimension3/surfaces/t3.cpp
+    src/kernel/model/elements/dimension3/surfaces/t6.cpp
+    src/kernel/model/elements/dimension3/surfaces/q4.cpp
+    src/kernel/model/elements/dimension3/surfaces/q8.cpp
     src/kernel/model/reference_point.cpp
     src/kernel/model/constraints/couple.cpp
     src/kernel/utils/rotation.cpp
@@ -50,7 +56,7 @@ endif()
 
 include(CTest)
 if(BUILD_TESTING)
-    foreach(test_name IN ITEMS static_kernel solid_elements couple component_parameters)
+    foreach(test_name IN ITEMS static_kernel solid_elements surfaces couple component_parameters)
         add_executable(test_${test_name} tests/cpp/test_${test_name}.cpp)
         target_link_libraries(test_${test_name} PRIVATE torchfea_kernel)
         add_test(NAME ${test_name} COMMAND test_${test_name})

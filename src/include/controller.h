@@ -20,11 +20,13 @@ namespace torchfea
         /// Takes ownership of model inputs and initializes the single calculation runtime.
         ///
         /// @param[in] p_definition Move-only assembly configuration transferred with std::move.
-        /// @param[in] p_parts Named meshes retained for this model and its calculation runtime.
+        /// @param[in] p_parts Optional named meshes retained in addition to the parts referenced by
+        /// instances.
         /// @param[in] p_options Newton and continuation controls for the owned static solver.
         /// @param[in] p_device Device for the model's reference geometry and assembled coordinates.
-        FEAController(AssemblyDefinition p_definition, std::map<std::string, std::shared_ptr<Part>> p_parts,
-                      StaticOptions p_options = {}, torch::Device p_device = torch::kCPU);
+        FEAController(AssemblyDefinition p_definition,
+                      std::map<std::string, std::shared_ptr<Part>> p_parts = {}, StaticOptions p_options = {},
+                      torch::Device p_device = torch::kCPU);
 
         /// Destroys the solver, then the calculation runtime, then the source assembly and meshes.
         ~FEAController();

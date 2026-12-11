@@ -1,20 +1,23 @@
 #pragma once
 
 #include "model/loads/base.h"
+#include "model/elements/dimension3/surfaces/base_surface.h"
 
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace torchfea
 {
     /// Selects an oriented surface of an instance.
     struct PressureDefinition final : LoadDefinition
     {
-        /// Selects an oriented triangular surface for a pressure load.
+        /// Selects an element-based surface for a pressure load.
         ///
         /// @param[in] p_instance_name Registered instance.
-        /// @param[in] p_surface_name Registered triangular surface.
+        /// @param[in] p_surface_name Registered element-label groups and Abaqus face numbers.
         PressureDefinition(std::string p_instance_name, std::string p_surface_name)
             : m_instance_name(std::move(p_instance_name)), m_surface_name(std::move(p_surface_name))
         {
@@ -48,12 +51,13 @@ namespace torchfea
         torch::Tensor m_pressure;  ///< Positive inward pressure.
     };
 
-    /// Surface geometry and force indices owned by one pressure calculation component.
+    /// Shared part surfaces and the instance placement used by one pressure calculation component.
     struct PressureRuntime
     {
-        torch::Tensor m_nodes;            ///< Reference triangles [face,3,xyz].
-        torch::Tensor m_tangent_indices;  ///< Cached full tangent indices [2,nnz].
-        torch::Tensor m_indices;          ///< Full coordinate indices [face,3,xyz].
+        std::vector<std::shared_ptr<const BaseSurface>> m_surfaces;  ///< Part-owned reference surface blocks.
+        torch::Tensor m_rotation_matrix;  ///< Instance reference rotation [3,3], retaining placement graphs.
+        torch::Tensor m_translation;      ///< Instance reference translation [3], retaining placement graphs.
+        int64_t m_offset = 0;             ///< Instance start in the full displacement vector.
     };
 
     /// Pressure potential and its first two derivatives on oriented faces.
@@ -62,6 +66,11 @@ namespace torchfea
     {
     public:
         using TypedComponent::TypedComponent;
+
+        /// Retains the shared part surface blocks selected by this pressure component.
+        ///
+        /// @return Read-only T3, T6, Q4 or Q8 blocks; empty before the first successful update.
+        std::vector<std::shared_ptr<const BaseSurface>> get_surfaces() const;
 
         /// Refreshes geometry, named references and caches for this component.
         ///
@@ -102,10 +111,18 @@ namespace torchfea
                                                                      double p_alpha) const override;
 
     private:
-        /// Reconstructs the current positions of the pressure triangles.
+        /// Reconstructs the current nodal positions of one pressure surface group.
+        ///
+        /// @param[in] p_surface Part-reference face geometry and part-local displacement indices.
+        /// @param[in] p_rgc Flat full displacement vector on the runtime device, float64.
+        /// @return Current face coordinates [face,node,3], retaining input graphs.
+        torch::Tensor _positions(const SurfaceRuntime &p_surface, const torch::Tensor &p_rgc) const;
+
+        /// Integrates the original surface-volume derivatives for all selected face groups.
         ///
         /// @param[in] p_rgc Flat full displacement vector on the runtime device, float64.
-        /// @return Current triangle coordinates [face,3,3], retaining input graphs.
-        torch::Tensor _positions(const torch::Tensor &p_rgc) const;
+        /// @param[in] p_tangent Whether to include the consistent tangent coefficients.
+        /// @return Unassembled force and optional tangent in full coordinates, retaining input graphs.
+        ForceAndTangent _evaluate(const torch::Tensor &p_rgc, bool p_tangent) const;
     };
 }  // namespace torchfea

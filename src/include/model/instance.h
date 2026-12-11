@@ -2,6 +2,7 @@
 
 #include "model/part.h"
 
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <utility>
@@ -14,11 +15,11 @@ namespace torchfea
     {
         /// Selects the shared part referenced by an instance.
         ///
-        /// @param[in] p_part_name Name in the part registry.
-        explicit InstanceDefinition(std::string p_part_name) : m_part_name(std::move(p_part_name))
+        /// @param[in] p_part Shared source part directly retained by this placement.
+        explicit InstanceDefinition(std::shared_ptr<Part> p_part) : m_part(std::move(p_part))
         {
         }
-        std::string m_part_name;  ///< Part referenced by this instance.
+        std::shared_ptr<Part> m_part;  ///< Shared source part referenced directly by this placement.
     };
 
     /// Continuous rigid placement inputs.
@@ -45,11 +46,13 @@ namespace torchfea
         torch::Tensor m_rotation;     ///< Rotation vector [3], undefined for identity.
     };
 
-    /// Placement geometry and element calculation components of one runtime instance.
+    /// Placement and coordinate mapping for one instance of a shared part calculation snapshot.
     struct InstanceRuntime
     {
-        torch::Tensor m_nodes;                               ///< Placed reference nodes [node,3].
-        std::vector<std::unique_ptr<BaseElement>> m_blocks;  ///< Instance-owned element components.
+        torch::Tensor m_rotation_matrix;            ///< Reference placement rotation [3,3].
+        torch::Tensor m_translation;                ///< Reference placement translation [3].
+        std::shared_ptr<const PartRuntime> m_part;  ///< Shared immutable part calculation snapshot.
+        int64_t m_offset = 0;                       ///< Instance start in the full displacement vector.
     };
 
     /// Computes strain energy, internal force and tangent of a placed mesh.
@@ -60,7 +63,7 @@ namespace torchfea
         /// Constructs a named calculation instance of a shared part.
         ///
         /// @param[in] p_name Registry key for this instance.
-        /// @param[in] p_definition Referenced part.
+        /// @param[in] p_definition Shared source part directly retained by this placement.
         /// @param[in] p_parameters Continuous rigid placement inputs copied with their graphs.
         Instance(std::string p_name, InstanceDefinition p_definition, const InstanceParameters &p_parameters);
 
@@ -69,13 +72,30 @@ namespace torchfea
         /// @return Number of full-coordinate degrees of freedom owned by this component.
         int get_num_rgc_dofs() const override;
 
-        /// Copies the reference node coordinates and preserves their autograd graph.
+        /// Provides the source part directly retained by this instance definition.
         ///
-        /// @return Independent graph-connected placed reference coordinates [node,3].
-        torch::Tensor get_nodes() const
-        {
-            return this->_get_runtime().m_nodes.clone();
-        }
+        /// @return Shared source model borrowed for the lifetime of the current instance definition.
+        const Part &get_part() const;
+
+        /// Retains the part calculation snapshot used by this instance.
+        ///
+        /// @return Shared read-only reference calculations, or null before the first successful update.
+        std::shared_ptr<const PartRuntime> get_part_runtime() const;
+
+        /// Computes placed reference coordinates from the shared part nodes and this placement.
+        ///
+        /// @return Fresh graph-connected coordinates [node,3], computed on demand on the runtime device.
+        torch::Tensor get_nodes() const;
+
+        /// Copies the initialized reference placement rotation.
+        ///
+        /// @return Independent rotation matrix [3,3], retaining the placement input graph.
+        torch::Tensor get_rotation_matrix() const;
+
+        /// Copies the initialized reference placement translation.
+        ///
+        /// @return Independent translation [3], retaining the placement input graph.
+        torch::Tensor get_translation() const;
 
         /// Refreshes geometry, named references and caches for this component.
         ///
@@ -107,6 +127,12 @@ namespace torchfea
 
     private:
         std::string m_name;  ///< Instance name in the assembly definition.
+
+        /// Maps this instance's full displacements into the shared part reference frame.
+        ///
+        /// @param[in] p_rgc Full displacement vector on the runtime device, float64.
+        /// @return Flat part-local displacements retaining displacement and placement graphs.
+        torch::Tensor _local_coordinates(const torch::Tensor &p_rgc) const;
         /// Evaluates force and the optional consistent tangent at one configuration.
         ///
         /// @param[in] p_rgc Flat full displacement vector on the runtime device, float64.

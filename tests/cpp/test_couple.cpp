@@ -7,7 +7,6 @@
 
 #include <c10/util/Exception.h>
 
-#include <array>
 #include <cstdint>
 #include <utility>
 #include <vector>
@@ -22,13 +21,13 @@ int main()
     auto mat = std::make_shared<LinearElastic>(LinearElasticDefinition{},
                                                LinearElasticParameters(torch::tensor(8.), torch::tensor(.2)));
     PartDefinition mesh;
-    mesh.m_elements.emplace("tet", std::make_shared<C3D4>(ElementDefinition({{0, 1, 2, 3}}, mat)));
+    mesh.m_elements.emplace("tet", std::make_unique<C3D4>(ElementDefinition({0}, {{0, 1, 2, 3}}, mat)));
     mesh.m_node_sets.emplace("tip", std::vector<int64_t>{1, 3});
-    mesh.m_surfaces.emplace("face", std::vector<std::array<int64_t, 3>>{{1, 2, 3}});
-    auto part = std::make_shared<Part>(mesh, PartParameters(X));
+    mesh.m_surfaces.emplace("face", std::vector<std::pair<std::vector<int64_t>, int64_t>>{{{0}, 2}});
+    auto part = std::make_shared<Part>(std::move(mesh), PartParameters(X));
     AssemblyDefinition def;
-    def.m_instances.emplace("ins", std::pair{std::make_unique<InstanceDefinition>("part"),
-                                             std::make_unique<InstanceParameters>()});
+    def.m_instances.emplace(
+        "ins", std::pair{std::make_unique<InstanceDefinition>(part), std::make_unique<InstanceParameters>()});
     def.m_reference_points.emplace("rp", std::pair{std::make_unique<ReferencePointDefinition>(),
                                                    std::make_unique<ReferencePointParameters>(X[0])});
     def.m_constraints.emplace("rigid", std::pair{std::make_unique<CoupleDefinition>("ins", "tip", "rp"),
@@ -53,8 +52,8 @@ int main()
     TORCH_CHECK(full.numel() == 18 && runtime->get_initial_gc().numel() == 12);
 
     AssemblyDefinition invalid_definition;
-    invalid_definition.m_instances.emplace("ins", std::pair{std::make_unique<InstanceDefinition>("part"),
-                                                            std::make_unique<InstanceParameters>()});
+    invalid_definition.m_instances.emplace(
+        "ins", std::pair{std::make_unique<InstanceDefinition>(part), std::make_unique<InstanceParameters>()});
     invalid_definition.m_reference_points.emplace(
         "rp", std::pair{std::make_unique<ReferencePointDefinition>(),
                         std::make_unique<ReferencePointParameters>(X[0])});

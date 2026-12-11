@@ -7,7 +7,6 @@
 
 #include <iostream>
 
-#include <array>
 #include <cstdint>
 #include <utility>
 #include <vector>
@@ -42,11 +41,12 @@ namespace
     }
     /// Creates the pressure model's placement, load target and zero-displacement definitions.
     ///
-    /// @return Fresh exclusive assembly inputs referencing the registered part and its named sets.
-    AssemblyDefinition make_definition()
+    /// @param[in] p_part Shared source mesh directly referenced by the placement.
+    /// @return Fresh exclusive assembly inputs referencing the part and its named sets.
+    AssemblyDefinition make_definition(const std::shared_ptr<Part> &p_part)
     {
         AssemblyDefinition definition;
-        definition.m_instances.emplace("ins", std::pair{std::make_unique<InstanceDefinition>("part"),
+        definition.m_instances.emplace("ins", std::pair{std::make_unique<InstanceDefinition>(p_part),
                                                         std::make_unique<InstanceParameters>()});
         definition.m_boundaries.emplace("base", std::pair{std::make_unique<BoundaryConditionDefinition>(
                                                               "ins", "base", std::vector<int64_t>{0, 1, 2}),
@@ -68,18 +68,19 @@ int main()
     const auto material =
         std::make_shared<LinearElastic>(LinearElasticDefinition{}, LinearElasticParameters(E, scalar(.25)));
     PartDefinition mesh;
-    mesh.m_elements.emplace("block", std::make_shared<C3D4>(ElementDefinition({{0, 1, 2, 3}}, material)));
+    mesh.m_elements.emplace("block",
+                            std::make_unique<C3D4>(ElementDefinition({0}, {{0, 1, 2, 3}}, material)));
     mesh.m_node_sets.emplace("base", std::vector<int64_t>{0, 1, 2});
     mesh.m_node_sets.emplace("tip", std::vector<int64_t>{3});
-    mesh.m_surfaces.emplace("face", std::vector<std::array<int64_t, 3>>{{1, 2, 3}});
+    mesh.m_surfaces.emplace("face", std::vector<std::pair<std::vector<int64_t>, int64_t>>{{{0}, 2}});
     auto X = torch::eye(3, torch::kDouble);
     X = torch::cat({torch::zeros({1, 3}, X.options()), X});
-    const auto part = std::make_shared<Part>(mesh, PartParameters(X));
+    const auto part = std::make_shared<Part>(std::move(mesh), PartParameters(X));
     StaticOptions options;
     options.m_tolerance = 1e-12;
     options.m_initial_increment = .5;
-    FEAController controller(make_definition(), {{"part", part}}, options);
-    FEAController comparison_controller(make_definition(), {{"part", part}}, options);
+    FEAController controller(make_definition(part), {{"part", part}}, options);
+    FEAController comparison_controller(make_definition(part), {{"part", part}}, options);
     auto *const runtime = &controller.get_assembler();
     auto *const other = &comparison_controller.get_assembler();
     const auto root = step("preload", .02);
@@ -159,8 +160,8 @@ int main()
     TORCH_CHECK(owned_result.m_converged);
     check_close(owned_result.m_gc, shape_solver.get_step("preload").m_gc);
     AssemblyDefinition invalid_definition;
-    invalid_definition.m_instances.emplace("ins", std::pair{std::make_unique<InstanceDefinition>("part"),
-                                                            std::make_unique<InstanceParameters>()});
+    invalid_definition.m_instances.emplace(
+        "ins", std::pair{std::make_unique<InstanceDefinition>(part), std::make_unique<InstanceParameters>()});
     invalid_definition.m_boundaries.emplace(
         "base",
         std::pair{std::make_unique<BoundaryConditionDefinition>("ins", "base", std::vector<int64_t>{0, 1, 2}),

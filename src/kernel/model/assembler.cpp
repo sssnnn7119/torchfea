@@ -1,6 +1,7 @@
 #include "model/assembler.h"
 
 #include <algorithm>
+#include <unordered_set>
 
 namespace torchfea
 {
@@ -29,12 +30,25 @@ namespace torchfea
     }
     void Assembler::_build()
     {
+        std::unordered_set<const Part *> prepared_parts;
+        for (const auto &[name, part] : this->m_parts)
+        {
+            TORCH_CHECK(part, "Missing part: ", name);
+            if (prepared_parts.insert(part.get()).second)
+            {
+                part->update(this->m_device);
+            }
+        }
         const auto &definition = this->m_assembly.get_definition();
         int64_t offset = 0;
         for (const auto &[name, placement] : definition.m_instances)
         {
-            TORCH_CHECK(placement.first && placement.second,
-                        "Provide instance definition and parameters: ", name);
+            TORCH_CHECK(placement.first && placement.second && placement.first->m_part,
+                        "Provide instance definition, part and parameters: ", name);
+            if (prepared_parts.insert(placement.first->m_part.get()).second)
+            {
+                placement.first->m_part->update(this->m_device);
+            }
             auto instance = std::make_unique<Instance>(name, *placement.first, *placement.second);
             const auto [it, inserted] = this->m_runtime.m_instances.emplace(name, std::move(instance));
             this->m_runtime.m_slices.emplace(name, std::pair{offset, offset});

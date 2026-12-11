@@ -28,7 +28,7 @@ flowchart LR
 
 | 对象 | 职责 | 主要数据 |
 | --- | --- | --- |
-| `FEAController` | 管理源模型、运行态与求解器的生命周期 | Part 注册表、独占 Assembly、独占单个 Assembler、独占 Solver |
+| `FEAController` | 管理源模型、运行态与求解器的生命周期 | 独占 Assembly、独占单个 Assembler、独占 Solver、可选 Part 注册表 |
 | `Part` | 描述共享参考网格 | 节点坐标、单元块、材料、节点集、曲面 |
 | `Assembly` | 描述一个有限元问题 | 实例、参考点、载荷、约束、边界条件 |
 | 组件 `Runtime` | 保存所属组件的运行缓存 | 几何映射、积分数据、已解析目标、自由度索引 |
@@ -45,7 +45,7 @@ flowchart LR
 
 组件统一采用 **Definition、Parameters、Runtime** 三部分结构：
 
-- `ComponentDefinition`：用 C++ 基础类型、枚举及 STL 标准数据结构表达拓扑、目标名称和组件引用。例如单元连接关系、实例引用的 Part 名称、压力作用的曲面名称。
+- `ComponentDefinition`：用 C++ 基础类型、枚举及 STL 标准数据结构表达拓扑、目标名称和组件引用。例如单元连接关系、实例直接持有的 Part 指针、压力作用的曲面名称。
 - Parameters：保留具名参数结构体，每个数据成员均为 `torch::Tensor`。例如节点坐标 `m_nodes`、材料参数 `m_E` 与 `m_nu`、实例平移与旋转、压力值。
 - `Runtime`：根据定义、参数和计算上下文建立的缓存。例如单元等参映射雅可比、参考形函数梯度、体积积分权重、全局自由度索引。
 
@@ -53,7 +53,7 @@ flowchart LR
 
 **所有 Definition 的数据成员遵循 STL 存储规则。** 名称使用 `std::string`，连接关系与离散选择使用标准容器，组件、子定义和参数记录通过标准智能指针建立引用。Tensor 数值输入由 Parameters 承载，Tensor 计算缓存由 Runtime 承载。组件在 `update()` 中按运行设备把 STL 拓扑转换为索引 Tensor，供几何映射、载荷和约束计算使用。
 
-定义与参数通过 `get_definition()`、`set_definition()`、`get_parameters()`、`set_parameters()` 访问。Runtime 由组件的 `update()` 或准备流程构建和刷新，具体计算使用本组件的缓存；需要向调用方提供的数据通过相应的 `get_` 查询接口读取。
+定义通过 `get_definition()` 只读借用，通过 `set_definition(std::move(definition))` 转移所有权并替换；参数通过 `get_parameters()`、`set_parameters()` 按字段复制存储。Runtime 由组件的 `update()` 或准备流程构建和刷新，具体计算使用本组件的缓存；需要向调用方提供的数据通过相应的 `get_` 查询接口读取。
 
 **参数结构体构造时，各 Tensor 字段统一使用 `clone()` 保存输入。** 结构体提供按字段复制的 `clone()`；组件构造与 `set_parameters()` 使用它隔离参数存储。具体 TypedComponent 的 `get_parameters()` 按值返回字段独立的参数副本，复制过程保留自动微分关系。参数更新统一经过 `set_parameters()` 和后续缓存刷新流程。
 
@@ -69,18 +69,35 @@ flowchart LR
 
 | 数据 | 内容 |
 | --- | --- |
-| `PartDefinition::m_elements` | 按名称保存的单元块指针；每块的 `ElementDefinition::m_elems` 使用 `std::vector<std::vector<int64_t>>` 保存局部连接关系，各行宽度与单元类型一致 |
+| `PartDefinition::m_elements` | `std::map<std::string, std::unique_ptr<BaseElement>>`，Part 独占源单元块；每块的 `ElementDefinition::m_elems` 使用 `std::vector<std::vector<int64_t>>` 保存局部连接关系，各行宽度与单元类型一致 |
+| `ElementDefinition::m_element_labels` | `std::vector<int64_t>`，按连接表行序保存 Part 内的单元标签，供集合和曲面引用 |
 | `PartDefinition::m_node_sets` | 按名称保存的 `std::vector<int64_t>`，表示零起始的局部节点索引集合 |
-| `PartDefinition::m_surfaces` | 按名称保存的 `std::vector<std::array<int64_t, 3>>`，表示定向三角形的局部节点连接表 |
+| `PartDefinition::m_surfaces` | 按名称保存的 `std::vector<std::pair<std::vector<int64_t>, int64_t>>`，每项由单元标签集合和局部面号组成，沿用原有 Abaqus 面选择规则 |
 | `PartParameters::m_nodes` | 参考节点坐标 Tensor，形状 `[node, 3]`，保留几何设计变量的计算图 |
 
-`BaseElement` 以自然坐标积分规则描述单元计算。实例创建计算对象时传入单元定义、参数和已有积分规则；`update(nodes, offset)` 结合实例节点与全局偏移，刷新该对象自身的 `ElementRuntime`。Runtime 保存积分规则、等参映射雅可比、参考形函数梯度、体积权重、自由度索引及材料计算对象。原有等参映射、数值积分和本构计算公式继续沿用。
+`PartDefinition` 采用移动语义。通过 `Part(std::move(definition), parameters)` 转移源单元块所有权，通过 `part.set_definition(std::move(definition))` 替换定义；创建另一个 Part 时构造新的定义和单元块。
+
+曲面中的单元标签对应 `m_element_labels`，面号沿用原内核的零起始约定：`0` 对应 Abaqus `S1`，`1` 对应 `S2`，依此类推。`get_surface_connectivity()` 根据单元类型和连接关系提取面节点，保留原有三角形、四边形及二次单元中间节点顺序。压力积分使用原有 T3、Q4、T6、Q8 形函数与积分规则；用于显示的三角化连接表属于派生数据。
+
+面单元沿用 `BaseSurface → T3 / T6 / Q4 / Q8` 的分层。`Part::update()` 从命名 Abaqus 选择中提取面节点，按原有 T3、T6、Q4、Q8 顺序合并同类面，生成各面单元的 `SurfaceDefinition` 与 `SurfaceRuntime`。定义保存提取后的 STL 连接表；Runtime 保存 Part 参考坐标下的面节点、形函数、积分权重、雅可比、面积因子、积分点、法向及局部自由度索引。
+
+`PartRuntime::m_surfaces` 按名称持有 `std::vector<std::shared_ptr<const BaseSurface>>`。同一 Part 的所有实例、压力载荷及后续 contact 共享这些参考面单元。坐标和所选连接关系保持一致时复用缓存；输入变化时建立新的运行快照，现有求解态保留原有共享引用。内部计算组件通过只读 Runtime 借用访问缓存，外部 Tensor 查询继续遵循副本隔离约定。
+
+Part 的运行数据以 `std::shared_ptr<const PartRuntime>` 持有，其中 `m_blocks` 使用 `unique_ptr<const BaseElement>` 独占准备后的参考单元计算对象。Assembler 按 Part 对象去重，在指定 device 上为每个 Part 准备一次计算数据；同一运行代内的各实例共享该 PartRuntime，材料或几何更新后，原运行代仍持有原有计算数据。
+
+实例的旋转、平移和全局自由度偏移按实例保存，参考节点保存在共享的 PartRuntime 中。`Instance::get_nodes()` 按需将 Part 参考节点映射到装配坐标系，返回保留计算图的独立结果。`PressureRuntime` 持有 Part 面单元引用及该实例的放置快照与偏移，在计算时将参考面映射到实例；压力幅值仍由 `PressureParameters` 提供。后续 contact 复用 Part 参考面数据，当前变形几何、接触对及搜索状态归入对应的求解运行态。
+
+`BaseElement` 是维度无关的抽象接口，统一描述单元定义访问、边界节点查询、运行态更新，以及能量、力和切线贡献。各维度的单元类别分别持有自己的 Parameters 和 Runtime，并实现对应的运动学与积分计算。
+
+`Element3D` 通过 `TypedComponent<ElementDefinition, EmptyParameters, Element3DRuntime, BaseElement>` 持有三维实体单元的数据。三维等参映射、变形梯度、体积积分、三维本构调用、自由度索引及力与切线计算归入 `Element3D`；`Element3DRuntime` 保存所需积分规则、雅可比、参考形函数梯度、体积权重、索引及独立材料计算对象。C3D4 等具体类型提供自己的自然坐标积分规则和面节点表。
+
+单元类型固定的节点数、面数、面节点顺序、形函数系数和积分表使用 `constexpr` 常量及 STL 数组，C3D20 的三维积分表生成循环在编译期完成。实体单元在积分点处的自然坐标导数，以及 T3 / T6 / Q4 / Q8 的形函数值与自然坐标导数，也由原有多项式在编译期求值并保存为固定表。面节点查询通过只读 `std::span` 借用静态数组；运行期将预计算表复制为共享的 Tensor 规则。Part 为三维实体块准备 `Element3D` 计算对象，通过 `update(reference_nodes, 0)` 建立 Part 局部运行数据。实例将位移转入 Part 坐标系，调用共享单元计算，再将力与切线转回装配坐标系并添加编号偏移，沿用旧实现的坐标变换。依赖模型节点坐标的雅可比、物理坐标梯度及体积或面积积分数据在运行期计算并保留设计灵敏度关系，原有等参映射、数值积分和本构计算公式继续沿用。
 
 材料通过 `MaterialsBase` 提供应变能密度、第一类 Piola 应力 `P` 和一致本构切线。`build_runtime()` 为单元运行态创建独立材料参数，同时保留与设计变量的自动微分关系。
 
 ### 2.3 Assembly 与实例
 
-[`AssemblyDefinition`](../src/include/model/assembly.h) 按名称保存实例、载荷定义、参考点、约束定义和边界定义。实例以 Part 名称建立引用，平移和旋转决定参考网格在装配中的位置；同一个 Part 可以被多个实例使用。
+[`AssemblyDefinition`](../src/include/model/assembly.h) 按名称保存实例、载荷定义、参考点、约束定义和边界定义。`InstanceDefinition::m_part` 直接使用 `std::shared_ptr<Part>` 持有源 Part，平移和旋转决定参考网格在装配中的位置；同一个 Part 可以被多个实例使用。通过 `instance.get_part()` 访问源模型，通过 `get_part_runtime()` 保留当前实例使用的参考计算数据。
 
 装配成员按以下方式保存输入：
 
@@ -94,7 +111,7 @@ flowchart LR
 
 所有装配成员统一通过 `std::unique_ptr<const ...>` 持有定义和参数记录：实例与参考点使用具体指针类型，载荷、约束和边界使用对应的基类指针。配置独占这些输入，指针均须有效；参数为空的组件显式登记 `EmptyParameters`。创建计算组件后，Assembler 先设置所登记的参数，再调用 `update()` 建立 Runtime，并检查具体参数类型。载荷参数沿工况加载路径更新。
 
-`AssemblyDefinition` 采用移动语义。调用 `FEAController(std::move(definition), parts)` 构建控制器，或通过 `controller.get_assembly().set_definition(std::move(definition))` 替换装配配置，调用方通过构造新的配置完成后续替换。读取配置时借用 `const AssemblyDefinition &`，有效期持续到配置替换或 Assembly 销毁。
+`AssemblyDefinition` 采用移动语义。调用 `FEAController(std::move(definition))` 构建控制器，实例通过直接持有的 Part 引用保活源模型；第二个可选参数接收额外的命名 Part 注册表。通过 `controller.get_assembly().set_definition(std::move(definition))` 替换装配配置，调用方通过构造新的配置完成后续替换。读取配置时借用 `const AssemblyDefinition &`，有效期持续到配置替换或 Assembly 销毁。
 
 `FEAController` 构造时按指定 device 初始化唯一的 `m_assembler`，通过 `get_assembler()` 取得借用引用。Controller 以 `unique_ptr` 分别持有一个 Assembly、一个 Assembler 和一个 Solver。Assembler 通过 `const Assembly &` 借用源装配，后续模型更新读取最新配置；`update()` 刷新缓存时保持 Assembler 对象地址稳定。借用的模型与运行态引用在 Controller 存活期间有效。
 
@@ -104,7 +121,7 @@ flowchart LR
 
 [`Assembler`](../src/include/model/assembler.h) 按以下顺序建立运行态：
 
-1. 创建实例与参考点，计算放置后的参考几何，分配完整坐标区间。
+1. 按 Part 对象去重并准备共享的参考单元及面缓存，再创建实例与参考点，准备实例姿态并分配完整坐标区间。
 2. 创建载荷运行对象，解析目标实例与集合。
 3. 创建运动学约束，根据输入、输出自由度确定依赖顺序。
 4. 应用边界条件，确定独立自由度与固定分量。
@@ -112,9 +129,9 @@ flowchart LR
 
 `update()` 先构建一份新的运行数据，成功后替换原运行数据，并增加 `get_revision()`。修改几何、材料、实例放置或组件定义后，调用方通过此入口刷新计算状态。
 
-组件 Runtime 保存局部计算缓存，Assembler 保存全局自由度映射、组件组织和约束执行顺序。Assembler 通过 `unique_ptr` 独占实例、参考点、载荷、约束和边界计算对象，各实例独占自己的单元计算对象。各组件通过自己的更新流程刷新缓存，Assembler 协调更新依赖。
+组件 Runtime 保存局部计算缓存，Assembler 保存全局自由度映射、组件组织和约束执行顺序。Assembler 通过 `unique_ptr` 独占实例、参考点、载荷、约束和边界计算对象；PartRuntime 独占参考单元计算对象，各实例共享对应的 PartRuntime。各组件通过自己的更新流程刷新缓存，Assembler 协调更新依赖。
 
-Runtime 按计算实例归属。同一 Part 在不同 Instance 或 Assembler 下使用时，各计算组件分别持有与自身几何、device 和自由度偏移匹配的 Runtime。共享源单元块的定义和参数时，实例相关缓存由对应的单元计算组件持有。
+Runtime 按数据依赖归属。Part 参考单元与面数据由 Part 持有并只读共享；同一 Part 在不同 Instance 下使用时，姿态和全局自由度偏移分别维护，放置后的节点坐标按需计算。不同运行代保留各自的 PartRuntime 引用，源模型更新后通过 Assembler 更新流程接入新的计算数据。
 
 Controller 保活源 Part，并独占源 Assembly；各运行态只读借用 Assembly。Controller 销毁时先释放 Solver，再释放 Assembler，最后释放 Assembly 与 Part 注册表。参数在构造和设置时执行 `clone()`，隔离外部输入存储；内部 Runtime 可以只读复用本组件参数或其派生数据。模型输入的修改通过更新流程同步至相关 Runtime，几何设计参与的映射雅可比、梯度和积分权重保持可微关系。
 
@@ -133,7 +150,7 @@ Controller 保活源 Part，并独占源 Assembly；各运行态只读借用 Ass
 | --- | --- |
 | 参考节点 | `[node, 3]` |
 | 运行时单元连接矩阵 | 由 STL 拓扑生成，`[element, node]`，`int64`，零起始局部节点索引 |
-| 运行时曲面连接矩阵 | 由 STL 拓扑生成，`[face, 3]`，`int64`，三角形节点顺序决定方向 |
+| 运行时曲面连接矩阵 | 按单元标签与局部面号提取，`[face, node]`，`int64`，面类型为 T3、Q4、T6 或 Q8，原有节点顺序决定方向 |
 | GC / RGC | 一维 `float64` 向量，位于运行态指定的 device |
 | 等参映射雅可比 | `[element, quadrature, 3, 3]` |
 | 参考形函数梯度 | `[element, quadrature, node, 3]` |
@@ -220,7 +237,9 @@ dJ/dp = ∂J/∂p − λᵀ ∂R/∂p
 
 当前 CMake 构建 C++20 静态库 `torchfea_kernel`，依赖外部 LibTorch。已接入 C3D4、C3D6、C3D8、C3D10、C3D15、C3D20，`LinearElastic` 材料、随动压力、参考点刚性耦合，以及节点和参考点的零位移边界。当前 `LinearElastic` 采用 Green–Lagrange 应变的 St. Venant–Kirchhoff 能量形式。
 
-现有 CTest 包含 `solid_elements`、`couple`、`static_kernel` 和 `component_parameters` 四组验证，覆盖积分体积、形函数梯度、有限转动耦合、能量与力的一致性、切线差分、分支步骤，以及材料和几何设计的伴随差分对照。参数与运行态验证进一步覆盖输入和查询副本隔离、原始 Tensor 的梯度回传，以及多实例及不同 Controller 之间的缓存独立性，并验证每个 Controller 只持有一个地址稳定的 Assembler。
+现有 CTest 包含 `solid_elements`、`surfaces`、`couple`、`static_kernel` 和 `component_parameters` 五组验证，覆盖积分体积、形函数梯度、有限转动耦合、能量与力的一致性、切线差分、分支步骤，以及材料和几何设计的伴随差分对照。曲面验证覆盖六种实体单元的原有面节点顺序、跨单元块的标签选择、T3 / T6 / Q4 / Q8 压力积分及其几何和载荷参数梯度，并与重构前的行列式积分结果对照；进一步验证同一 Part 跨实例共享参考面、不同实例的放置和索引独立，以及几何与选择更新后的快照隔离。参数与运行态验证覆盖输入和查询副本隔离、原始 Tensor 的梯度回传、单元所有权转移、实例直接引用 Part 的生命周期，以及同一 Part 的多实例共享计算快照。旋转实例的力和切线分别与能量自动微分和差分对照；不同 Controller 的运行代保留各自的快照，并验证每个 Controller 只持有一个地址稳定的 Assembler。
+
+旧面表的核对记录：`C3D15` 第一面使用 `{0, 2, 1, 6, 7, 8}`。对于角点为 `(0,0,±1)`、`(1,0,±1)`、`(0,1,±1)`、中间节点取边中点且整体平移 `(2,2,2)` 的参考楔体，旧面表得到的封闭面体积积分为 `11/9`，几何体积为 `1`。本次迁移保留旧表及其数值结果，这处节点顺序另行核对。
 
 扩展具体单元时提供自然坐标积分规则；扩展材料时提供能量、应力、切线和运行参数构建；扩展载荷时提供目标定义、参数插值与能量响应；扩展约束时提供自由度依赖、运动学重建及力与切线映射。
 

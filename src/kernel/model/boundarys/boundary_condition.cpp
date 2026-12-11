@@ -8,9 +8,7 @@ namespace torchfea
     {
         const auto &def = this->get_definition();
         const auto &instance = p_assembler.get_instance(def.m_instance);
-        const auto &set = p_assembler.get_part(instance.get_definition().m_part_name)
-                              .get_definition()
-                              .m_node_sets.at(def.m_set);
+        const auto &set = instance.get_part().get_definition().m_node_sets.at(def.m_set);
         const auto [start, end] = p_assembler.get_rgc_slice(def.m_instance);
         for (const auto node : set)
         {

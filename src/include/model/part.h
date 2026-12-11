@@ -2,22 +2,50 @@
 
 #include "model/elements/base.h"
 
-#include <array>
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace torchfea
 {
+    class BaseSurface;
+
     /// Topology and named selections in local node numbering.
     struct PartDefinition final : ComponentDefinition
     {
-        std::map<std::string, std::shared_ptr<BaseElement>> m_elements;  ///< Named element blocks.
-        std::map<std::string, std::vector<int64_t>> m_node_sets;         ///< Zero-based local node indices.
-        std::map<std::string, std::vector<std::array<int64_t, 3>>>
-            m_surfaces;  ///< Oriented triangles containing three zero-based local node indices.
+        /// Creates an empty part definition owning its element blocks exclusively.
+        PartDefinition() = default;
+
+        /// Requires ownership transfer when reusing a part definition.
+        ///
+        /// @param[in] p_definition Source whose element blocks cannot be implicitly shared by copying.
+        PartDefinition(const PartDefinition &p_definition) = delete;
+
+        /// Transfers the element blocks and named selections from another definition.
+        ///
+        /// @param[in,out] p_definition Source relinquishing ownership of its element blocks.
+        PartDefinition(PartDefinition &&p_definition) noexcept = default;
+
+        /// Requires ownership transfer when replacing a part definition.
+        ///
+        /// @param[in] p_definition Source whose owned element blocks cannot be copied.
+        /// @return This definition; copy assignment is disabled.
+        PartDefinition &operator=(const PartDefinition &p_definition) = delete;
+
+        /// Replaces the element blocks and selections by transferring ownership.
+        ///
+        /// @param[in,out] p_definition Source relinquishing ownership of its element blocks.
+        /// @return This definition after ownership transfer.
+        PartDefinition &operator=(PartDefinition &&p_definition) noexcept = default;
+
+        std::map<std::string, std::unique_ptr<BaseElement>> m_elements; ///< Exclusively owned source blocks.
+        std::map<std::string, std::vector<int64_t>> m_node_sets;        ///< Zero-based local node indices.
+        std::map<std::string, std::vector<std::pair<std::vector<int64_t>, int64_t>>>
+            m_surfaces; ///< Element-label groups paired with zero-based Abaqus face numbers; S1 is 0.
     };
 
     /// Geometric design inputs of a shared reference mesh.
@@ -37,11 +65,24 @@ namespace torchfea
         {
             return PartParameters(this->m_nodes);
         }
-        torch::Tensor m_nodes;  ///< Floating reference coordinates [node,3].
+        torch::Tensor m_nodes; ///< Floating reference coordinates [node,3].
+    };
+
+    /// Reference calculation snapshot shared by the instances of one part and runtime generation.
+    struct PartRuntime
+    {
+        torch::Tensor m_nodes; ///< Retained source coordinate identity and graph for cache validation.
+        torch::Tensor
+            m_reference_nodes; ///< Reference coordinates [node,3], float64 on the calculation device.
+        std::vector<std::unique_ptr<const BaseElement>>
+            m_elements; ///< Exclusively owned local calculation blocks.
+        std::map<std::string, std::vector<std::shared_ptr<const BaseSurface>>>
+            m_surfaces; ///< Named T3, T6, Q4 and Q8 reference blocks owned by this part.
     };
 
     /// Shared reference mesh with element-owned materials.
-    class Part final : public TypedComponent<PartDefinition, PartParameters, EmptyRuntime>
+    class Part final
+        : public TypedComponent<PartDefinition, PartParameters, std::shared_ptr<const PartRuntime>>
     {
     public:
         using TypedComponent::TypedComponent;
@@ -50,5 +91,28 @@ namespace torchfea
         ///
         /// @return Independent graph-connected copy of reference nodes [node,3].
         torch::Tensor get_nodes() const;
+
+        /// Retains the reference calculation snapshot prepared for this part.
+        ///
+        /// @return Shared read-only calculation data, or null before the first successful update.
+        std::shared_ptr<const PartRuntime> get_runtime() const;
+
+        /// Retains the shared reference surface blocks for one named Abaqus selection.
+        ///
+        /// @param[in] p_name Surface key in this part definition; update must have resolved the selection.
+        /// @return Part-owned read-only blocks, retained independently of subsequent part cache replacement.
+        std::vector<std::shared_ptr<const BaseSurface>> get_surfaces(const std::string &p_name) const;
+
+        /// Extracts the nodes of each selected element face in the original Abaqus winding order.
+        ///
+        /// @param[in] p_name Registered surface containing element-label groups and zero-based face numbers.
+        /// @return Independent local node rows, retaining triangular, quadrilateral and midside nodes.
+        std::vector<std::vector<int64_t>> get_surface_connectivity(const std::string &p_name) const;
+
+        /// Refreshes the shared part-reference element and surface calculation snapshot.
+        ///
+        /// @param[in] p_device Calculation device; omission uses the source coordinate device.
+        /// Unchanged reference surfaces are reused while element material snapshots are refreshed.
+        void update(std::optional<torch::Device> p_device = {});
     };
-}  // namespace torchfea
+} // namespace torchfea

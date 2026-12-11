@@ -6,12 +6,31 @@
 #include "model/elements/dimension3/c3d20.h"
 #include "model/elements/materials/linear_elastic.h"
 
+#include <array>
 #include <cstdint>
 #include <numeric>
 #include <vector>
 
 namespace
 {
+    /// Exposes reference-table generation for analytical compile-time checks.
+    struct SolidShapeProbe : torchfea::Element3D
+    {
+        using Element3D::make_derivatives;
+    };
+
+    /// Coefficients of 2+3x-2y+5z+7xy+11yz+13xz+x^2y+xyz+17x^3+19y^3+23z^3.
+    constexpr auto polynomial_coefficients = std::to_array<double>(
+        {2., 3., -2., 5., 7., 11., 13., 0., 0., 0., 1., 0., 0., 0., 0., 0., 1., 17., 19., 23.});
+    /// Natural points including the origin and negative coordinates.
+    constexpr auto polynomial_points =
+        std::to_array<double>({0., 0., 0., 1., 1., 1., -1., 0., 1., -1., 2., 0.});
+    /// Analytically known gradients in point-major order.
+    constexpr auto polynomial_gradients =
+        std::to_array<double>({3., -2., 5., 77., 75., 99., 67., 2., 61., 64., 220., 12.});
+    static_assert(SolidShapeProbe::make_derivatives<1>(polynomial_coefficients, polynomial_points) ==
+                  polynomial_gradients);
+
     /// Verifies integration geometry and STL connectivity conversion for one solid type.
     ///
     /// @tparam T Concrete solid element type.
@@ -33,7 +52,7 @@ namespace
             torchfea::LinearElasticParameters(torch::tensor(10.), torch::tensor(.25)));
         std::vector<int64_t> connectivity(static_cast<std::size_t>(X.size(0)));
         std::iota(connectivity.begin(), connectivity.end(), int64_t{0});
-        T element(torchfea::ElementDefinition({connectivity}, mat));
+        T element(torchfea::ElementDefinition({17}, {connectivity}, mat));
         element.update(X, 0);
         TORCH_CHECK(std::abs(element.get_weights().sum().template item<double>() - p_volume) < 1e-6);
         const auto id = torch::einsum("ai,eqaj->eqij", {X, element.get_gradients()});
@@ -48,7 +67,7 @@ namespace
         {
             node += X.size(0);
         }
-        T batched(torchfea::ElementDefinition({connectivity, second_connectivity}, mat));
+        T batched(torchfea::ElementDefinition({17, 29}, {connectivity, second_connectivity}, mat));
         const auto combined_nodes = torch::cat({X, X + 2.});
         batched.update(combined_nodes, 0);
         TORCH_CHECK(std::abs(batched.get_weights().sum().template item<double>() - 2. * p_volume) < 1e-6);
@@ -59,7 +78,7 @@ namespace
         TORCH_CHECK(force.m_values.slice(0, 0, X.numel()).eq(0.).all().template item<bool>());
         TORCH_CHECK(force.m_values.slice(0, X.numel()).abs().max().template item<double>() > 0.);
 
-        T empty(torchfea::ElementDefinition({}, mat));
+        T empty(torchfea::ElementDefinition({}, {}, mat));
         empty.update(X, 0);
         TORCH_CHECK(empty.get_weights().numel() == 0);
         TORCH_CHECK(
@@ -67,7 +86,7 @@ namespace
 
         auto short_connectivity = connectivity;
         short_connectivity.pop_back();
-        T invalid(torchfea::ElementDefinition({connectivity, short_connectivity}, mat));
+        T invalid(torchfea::ElementDefinition({17, 29}, {connectivity, short_connectivity}, mat));
         bool rejected = false;
         try
         {

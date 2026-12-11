@@ -12,7 +12,7 @@ namespace torchfea
     {
         const auto &def = this->get_definition();
         const auto &instance = p_assembler.get_instance(def.m_instance);
-        const auto &part = p_assembler.get_part(instance.get_definition().m_part_name);
+        const auto &part = instance.get_part();
         const auto nodes =
             torch::tensor(part.get_definition().m_node_sets.at(def.m_set),
                           torch::TensorOptions().dtype(torch::kLong).device(p_assembler.get_device()));

@@ -1,78 +1,115 @@
 #include "model/elements/dimension3/c3d20.h"
 
-#include <cmath>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <span>
 
 namespace torchfea
 {
-    const SolidQuadrature &C3D20::quadrature() const
+    namespace
     {
-        static const auto rule = []
+        /// Fixed tensor-product integration data for the quadratic hexahedron.
+        struct TensorProductQuadrature
         {
-            const auto coefficients =
-                torch::tensor({{-0.25,  0.125,  0.125,  0.125,  0.0,    0.0,    0.0,    0.125, 0.125, 0.125,
-                                -0.125, -0.125, -0.125, -0.125, -0.125, -0.125, -0.125, 0.0,   0.0,   0.0},
-                               {-0.25,  -0.125, 0.125,  0.125,  0.0,   0.0,    0.0,   0.125, 0.125, 0.125,
-                                -0.125, 0.125,  -0.125, -0.125, 0.125, -0.125, 0.125, 0.0,   0.0,   0.0},
-                               {-0.25, -0.125, -0.125, 0.125, 0.0,   0.0,    0.0,    0.125, 0.125, 0.125,
-                                0.125, 0.125,  -0.125, 0.125, 0.125, -0.125, -0.125, 0.0,   0.0,   0.0},
-                               {-0.25, 0.125,  -0.125, 0.125, 0.0,    0.0,    0.0,   0.125, 0.125, 0.125,
-                                0.125, -0.125, -0.125, 0.125, -0.125, -0.125, 0.125, 0.0,   0.0,   0.0},
-                               {-0.25,  0.125,  0.125, -0.125, 0.0,    0.0,   0.0,   0.125, 0.125, 0.125,
-                                -0.125, -0.125, 0.125, -0.125, -0.125, 0.125, 0.125, 0.0,   0.0,   0.0},
-                               {-0.25,  -0.125, 0.125, -0.125, 0.0,   0.0,   0.0,    0.125, 0.125, 0.125,
-                                -0.125, 0.125,  0.125, -0.125, 0.125, 0.125, -0.125, 0.0,   0.0,   0.0},
-                               {-0.25, -0.125, -0.125, -0.125, 0.0,   0.0,   0.0,   0.125, 0.125, 0.125,
-                                0.125, 0.125,  0.125,  0.125,  0.125, 0.125, 0.125, 0.0,   0.0,   0.0},
-                               {-0.25, 0.125,  -0.125, -0.125, 0.0,    0.0,   0.0,    0.125, 0.125, 0.125,
-                                0.125, -0.125, 0.125,  0.125,  -0.125, 0.125, -0.125, 0.0,   0.0,   0.0},
-                               {0.25, 0.0, -0.25, -0.25, 0.0, 0.25, 0.0, -0.25, 0.0, 0.0,
-                                0.25, 0.0, 0.0,   0.0,   0.0, 0.25, 0.0, 0.0,   0.0, 0.0},
-                               {0.25, 0.25,  0.0,  -0.25, 0.0, 0.0, -0.25, 0.0, -0.25, 0.0,
-                                0.0,  -0.25, 0.25, 0.0,   0.0, 0.0, 0.0,   0.0, 0.0,   0.0},
-                               {0.25,  0.0, 0.25, -0.25, 0.0, -0.25, 0.0, -0.25, 0.0, 0.0,
-                                -0.25, 0.0, 0.0,  0.0,   0.0, 0.25,  0.0, 0.0,   0.0, 0.0},
-                               {0.25, -0.25, 0.0,  -0.25, 0.0, 0.0, 0.25, 0.0, -0.25, 0.0,
-                                0.0,  0.25,  0.25, 0.0,   0.0, 0.0, 0.0,  0.0, 0.0,   0.0},
-                               {0.25, 0.0, -0.25, 0.25, 0.0, -0.25, 0.0, -0.25, 0.0, 0.0,
-                                0.25, 0.0, 0.0,   0.0,  0.0, -0.25, 0.0, 0.0,   0.0, 0.0},
-                               {0.25, 0.25,  0.0,   0.25, 0.0, 0.0, 0.25, 0.0, -0.25, 0.0,
-                                0.0,  -0.25, -0.25, 0.0,  0.0, 0.0, 0.0,  0.0, 0.0,   0.0},
-                               {0.25,  0.0, 0.25, 0.25, 0.0, 0.25,  0.0, -0.25, 0.0, 0.0,
-                                -0.25, 0.0, 0.0,  0.0,  0.0, -0.25, 0.0, 0.0,   0.0, 0.0},
-                               {0.25, -0.25, 0.0,   0.25, 0.0, 0.0, -0.25, 0.0, -0.25, 0.0,
-                                0.0,  0.25,  -0.25, 0.0,  0.0, 0.0, 0.0,   0.0, 0.0,   0.0},
-                               {0.25, -0.25, -0.25, 0.0,  0.25, 0.0, 0.0, 0.0, 0.0, -0.25,
-                                0.0,  0.0,   0.0,   0.25, 0.25, 0.0, 0.0, 0.0, 0.0, 0.0},
-                               {0.25, 0.25, -0.25, 0.0,  -0.25, 0.0, 0.0, 0.0, 0.0, -0.25,
-                                0.0,  0.0,  0.0,   0.25, -0.25, 0.0, 0.0, 0.0, 0.0, 0.0},
-                               {0.25, 0.25, 0.25, 0.0,   0.25,  0.0, 0.0, 0.0, 0.0, -0.25,
-                                0.0,  0.0,  0.0,  -0.25, -0.25, 0.0, 0.0, 0.0, 0.0, 0.0},
-                               {0.25, -0.25, 0.25, 0.0,   -0.25, 0.0, 0.0, 0.0, 0.0, -0.25,
-                                0.0,  0.0,   0.0,  -0.25, 0.25,  0.0, 0.0, 0.0, 0.0, 0.0}},
-                              torch::kDouble);
+            std::array<double, C3D20::m_num_gaussian * 3> m_points{};  ///< Row-major natural points [q,3].
+            std::array<double, C3D20::m_num_gaussian> m_weights{};     ///< Natural weights [q].
+        };
 
-            const auto _w1d = torch::tensor({5.0 / 9.0, 8.0 / 9.0, 5.0 / 9.0}, torch::kDouble);
-            const auto _x1d =
-                torch::tensor({-std::sqrt(3.0 / 5.0), 0.0, std::sqrt(3.0 / 5.0)}, torch::kDouble);
-            auto weights = torch::ones(27, torch::kDouble);
-            auto points = torch::zeros({27, 3}, torch::kDouble);
-            auto _idx = 0;
-            for (int _i = 0; _i < 3; ++_i)
+        /// Generates the original three-dimensional product rule during constant evaluation.
+        ///
+        /// @param[in] p_coordinates One-dimensional natural coordinates in the original order.
+        /// @param[in] p_weights One-dimensional natural weights in matching order.
+        /// @return Fixed product points and weights, with the third coordinate varying fastest.
+        constexpr TensorProductQuadrature make_tensor_product_rule(const std::array<double, 3> &p_coordinates,
+                                                                   const std::array<double, 3> &p_weights)
+        {
+            TensorProductQuadrature result;
+            std::size_t point_index = 0;
+            for (std::size_t first_index = 0; first_index < 3; ++first_index)
             {
-                for (int _j = 0; _j < 3; ++_j)
+                for (std::size_t second_index = 0; second_index < 3; ++second_index)
                 {
-                    for (int _k = 0; _k < 3; ++_k)
+                    for (std::size_t third_index = 0; third_index < 3; ++third_index)
                     {
-                        weights[_idx] = _w1d[_i] * _w1d[_j] * _w1d[_k];
-                        points[_idx][0] = _x1d[_i];
-                        points[_idx][1] = _x1d[_j];
-                        points[_idx][2] = _x1d[_k];
-                        _idx += 1;
+                        result.m_weights[point_index] =
+                            p_weights[first_index] * p_weights[second_index] * p_weights[third_index];
+                        result.m_points[point_index * 3] = p_coordinates[first_index];
+                        result.m_points[point_index * 3 + 1] = p_coordinates[second_index];
+                        result.m_points[point_index * 3 + 2] = p_coordinates[third_index];
+                        ++point_index;
                     }
                 }
             }
-            return make_rule(coefficients, points, weights);
-        }();
+            return result;
+        }
+    }  // namespace
+    const SolidQuadrature &C3D20::quadrature() const
+    {
+        /// Positive three-point Gauss coordinate, sqrt(3/5), rounded to double.
+        static constexpr double gauss_coordinate = 0.7745966692414834;
+        /// Original row-major shape polynomial coefficients [node,term].
+        static constexpr auto coefficients = std::to_array<double>(
+            {-0.25,  0.125,  0.125,  0.125,  0.0,    0.0,    0.0,    0.125,  0.125,  0.125,  -0.125, -0.125,
+             -0.125, -0.125, -0.125, -0.125, -0.125, 0.0,    0.0,    0.0,    -0.25,  -0.125, 0.125,  0.125,
+             0.0,    0.0,    0.0,    0.125,  0.125,  0.125,  -0.125, 0.125,  -0.125, -0.125, 0.125,  -0.125,
+             0.125,  0.0,    0.0,    0.0,    -0.25,  -0.125, -0.125, 0.125,  0.0,    0.0,    0.0,    0.125,
+             0.125,  0.125,  0.125,  0.125,  -0.125, 0.125,  0.125,  -0.125, -0.125, 0.0,    0.0,    0.0,
+             -0.25,  0.125,  -0.125, 0.125,  0.0,    0.0,    0.0,    0.125,  0.125,  0.125,  0.125,  -0.125,
+             -0.125, 0.125,  -0.125, -0.125, 0.125,  0.0,    0.0,    0.0,    -0.25,  0.125,  0.125,  -0.125,
+             0.0,    0.0,    0.0,    0.125,  0.125,  0.125,  -0.125, -0.125, 0.125,  -0.125, -0.125, 0.125,
+             0.125,  0.0,    0.0,    0.0,    -0.25,  -0.125, 0.125,  -0.125, 0.0,    0.0,    0.0,    0.125,
+             0.125,  0.125,  -0.125, 0.125,  0.125,  -0.125, 0.125,  0.125,  -0.125, 0.0,    0.0,    0.0,
+             -0.25,  -0.125, -0.125, -0.125, 0.0,    0.0,    0.0,    0.125,  0.125,  0.125,  0.125,  0.125,
+             0.125,  0.125,  0.125,  0.125,  0.125,  0.0,    0.0,    0.0,    -0.25,  0.125,  -0.125, -0.125,
+             0.0,    0.0,    0.0,    0.125,  0.125,  0.125,  0.125,  -0.125, 0.125,  0.125,  -0.125, 0.125,
+             -0.125, 0.0,    0.0,    0.0,    0.25,   0.0,    -0.25,  -0.25,  0.0,    0.25,   0.0,    -0.25,
+             0.0,    0.0,    0.25,   0.0,    0.0,    0.0,    0.0,    0.25,   0.0,    0.0,    0.0,    0.0,
+             0.25,   0.25,   0.0,    -0.25,  0.0,    0.0,    -0.25,  0.0,    -0.25,  0.0,    0.0,    -0.25,
+             0.25,   0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.25,   0.0,    0.25,   -0.25,
+             0.0,    -0.25,  0.0,    -0.25,  0.0,    0.0,    -0.25,  0.0,    0.0,    0.0,    0.0,    0.25,
+             0.0,    0.0,    0.0,    0.0,    0.25,   -0.25,  0.0,    -0.25,  0.0,    0.0,    0.25,   0.0,
+             -0.25,  0.0,    0.0,    0.25,   0.25,   0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,
+             0.25,   0.0,    -0.25,  0.25,   0.0,    -0.25,  0.0,    -0.25,  0.0,    0.0,    0.25,   0.0,
+             0.0,    0.0,    0.0,    -0.25,  0.0,    0.0,    0.0,    0.0,    0.25,   0.25,   0.0,    0.25,
+             0.0,    0.0,    0.25,   0.0,    -0.25,  0.0,    0.0,    -0.25,  -0.25,  0.0,    0.0,    0.0,
+             0.0,    0.0,    0.0,    0.0,    0.25,   0.0,    0.25,   0.25,   0.0,    0.25,   0.0,    -0.25,
+             0.0,    0.0,    -0.25,  0.0,    0.0,    0.0,    0.0,    -0.25,  0.0,    0.0,    0.0,    0.0,
+             0.25,   -0.25,  0.0,    0.25,   0.0,    0.0,    -0.25,  0.0,    -0.25,  0.0,    0.0,    0.25,
+             -0.25,  0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.25,   -0.25,  -0.25,  0.0,
+             0.25,   0.0,    0.0,    0.0,    0.0,    -0.25,  0.0,    0.0,    0.0,    0.25,   0.25,   0.0,
+             0.0,    0.0,    0.0,    0.0,    0.25,   0.25,   -0.25,  0.0,    -0.25,  0.0,    0.0,    0.0,
+             0.0,    -0.25,  0.0,    0.0,    0.0,    0.25,   -0.25,  0.0,    0.0,    0.0,    0.0,    0.0,
+             0.25,   0.25,   0.25,   0.0,    0.25,   0.0,    0.0,    0.0,    0.0,    -0.25,  0.0,    0.0,
+             0.0,    -0.25,  -0.25,  0.0,    0.0,    0.0,    0.0,    0.0,    0.25,   -0.25,  0.25,   0.0,
+             -0.25,  0.0,    0.0,    0.0,    0.0,    -0.25,  0.0,    0.0,    0.0,    -0.25,  0.25,   0.0,
+             0.0,    0.0,    0.0,    0.0});
+        static_assert(coefficients.size() == m_num_nodes_per_elem * 20);
+        /// Original product points and weights generated at compile time.
+        static constexpr auto quadrature_data =
+            make_tensor_product_rule(std::array{-gauss_coordinate, 0.0, gauss_coordinate},
+                                     std::array{5.0 / 9.0, 8.0 / 9.0, 5.0 / 9.0});
+        static_assert(quadrature_data.m_points.size() == m_num_gaussian * 3);
+        static_assert(quadrature_data.m_weights.size() == m_num_gaussian);
+        /// Shape data evaluated at compile time from the original coefficients and integration points.
+        static constexpr auto derivatives =
+            make_derivatives<m_num_nodes_per_elem>(coefficients, quadrature_data.m_points);
+        static const SolidQuadrature rule =
+            make_rule(derivatives, m_num_nodes_per_elem, quadrature_data.m_weights);
         return rule;
+    }
+    std::span<const std::span<const int64_t>> C3D20::get_surface_nodes() const
+    {
+        /// Original local node rows for faces with 8 nodes.
+        static constexpr std::array<std::array<int64_t, 8>, 6> face_nodes{{{0, 3, 2, 1, 11, 10, 9, 8},
+                                                                           {4, 5, 6, 7, 12, 13, 14, 15},
+                                                                           {0, 1, 5, 4, 8, 17, 12, 16},
+                                                                           {1, 2, 6, 5, 9, 18, 13, 17},
+                                                                           {2, 3, 7, 6, 10, 19, 14, 18},
+                                                                           {0, 4, 7, 3, 16, 15, 19, 11}}};
+        /// Read-only views in the original Abaqus face order.
+        static constexpr std::array<std::span<const int64_t>, 6> surface_nodes{
+            face_nodes[0], face_nodes[1], face_nodes[2], face_nodes[3], face_nodes[4], face_nodes[5]};
+        return surface_nodes;
     }
 }  // namespace torchfea

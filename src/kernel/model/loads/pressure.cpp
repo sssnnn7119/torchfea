@@ -10,8 +10,8 @@ namespace torchfea
     {
         /// Forms the skew matrix of each input vector.
         ///
-        /// @param[in] p_v Floating vectors [face,3].
-        /// @return Skew matrices [face,3,3].
+        /// @param[in] p_v Floating vectors [batch,3].
+        /// @return Skew matrices [batch,3,3].
         torch::Tensor skew(const torch::Tensor &p_v)
         {
             const auto x = p_v.select(1, 0);
@@ -20,78 +20,103 @@ namespace torchfea
             const auto zero = torch::zeros_like(x);
             return torch::stack({zero, -z, y, z, zero, -x, -y, x, zero}, 1).reshape({-1, 3, 3});
         }
-        /// Evaluates the oriented-volume gradient with respect to triangle vertices.
-        ///
-        /// @param[in] p_x Current triangle coordinates [face,3,3].
-        /// @return Coordinate gradients [face,3,3].
-        torch::Tensor volume_gradient(const torch::Tensor &p_x)
-        {
-            return torch::cross(p_x.roll({-1}, {1}), p_x.roll({-2}, {1}), 2) / 6.;
-        }
     }  // namespace
     std::unique_ptr<BaseLoad> PressureDefinition::build() const
     {
         return std::make_unique<Pressure>(*this, PressureParameters{});
     }
+    std::vector<std::shared_ptr<const BaseSurface>> Pressure::get_surfaces() const
+    {
+        return this->_get_runtime().m_surfaces;
+    }
     void Pressure::update(const Assembler &p_assembler)
     {
-        const auto &def = this->get_definition();
-        const auto &ins = p_assembler.get_instance(def.m_instance_name);
-        const auto &surface = p_assembler.get_part(ins.get_definition().m_part_name)
-                                  .get_definition()
-                                  .m_surfaces.at(def.m_surface_name);
-        std::vector<int64_t> connectivity;
-        connectivity.reserve(surface.size() * 3);
-        for (const auto &face : surface)
-        {
-            connectivity.insert(connectivity.end(), face.begin(), face.end());
-        }
-        const auto faces =
-            torch::tensor(connectivity,
-                          torch::TensorOptions().dtype(torch::kLong).device(p_assembler.get_device()))
-                .reshape({static_cast<int64_t>(surface.size()), 3});
-        const auto indices = faces.unsqueeze(-1) * 3 + torch::arange(3, faces.options()) +
-                             p_assembler.get_rgc_slice(def.m_instance_name).first;
-        this->_get_runtime() = {
-            ins.get_nodes().index_select(0, faces.flatten()).reshape({faces.size(0), 3, 3}),
-            ForceAndTangent::coo_indices(indices.flatten(1)), indices};
+        const auto &definition = this->get_definition();
+        const auto &instance = p_assembler.get_instance(definition.m_instance_name);
+        this->_get_runtime() = {instance.get_part_runtime()->m_surfaces.at(definition.m_surface_name),
+                                instance.get_rotation_matrix(), instance.get_translation(),
+                                p_assembler.get_rgc_slice(definition.m_instance_name).first};
     }
     void Pressure::set_required_DoFs(torch::Tensor &p_mask) const
     {
-        p_mask.index_fill_(0, this->_get_runtime().m_indices.flatten(), true);
+        for (const auto &surface : this->_get_runtime().m_surfaces)
+        {
+            p_mask.index_fill_(0,
+                               surface->get_runtime().m_indices.to(p_mask.device()).flatten() +
+                                   this->_get_runtime().m_offset,
+                               true);
+        }
     }
-    torch::Tensor Pressure::_positions(const torch::Tensor &p_rgc) const
+    torch::Tensor Pressure::_positions(const SurfaceRuntime &p_surface, const torch::Tensor &p_rgc) const
     {
         TORCH_CHECK(this->_get_parameters().m_pressure.defined(),
                     "Apply the pressure work condition before assembly.");
-        return this->_get_runtime().m_nodes + p_rgc.index({this->_get_runtime().m_indices});
+        const auto &runtime = this->_get_runtime();
+        const auto reference =
+            p_surface.m_nodes.to(p_rgc).matmul(runtime.m_rotation_matrix.t()) + runtime.m_translation;
+        return reference + p_rgc.index({p_surface.m_indices.to(p_rgc.device()) + runtime.m_offset});
     }
     torch::Tensor Pressure::get_potential_energy(const torch::Tensor &p_rgc) const
     {
-        const auto x = this->_positions(p_rgc);
-        return -this->_get_parameters().m_pressure.to(p_rgc) *
-               (x.select(1, 0) * torch::cross(x.select(1, 1), x.select(1, 2), 1)).sum() / 6.;
+        auto volume = torch::zeros({}, p_rgc.options());
+        for (const auto &block : this->_get_runtime().m_surfaces)
+        {
+            const auto &surface = block->get_runtime();
+            const auto shape = surface.m_shape.to(p_rgc);
+            const auto weights = surface.m_weights.to(p_rgc);
+            const auto frame = torch::einsum("qka,fai->qfki", {shape, this->_positions(surface, p_rgc)});
+            const auto determinant =
+                (frame.select(2, 0) * torch::cross(frame.select(2, 1), frame.select(2, 2), 2)).sum(2);
+            volume = volume + (weights.unsqueeze(1) * determinant).sum() / 3.;
+        }
+        return -this->_get_parameters().m_pressure.to(p_rgc) * volume;
     }
     ForceContribution Pressure::get_force(const torch::Tensor &p_rgc) const
     {
-        return {this->_get_runtime().m_indices.flatten(),
-                -this->_get_parameters().m_pressure.to(p_rgc) *
-                    volume_gradient(this->_positions(p_rgc)).flatten()};
+        return this->_evaluate(p_rgc, false).m_force;
     }
     ForceAndTangent Pressure::get_force_and_tangent(const torch::Tensor &p_rgc) const
     {
-        const auto x = this->_positions(p_rgc);
-        const auto a = skew(x.select(1, 0));
-        const auto b = skew(x.select(1, 1));
-        const auto c = skew(x.select(1, 2));
-        const auto zero = torch::zeros_like(a);
-        const auto hessian = torch::cat(
-            {torch::cat({zero, -c, b}, 2), torch::cat({c, zero, -a}, 2), torch::cat({-b, a, zero}, 2)}, 1);
-        const auto dofs = this->_get_runtime().m_indices.flatten(1);
+        return this->_evaluate(p_rgc, true);
+    }
+    ForceAndTangent Pressure::_evaluate(const torch::Tensor &p_rgc, const bool p_tangent) const
+    {
+        std::vector<torch::Tensor> indices;
+        std::vector<torch::Tensor> forces;
+        std::vector<torch::Tensor> tangent_indices;
+        std::vector<torch::Tensor> tangents;
         const auto pressure = this->_get_parameters().m_pressure.to(p_rgc);
-        return {{dofs.flatten(), -pressure * volume_gradient(x).flatten()},
-                this->_get_runtime().m_tangent_indices,
-                -pressure * hessian.flatten() / 6.};
+        for (const auto &block : this->_get_runtime().m_surfaces)
+        {
+            const auto &surface = block->get_runtime();
+            const auto shape = surface.m_shape.to(p_rgc);
+            const auto weights = surface.m_weights.to(p_rgc);
+            const auto frame = torch::einsum("qka,fai->qfki", {shape, this->_positions(surface, p_rgc)});
+            const auto cofactors = torch::cross(frame.roll({-1}, {2}), frame.roll({-2}, {2}), 3);
+            indices.push_back(surface.m_indices.to(p_rgc.device()).flatten() + this->_get_runtime().m_offset);
+            forces.push_back(-pressure / 3. *
+                             torch::einsum("qka,qfki,q->fai", {shape, cofactors, weights}).flatten());
+            if (p_tangent)
+            {
+                const auto columns = frame.reshape({-1, 3, 3});
+                const auto a = skew(columns.select(1, 0));
+                const auto b = skew(columns.select(1, 1));
+                const auto c = skew(columns.select(1, 2));
+                const auto zero = torch::zeros_like(a);
+                const auto hessian = torch::cat({torch::cat({zero, -c, b}, 2), torch::cat({c, zero, -a}, 2),
+                                                 torch::cat({-b, a, zero}, 2)},
+                                                1)
+                                         .reshape({frame.size(0), frame.size(1), 3, 3, 3, 3});
+                tangent_indices.push_back(surface.m_tangent_indices.to(p_rgc.device()) +
+                                          this->_get_runtime().m_offset);
+                tangents.push_back(
+                    -pressure / 3. *
+                    torch::einsum("qka,qfkilj,qlb,q->faibj", {shape, hessian, shape, weights}).flatten());
+            }
+        }
+        return {{torch::cat(indices), torch::cat(forces)},
+                p_tangent ? torch::cat(tangent_indices, 1) : torch::empty({2, 0}, indices.front().options()),
+                p_tangent ? torch::cat(tangents) : p_rgc.slice(0, 0, 0)};
     }
     std::shared_ptr<const LoadParameters> Pressure::interpolate_parameters(const LoadParameters *p_start,
                                                                            const LoadParameters &p_target,

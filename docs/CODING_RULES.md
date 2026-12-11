@@ -10,11 +10,13 @@
 
 **Definition 的数据成员统一使用 C++ 基础类型、枚举及 STL 标准数据结构。** 名称使用 `std::string`，拓扑与离散选择使用 `std::vector`、`std::array`、`std::map` 等标准容器；组件、子定义和参数记录的引用使用标准智能指针，并遵循下文的所有权约定。该规则同样适用于 `AssemblyDefinition` 及各类具体 Definition。Definition 中不直接存储 `torch::Tensor`、`c10::IValue` 或 Eigen 矩阵等计算类型。连续数值输入放入 Parameters，计算缓存放入 Runtime；`update()` 按运行设备将 STL 拓扑转换为计算所需的索引 Tensor。
 
+存储类型和布局的调整保留原有数据语义、选择标识、编号约定、节点顺序及积分规则。例如曲面继续用“单元标签集合 + Abaqus 局部面号”定义，面号在内核中沿用零起始约定，面节点连接关系由运行时按单元类型提取。
+
 `m_parameters` 保留为具体 Parameters 结构体，结构体的数据成员全部使用 `torch::Tensor`。模板采用 `TypedComponent<D, P, R, B = Component>`，其中 `P` 表示参数结构体。不同物理量保留具名字段，并逐个说明形状、单位、默认值和广播规则。参数为空的组件使用 `EmptyParameters`，可选 Tensor 字段保留原有未定义值语义。拓扑、名称和离散选择归入 Definition。
 
 参数结构体的构造函数只读接收各 Tensor 输入，逐字段使用 `clone()` 保存。每种 Parameters 提供返回同类型结构体的 `clone()`，按字段复制存储并保留自动微分关系。组件构造和 `set_parameters()` 通过该操作隔离输入，具体 TypedComponent 的 `get_parameters()` 按值返回字段独立的副本。灵敏度求导使用实际传入模型的原始 Tensor 字段。缓存初始化和刷新统一使用 `update()`。
 
-装配配置中的组件定义和参数记录统一使用 `std::unique_ptr<const ...>`，配置采用独占所有权和移动语义，传入 Assembly 时显式使用 `std::move`。Assembler 与 Instance 的计算组件集合使用 `unique_ptr` 独占各自对象。`FEAController` 通过成员分别独占一个 Assembly、一个 Assembler 和当前 Solver，并按 Solver、运行态、源模型的顺序销毁。求解与灵敏度入口调用所持有的求解器实现，保持原有算法。Assembler 通过 `const Assembly &` 借用源装配；源 Part 等实际共享输入按生命周期使用 `shared_ptr`。借用只读对象使用 `const T &` 或 `const T *`，借用引用的有效期由 Controller 保证。
+装配配置中的组件定义和参数记录统一使用 `std::unique_ptr<const ...>`。Part 的源单元块同样使用 `unique_ptr` 独占，PartDefinition 与 AssemblyDefinition 均采用移动语义；组件通过 `set_definition(std::move(definition))` 转移定义所有权，参数结构体继续逐字段 `clone()`。InstanceDefinition 直接持有 `shared_ptr<Part>`，实例共享只读 PartRuntime；PartRuntime 使用 `unique_ptr` 独占准备后的参考单元计算对象。Assembler 的实例、参考点、载荷、约束和边界集合使用 `unique_ptr`。`FEAController` 分别独占一个 Assembly、一个 Assembler 和当前 Solver，并按 Solver、运行态、源模型的顺序销毁。求解与灵敏度入口保持原有算法；实例位移、力及切线沿用旧实现的坐标变换。Assembler 通过 `const Assembly &` 借用源装配，实际共享的 Part 和计算快照按生命周期使用 `shared_ptr`；只读借用使用 `const T &` 或 `const T *`。
 
 ## 第一版的适用范围
 
@@ -63,6 +65,8 @@
 | `tests/cpp/` | C++ 测试文件，命名为 `test_<主题>.cpp` |
 
 - 模型目录沿用原内核层级。实体单元放在 `model/elements/dimension3/`，面单元在其 `surfaces/` 子目录，本构材料在 `model/elements/materials/`。载荷、约束和边界条件分别使用 `model/loads/`、`model/constraints/` 和 `model/boundarys/`。同一类别的公开基类放在该目录的 `base.h`，每个具体类型使用独立的同名头文件和源文件。
+- 单元公共基类保留维度无关的抽象协议。运动学、几何映射、积分、本构调用及其 Runtime 按单元维度归属；三维实体计算放在 `Element3D` 和 `Element3DRuntime` 中。
+- 参考面单元沿用 `BaseSurface`、`T3`、`T6`、`Q4`、`Q8` 分层，由 Part 持有并通过 `shared_ptr<const BaseSurface>` 只读共享。通用参考几何和积分缓存归入 `SurfaceRuntime`，实例放置、全局索引偏移及接触求解状态按各自上下文维护。内部共享缓存的只读借用与外部 Tensor 查询的副本隔离分别遵循各自接口契约。
 - 每个可独立使用的类或共享类型有自己的头文件。例如，`src/include/model/node_set.h` 的非内联实现放在 `src/kernel/model/node_set.cpp`。只服务于一个类的辅助类型可放在该类的 `private` 区。
 - 每个实现文件首先包含自身对应的头文件。随后依次包含项目内头文件、LibTorch 等第三方头文件和标准库头文件，各组之间留一空行。私有头文件从 `src/include/` 根目录引用，如 `#include "model/node_set.h"`。
 - 头文件直接包含其声明所需的依赖。仅在实现中使用的依赖放进 `.cpp`。私有头文件使用 `#pragma once`，公开 C 头文件使用 `TORCHFEA_H` 宏保护。
@@ -80,6 +84,7 @@
 
 - **能用 `const` 就用 `const`。** 初始化后只读的局部变量声明为 `const` 或 `const auto`。形参只读借用时使用 `const T &` 或 `const T *`。只读的按值形参可在函数定义中加 `const`。只读成员函数声明为 `const`。在保留类原有赋值和移动语义的前提下，构造后固定的数据成员也声明为 `const`。
 - **能在编译期确定的量和选择，就在编译期确定。** 固定维数、索引表和其他常量表达式使用 `constexpr`，类共享常量使用 `static constexpr`。适合常量求值的纯函数声明为 `constexpr`，需要编译期结果时用 `constexpr` 接收。模板中由类型或模板实参决定的分支使用 `if constexpr`，编译期可验证的约束使用 `static_assert`。
+- 单元类型固定的节点数、面数、面节点表、形函数系数和积分表使用 `constexpr` 基础类型及 STL 数组。固定次数的积分表生成循环、积分点处的形函数值及自然坐标导数在编译期求值，并以 `constexpr` 表保存。Tensor 计算入口负责复制预计算表；依赖模型节点坐标的雅可比、物理坐标梯度及积分权重继续通过 `update()` 建立并保留计算图。
 - 第一版移植时，按 Python 基准的赋值、调用和语句顺序应用上述规则。由输入 Tensor 决定的形状、dtype、device 和可微参数在运行时取得。只读 Tensor 可以使用 `const` 并参与自动微分，原地写入的 Tensor 或视图须保留写入语义。
 
 ## 类头文件的声明顺序
