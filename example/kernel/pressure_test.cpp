@@ -4,7 +4,10 @@
 #include "model/loads/pressure.h"
 #include <iostream>
 
+#include <array>
+#include <cstdint>
 #include <utility>
+#include <vector>
 
 namespace
 {
@@ -37,11 +40,10 @@ int main()
     const auto material =
         std::make_shared<LinearElastic>(LinearElasticDefinition{}, LinearElasticParameters(E, scalar(.25)));
     PartDefinition mesh;
-    mesh.m_elements.emplace("block", std::make_shared<C3D4>(ElementDefinition(
-                                         torch::tensor({{0, 1, 2, 3}}, torch::kLong), material)));
-    mesh.m_node_sets.emplace("base", torch::tensor({0, 1, 2}, torch::kLong));
-    mesh.m_node_sets.emplace("tip", torch::tensor({3}, torch::kLong));
-    mesh.m_surfaces.emplace("face", torch::tensor({{1, 2, 3}}, torch::kLong));
+    mesh.m_elements.emplace("block", std::make_shared<C3D4>(ElementDefinition({{0, 1, 2, 3}}, material)));
+    mesh.m_node_sets.emplace("base", std::vector<int64_t>{0, 1, 2});
+    mesh.m_node_sets.emplace("tip", std::vector<int64_t>{3});
+    mesh.m_surfaces.emplace("face", std::vector<std::array<int64_t, 3>>{{1, 2, 3}});
     auto X = torch::eye(3, torch::kDouble);
     X = torch::cat({torch::zeros({1, 3}, X.options()), X});
     const auto part = std::make_shared<Part>(mesh, PartParameters(X));

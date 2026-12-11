@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <memory>
 #include <utility>
+#include <vector>
 
 namespace torchfea
 {
@@ -21,13 +22,14 @@ namespace torchfea
     {
         /// Defines a solid block by its local connectivity and constitutive model.
         ///
-        /// @param[in] p_elems Zero-based int64 connectivity [element,node].
+        /// @param[in] p_elems Zero-based local node indices, one equally sized row per element.
         /// @param[in] p_material Constitutive model owned by this block.
-        ElementDefinition(torch::Tensor p_elems, std::shared_ptr<MaterialsBase> p_material)
+        ElementDefinition(std::vector<std::vector<int64_t>> p_elems,
+                          std::shared_ptr<MaterialsBase> p_material)
             : m_elems(std::move(p_elems)), m_material(std::move(p_material))
         {
         }
-        torch::Tensor m_elems;                      ///< Local node indices [element,node].
+        std::vector<std::vector<int64_t>> m_elems;  ///< Local connectivity; row width matches the solid type.
         std::shared_ptr<MaterialsBase> m_material;  ///< Material assigned to these elements.
     };
 

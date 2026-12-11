@@ -7,7 +7,10 @@
 
 #include <c10/util/Exception.h>
 
+#include <array>
+#include <cstdint>
 #include <utility>
+#include <vector>
 
 /// Verifies rigid-coupling force and tangent against energy and force differences.
 ///
@@ -19,10 +22,9 @@ int main()
     auto mat = std::make_shared<LinearElastic>(LinearElasticDefinition{},
                                                LinearElasticParameters(torch::tensor(8.), torch::tensor(.2)));
     PartDefinition mesh;
-    mesh.m_elements.emplace("tet", std::make_shared<C3D4>(ElementDefinition(
-                                       torch::arange(4, torch::kLong).reshape({1, 4}), mat)));
-    mesh.m_node_sets.emplace("tip", torch::tensor({1, 3}, torch::kLong));
-    mesh.m_surfaces.emplace("face", torch::tensor({{1, 2, 3}}, torch::kLong));
+    mesh.m_elements.emplace("tet", std::make_shared<C3D4>(ElementDefinition({{0, 1, 2, 3}}, mat)));
+    mesh.m_node_sets.emplace("tip", std::vector<int64_t>{1, 3});
+    mesh.m_surfaces.emplace("face", std::vector<std::array<int64_t, 3>>{{1, 2, 3}});
     auto part = std::make_shared<Part>(mesh, PartParameters(X));
     AssemblyDefinition def;
     def.m_instances.emplace("ins", std::pair{std::make_unique<InstanceDefinition>("part"),

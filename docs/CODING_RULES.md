@@ -8,6 +8,8 @@
 
 组件采用 Definition、Parameters、Runtime 三部分结构，由 `TypedComponent` 统一持有 `m_definition`、`m_parameters`、`m_runtime`。Runtime 保存所属计算组件的缓存，通过组件更新流程构建和刷新；参与设计灵敏度的缓存保留自动微分关系。缓存的归属和更新约定见[组件的共同协议](ARCHITECTURE.md#21-组件的共同协议)。
 
+**Definition 的数据成员统一使用 C++ 基础类型、枚举及 STL 标准数据结构。** 名称使用 `std::string`，拓扑与离散选择使用 `std::vector`、`std::array`、`std::map` 等标准容器；组件、子定义和参数记录的引用使用标准智能指针，并遵循下文的所有权约定。该规则同样适用于 `AssemblyDefinition` 及各类具体 Definition。Definition 中不直接存储 `torch::Tensor`、`c10::IValue` 或 Eigen 矩阵等计算类型。连续数值输入放入 Parameters，计算缓存放入 Runtime；`update()` 按运行设备将 STL 拓扑转换为计算所需的索引 Tensor。
+
 `m_parameters` 保留为具体 Parameters 结构体，结构体的数据成员全部使用 `torch::Tensor`。模板采用 `TypedComponent<D, P, R, B = Component>`，其中 `P` 表示参数结构体。不同物理量保留具名字段，并逐个说明形状、单位、默认值和广播规则。参数为空的组件使用 `EmptyParameters`，可选 Tensor 字段保留原有未定义值语义。拓扑、名称和离散选择归入 Definition。
 
 参数结构体的构造函数只读接收各 Tensor 输入，逐字段使用 `clone()` 保存。每种 Parameters 提供返回同类型结构体的 `clone()`，按字段复制存储并保留自动微分关系。组件构造和 `set_parameters()` 通过该操作隔离输入，具体 TypedComponent 的 `get_parameters()` 按值返回字段独立的副本。灵敏度求导使用实际传入模型的原始 Tensor 字段。缓存初始化和刷新统一使用 `update()`。

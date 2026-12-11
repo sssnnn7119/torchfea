@@ -45,11 +45,13 @@ flowchart LR
 
 组件统一采用 **Definition、Parameters、Runtime** 三部分结构：
 
-- `ComponentDefinition`：拓扑、目标名称和组件引用。例如单元连接关系、实例引用的 Part 名称、压力作用的曲面名称。
+- `ComponentDefinition`：用 C++ 基础类型、枚举及 STL 标准数据结构表达拓扑、目标名称和组件引用。例如单元连接关系、实例引用的 Part 名称、压力作用的曲面名称。
 - Parameters：保留具名参数结构体，每个数据成员均为 `torch::Tensor`。例如节点坐标 `m_nodes`、材料参数 `m_E` 与 `m_nu`、实例平移与旋转、压力值。
 - `Runtime`：根据定义、参数和计算上下文建立的缓存。例如单元等参映射雅可比、参考形函数梯度、体积积分权重、全局自由度索引。
 
 模板形式为 `TypedComponent<D, P, R, B = Component>`。每个 TypedComponent 统一持有 `m_definition`、`m_parameters` 和 `m_runtime`，`D`、`P`、`R` 分别指定定义、参数结构体和缓存类型，`B` 表示组件类别。参数为空的组件使用 `EmptyParameters`，缓存为空的组件使用 `EmptyRuntime`。
+
+**所有 Definition 的数据成员遵循 STL 存储规则。** 名称使用 `std::string`，连接关系与离散选择使用标准容器，组件、子定义和参数记录通过标准智能指针建立引用。Tensor 数值输入由 Parameters 承载，Tensor 计算缓存由 Runtime 承载。组件在 `update()` 中按运行设备把 STL 拓扑转换为索引 Tensor，供几何映射、载荷和约束计算使用。
 
 定义与参数通过 `get_definition()`、`set_definition()`、`get_parameters()`、`set_parameters()` 访问。Runtime 由组件的 `update()` 或准备流程构建和刷新，具体计算使用本组件的缓存；需要向调用方提供的数据通过相应的 `get_` 查询接口读取。
 
@@ -67,9 +69,9 @@ flowchart LR
 
 | 数据 | 内容 |
 | --- | --- |
-| `PartDefinition::m_elements` | 按名称保存的单元块，每块持有连接矩阵和材料 |
-| `PartDefinition::m_node_sets` | 零起始的局部节点索引集合 |
-| `PartDefinition::m_surfaces` | 定向三角形的局部节点连接表 |
+| `PartDefinition::m_elements` | 按名称保存的单元块指针；每块的 `ElementDefinition::m_elems` 使用 `std::vector<std::vector<int64_t>>` 保存局部连接关系，各行宽度与单元类型一致 |
+| `PartDefinition::m_node_sets` | 按名称保存的 `std::vector<int64_t>`，表示零起始的局部节点索引集合 |
+| `PartDefinition::m_surfaces` | 按名称保存的 `std::vector<std::array<int64_t, 3>>`，表示定向三角形的局部节点连接表 |
 | `PartParameters::m_nodes` | 参考节点坐标 Tensor，形状 `[node, 3]`，保留几何设计变量的计算图 |
 
 `BaseElement` 以自然坐标积分规则描述单元计算。实例创建计算对象时传入单元定义、参数和已有积分规则；`update(nodes, offset)` 结合实例节点与全局偏移，刷新该对象自身的 `ElementRuntime`。Runtime 保存积分规则、等参映射雅可比、参考形函数梯度、体积权重、自由度索引及材料计算对象。原有等参映射、数值积分和本构计算公式继续沿用。
@@ -130,8 +132,8 @@ Controller 保活源 Part，并独占源 Assembly；各运行态只读借用 Ass
 | 数据 | 形状与语义 |
 | --- | --- |
 | 参考节点 | `[node, 3]` |
-| 单元连接矩阵 | `[element, node]`，`int64`，零起始局部节点索引 |
-| 曲面连接矩阵 | `[face, 3]`，`int64`，三角形节点顺序决定方向 |
+| 运行时单元连接矩阵 | 由 STL 拓扑生成，`[element, node]`，`int64`，零起始局部节点索引 |
+| 运行时曲面连接矩阵 | 由 STL 拓扑生成，`[face, 3]`，`int64`，三角形节点顺序决定方向 |
 | GC / RGC | 一维 `float64` 向量，位于运行态指定的 device |
 | 等参映射雅可比 | `[element, quadrature, 3, 3]` |
 | 参考形函数梯度 | `[element, quadrature, node, 3]` |

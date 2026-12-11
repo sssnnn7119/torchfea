@@ -13,8 +13,9 @@ namespace torchfea
         const auto &def = this->get_definition();
         const auto &instance = p_assembler.get_instance(def.m_instance);
         const auto &part = p_assembler.get_part(instance.get_definition().m_part_name);
-        const auto nodes = part.get_definition().m_node_sets.at(def.m_set).to(p_assembler.get_device());
-        TORCH_CHECK(nodes.dim() == 1 && nodes.scalar_type() == torch::kLong, "Expected int64 node set.");
+        const auto nodes =
+            torch::tensor(part.get_definition().m_node_sets.at(def.m_set),
+                          torch::TensorOptions().dtype(torch::kLong).device(p_assembler.get_device()));
         const auto &x = instance.get_nodes();
         const auto &point = p_assembler.get_reference_point(def.m_rp);
         this->_get_runtime() = {x.index_select(0, nodes) - point.get_parameters().m_node.to(x),

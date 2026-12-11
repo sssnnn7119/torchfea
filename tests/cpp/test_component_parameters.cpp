@@ -135,8 +135,8 @@ namespace
             torchfea::LinearElasticParameters(torch::tensor(10., torch::kDouble),
                                               torch::tensor(.25, torch::kDouble)));
         torchfea::PartDefinition mesh;
-        mesh.m_elements.emplace("tet", std::make_shared<torchfea::C3D4>(torchfea::ElementDefinition(
-                                           torch::arange(4, torch::kLong).reshape({1, 4}), material)));
+        mesh.m_elements.emplace(
+            "tet", std::make_shared<torchfea::C3D4>(torchfea::ElementDefinition({{0, 1, 2, 3}}, material)));
         const auto part = std::make_shared<torchfea::Part>(mesh, torchfea::PartParameters(nodes));
         torchfea::FEAController controller(make_instance_definition(), {{"part", part}});
         auto *const runtime = &controller.get_assembler();

@@ -1,6 +1,9 @@
 #include "model/loads/pressure.h"
 #include "model/assembler.h"
 
+#include <cstdint>
+#include <vector>
+
 namespace torchfea
 {
     namespace
@@ -34,12 +37,19 @@ namespace torchfea
     {
         const auto &def = this->get_definition();
         const auto &ins = p_assembler.get_instance(def.m_instance_name);
-        const auto faces = p_assembler.get_part(ins.get_definition().m_part_name)
-                               .get_definition()
-                               .m_surfaces.at(def.m_surface_name)
-                               .to(p_assembler.get_device());
-        TORCH_CHECK(faces.dim() == 2 && faces.size(1) == 3 && faces.scalar_type() == torch::kLong,
-                    "Expected oriented triangles [face,3].");
+        const auto &surface = p_assembler.get_part(ins.get_definition().m_part_name)
+                                  .get_definition()
+                                  .m_surfaces.at(def.m_surface_name);
+        std::vector<int64_t> connectivity;
+        connectivity.reserve(surface.size() * 3);
+        for (const auto &face : surface)
+        {
+            connectivity.insert(connectivity.end(), face.begin(), face.end());
+        }
+        const auto faces =
+            torch::tensor(connectivity,
+                          torch::TensorOptions().dtype(torch::kLong).device(p_assembler.get_device()))
+                .reshape({static_cast<int64_t>(surface.size()), 3});
         const auto indices = faces.unsqueeze(-1) * 3 + torch::arange(3, faces.options()) +
                              p_assembler.get_rgc_slice(def.m_instance_name).first;
         this->_get_runtime() = {

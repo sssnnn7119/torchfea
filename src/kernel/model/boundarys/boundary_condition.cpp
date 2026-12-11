@@ -12,14 +12,16 @@ namespace torchfea
                               .get_definition()
                               .m_node_sets.at(def.m_set);
         const auto [start, end] = p_assembler.get_rgc_slice(def.m_instance);
-        TORCH_CHECK(set.scalar_type() == torch::kLong && set.dim() == 1 &&
-                        ((set >= 0) & (set < (end - start) / 3)).all().item<bool>(),
-                    "Invalid boundary node set.");
+        for (const auto node : set)
+        {
+            TORCH_CHECK(node >= 0 && node < (end - start) / 3, "Invalid boundary node set.");
+        }
         for (const auto component : def.m_components)
         {
             TORCH_CHECK(component >= 0 && component < 3, "Invalid boundary component.");
         }
-        const auto nodes = set.to(p_assembler.get_device());
+        const auto nodes =
+            torch::tensor(set, torch::TensorOptions().dtype(torch::kLong).device(p_assembler.get_device()));
         this->_get_runtime().m_indices =
             (start + 3 * nodes.unsqueeze(1) + torch::tensor(def.m_components, nodes.options())).flatten();
     }

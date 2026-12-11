@@ -1,6 +1,9 @@
 #include "model/elements/base.h"
 
+#include <cstddef>
+#include <cstdint>
 #include <utility>
+#include <vector>
 
 namespace torchfea
 {
@@ -33,11 +36,20 @@ namespace torchfea
     {
         const auto &definition = this->get_definition();
         const auto &rule = this->quadrature();
-        TORCH_CHECK(definition.m_material && definition.m_elems.defined() &&
-                        definition.m_elems.scalar_type() == torch::kLong && definition.m_elems.dim() == 2 &&
-                        definition.m_elems.size(1) == rule.m_derivatives.size(1),
-                    "Invalid solid element definition.");
-        const auto nodes = definition.m_elems.to(p_nodes.device());
+        TORCH_CHECK(definition.m_material, "Invalid solid element material.");
+        const auto node_count = rule.m_derivatives.size(1);
+        const auto element_count = static_cast<int64_t>(definition.m_elems.size());
+        std::vector<int64_t> connectivity;
+        connectivity.reserve(definition.m_elems.size() * static_cast<std::size_t>(node_count));
+        for (const auto &element : definition.m_elems)
+        {
+            TORCH_CHECK(element.size() == static_cast<std::size_t>(node_count),
+                        "Solid connectivity row width must match the element type.");
+            connectivity.insert(connectivity.end(), element.begin(), element.end());
+        }
+        const auto nodes =
+            torch::tensor(connectivity, torch::TensorOptions().dtype(torch::kLong).device(p_nodes.device()))
+                .reshape({element_count, node_count});
         const auto element_nodes =
             p_nodes.index_select(0, nodes.flatten()).view({nodes.size(0), nodes.size(1), 3});
         const auto derivatives = rule.m_derivatives.to(p_nodes);

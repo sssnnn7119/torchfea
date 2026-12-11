@@ -2,9 +2,12 @@
 
 #include "model/elements/base.h"
 
+#include <array>
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace torchfea
 {
@@ -12,8 +15,9 @@ namespace torchfea
     struct PartDefinition final : ComponentDefinition
     {
         std::map<std::string, std::shared_ptr<BaseElement>> m_elements;  ///< Named element blocks.
-        std::map<std::string, torch::Tensor> m_node_sets;  ///< Zero-based local node indices [n].
-        std::map<std::string, torch::Tensor> m_surfaces;   ///< Oriented triangle connectivity [face,3].
+        std::map<std::string, std::vector<int64_t>> m_node_sets;         ///< Zero-based local node indices.
+        std::map<std::string, std::vector<std::array<int64_t, 3>>>
+            m_surfaces;  ///< Oriented triangles containing three zero-based local node indices.
     };
 
     /// Geometric design inputs of a shared reference mesh.

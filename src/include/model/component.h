@@ -9,7 +9,7 @@ namespace torchfea
 {
     class Assembler;
 
-    /// Persistent topology and names of referenced components.
+    /// Persistent topology and component references represented by standard-library data.
     struct ComponentDefinition
     {
         /// Releases the component definition.
