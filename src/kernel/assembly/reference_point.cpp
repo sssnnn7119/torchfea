@@ -4,6 +4,7 @@
 
 namespace torchfea
 {
+
     torch::Tensor ReferencePointRuntime::get_node() const
     {
         const at::AutoGradMode guard(true);

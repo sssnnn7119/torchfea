@@ -7,7 +7,7 @@ INP 模块以 `5349e85294464e9f7ec3d916dbbf350d9cc3b957` 的四个入口为基�
 | `from_inp(path)` | 读取 INP 文档并保留原始记录 |
 | `to_inp(path)` | 将文档写入 INP 文件 |
 | `from_controller(controller, ...)` | 将模型、装配条件及已配置的静力工况导出为 INP 文档 |
-| `to_controller(create_instance, device)` | 导入 Part、Assembly 及支持的装配条件，Solver 和工况由调用方配置 |
+| `to_controller(create_instance)` | 导入 Part、Assembly 及支持的装配条件，Solver 和工况由调用方配置 |
 
 ## 导入与求解
 
@@ -24,7 +24,7 @@ controller->get_solver().add_step({"pressure",
 const auto result = controller->solve().front();
 ```
 
-`to_controller()` 建立 Part 注册表，并按 INP 的 Assembly 创建实例、参考点、耦合、边界和载荷定义。实例直接引用 Part，参考运行数据在同一 Part 的实例之间共享。坐标和导入材料常数使用 CPU float64，Runtime 按指定设备准备计算数据。
+`to_controller()` 在 Assembly 中建立 Part 注册表，并按 INP 的 Assembly 创建实例、参考点、耦合、边界和载荷定义。实例直接引用 Part，参考运行数据在同一 Part 的实例之间共享。坐标和导入材料常数使用 CPU float64，Runtime 按指定设备准备计算数据。
 
 Controller 自带默认 Solver。调用方用 `std::make_unique` 创建求解器，通过 `solver->add_step()` 配置工况及各载荷参数，再用 `set_solver(std::move(solver))` 将所有权交给 Controller。INP 中的 Solver 设置、步骤顺序、载荷幅值与幅值历程保留在文档中；模型转换提取各步骤中的载荷几何定义。当前曲线和工况值由调用方通过原生接口设置。完整流程见 [C3D4 算例](../example/kernel/pressure_test.cpp)。
 

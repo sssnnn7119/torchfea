@@ -23,13 +23,11 @@ namespace torchfea
         std::string m_instance;  ///< Dependent instance.
         std::string m_set;       ///< Dependent node set.
         std::string m_rp;        ///< Driving reference point.
-        /// Prepares standalone rigid-coupling calculations from model inputs.
+        /// Constructs the CPU model for this assembly definition.
         ///
-        /// @param[in] p_parameters EmptyParameters required by the rigid-coupling model.
-        /// @param[in] p_runtime Assembly providing instance nodes and the driving reference point.
-        /// @return Owned runtime with resolved rigid offsets and coordinate indices.
-        std::unique_ptr<BaseConstraintRuntime> build(const ComponentParameters &p_parameters,
-                                                     const AssemblyRuntime &p_runtime) const override;
+        /// @param[in] p_parameters Input parameters for the concrete model.
+        /// @return Model owned by the assembly across device preparations.
+        std::unique_ptr<BaseConstraint> create_component(const ComponentParameters &p_parameters) const override;
     };
 
     /// Standalone finite-rotation rigid kinematics and consistent residual and tangent mappings.
@@ -84,7 +82,5 @@ namespace torchfea
     {
     public:
         using TypedAssemblyComponent::TypedAssemblyComponent;
-
-
     };
 }  // namespace torchfea

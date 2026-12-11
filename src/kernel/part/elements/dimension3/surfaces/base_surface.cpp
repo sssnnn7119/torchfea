@@ -13,12 +13,10 @@
 namespace torchfea
 {
 
-    void BaseSurface::build_runtimes(const torch::Tensor &p_nodes)
+    std::shared_ptr<const SurfaceRuntime> BaseSurface::build_runtimes(const torch::Tensor &p_nodes, RuntimeBuild &p_build)
     {
-        this->_build_runtimes(p_nodes.device(), [&](torch::Device device)
-        {
-            return SurfaceRuntime(this->get_definition(), this->quadrature(), p_nodes.to(device));
-        });
+        return this->_link_runtime(p_build, std::make_shared<SurfaceRuntime>(this->get_definition(),
+                                                                             this->quadrature(), p_nodes));
     }
     SurfaceRuntime::SurfaceRuntime(const SurfaceDefinition &p_definition, const SurfaceQuadrature &p_quadrature,
                                 const torch::Tensor &p_nodes)

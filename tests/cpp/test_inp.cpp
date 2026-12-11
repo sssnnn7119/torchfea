@@ -181,11 +181,26 @@ namespace
             "*Dsload\nfaces,P,.02\n*End Step\n";
         const auto controller = read_source(p_directory, source).to_controller();
         const auto &definition = controller->get_assembly().get_definition();
-        TORCH_CHECK(controller->get_parts().size() == 1 && definition.m_instances.size() == 2);
+        TORCH_CHECK(definition.m_instances.size() == 2);
         TORCH_CHECK(definition.m_constraints.size() == 2 && definition.m_loads.size() == 2);
         TORCH_CHECK(definition.m_boundaries.size() == 3 && definition.m_reference_points.contains("point"));
         TORCH_CHECK(controller->get_solver().get_step_names().empty());
         const auto &runtime = controller->get_assembly().get_runtime();
+        const auto &assembly = controller->get_assembly();
+        TORCH_CHECK(&assembly.get_instance("first").get_part() == &assembly.get_part("P"));
+        TORCH_CHECK(&assembly.get_reference_point("point").get_runtime() == &runtime.get_reference_point("point"));
+        for (const auto &[name, inputs] : definition.m_loads)
+        {
+            TORCH_CHECK(&assembly.get_load(name).get_runtime() == &runtime.get_load(name));
+        }
+        for (const auto &[name, inputs] : definition.m_constraints)
+        {
+            TORCH_CHECK(&assembly.get_constraint(name).get_runtime() == &runtime.get_constraint(name));
+        }
+        for (const auto &[name, inputs] : definition.m_boundaries)
+        {
+            TORCH_CHECK(&assembly.get_boundary(name).get_runtime() == &runtime.get_boundary(name));
+        }
         TORCH_CHECK(torch::allclose(runtime.get_instance("first").get_nodes()[0],
                                     torch::tensor({-2., 1., 3.}, torch::kDouble), 1e-10, 1e-12));
         TORCH_CHECK(torch::allclose(runtime.get_instance("second").get_nodes()[0],
@@ -267,7 +282,17 @@ int main(const int p_argc, char **p_argv)
     TORCH_CHECK(block.m_surfaces.at("face").at(0).second == 1);
     TORCH_CHECK(block.m_elements.at("C3D4")->get_definition().m_elems.front() ==
                 std::vector<int64_t>({3, 1, 2, 0}));
-    TORCH_CHECK(file_deck.to_controller(false)->get_assembly().get_definition().m_instances.empty());
+    const auto unplaced = file_deck.to_controller(false);
+    auto &assembly = unplaced->get_assembly();
+    const auto &source_assembly = assembly.get_runtime().get_assembly();
+    TORCH_CHECK(&source_assembly == &assembly && source_assembly.get_definition().m_instances.empty());
+    TORCH_CHECK(&source_assembly.get_part("Block") == &unplaced->get_part("Block"));
+    TORCH_CHECK(source_assembly.get_part("Block").get_nodes().size(0) == 4);
+    TORCH_CHECK(&assembly.get_runtime().get_part("Block") == &source_assembly.get_part("Block").get_runtime());
+    const auto unplaced_path = directory / "unplaced-part.inp";
+    FeaInp::from_controller(*unplaced).to_inp(unplaced_path);
+    const auto restored_unplaced = FeaInp::from_inp(unplaced_path).to_controller(false);
+    TORCH_CHECK(restored_unplaced->get_part("Block").get_nodes().equal(source_assembly.get_part("Block").get_nodes()));
     const auto original_section = "*Solid Section, material=Steel, elset=solid\n,\n";
     auto partitioned = std::string(model_text);
     partitioned.replace(partitioned.find(original_section), std::string(original_section).size(),
@@ -408,7 +433,7 @@ int main(const int p_argc, char **p_argv)
         {
             const auto imported = input.to_controller(false);
             const auto &model = imported->get_part("final_model");
-            TORCH_CHECK(imported->get_parts().size() == 1 && model.get_nodes().size(0) == 20723);
+            TORCH_CHECK(model.get_nodes().size(0) == 20723);
             TORCH_CHECK(
                 model.get_definition().m_elements.at("C3D4")->get_definition().m_element_labels.size() ==
                 94240);

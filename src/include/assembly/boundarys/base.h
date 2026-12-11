@@ -44,29 +44,27 @@ namespace torchfea
     /// Prescribed-coordinate definition with a factory for the runtime prescription.
     struct BoundaryDefinition : ComponentDefinition
     {
-        /// Prepares standalone prescribed-coordinate calculations from model inputs.
+        /// Constructs the CPU model for this assembly definition.
         ///
-        /// @param[in] p_parameters Continuous inputs required by the concrete boundary type.
-        /// @param[in] p_runtime Assembly providing coordinate ranges and topology selection.
-        /// @return Owned runtime containing resolved prescribed coordinates.
-        virtual std::unique_ptr<BoundaryRuntime> build(const ComponentParameters &p_parameters,
-                                                       const AssemblyRuntime &p_runtime) const = 0;
+        /// @param[in] p_parameters Input parameters for the concrete model.
+        /// @return Model owned by the assembly across device preparations.
+        virtual std::unique_ptr<BaseBoundary> create_component(const ComponentParameters &p_parameters) const = 0;
     };
 
     /// Selects full coordinates fixed at zero in this analysis.
-    class BaseBoundary : public AssemblyComponent
+    class BaseBoundary : public AssemblyComponent<BoundaryRuntime>
     {
     public:
         /// Borrows the prepared boundary prescription for runtime ownership transfer.
         ///
         /// @param[in] p_device Calculation device, CPU by default.
-        /// @return Mutable runtime borrowed until model destruction.
+        /// @return Mutable runtime borrowed until the next build on this device or model destruction.
         virtual BoundaryRuntime &get_runtime(torch::Device p_device = torch::kCPU) = 0;
 
         /// Borrows the prepared prescription without accessing model inputs.
         ///
         /// @param[in] p_device Calculation device, CPU by default.
-        /// @return Read-only runtime borrowed until model destruction.
+        /// @return Read-only runtime borrowed until the next build on this device or model destruction.
         virtual const BoundaryRuntime &get_runtime(torch::Device p_device = torch::kCPU) const = 0;
     };
 }  // namespace torchfea

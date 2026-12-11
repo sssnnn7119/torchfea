@@ -70,51 +70,81 @@ namespace torchfea
     std::vector<std::shared_ptr<const SurfaceRuntime>> Part::get_surfaces(const std::string &p_name, const torch::Device p_device) const
     {
         const auto &runtime = this->get_runtime(p_device);
-        TORCH_CHECK(runtime, "The part has no prepared reference surfaces.");
-        return runtime->m_surfaces_runtimes.at(p_name);
+        return runtime.m_surfaces_runtimes.at(p_name);
     }
     std::vector<std::vector<int64_t>> Part::get_surface_connectivity(const std::string &p_name) const
     {
         const auto &definition = this->get_definition();
         return surface_connectivity(definition, p_name, definition.m_surfaces.at(p_name));
     }
-    void Part::build_runtimes(const std::optional<torch::Device> p_device)
+    void Part::clear_runtimes()
     {
-        this->_build_runtimes(p_device, [&](torch::Device device)
-                              { return std::make_shared<PartRuntime>(this->get_definition(), this->_get_parameters(), device); });
+        TypedComponent::clear_runtimes();
+        for (const auto &[name, element] : this->get_definition().m_elements)
+        {
+            if (element)
+            {
+                element->clear_runtimes();
+                const auto &material = element->get_definition().m_material;
+                if (material)
+                {
+                    material->clear_runtimes();
+                }
+            }
+        }
+        for (const auto &[name, surfaces] : this->m_surfaces)
+        {
+            for (const auto &surface : surfaces)
+            {
+                surface->clear_runtimes();
+            }
+        }
     }
-    void Part::_prepare_for_assembly(const torch::Device p_device)
+
+    std::shared_ptr<const PartRuntime> Part::build_runtimes(const torch::Device p_device)
     {
-        auto runtime = std::make_shared<PartRuntime>(this->get_definition(), this->_get_parameters(),
-                                                     p_device);
-        this->_publish_runtime(p_device, std::move(runtime));
+        RuntimeBuild build;
+        auto runtime = this->build_runtimes(resolve_device(p_device), build);
+        build.commit();
+        return runtime;
     }
-    PartRuntime::PartRuntime(const PartDefinition &p_definition, const PartParameters &p_parameters,
-                             const torch::Device p_device)
+
+    std::shared_ptr<const PartRuntime> Part::build_runtimes(const torch::Device p_device, RuntimeBuild &p_build)
+    {
+        if (auto prepared = this->_built_runtime(p_device, p_build))
+        {
+            return prepared;
+        }
+        auto runtime = std::make_shared<PartRuntime>(this->_get_parameters(), p_device);
+        const auto &definition = this->get_definition();
+        for (const auto &[name, element] : definition.m_elements)
+        {
+            TORCH_CHECK(element, "Missing element block: ", name);
+            runtime->m_elements_runtimes.emplace(name, element->build_runtimes(runtime->m_nodes, 0, p_build));
+        }
+        for (const auto &[name, selection] : definition.m_surfaces)
+        {
+            auto group = this->m_surfaces.find(name);
+            if (group == this->m_surfaces.end())
+            {
+                auto faces = surface_connectivity(definition, name, selection);
+                group = this->m_surfaces.emplace(name, create_surfaces(std::move(faces))).first;
+            }
+            auto &surfaces = runtime->m_surfaces_runtimes[name];
+            for (const auto &surface : group->second)
+            {
+                surfaces.push_back(surface->build_runtimes(runtime->m_nodes, p_build));
+            }
+        }
+        return this->_link_runtime(p_build, std::move(runtime));
+    }
+
+    PartRuntime::PartRuntime(const PartParameters &p_parameters, const torch::Device p_device)
     {
         const auto &nodes = p_parameters.m_nodes;
         TORCH_CHECK(nodes.defined() && nodes.is_floating_point() && nodes.dim() == 2 && nodes.size(1) == 3,
                     "PartParameters requires floating reference coordinates [node,3].");
-
-        const auto device = nodes.device();
-        std::unordered_map<std::shared_ptr<MaterialsBase>, std::shared_ptr<const MaterialsBaseRuntime>> materials;
-        this->m_device = device;
         this->m_nodes = nodes.to(p_device, torch::kDouble).clone();
-        ;
-
-        // Build the element runtimes
-        for (const auto &[name, element] : p_definition.m_elements)
-        {
-            TORCH_CHECK(element, "Missing element block: ", name);
-            auto &material = materials[element->get_definition().m_material];
-            this->m_elements_runtimes.push_back(element->create_runtime(nodes, material));
-        }
-
-        // Prepare the interpolation groups of each named Abaqus surface.
-        for (const auto &[name, selection] : p_definition.m_surfaces)
-        {
-            auto faces = surface_connectivity(p_definition, name, selection);
-            this->m_surfaces_runtimes.emplace(name, create_surface_runtimes(std::move(faces), nodes));
-        }
+        this->m_device = this->m_nodes.device();
     }
 } // namespace torchfea

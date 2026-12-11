@@ -67,10 +67,24 @@ namespace torchfea
         /// @return Shared read-only CPU float64 shape data and natural weights.
         virtual const SurfaceQuadrature &quadrature() const = 0;
 
+        /// Prepares standalone face integration geometry.
+        ///
+        /// @param[in] p_nodes Part-reference coordinates on the target device.
+        /// @return Shared face integration geometry.
+        std::shared_ptr<const SurfaceRuntime> build_runtimes(const torch::Tensor &p_nodes)
+        {
+            RuntimeBuild build;
+            auto runtime = this->build_runtimes(p_nodes, build);
+            build.commit();
+            return runtime;
+        }
+
         /// Refreshes this block's reference geometry in part-local coordinates.
         ///
         /// @param[in] p_nodes Part-reference coordinates [node,3]; caches retain the geometry graph.
-        void build_runtimes(const torch::Tensor &p_nodes);
+        /// @param[in,out] p_build Current hierarchy preparation.
+        /// @return Shared face integration geometry.
+        std::shared_ptr<const SurfaceRuntime> build_runtimes(const torch::Tensor &p_nodes, RuntimeBuild &p_build);
 
     protected:
         /// Evaluates the original surface shape values and derivatives at fixed natural integration points.

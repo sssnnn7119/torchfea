@@ -8,32 +8,17 @@ namespace torchfea
 {
     FEAController::FEAController(AssemblyDefinition p_definition,
                                  std::map<std::string, std::shared_ptr<Part>> p_parts,
-                                 const StaticOptions p_options, const torch::Device p_device)
-        : m_parts(std::move(p_parts)),
-          m_assembly(std::make_unique<Assembly>(std::move(p_definition), p_device)),
+                                 const StaticOptions p_options)
+        : m_assembly(std::make_unique<Assembly>(std::move(p_definition), std::move(p_parts))),
           m_solver(std::make_unique<StaticImplicitSolver>(p_options))
     {
-        for (const auto &[name, part] : this->m_parts)
-        {
-            TORCH_CHECK(part, "Missing part: ", name);
-        }
     }
 
     FEAController::~FEAController() = default;
 
-    const std::map<std::string, std::shared_ptr<Part>> &FEAController::get_parts() const
+    Part &FEAController::get_part(const std::string &p_name) const
     {
-        return this->m_parts;
-    }
-
-    Part &FEAController::get_part(const std::string &p_name)
-    {
-        return *this->m_parts.at(p_name);
-    }
-
-    const Part &FEAController::get_part(const std::string &p_name) const
-    {
-        return *this->m_parts.at(p_name);
+        return this->m_assembly->get_part(p_name);
     }
 
     Assembly &FEAController::get_assembly()

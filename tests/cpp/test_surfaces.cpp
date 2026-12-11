@@ -86,13 +86,13 @@ namespace
         definition.m_surfaces["both"].emplace_back(std::vector<int64_t>{42, 7}, 0);
         definition.m_surfaces["missing"].emplace_back(std::vector<int64_t>{999}, 0);
         definition.m_surfaces["invalid"].emplace_back(std::vector<int64_t>{42}, p_faces.size());
-        const auto part = std::make_shared<Part>(std::move(definition), PartParameters(coordinates));
+        const Part selection_part(std::move(definition), PartParameters(coordinates));
         for (std::size_t face = 0; face < p_faces.size(); ++face)
         {
-            auto extracted = part->get_surface_connectivity(std::to_string(face));
+            auto extracted = selection_part.get_surface_connectivity(std::to_string(face));
             TORCH_CHECK(extracted == std::vector<std::vector<int64_t>>{p_faces[face]});
             extracted[0][0] = -1;
-            TORCH_CHECK(part->get_surface_connectivity(std::to_string(face))[0] == p_faces[face]);
+            TORCH_CHECK(selection_part.get_surface_connectivity(std::to_string(face))[0] == p_faces[face]);
         }
         auto shifted_face = p_faces[0];
         for (auto &node : shifted_face)
@@ -100,13 +100,13 @@ namespace
             node += node_count;
         }
         const std::vector<std::vector<int64_t>> expected_both{shifted_face, p_faces[0]};
-        TORCH_CHECK(part->get_surface_connectivity("both") == expected_both);
+        TORCH_CHECK(selection_part.get_surface_connectivity("both") == expected_both);
         for (const auto &name : {"missing", "invalid"})
         {
             bool rejected = false;
             try
             {
-                part->get_surface_connectivity(name);
+                selection_part.get_surface_connectivity(name);
             }
             catch (const c10::Error &)
             {
@@ -121,10 +121,10 @@ namespace
             "z_selected", std::make_shared<T>(ElementDefinition({42}, {first_connectivity}, material)));
         valid_definition.m_elements.emplace(
             "a_other", std::make_shared<T>(ElementDefinition({7}, {second_connectivity}, material)));
-        valid_definition.m_surfaces = part->get_definition().m_surfaces;
+        valid_definition.m_surfaces = selection_part.get_definition().m_surfaces;
         valid_definition.m_surfaces.erase("missing");
         valid_definition.m_surfaces.erase("invalid");
-        part->set_definition(std::move(valid_definition));
+        const auto part = std::make_shared<Part>(std::move(valid_definition), PartParameters(coordinates));
 
         AssemblyDefinition assembly;
         assembly.m_instances.emplace("ins", std::pair{std::make_unique<InstanceDefinition>(part),
@@ -273,8 +273,9 @@ namespace
             torch::allclose(cache.m_nodes, nodes.index_select(0, triangles.flatten()).reshape({4, 3, 3})));
         TORCH_CHECK(std::abs(first.get_runtime().get_potential_energy(zero).item<double>() + .7 / 6.) <
                     1e-12);
-        first.build_runtimes(runtime);
-        second.build_runtimes(runtime);
+        const auto &rebuilt = controller.get_assembly().get_runtime();
+        first.build_runtimes(rebuilt);
+        second.build_runtimes(rebuilt);
         TORCH_CHECK(first.get_runtime().get_surfaces().front() == refreshed.front());
         TORCH_CHECK(second.get_runtime().get_surfaces().front() == refreshed.front());
         TORCH_CHECK(std::abs(first.get_runtime().get_potential_energy(zero).item<double>() +
@@ -284,10 +285,10 @@ namespace
         changed_definition.m_elements.emplace(
             "tet", std::make_shared<C3D4>(ElementDefinition({9}, {{0, 1, 2, 3}}, material)));
         changed_definition.m_surfaces["closed"] = {{{9}, 2}};
-        part->set_definition(std::move(changed_definition));
-        controller.get_assembly().build_runtimes();
-        TORCH_CHECK(part->get_surfaces("closed").front() != refreshed.front());
-        TORCH_CHECK(part->get_surfaces("closed").front()->m_nodes.size(0) == 1);
+        Part changed_part(std::move(changed_definition), part->get_parameters());
+        changed_part.build_runtimes();
+        TORCH_CHECK(changed_part.get_surfaces("closed").front() != refreshed.front());
+        TORCH_CHECK(changed_part.get_surfaces("closed").front()->m_nodes.size(0) == 1);
         TORCH_CHECK(refreshed.front()->m_nodes.size(0) == 4);
     }
 }  // namespace

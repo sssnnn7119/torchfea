@@ -60,12 +60,11 @@ int main()
     invalid_definition.m_constraints.emplace(
         "rigid", std::pair{std::make_unique<CoupleDefinition>("ins", "tip", "rp"),
                            std::make_unique<PressureParameters>(torch::tensor(.2))});
-    controller.get_assembly().set_definition(std::move(invalid_definition));
     const auto revision = runtime->get_revision();
     bool rejected = false;
     try
     {
-        controller.get_assembly().build_runtimes();
+        Assembly invalid(std::move(invalid_definition));
     }
     catch (const c10::Error &)
     {

@@ -3,14 +3,13 @@
 
 namespace torchfea
 {
-    std::unique_ptr<BoundaryRuntime>
-    BoundaryConditionRpDefinition::build(const ComponentParameters &p_parameters,
-                                         const AssemblyRuntime &p_runtime) const
+    std::unique_ptr<BaseBoundary> BoundaryConditionRpDefinition::create_component(const ComponentParameters &p_parameters) const
     {
         const auto *parameters = dynamic_cast<const EmptyParameters *>(&p_parameters);
         TORCH_CHECK(parameters, "Unexpected component parameter type.");
-        return std::make_unique<BoundaryRuntime>(*this, *parameters, p_runtime);
+        return std::make_unique<BoundaryConditionRp>(*this, *parameters);
     }
+
     BoundaryRuntime::BoundaryRuntime(const BoundaryConditionRpDefinition &p_definition, const EmptyParameters &,
                                  const AssemblyRuntime &p_runtime)
     {

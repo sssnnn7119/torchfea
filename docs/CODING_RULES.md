@@ -16,17 +16,17 @@
 
 参数结构体的构造函数只读接收各 Tensor 输入，逐字段使用 `clone()` 保存。每种 Parameters 提供返回同类型结构体的 `clone()`，按字段复制存储并保留自动微分关系。组件构造和 `set_parameters()` 通过该操作隔离输入，具体 TypedComponent 的 `get_parameters()` 按值返回字段独立的副本。灵敏度求导使用实际传入模型的原始 Tensor 字段。每次构建都通过构造函数得到可直接求值的 Runtime。
 
-**模型输入统一使用 CPU，计算设备仅作用于 Runtime。** Parameters 的构造、设置和查询逐字段执行 CPU 转换与 `clone()`，保留输入计算图。Runtime 构造函数将所需数据复制到目标 Runtime 设备，同一套 Runtime 的坐标、材料、积分规则、曲面、索引和工况计算值使用同一设备。设备别名在 Runtime 创建时解析为实际设备，后续更新沿用该设备。Part 的参数身份缓存由 CPU 模型管理，PartRuntime 保存目标设备上的参考计算快照。
+**Runtime 以外的对象在 CPU 上保存数据。** 模型参数、INP 数据、工况和已发布结果的 Tensor 均在 CPU。执行设备作为结果元数据保存；工作线程按 Runtime 所在设备准备临时计算张量。 Parameters 的构造、设置和查询逐字段执行 CPU 转换与 `clone()`，保留输入计算图。Runtime 构造函数将所需数据复制到目标 Runtime 设备，同一套 Runtime 的坐标、材料、积分规则、曲面、索引和工况计算值使用同一设备。设备别名在 Runtime 创建时解析为实际设备，后续更新沿用该设备。PartRuntime 保存目标设备上的参考计算快照。
 
-**Parameters 仅作为模型输入，数值计算统一读取 Runtime。** `set_parameters()` 保存下一次更新的输入，既有运行数据保持原值。Runtime 构造函数读取输入，将计算所需 Tensor 复制、转换到目标设备后保存于 Runtime，再建立派生缓存。能量、力、切线、本构及约束求值使用已准备的 Runtime 和本次调用的位移。输入查询可返回参数副本；更新阶段的输入身份比较只用于缓存复用判断。运行数据的复制保留自动微分关系，沿输入 → Parameters → Runtime → 计算结果回传梯度。
+**Parameters 仅作为模型输入，数值计算统一读取 Runtime。** `set_parameters()` 保存下一次更新的输入，既有运行数据保持原值。Runtime 构造函数读取输入，将计算所需 Tensor 复制、转换到目标设备后保存于 Runtime，再建立派生缓存。能量、力、切线、本构及约束求值使用已准备的 Runtime 和本次调用的位移。输入查询可返回参数副本；每次重建均使用当前模型输入。运行数据的复制保留自动微分关系，沿输入 → Parameters → Runtime → 计算结果回传梯度。
 
 载荷的模型参数与当前工况值分别保存。模型的 `build_runtimes(assembly_runtime)` 转交定义和参数，由 Runtime 准备载荷几何及初始值；载荷 Runtime 的 `set_work_condition(load_parameters)` 复制插值后的当前工况值。工况加载通过 Runtime 更新计算值，模型 Parameters 保持原值；插值沿用已有公式，输入 Tensor 先复制再参与准备过程。
 
 **Runtime 类与所属模型类定义在同一个头文件，非内联实现放在同一个源文件。** 例如 `Element3D` 与 `Element3DRuntime` 同属 `element_3d.h/.cpp`，`Assembly` 与 `AssemblyRuntime` 同属 `assembly.h/.cpp`。模型通过 `get_runtime()` 提供明确的计算入口，数值方法直接调用 Runtime。`Component` 描述输入管理与更新协议，`ComponentRuntime` 描述自由度与计算运行协议，`EnergyProvider` 继承后者。
 
-`TypedComponent` 统一实现公共的 `get_runtime()`，分别返回 `R &` 和 `const R &`，并以 `final` 固定访问约定。具体模型直接继承该接口，内部同样调用 `get_runtime()`；多态模型基类保留对应 Runtime 基类的查询声明。共享快照存储也按引用借用，需要跨更新或模型销毁保留快照时，用 `auto snapshot = model.get_runtime()` 按值复制共享指针。
+`TypedComponent` 统一实现公共的 `get_runtime()`，分别返回 `R &` 和 `const R &`，并以 `final` 固定访问约定。具体模型直接继承该接口，内部同样调用 `get_runtime()`；多态模型基类保留对应 Runtime 基类的查询声明。该引用可借用至本设备的下一次重建。跨重建持有只读快照时，使用 `model.get_shared_runtime(device)`。
 
-装配配置中的组件定义和参数记录统一使用 `std::unique_ptr<const ...>`。Part 的源单元块使用 `shared_ptr<BaseElement>` 持有，PartDefinition 与 AssemblyDefinition 均采用移动语义；组件通过 `set_definition(std::move(definition))` 转移定义所有权，参数结构体继续逐字段 `clone()`。InstanceDefinition 直接持有 `shared_ptr<Part>`，实例共享只读 PartRuntime；PartRuntime 使用 `shared_ptr<const BaseElementRuntime>` 持有准备后的参考单元计算对象。AssemblyRuntime 的实例、参考点、载荷、约束和边界集合使用 `unique_ptr`。`FEAController` 以 `m_parts` 持有命名 Part 注册表，并分别独占一个 Assembly 和当前 Solver，通过 `get_part(name)` 提供 Part 查询。Assembly 独占 AssemblyDefinition 和各设备的 AssemblyRuntime，通过 `build_runtimes()` 重建运行态，通过 `get_runtime()` 提供借用引用；计算所需 Part 由实例直接引用。Controller 先销毁 Solver，再销毁 Assembly，最后释放 Part 注册表；Assembly 内部先释放运行态，再释放装配定义。求解与灵敏度入口保持原有算法；实例位移、力及切线沿用旧实现的坐标变换。AssemblyRuntime 借用所属装配，Assembly 保持地址稳定，实际共享的 Part 和计算快照按生命周期使用 `shared_ptr`；只读借用使用 `const T &` 或 `const T *`。
+装配配置中的组件定义和参数记录统一使用 `std::unique_ptr<const ...>`。Part 的源单元块使用 `shared_ptr<BaseElement>` 持有，PartDefinition 与 AssemblyDefinition 均采用移动语义；定义在对象构造时传入，构造后仅通过 `get_definition()` 返回 const 引用，参数结构体继续逐字段 `clone()`。InstanceDefinition 直接持有 `shared_ptr<Part>`，实例共享只读 PartRuntime；PartRuntime 使用 `shared_ptr<const BaseElementRuntime>` 持有准备后的参考单元计算对象。父 Runtime 按名称使用 `shared_ptr` 链接子模型在同设备上构建的 Runtime。Solver 将线程设备列表传给 Assembly，由各层模型调用子模型的 `build_runtimes`。Assembly 以 `m_parts` 持有命名 Part 注册表，Controller 分别独占一个 Assembly 和当前 Solver，通过 `get_part(name)` 提供 Part 查询。Assembly 在每次求解前通过 `build_runtimes(devices)` 清空所有设备的运行态，再构建本轮设备树。重建后通过 `get_runtime(device)` 重新取得借用引用；计算所需 Part 由实例直接引用。Controller 先销毁 Solver，再销毁 Assembly，最后释放 Part 注册表；Assembly 内部先释放运行态，再释放装配定义。求解与灵敏度入口保持原有算法；实例位移、力及切线沿用旧实现的坐标变换。AssemblyRuntime 借用所属装配，Assembly 保持地址稳定，实际共享的 Part 和计算快照按生命周期使用 `shared_ptr`；只读借用使用 `const T &` 或 `const T *`。
 
 ## 第一版的适用范围
 

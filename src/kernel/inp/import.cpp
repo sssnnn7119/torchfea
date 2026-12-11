@@ -346,9 +346,9 @@ namespace torchfea::inp
             /// Borrows a document and collects source part records for deferred conversion.
             ///
             /// @param[in] p_content Parsed document retained until build returns.
-            /// @param[in] p_device Calculation device of the resulting controller.
-            ControllerFromInp(const RecordList &p_content, const torch::Device p_device)
-                : m_content(p_content), m_device(p_device)
+
+            explicit ControllerFromInp(const RecordList &p_content)
+                : m_content(p_content)
             {
                 for (const auto *part : p_content.select<Part>())
                 {
@@ -396,13 +396,12 @@ namespace torchfea::inp
                                         std::make_unique<InstanceParameters>(placement.second.clone())});
                 }
                 auto controller = std::make_unique<FEAController>(
-                    std::move(this->m_definition), std::move(parts), StaticOptions{}, this->m_device);
+                    std::move(this->m_definition), std::move(parts));
                 return controller;
             }
 
         private:
             const RecordList &m_content;                  ///< Borrowed source document.
-            const torch::Device m_device;                 ///< Target runtime device.
             const RecordList *m_assembly = nullptr;       ///< Borrowed explicit assembly body, when present.
             std::map<std::string, const Part *> m_parts;  ///< Borrowed part records by name.
             std::map<std::string, std::map<int64_t, int64_t>>
@@ -1097,8 +1096,8 @@ namespace torchfea::inp
     }  // namespace
 
     std::unique_ptr<FEAController>
-    import_controller(const RecordList &p_content, const bool p_create_instance, const torch::Device p_device)
+    import_controller(const RecordList &p_content, const bool p_create_instance)
     {
-        return ControllerFromInp(p_content, p_device).build(p_create_instance);
+        return ControllerFromInp(p_content).build(p_create_instance);
     }
 }  // namespace torchfea::inp

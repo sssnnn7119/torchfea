@@ -31,8 +31,8 @@ namespace torchfea
         return std::make_shared<Q8>(SurfaceDefinition(std::move(p_elems)));
     }
 
-    std::vector<std::shared_ptr<const SurfaceRuntime>>
-    create_surface_runtimes(std::vector<std::vector<int64_t>> p_faces, const torch::Tensor &p_nodes)
+    std::vector<std::shared_ptr<BaseSurface>>
+    create_surfaces(std::vector<std::vector<int64_t>> p_faces)
     {
         static constexpr std::array<std::size_t, 4> node_counts{
             T3::m_num_nodes_per_elem, T6::m_num_nodes_per_elem, Q4::m_num_nodes_per_elem, Q8::m_num_nodes_per_elem};
@@ -44,15 +44,14 @@ namespace torchfea
             groups[family - node_counts.begin()].push_back(std::move(face));
         }
 
-        std::vector<std::shared_ptr<const SurfaceRuntime>> runtimes;
+        std::vector<std::shared_ptr<BaseSurface>> surfaces;
         for (auto &group : groups)
         {
             if (!group.empty())
             {
-                const auto surface = create_surface(std::move(group));
-                runtimes.push_back(std::make_shared<SurfaceRuntime>(surface->get_definition(), surface->quadrature(), p_nodes));
+                surfaces.push_back(create_surface(std::move(group)));
             }
         }
-        return runtimes;
+        return surfaces;
     }
 }  // namespace torchfea

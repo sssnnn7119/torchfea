@@ -111,7 +111,7 @@ int main(const int p_argc, char **p_argv)
                           {{loads.begin()->first, std::make_shared<PressureParameters>(torch::tensor(.06, torch::kDouble))}},
                           {}});
         controller->set_solver(std::move(solver));
-        auto &part = controller->get_part("final_model");
+        auto &part = controller->get_assembly().get_part("final_model");
         std::cout << "Nodes: " << part.get_nodes().size(0)
                   << "; device: " << device << std::endl;
         std::cout << SparseSolver::pardiso_diagnostic() << std::endl;
@@ -124,7 +124,8 @@ int main(const int p_argc, char **p_argv)
             return EXIT_FAILURE;
         }
 
-        const auto &runtime = controller->get_assembly().get_runtime(result.m_gc.device());
+        const auto &runtime = controller->get_assembly().get_runtime(result.m_execution_device);
+        const auto gc = result.m_gc.to(runtime.get_device());
         std::cout << "Independent coordinates: " << result.m_gc.numel() << std::endl;
 
         /// Reads the physical y rotation independently of reduced-coordinate ordering.
@@ -138,8 +139,8 @@ int main(const int p_argc, char **p_argv)
             return p_runtime.gc_to_rgc(p_gc).select(0, begin + 4);
         };
         std::cout << "Head reference-point rotation about y: " << std::setprecision(12)
-                  << reference_rotation(runtime, result.m_gc).item<double>() << " rad" << std::endl;
-        write_displacements(output / "pressure_displacements.csv", runtime, result.m_gc);
+                  << reference_rotation(runtime, gc).item<double>() << " rad" << std::endl;
+        write_displacements(output / "pressure_displacements.csv", runtime, gc);
         std::cout << "Computing rotation sensitivity to all node coordinates..." << std::endl;
         const auto design = part.get_nodes();
         /// Assigns reference coordinates for the adjoint evaluation and subsequent numeric restoration.

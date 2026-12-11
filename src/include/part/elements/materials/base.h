@@ -29,6 +29,25 @@ namespace torchfea
     /// Constitutive inputs preparing independent calculation runtimes for element blocks.
     class MaterialsBase : public Component
     {
+    public:
+        /// Prepares constitutive calculations for one device.
+        ///
+        /// @param[in] p_device Target calculation device.
+        /// @return Material snapshot shared by elements on this device.
+        std::shared_ptr<const MaterialsBaseRuntime> build_runtimes(torch::Device p_device = torch::kCPU)
+        {
+            RuntimeBuild build;
+            auto runtime = this->build_runtimes(resolve_device(p_device), build);
+            build.commit();
+            return runtime;
+        }
+
+        /// Shares one constitutive snapshot across the current device tree.
+        ///
+        /// @param[in] p_device Concrete calculation device.
+        /// @param[in,out] p_build Current hierarchy preparation.
+        /// @return Material calculation shared by all referring elements.
+        virtual std::shared_ptr<const MaterialsBaseRuntime> build_runtimes(torch::Device p_device, RuntimeBuild &p_build) = 0;
     };
 
     /// Common update operation for material models with device-local constitutive runtimes.
@@ -41,15 +60,20 @@ namespace torchfea
     public:
         using TypedComponent<D, P, R, MaterialsBase>::TypedComponent;
 
-        /// Refreshes all registered devices using the current material parameters.
+        using MaterialsBase::build_runtimes;
+
+        /// Prepares the material once in this device tree.
         ///
-        /// @param[in] p_device Additional device to prepare. The first update defaults to CPU.
-        void build_runtimes(std::optional<torch::Device> p_device = {})
+        /// @param[in] p_device Concrete calculation device.
+        /// @param[in,out] p_build Current hierarchy preparation.
+        /// @return Shared constitutive calculation.
+        std::shared_ptr<const MaterialsBaseRuntime> build_runtimes(torch::Device p_device, RuntimeBuild &p_build) final
         {
-            this->_build_runtimes(p_device, [this](torch::Device p_target)
+            if (auto runtime = this->_built_runtime(p_device, p_build))
             {
-                return R(this->_get_parameters(), p_target);
-            });
+                return runtime;
+            }
+            return this->_link_runtime(p_build, std::make_shared<R>(this->_get_parameters(), p_device));
         }
     };
 }  // namespace torchfea

@@ -24,6 +24,7 @@ namespace torchfea
             return torch::linalg_matrix_exp(skew);
         }
     } // namespace
+
     Instance::Instance(std::string p_name, InstanceDefinition p_definition,
                        const InstanceParameters &p_parameters)
         : TypedComponent(std::move(p_definition), p_parameters), m_name(std::move(p_name))
@@ -70,23 +71,24 @@ namespace torchfea
         const at::AutoGradMode guard(true);
         return this->m_translation.clone();
     }
-    void Instance::build_runtimes(const AssemblyRuntime &p_runtime)
+    std::shared_ptr<InstanceRuntime> Instance::build_runtimes(const AssemblyRuntime &p_runtime, RuntimeBuild &p_build)
     {
-        this->_build_runtimes(p_runtime.get_device(), [&](torch::Device device)
-                              { return InstanceRuntime(this->get_definition(), this->_get_parameters(), this->m_name,
-                                                       assembly_context(p_runtime, device)); });
+        const auto &definition = this->get_definition();
+        TORCH_CHECK(definition.m_part, "Provide a part for this instance.");
+        auto part = definition.m_part->build_runtimes(p_runtime.get_device(), p_build);
+        return this->_link_runtime(p_build, std::make_shared<InstanceRuntime>(
+            definition, this->_get_parameters(), this->m_name, p_runtime, std::move(part)));
     }
+
     InstanceRuntime::InstanceRuntime(const InstanceDefinition &p_definition,
                                      const InstanceParameters &p_parameters, const std::string &p_name,
-                                     const AssemblyRuntime &p_runtime)
+                                     const AssemblyRuntime &p_runtime, std::shared_ptr<const PartRuntime> p_part_runtime)
+        : m_part_runtime(std::move(p_part_runtime))
     {
-        TORCH_CHECK(p_definition.m_part, "Provide a part for this instance.");
-        const auto &part = *p_definition.m_part;
-        const auto prepared = part.get_runtime(p_runtime.get_device());
-        TORCH_CHECK(prepared && prepared->m_nodes.device() == p_runtime.get_device(),
-                    "Prepare the part on the assembly runtime device before updating an instance.");
+        TORCH_CHECK(this->m_part_runtime && this->m_part_runtime->get_device() == p_runtime.get_device(),
+                    "Instance and part geometry must use the same device.");
         const auto &placement = p_parameters;
-        const auto &nodes = prepared->m_nodes;
+        const auto &nodes = this->m_part_runtime->m_nodes;
         auto rotation = torch::eye(3, nodes.options());
         auto translation = torch::zeros({3}, nodes.options());
         if (placement.m_rotation.defined())
@@ -103,7 +105,6 @@ namespace torchfea
         }
         this->m_rotation_matrix = rotation;
         this->m_translation = translation;
-        this->m_part_runtime = prepared;
         this->m_source_part = p_definition.m_part;
         this->m_offset = p_runtime.get_rgc_slice(p_name).first;
         this->m_device = p_runtime.get_device();
@@ -112,7 +113,7 @@ namespace torchfea
     {
         const auto &runtime = *this;
         auto local_mask = p_mask.slice(0, runtime.m_offset, runtime.m_offset + this->get_num_rgc_dofs());
-        for (const auto &block : runtime.m_part_runtime->m_elements_runtimes)
+        for (const auto &[name, block] : runtime.m_part_runtime->m_elements_runtimes)
         {
             block->set_required_DoFs(local_mask);
         }
@@ -129,7 +130,7 @@ namespace torchfea
     {
         const auto local = this->_local_coordinates(p_rgc);
         auto energy = torch::zeros({}, p_rgc.options());
-        for (const auto &block : this->m_part_runtime->m_elements_runtimes)
+        for (const auto &[name, block] : this->m_part_runtime->m_elements_runtimes)
         {
             energy = energy + block->get_potential_energy(local);
         }
@@ -143,7 +144,7 @@ namespace torchfea
         std::vector<torch::Tensor> forces;
         std::vector<torch::Tensor> rows;
         std::vector<torch::Tensor> values;
-        for (const auto &block : runtime.m_part_runtime->m_elements_runtimes)
+        for (const auto &[name, block] : runtime.m_part_runtime->m_elements_runtimes)
         {
             const auto response = p_tangent ? block->get_force_and_tangent(local)
                                             : ForceAndTangent{block->get_force(local), {}, {}};

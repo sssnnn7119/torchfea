@@ -25,12 +25,11 @@ namespace torchfea
             (start + 3 * nodes.unsqueeze(1) + torch::tensor(def.m_components, nodes.options())).flatten();
         this->m_device = this->m_indices.device();
     }
-    std::unique_ptr<BoundaryRuntime>
-    BoundaryConditionDefinition::build(const ComponentParameters &p_parameters,
-                                       const AssemblyRuntime &p_runtime) const
+    std::unique_ptr<BaseBoundary> BoundaryConditionDefinition::create_component(const ComponentParameters &p_parameters) const
     {
         const auto *parameters = dynamic_cast<const EmptyParameters *>(&p_parameters);
         TORCH_CHECK(parameters, "Unexpected component parameter type.");
-        return std::make_unique<BoundaryRuntime>(*this, *parameters, p_runtime);
+        return std::make_unique<BoundaryCondition>(*this, *parameters);
     }
+
 }  // namespace torchfea

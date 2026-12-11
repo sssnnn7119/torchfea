@@ -1,6 +1,7 @@
 #include "controller.h"
 #include "solver/static/solver.h"
 #include "part/elements/dimension3/c3d4.h"
+#include "part/elements/dimension3/surfaces/base_surface.h"
 #include "part/elements/materials/linear_elastic.h"
 #include "assembly/loads/pressure.h"
 #include <c10/util/Exception.h>
@@ -85,9 +86,9 @@ int main()
     }
     Part shared_material(std::move(blocks), PartParameters(X));
     shared_material.build_runtimes();
-    const auto &elements = shared_material.get_runtime(torch::kCPU)->m_elements_runtimes;
-    const auto &first = dynamic_cast<const Element3DRuntime &>(*elements[0]);
-    const auto &second = dynamic_cast<const Element3DRuntime &>(*elements[1]);
+    const auto &elements = shared_material.get_runtime(torch::kCPU).m_elements_runtimes;
+    const auto &first = dynamic_cast<const Element3DRuntime &>(*elements.at("0"));
+    const auto &second = dynamic_cast<const Element3DRuntime &>(*elements.at("1"));
     TORCH_CHECK(first.m_material_runtime == second.m_material_runtime);
     StaticOptions options;
     options.m_tolerance = 1e-12;
@@ -129,9 +130,10 @@ int main()
     parallel.add_step(step("hold", .04), "close");
     const auto revision_before_solve = other->get_revision();
     const auto threaded = parallel.solve(assembly);
-    TORCH_CHECK(other->get_revision() == revision_before_solve + 1);
-    TORCH_CHECK(&comparison_controller.get_assembly().get_runtime(torch::Device("cpu:0")) == other);
-    TORCH_CHECK(part->get_runtime(torch::kCPU) == other->get_instance("ins").get_part_runtime());
+    const auto &threaded_runtime = assembly.get_runtime();
+    TORCH_CHECK(threaded_runtime.get_revision() == revision_before_solve + 1);
+    TORCH_CHECK(&comparison_controller.get_assembly().get_runtime(torch::Device("cpu:0")) == &threaded_runtime);
+    TORCH_CHECK(part->get_shared_runtime(torch::kCPU) == threaded_runtime.get_instance("ins").get_part_runtime());
     for (size_t i = 0; i < results.size(); ++i)
     {
         TORCH_CHECK(threaded[i].m_converged);
@@ -155,8 +157,8 @@ int main()
     TORCH_CHECK(!branching.get_step("skipped").m_result.m_gc.defined());
     check_close(branching.get_step("sibling").m_result.m_gc, branches[3].m_gc);
 
-    // Explicit CPU workers must not prepare the unused default device.
-    Assembly cold(make_definition(part), torch::Device("meta"));
+    // A fresh assembly prepares the CPU runtime on its first solve.
+    Assembly cold(make_definition(part));
     StaticImplicitSolver cold_solver(threaded_options);
     cold_solver.add_step(root);
     check_close(cold_solver.solve(cold).front().m_gc, results.front().m_gc);
@@ -176,30 +178,6 @@ int main()
         failed = true;
     }
     TORCH_CHECK(failed);
-    if (torch::cuda::is_available())
-    {
-        threaded_options.m_worker_devices = {torch::Device("cuda"), torch::Device("cuda:0")};
-        StaticImplicitSolver accelerator(threaded_options);
-        accelerator.add_step(root);
-        accelerator.add_step(step("close", .04));
-        accelerator.add_step(step("release", .01), "preload");
-        const auto gpu = accelerator.solve(assembly);
-        for (size_t i = 0; i < results.size(); ++i)
-        {
-            TORCH_CHECK(gpu[i].m_converged && gpu[i].m_gc.is_cuda());
-            check_close(gpu[i].m_gc.cpu(), results[i].m_gc);
-        }
-        TORCH_CHECK(part->get_runtime() == part->get_runtime(torch::kCPU));
-        TORCH_CHECK(part->get_runtime()->get_device().is_cpu());
-        const auto &cuda_runtime = comparison_controller.get_assembly().get_runtime(torch::Device("cuda"));
-        TORCH_CHECK(part->get_runtime(cuda_runtime.get_device()) ==
-                    cuda_runtime.get_instance("ins").get_part_runtime());
-        TORCH_CHECK(part->get_runtime(torch::kCPU) == other->get_instance("ins").get_part_runtime());
-    }
-    StaticImplicitSolver separate(options);
-    separate.add_step(root);
-    separate.add_step(step("release", .01));
-    check_close(results[2].m_gc, separate.solve(assembly).back().m_gc);
     /// Assigns the Young modulus at the solved geometry.
     /// @param[in] p_modulus Material design value.
     const auto set_modulus = [&](const torch::Tensor &p_modulus)
@@ -214,6 +192,77 @@ int main()
     {
         return p_gc.sum();
     };
+    std::vector<std::weak_ptr<const Runtime>> gpu_snapshots;
+    if (torch::cuda::is_available())
+    {
+        threaded_options.m_worker_devices = {torch::Device("cuda"), torch::Device("cuda:0")};
+        StaticImplicitSolver accelerator(threaded_options);
+        accelerator.add_step(root);
+        accelerator.add_step(step("close", .04));
+        accelerator.add_step(step("release", .01), "preload");
+        const auto gpu = accelerator.solve(assembly);
+        for (size_t i = 0; i < results.size(); ++i)
+        {
+            TORCH_CHECK(gpu[i].m_converged && gpu[i].m_gc.is_cpu() && gpu[i].m_execution_device.is_cuda());
+            TORCH_CHECK(accelerator.get_step(accelerator.get_step_names()[i]).m_gc.is_cpu());
+            check_close(gpu[i].m_gc, results[i].m_gc);
+        }
+        bool cpu_released = false;
+        try
+        {
+            (void)std::as_const(assembly).get_runtime(torch::kCPU);
+        }
+        catch (const std::out_of_range &)
+        {
+            cpu_released = true;
+        }
+        TORCH_CHECK(cpu_released);
+        const auto &cuda_runtime = comparison_controller.get_assembly().get_runtime(torch::Device("cuda"));
+        TORCH_CHECK(part->get_shared_runtime(cuda_runtime.get_device()) ==
+                    cuda_runtime.get_instance("ins").get_part_runtime());
+        const auto gpu_gradient = accelerator.get_sensitivity(assembly, "close", E, set_modulus, displacement);
+        TORCH_CHECK(gpu_gradient.is_cpu());
+        check_close(gpu_gradient, controller.get_sensitivity("close", E, set_modulus, displacement));
+
+        // Mix CPU and available GPUs in one task pool, then inspect each prepared tree.
+        threaded_options.m_worker_devices = {torch::kCPU, torch::Device("cuda:0")};
+        if (torch::cuda::device_count() > 1)
+        {
+            threaded_options.m_worker_devices.emplace_back("cuda:1");
+        }
+        StaticImplicitSolver mixed(threaded_options);
+        mixed.add_step(root);
+        mixed.add_step(step("close", .04));
+        mixed.add_step(step("release", .01), "preload");
+        const auto mixed_results = mixed.solve(assembly);
+        for (size_t i = 0; i < results.size(); ++i)
+        {
+            TORCH_CHECK(mixed_results[i].m_converged);
+            check_close(mixed_results[i].m_gc, results[i].m_gc);
+        }
+        for (const auto device : threaded_options.m_worker_devices)
+        {
+            const auto &tree = std::as_const(assembly).get_runtime(device);
+            TORCH_CHECK(tree.get_device() == device && tree.get_part("part").m_nodes.device() == device);
+            TORCH_CHECK(&tree.get_part("part") == tree.get_instance("ins").get_part_runtime().get());
+            if (device.is_cuda())
+            {
+                gpu_snapshots.emplace_back(part->get_shared_runtime(device));
+                gpu_snapshots.emplace_back(tree.get_part("part").m_elements_runtimes.at("block"));
+                gpu_snapshots.emplace_back(material->get_shared_runtime(device));
+                gpu_snapshots.emplace_back(part->get_surfaces("face", device).front());
+                gpu_snapshots.emplace_back(assembly.get_instance("ins").get_shared_runtime(device));
+            }
+        }
+    }
+    StaticImplicitSolver separate(options);
+    separate.add_step(root);
+    separate.add_step(step("release", .01));
+    check_close(results[2].m_gc, separate.solve(assembly).back().m_gc);
+    for (const auto &snapshot : gpu_snapshots)
+    {
+        TORCH_CHECK(snapshot.expired(), "CPU solve retained a preceding GPU runtime.");
+    }
     const auto grad = controller.get_sensitivity("close", E, set_modulus, displacement);
     const auto parallel_results = parallel.solve(assembly);
     TORCH_CHECK(parallel_results[1].m_converged);
@@ -258,7 +307,7 @@ int main()
         place(scale.detach() + p_delta);
         const auto result = shape_solver.solve(assembly).front();
         TORCH_CHECK(result.m_converged);
-        return reaction(*other, result.m_gc);
+        return reaction(assembly.get_runtime(), result.m_gc);
     };
     const auto high = shape_value(design_step);
     const auto low = shape_value(-design_step);
@@ -277,17 +326,16 @@ int main()
         "base",
         std::pair{std::make_unique<BoundaryConditionDefinition>("ins", "base", std::vector<int64_t>{0, 1, 2}),
                   std::make_unique<PressureParameters>(scalar(.02))});
-    comparison_controller.get_assembly().set_definition(std::move(invalid_definition));
-    const auto revision = other->get_revision();
+    const auto revision = assembly.get_runtime().get_revision();
     bool rejected = false;
     try
     {
-        comparison_controller.get_assembly().build_runtimes();
+        Assembly invalid(std::move(invalid_definition));
     }
     catch (const c10::Error &)
     {
         rejected = true;
     }
-    TORCH_CHECK(rejected && other->get_revision() == revision);
+    TORCH_CHECK(rejected && assembly.get_runtime().get_revision() == revision);
     std::cout << "Static equilibrium, force, tangent, branches and adjoint verified.\n";
 }

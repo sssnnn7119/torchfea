@@ -24,11 +24,10 @@ namespace torchfea
         }
         std::string m_instance_name;  ///< Target instance.
         std::string m_surface_name;   ///< Face set on its part.
-        /// Prepares standalone pressure calculations for the selected assembly geometry.
+        /// Constructs the CPU model for this assembly definition.
         ///
-        /// @param[in] p_runtime Assembly providing the selected instance, surfaces and coordinate offset.
-        /// @return Owned pressure runtime retaining its prepared surface snapshots.
-        std::unique_ptr<BaseLoadRuntime> build(const AssemblyRuntime &p_runtime) const override;
+        /// @return Model owned by the assembly across device preparations.
+        std::unique_ptr<BaseLoad> create_component() const override;
     };
 
     /// Uniform follower pressure.
@@ -144,7 +143,5 @@ namespace torchfea
     {
     public:
         using TypedAssemblyComponent::TypedAssemblyComponent;
-
-
     };
 }  // namespace torchfea

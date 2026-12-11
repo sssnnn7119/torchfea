@@ -12,6 +12,7 @@
 
 namespace torchfea
 {
+    class BaseSurface;
     class SurfaceRuntime;
 
     /// Topology and named selections in local node numbering.
@@ -75,23 +76,22 @@ namespace torchfea
     public:
         torch::Tensor m_nodes; ///< Independent float64 calculation coordinates [node,3], retaining
                                ///< the input graph.
-        std::vector<std::shared_ptr<const BaseElementRuntime>>
+        std::map<std::string, std::shared_ptr<const BaseElementRuntime>>
             m_elements_runtimes; ///< One read-only runtime per source element block on this device.
         std::map<std::string, std::vector<std::shared_ptr<const SurfaceRuntime>>>
             m_surfaces_runtimes; ///< Named T3, T6, Q4 and Q8 reference calculations.
 
-        /// Prepares standalone reference geometry and nested element and surface calculations.
+        /// Copies the reference geometry to its calculation device.
         ///
-        /// @param[in] p_definition Source topology, element types and material assignments.
         /// @param[in] p_parameters Reference-coordinate inputs copied before numerical preparation.
         /// @param[in] p_device Calculation device; omission uses CPU.
-        PartRuntime(const PartDefinition &p_definition, const PartParameters &p_parameters,
+        PartRuntime(const PartParameters &p_parameters,
                     torch::Device p_device = torch::kCPU);
     };
 
     /// Shared reference mesh with element-owned materials.
     class Part final
-        : public TypedComponent<PartDefinition, PartParameters, std::shared_ptr<const PartRuntime>>
+        : public TypedComponent<PartDefinition, PartParameters, PartRuntime>
     {
     public:
         using TypedComponent::TypedComponent;
@@ -114,17 +114,23 @@ namespace torchfea
         /// @return Independent local node rows, retaining triangular, quadrilateral and midside nodes.
         std::vector<std::vector<int64_t>> get_surface_connectivity(const std::string &p_name) const;
 
+        /// Clears reference geometry, element, material and face runtimes on every device.
+        void clear_runtimes() override;
+
         /// Refreshes the shared part-reference element and surface calculation snapshot.
         ///
         /// @param[in] p_device Runtime calculation device; omission uses CPU.
-        void build_runtimes(std::optional<torch::Device> p_device = {});
+        /// @return Shared part snapshot on the requested device.
+        std::shared_ptr<const PartRuntime> build_runtimes(torch::Device p_device = torch::kCPU);
+
+        /// Builds the element and surface branches of one device tree.
+        ///
+        /// @param[in] p_device Target calculation device.
+        /// @param[in,out] p_build Current hierarchy preparation.
+        /// @return Part snapshot shared by its placements.
+        std::shared_ptr<const PartRuntime> build_runtimes(torch::Device p_device, RuntimeBuild &p_build);
 
     private:
-        friend class AssemblyRuntime;
-
-        /// Supplies the dependency for a single assembly device currently being built.
-        ///
-        /// @param[in] p_device Device of the owning assembly runtime.
-        void _prepare_for_assembly(torch::Device p_device);
+        std::map<std::string, std::vector<std::shared_ptr<BaseSurface>>> m_surfaces; ///< Interpolation groups of each Abaqus selection.
     };
 } // namespace torchfea

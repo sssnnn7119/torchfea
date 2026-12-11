@@ -38,10 +38,9 @@ namespace torchfea::inp
         ///
         /// @param[in] p_create_instance Import the assembly and its conditions; false imports only registered
         /// parts.
-        /// @param[in] p_device Calculation device for prepared runtimes.
+
         /// @return Controller owning the imported model and a default solver without work conditions.
-        std::unique_ptr<FEAController> to_controller(bool p_create_instance = true,
-                                                     torch::Device p_device = torch::kCPU) const;
+        std::unique_ptr<FEAController> to_controller(bool p_create_instance = true) const;
 
         /// Writes the document, preserving the source text of unchanged records.
         ///

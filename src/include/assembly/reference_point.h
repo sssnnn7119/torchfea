@@ -63,7 +63,5 @@ namespace torchfea
     {
     public:
         using TypedAssemblyComponent::TypedAssemblyComponent;
-
-
     };
 }  // namespace torchfea

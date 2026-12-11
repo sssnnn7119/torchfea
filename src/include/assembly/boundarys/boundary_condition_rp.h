@@ -23,13 +23,11 @@ namespace torchfea
         }
         std::string m_rp;                   ///< Registered reference point.
         std::vector<int64_t> m_components;  ///< Selected local components.
-        /// Prepares standalone prescribed-coordinate calculations from model inputs.
+        /// Constructs the CPU model for this assembly definition.
         ///
-        /// @param[in] p_parameters EmptyParameters required by the zero-displacement boundary.
-        /// @param[in] p_runtime Assembly providing coordinate ranges and topology selection.
-        /// @return Owned runtime containing resolved prescribed coordinates.
-        std::unique_ptr<BoundaryRuntime> build(const ComponentParameters &p_parameters,
-                                               const AssemblyRuntime &p_runtime) const override;
+        /// @param[in] p_parameters Input parameters for the concrete model.
+        /// @return Model owned by the assembly across device preparations.
+        std::unique_ptr<BaseBoundary> create_component(const ComponentParameters &p_parameters) const override;
     };
 
     /// Reference-point boundary inputs preparing independent prescribed-coordinate calculations.
@@ -38,7 +36,5 @@ namespace torchfea
     {
     public:
         using TypedAssemblyComponent::TypedAssemblyComponent;
-
-
     };
 }  // namespace torchfea

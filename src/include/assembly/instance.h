@@ -68,8 +68,10 @@ namespace torchfea
         /// @param[in] p_parameters Translation and rotation inputs copied before preparing the placement.
         /// @param[in] p_name Instance key used to resolve its full-coordinate range.
         /// @param[in] p_runtime Assembly providing the device and coordinate range.
+        /// @param[in] p_part_runtime Part geometry shared by placements on this device.
         InstanceRuntime(const InstanceDefinition &p_definition, const InstanceParameters &p_parameters,
-                    const std::string &p_name, const AssemblyRuntime &p_runtime);
+                    const std::string &p_name, const AssemblyRuntime &p_runtime,
+                        std::shared_ptr<const PartRuntime> p_part_runtime);
 
         /// Counts the full-coordinate degrees of freedom owned by this component.
         ///
@@ -135,7 +137,7 @@ namespace torchfea
     };
 
     /// Placement inputs preparing independent calculations for one shared reference mesh.
-    class Instance final : public TypedComponent<InstanceDefinition, InstanceParameters, InstanceRuntime>
+    class Instance final : public TypedComponent<InstanceDefinition, InstanceParameters, InstanceRuntime, AssemblyComponent<InstanceRuntime>>
     {
     public:
         /// Constructs a named calculation instance of a shared part.
@@ -150,10 +152,14 @@ namespace torchfea
         /// @return Shared source model borrowed for the lifetime of the current instance definition.
         const Part &get_part() const;
 
+        using AssemblyComponent<InstanceRuntime>::build_runtimes;
+
         /// Refreshes geometry, named references and caches for this component.
         ///
         /// @param[in] p_runtime Calculation runtime resolving geometry, named targets and global indices.
-        void build_runtimes(const AssemblyRuntime &p_runtime);
+        /// @param[in,out] p_build Current hierarchy preparation.
+        /// @return Shared placement runtime on the parent device.
+        std::shared_ptr<InstanceRuntime> build_runtimes(const AssemblyRuntime &p_runtime, RuntimeBuild &p_build) override;
 
     private:
         std::string m_name;  ///< Instance name in the assembly definition.

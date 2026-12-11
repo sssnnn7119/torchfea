@@ -302,7 +302,7 @@ namespace torchfea
         {
             state.m_label = c10::str(step.m_name, " [", p_runtime.get_device(), "]");
         }
-        result.m_gc = p_initial.detach().to(p_runtime.get_device(), p_initial.scalar_type(), false, true);
+        auto accepted_gc = p_initial.detach().to(p_runtime.get_device(), p_initial.scalar_type(), false, true);
         auto increment = std::min(this->m_options.m_initial_increment, this->m_options.m_maximum_increment);
         int cutbacks = 0;
         while (result.m_factor < 1. - 1e-14)
@@ -310,7 +310,7 @@ namespace torchfea
             const auto trial_increment = std::min(increment, 1. - result.m_factor);
             const auto trial_factor = result.m_factor + trial_increment;
             p_runtime.apply(parent, step, trial_factor);
-            auto gc = result.m_gc;
+            auto gc = accepted_gc;
             bool accepted = false;
             try
             {
@@ -329,7 +329,7 @@ namespace torchfea
             }
             if (accepted)
             {
-                result.m_gc = gc.detach().clone();
+                accepted_gc = gc.detach().clone();
                 result.m_factor = trial_factor;
                 increment = std::min(this->m_options.m_maximum_increment,
                                      trial_increment * this->m_options.m_growth_factor);
@@ -354,12 +354,14 @@ namespace torchfea
         log_message(LogLevel::info, c10::str("total_iter:", state.m_iter_now, ", total_time:", std::fixed,
                                              std::setprecision(2), seconds() - start));
         double error = 0.;
-        if (result.m_gc.numel())
+        if (accepted_gc.numel())
         {
-            error = p_runtime.assemble_gc_force(result.m_gc).abs().max().item<double>();
+            error = p_runtime.assemble_gc_force(accepted_gc).abs().max().item<double>();
         }
         log_message(LogLevel::info, c10::str("max_error:", std::scientific, std::setprecision(4), error));
         result.m_backend = state.m_backend;
+        result.m_gc = accepted_gc.cpu();
+        result.m_execution_device = p_runtime.get_device();
         return result;
     }
     std::vector<StaticResult> StaticImplicitSolver::solve(Assembly &p_assembly,
@@ -370,22 +372,22 @@ namespace torchfea
         // Sensitivity builds its own graph after the selected step has converged.
         const torch::NoGradGuard numeric_phase;
         this->m_assembly = nullptr;
-        // Each entry selects a device for one worker. The first worker on a device prepares
-        // the assembly and its referenced Parts, including their element runtimes. Additional
-        // workers on that device share the geometry and keep independent load state.
+        // Assembly builds one complete runtime tree per distinct worker device. Workers
+        // on the same device share geometry and keep independent load continuation state.
         const auto &configured = this->m_options.m_worker_devices;
-        const auto devices = configured.empty() ? std::vector<torch::Device>{p_assembly.m_default_device} : configured;
+        const auto devices = configured.empty() ? std::vector<torch::Device>{torch::kCPU} : configured;
+        p_assembly.build_runtimes(devices);
         std::unordered_map<torch::Device, AssemblyRuntime *> prepared;
         std::vector<c10::Stream> streams;
         std::vector<AssemblyRuntime *> contexts;
         std::vector<std::unique_ptr<AssemblyRuntime>> extra_contexts;
         for (const auto requested : devices)
         {
-            const auto device = runtime_device(requested);
+            const auto device = resolve_device(requested);
             const auto existing = prepared.find(device);
             if (existing == prepared.end())
             {
-                auto &slot = p_assembly._set_runtime(std::make_unique<AssemblyRuntime>(p_assembly, device));
+                auto &slot = p_assembly.get_runtime(device);
                 prepared.emplace(device, &slot);
                 contexts.push_back(&slot);
                 if (!device.is_cpu())
@@ -552,13 +554,6 @@ namespace torchfea
         {
             auto &step = this->m_steps[i];
             const auto &result = results[i];
-            if (contexts.size() > 1 && result.m_gc.defined() && result.m_gc.is_cuda())
-            {
-                // The caller can release its result while operations on its current stream are pending.
-                const auto device = result.m_gc.device();
-                const c10::impl::VirtualGuardImpl impl(device.type());
-                impl.recordDataPtrOnStream(result.m_gc.storage().data_ptr(), impl.getStream(device));
-            }
             step.m_result = result;
             if (result.m_gc.defined())
             {
@@ -567,7 +562,7 @@ namespace torchfea
             step.m_gc = result.m_converged ? step.m_result.m_gc : torch::Tensor{};
             if (result.m_gc.defined())
             {
-                last[result.m_gc.device()] = i;
+                last[result.m_execution_device] = i;
                 this->m_linear_solver_backend = result.m_backend;
             }
         }
@@ -600,13 +595,13 @@ namespace torchfea
         const torch::NoGradGuard numeric_phase;
         const auto &step = this->m_steps[i];
         const auto &result = step.m_result;
-        auto &runtime = p_assembly.get_runtime(result.m_gc.device());
+        auto &runtime = p_assembly.get_runtime(result.m_execution_device);
         TORCH_CHECK(this->m_revisions.at(runtime.get_device()) == runtime.get_revision(),
                     "Solve this device geometry again before sensitivity.");
         const c10::DeviceGuard device_guard(runtime.get_device());
         runtime.apply(nullptr, step, 1.);
         const auto original = p_design.detach().cpu().clone();
-        const auto equilibrium = result.m_gc;
+        const auto equilibrium = result.m_gc.to(runtime.get_device());
         const auto system = runtime.assemble_gc_system(equilibrium);
         auto factors = SparseSolver::from_coo(system.m_indices, system.m_values, result.m_gc.numel());
         if (result.m_gc.numel())
@@ -617,10 +612,9 @@ namespace torchfea
         const auto restore = [&]()
         {
             p_apply_design(original);
-            AssemblyRuntime prepared(runtime.m_assembly, runtime.get_device());
-            runtime._publish(prepared);
-            runtime.apply(nullptr, step, 1.);
-            this->m_revisions.at(runtime.get_device()) = runtime.get_revision();
+            auto &restored = p_assembly._prepare_device(result.m_execution_device);
+            restored.apply(nullptr, step, 1.);
+            this->m_revisions.at(result.m_execution_device) = restored.get_revision();
         };
         torch::Tensor gradient;
         try
@@ -629,10 +623,9 @@ namespace torchfea
             const auto design = original.clone().requires_grad_(true);
             const auto gc = equilibrium.detach().clone().requires_grad_(true);
             p_apply_design(design);
-            AssemblyRuntime prepared(runtime.m_assembly, runtime.get_device());
-            runtime._publish(prepared);
-            runtime.apply(nullptr, step, 1.);
-            const auto objective = p_objective(runtime, gc);
+            auto &design_runtime = p_assembly._prepare_device(result.m_execution_device);
+            design_runtime.apply(nullptr, step, 1.);
+            const auto objective = p_objective(design_runtime, gc);
             TORCH_CHECK(objective.numel() == 1, "Expected a scalar objective.");
             TORCH_CHECK(objective.requires_grad(), "Objective function must depend on the displacement GC.");
             objective.backward({}, true);
@@ -640,7 +633,7 @@ namespace torchfea
             if (gc.numel())
             {
                 const auto adjoint = factors.solve(-gc.grad().detach());
-                adjoint.dot(runtime.assemble_gc_force(gc)).backward();
+                adjoint.dot(design_runtime.assemble_gc_force(gc)).backward();
             }
             gradient = design.grad().defined() ? design.grad().detach().clone() : torch::zeros_like(design);
         }

@@ -8,7 +8,7 @@ components into Definition, Parameters and Runtime. Parameters store Tensor
 inputs; prepared runtimes perform the calculations and retain the input graphs.
 The refactor preserves the existing numerical algorithms.
 
-`FEAController` retains named Parts and owns one Assembly and one static solver.
+`FEAController` owns one Assembly and one static solver. The Assembly retains the named Parts.
 Instances reference Parts directly and share their prepared reference geometry.
 The Assembly owns its definition and a runtime for each prepared device.
 
@@ -107,9 +107,9 @@ controller->set_solver(std::move(solver));
 
 Register steps with `add_step(step, parent_name)`. Siblings become eligible together
 after the parent converges. Workers on the same device share geometry and maintain
-independent loads. Results follow registration order and retain their execution
-device. Read a named result with `solver.get_step(name).m_result`. An empty device
-list runs on the assembly's default device.
+independent loads. Results follow registration order. Displacements are stored on CPU, and
+`m_execution_device` identifies the runtime used for each solved step. Read a named result with `solver.get_step(name).m_result`. An empty device
+list runs one worker on CPU.
 
 The sparse direct solver discovers MKL PARDISO dynamically and falls back to
 Eigen SparseLU. CPU Newton steps use a direct solve. On CUDA, Newton uses CG until the scaled

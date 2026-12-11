@@ -132,11 +132,11 @@ namespace torchfea::inp
 
             /// Converts the undeformed parts, assembly conditions and ordered work conditions.
             ///
+            /// @param[in] p_parts Registered source meshes, extended locally for unnamed placements.
             /// @return Owned Abaqus job records.
-            RecordList build()
+            RecordList build(std::map<std::string, std::shared_ptr<torchfea::Part>> p_parts)
             {
-                auto parts = this->m_controller.get_parts();
-                for (const auto &[name, part] : parts)
+                for (const auto &[name, part] : p_parts)
                 {
                     this->m_part_names.try_emplace(part.get(), name);
                 }
@@ -146,18 +146,18 @@ namespace torchfea::inp
                     if (!this->m_part_names.contains(part.get()))
                     {
                         auto part_name = this->_new_name("Part");
-                        while (parts.contains(part_name))
+                        while (p_parts.contains(part_name))
                         {
                             part_name = this->_new_name("Part");
                         }
-                        parts.emplace(part_name, part);
+                        p_parts.emplace(part_name, part);
                         this->m_part_names.emplace(part.get(), part_name);
                     }
                 }
                 this->m_records = text::parse("*Heading\nTorchFEA static analysis\n"
                                               "** Coordinates and constants use the model's original units.\n"
                                               "*Preprint,echo=NO,model=NO,history=NO,contact=NO\n");
-                for (const auto &[name, part] : parts)
+                for (const auto &[name, part] : p_parts)
                 {
                     this->_part(name, *part);
                 }
@@ -340,7 +340,7 @@ namespace torchfea::inp
                 auto &assembly = this->m_records.emplace<Assembly>("Assembly");
                 for (const auto &[name, inputs] : this->m_definition.m_instances)
                 {
-                    const auto &parameters = *inputs.second;
+                    const auto parameters = this->m_controller.get_assembly().get_instance(name).get_parameters();
                     const auto translation = parameters.m_translation.defined()
                                                  ? numeric(parameters.m_translation)
                                                  : torch::zeros({3}, torch::kDouble);
@@ -369,7 +369,7 @@ namespace torchfea::inp
                 {
                     const auto label = static_cast<int64_t>(coordinates.size()) + 1;
                     this->m_point_labels.emplace(name, label);
-                    coordinates.push_back(numeric(inputs.second->m_node).reshape({3}));
+                    coordinates.push_back(numeric(this->m_controller.get_assembly().get_reference_point(name).get_parameters().m_node).reshape({3}));
                 }
                 if (!coordinates.empty())
                 {
@@ -483,7 +483,8 @@ namespace torchfea::inp
         };
     }  // namespace
 
-    RecordList export_controller(const FEAController &p_controller, const bool p_nlgeom,
+    RecordList export_controller(const FEAController &p_controller,
+                                 const std::map<std::string, std::shared_ptr<torchfea::Part>> &p_parts, const bool p_nlgeom,
                                  const double p_initial_increment, const double p_minimum_increment,
                                  const double p_maximum_increment, const int64_t p_maximum_increments,
                                  const bool p_native_interactions)
@@ -497,6 +498,6 @@ namespace torchfea::inp
         defaults.m_maximum_increment = p_maximum_increment;
         TORCH_CHECK(p_maximum_increments > 0, "maximum_increments must be positive.");
         const StaticImplicitSolver validation(defaults);
-        return ControllerToInp(p_controller, p_nlgeom, defaults, p_maximum_increments).build();
+        return ControllerToInp(p_controller, p_nlgeom, defaults, p_maximum_increments).build(p_parts);
     }
 }  // namespace torchfea::inp

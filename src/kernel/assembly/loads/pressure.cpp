@@ -34,10 +34,11 @@ namespace torchfea
             return torch::stack({zero, -z, y, z, zero, -x, -y, x, zero}, 1).reshape({-1, 3, 3});
         }
     }  // namespace
-    std::unique_ptr<BaseLoadRuntime> PressureDefinition::build(const AssemblyRuntime &p_runtime) const
+    std::unique_ptr<BaseLoad> PressureDefinition::create_component() const
     {
-        return std::make_unique<PressureRuntime>(*this, PressureParameters{}, p_runtime);
+        return std::make_unique<Pressure>(*this, PressureParameters{});
     }
+
     std::vector<std::shared_ptr<const SurfaceRuntime>> PressureRuntime::get_surfaces() const
     {
         return this->m_surfaces_runtimes;

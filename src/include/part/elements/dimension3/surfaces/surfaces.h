@@ -17,8 +17,7 @@ namespace torchfea
     /// Prepares the interpolation groups of one named surface in T3, T6, Q4 and Q8 order.
     ///
     /// @param[in] p_faces Part-local face connectivity in Abaqus winding order.
-    /// @param[in] p_nodes Reference coordinates [node,3] on the calculation device.
-    /// @return One runtime for each interpolation type present in the selection.
-    std::vector<std::shared_ptr<const SurfaceRuntime>>
-    create_surface_runtimes(std::vector<std::vector<int64_t>> p_faces, const torch::Tensor &p_nodes);
+    /// @return One surface model for each interpolation type present in the selection.
+    std::vector<std::shared_ptr<BaseSurface>>
+    create_surfaces(std::vector<std::vector<int64_t>> p_faces);
 }  // namespace torchfea

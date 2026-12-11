@@ -11,8 +11,7 @@ namespace torchfea::inp
     ///
     /// @param[in] p_content Parsed source document, including part, assembly and step records.
     /// @param[in] p_create_instance Imports assembly conditions when true; otherwise registers only parts.
-    /// @param[in] p_device Calculation device for prepared runtimes.
-    /// @return Controller owning imported parts, assembly and an unconfigured default solver.
-    std::unique_ptr<FEAController> import_controller(const RecordList &p_content, bool p_create_instance,
-                                                     torch::Device p_device);
+
+    /// @return Controller owning the assembly with its imported parts and an unconfigured default solver.
+    std::unique_ptr<FEAController> import_controller(const RecordList &p_content, bool p_create_instance);
 }  // namespace torchfea::inp

@@ -12,11 +12,10 @@ namespace torchfea
     /// Persistent target definition and factory for one load type.
     struct LoadDefinition : ComponentDefinition
     {
-        /// Prepares standalone load calculations for the selected assembly geometry.
+        /// Constructs the CPU model for this assembly definition.
         ///
-        /// @param[in] p_runtime Assembly providing prepared instances and coordinate offsets.
-        /// @return Independently owned load runtime, ready to receive work-condition inputs.
-        virtual std::unique_ptr<BaseLoadRuntime> build(const AssemblyRuntime &p_runtime) const = 0;
+        /// @return Model owned by the assembly across device preparations.
+        virtual std::unique_ptr<BaseLoad> create_component() const = 0;
     };
 
     /// Heterogeneous base of a work condition's continuous inputs.
@@ -50,19 +49,19 @@ namespace torchfea
     };
 
     /// Load model inputs preparing standalone numerical runtimes.
-    class BaseLoad : public AssemblyComponent
+    class BaseLoad : public AssemblyComponent<BaseLoadRuntime>
     {
     public:
         /// Borrows the prepared load calculations for runtime ownership transfer.
         ///
         /// @param[in] p_device Calculation device, CPU by default.
-        /// @return Mutable runtime borrowed until model destruction.
+        /// @return Mutable runtime borrowed until the next build on this device or model destruction.
         virtual BaseLoadRuntime &get_runtime(torch::Device p_device = torch::kCPU) = 0;
 
         /// Borrows the load calculations without accessing model inputs.
         ///
         /// @param[in] p_device Calculation device, CPU by default.
-        /// @return Read-only runtime borrowed until model destruction.
+        /// @return Read-only runtime borrowed until the next build on this device or model destruction.
         virtual const BaseLoadRuntime &get_runtime(torch::Device p_device = torch::kCPU) const = 0;
     };
 }  // namespace torchfea

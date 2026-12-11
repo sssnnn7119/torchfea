@@ -3,7 +3,11 @@
 #include <ATen/core/grad_mode.h>
 #include <torch/types.h>
 
+#include <functional>
+#include <memory>
 #include <optional>
+#include <unordered_set>
+#include <vector>
 #include <utility>
 #include <unordered_map>
 #include <c10/core/impl/VirtualGuardImpl.h>
@@ -12,24 +16,11 @@ namespace torchfea
 {
     class AssemblyRuntime;
 
-    /// Retrieves the calculation device of an assembly being prepared.
-    ///
-    /// @param[in] p_context Source assembly runtime.
-    /// @return Concrete calculation device.
-    torch::Device assembly_device(const AssemblyRuntime &p_context);
-
-    /// Resolves geometry for one component device, including an assembly currently under construction.
-    ///
-    /// @param[in] p_context Source assembly runtime.
-    /// @param[in] p_device Registered component device.
-    /// @return Assembly runtime supplying geometry on the specified device.
-    const AssemblyRuntime &assembly_context(const AssemblyRuntime &p_context, torch::Device p_device);
-
     /// Resolves aliases before using a device as a runtime registry key.
     ///
     /// @param[in] p_device Requested calculation device.
     /// @return CPU or an accelerator with a concrete device index.
-    inline torch::Device runtime_device(torch::Device p_device)
+    inline torch::Device resolve_device(torch::Device p_device)
     {
         if (p_device.is_cpu())
         {
@@ -119,6 +110,74 @@ namespace torchfea
     {
     };
 
+    /// Groups device-slot replacements made while preparing one runtime tree.
+    class RuntimeBuild final
+    {
+    public:
+        /// Starts a build with empty dependency and rollback records.
+        RuntimeBuild() = default;
+
+        /// Keeps rollback records within their originating build.
+        RuntimeBuild(const RuntimeBuild &) = delete;
+
+        /// Keeps rollback records within their originating build.
+        RuntimeBuild &operator=(const RuntimeBuild &) = delete;
+
+        /// Restores replaced slots if preparation ended before commit.
+        ~RuntimeBuild()
+        {
+            for (auto it = this->m_undo.rbegin(); it != this->m_undo.rend(); ++it)
+            {
+                (*it)();
+            }
+        }
+
+        /// Checks whether this build has already prepared a shared dependency.
+        ///
+        /// @param[in] p_runtime Snapshot currently registered by its model.
+        /// @return True for snapshots constructed during this build.
+        bool contains(const std::shared_ptr<const Runtime> &p_runtime) const
+        {
+            return this->m_prepared.contains(p_runtime);
+        }
+
+        /// Links a newly prepared snapshot and records the previous slot for rollback.
+        ///
+        /// @param[in,out] p_slots Device slots of the owning model.
+        /// @param[in] p_runtime Fresh calculation snapshot.
+        template <class R>
+        void link(std::unordered_map<torch::Device, std::shared_ptr<R>> &p_slots, std::shared_ptr<R> p_runtime)
+        {
+            const auto device = p_runtime->get_device();
+            const auto found = p_slots.find(device);
+            const auto previous = found == p_slots.end() ? nullptr : found->second;
+            this->m_prepared.insert(p_runtime);
+            this->m_undo.emplace_back([&p_slots, device, previous]
+            {
+                if (previous)
+                {
+                    p_slots.at(device) = previous;
+                }
+                else
+                {
+                    p_slots.erase(device);
+                }
+            });
+            p_slots.insert_or_assign(device, std::move(p_runtime));
+        }
+
+        /// Accepts all links after the requested device trees have been prepared.
+        void commit() noexcept
+        {
+            this->m_undo.clear();
+            this->m_prepared.clear();
+        }
+
+    private:
+        std::vector<std::function<void()>> m_undo; ///< Slot restorations in construction order.
+        std::unordered_set<std::shared_ptr<const Runtime>> m_prepared; ///< Dependencies created in this build.
+    };
+
     /// Shared protocol for editing a component and refreshing its runtime.
     class Component
     {
@@ -126,15 +185,13 @@ namespace torchfea
         /// Releases the component and its owned resources.
         virtual ~Component() = default;
 
+        /// Releases every device snapshot owned by this model and its dependencies.
+        virtual void clear_runtimes() = 0;
+
         /// Provides the current topology and referenced component names.
         ///
         /// @return Persistent topology and references.
         virtual const ComponentDefinition &get_definition() const = 0;
-
-        /// Replaces the definition for the next runtime update.
-        ///
-        /// @param[in,out] p_definition Same concrete definition, transferring owned inputs with std::move.
-        virtual void set_definition(ComponentDefinition &&p_definition) = 0;
 
         /// Stores parameter inputs of the expected type for the next runtime update.
         ///
@@ -143,13 +200,31 @@ namespace torchfea
     };
 
     /// Model component whose calculations resolve named assembly targets.
+    /// @tparam R Runtime protocol shared with the parent assembly.
+    template <class R>
     class AssemblyComponent : public Component
     {
     public:
+        using RuntimeType = R;
+
+        /// Builds this component for the supplied assembly device.
+        ///
+        /// @param[in] p_runtime Assembly geometry and numbering on the target device.
+        /// @return Snapshot shared with the component's device slot.
+        std::shared_ptr<R> build_runtimes(const AssemblyRuntime &p_runtime)
+        {
+            RuntimeBuild build;
+            auto runtime = this->build_runtimes(p_runtime, build);
+            build.commit();
+            return runtime;
+        }
+
         /// Refreshes geometry, named references and caches for this component.
         ///
         /// @param[in] p_runtime Current runtime resolving named targets.
-        virtual void build_runtimes(const AssemblyRuntime &p_runtime) = 0;
+        /// @param[in,out] p_build Current hierarchy preparation.
+        /// @return Snapshot linked into the parent runtime.
+        virtual std::shared_ptr<R> build_runtimes(const AssemblyRuntime &p_runtime, RuntimeBuild &p_build) = 0;
     };
 
     /// Owns a definition, tensor-only parameter record and component-local runtime.
@@ -178,16 +253,6 @@ namespace torchfea
             return this->m_definition;
         }
 
-        /// Replaces the definition for the next runtime update.
-        ///
-        /// @param[in,out] p_definition Same concrete definition, transferring owned inputs with std::move.
-        void set_definition(ComponentDefinition &&p_definition) final
-        {
-            auto *definition = dynamic_cast<D *>(&p_definition);
-            TORCH_CHECK(definition, "Unexpected component definition type.");
-            this->m_definition = std::move(*definition);
-        }
-
         /// Copies the current parameter record for external queries.
         ///
         /// @return Parameter record with independent CPU tensor storage and preserved autograd history.
@@ -206,61 +271,64 @@ namespace torchfea
             this->m_parameters = parameters->clone();
         }
 
-        /// Borrows the runtime slot for preparation or ownership transfer.
+        /// Borrows the model's current runtime until the next build on this device.
         ///
         /// @param[in] p_device Calculation device, CPU by default.
         /// @return Mutable slot for the specified device.
         virtual R &get_runtime(torch::Device p_device = torch::kCPU) final
         {
-            return this->m_runtimes.at(runtime_device(p_device));
+            return *this->m_runtimes.at(resolve_device(p_device));
         }
 
-        /// Retrieves a previously prepared snapshot for a specific device.
+        /// Borrows a read-only runtime until the next build on this device.
         ///
         /// @param[in] p_device Calculation device, CPU by default.
         /// @return Read-only slot for the specified device.
         virtual const R &get_runtime(torch::Device p_device = torch::kCPU) const final
         {
-            return this->m_runtimes.at(runtime_device(p_device));
+            return *this->m_runtimes.at(resolve_device(p_device));
+        }
+
+        /// Releases all snapshots registered by this model.
+        void clear_runtimes() override
+        {
+            this->m_runtimes.clear();
+        }
+
+        /// Retains a device snapshot across subsequent rebuilds.
+        ///
+        /// @param[in] p_device Prepared calculation device.
+        /// @return Shared read-only snapshot.
+        std::shared_ptr<const R> get_shared_runtime(torch::Device p_device = torch::kCPU) const
+        {
+            return this->m_runtimes.at(resolve_device(p_device));
         }
 
     protected:
-        /// Prepares all existing slots and an optional additional device before publishing any changes.
+        /// Finds a dependency already constructed within this preparation.
         ///
-        /// @tparam Prepare Callable producing one complete runtime for the requested device.
-        /// @param[in] p_device Optional additional device. The first update defaults to CPU.
-        /// @param[in] p_prepare Builds a snapshot from the model inputs and device-specific context.
-        template <class Prepare>
-        void _build_runtimes(std::optional<torch::Device> p_device, Prepare p_prepare)
+        /// @param[in] p_device Concrete device being prepared.
+        /// @param[in] p_build Current hierarchy preparation.
+        /// @return Shared snapshot or an empty pointer on the first visit.
+        std::shared_ptr<R> _built_runtime(torch::Device p_device, const RuntimeBuild &p_build) const
         {
-            std::unordered_map<torch::Device, R> prepared;
-            for (const auto &[device, slot] : this->m_runtimes)
+            const auto found = this->m_runtimes.find(p_device);
+            if (found != this->m_runtimes.end() && p_build.contains(found->second))
             {
-                prepared.emplace(device, p_prepare(device));
+                return found->second;
             }
-            if (p_device || prepared.empty())
-            {
-                const auto device = runtime_device(p_device.value_or(torch::kCPU));
-                if (!prepared.contains(device))
-                {
-                    prepared.emplace(device, p_prepare(device));
-                }
-            }
-            // Transfer new map nodes first, then replace existing values at their stable addresses.
-            this->m_runtimes.merge(prepared);
-            for (auto &[device, slot] : prepared)
-            {
-                this->m_runtimes.at(device) = std::move(slot);
-            }
+            return {};
         }
 
-        /// Publishes a dependency prepared for one assembly device.
+        /// Records a completed runtime in the model's device map.
         ///
-        /// @param[in] p_device Assembly device being rebuilt.
-        /// @param[in] p_slot Fresh snapshot for that device.
-        void _publish_runtime(torch::Device p_device, R p_slot)
+        /// @param[in,out] p_build Current hierarchy preparation.
+        /// @param[in] p_runtime Fresh snapshot to share with the parent.
+        /// @return The same snapshot stored by the model.
+        std::shared_ptr<R> _link_runtime(RuntimeBuild &p_build, std::shared_ptr<R> p_runtime)
         {
-            this->m_runtimes.insert_or_assign(p_device, std::move(p_slot));
+            p_build.link(this->m_runtimes, p_runtime);
+            return p_runtime;
         }
 
         /// Borrows model inputs while preparing runtime copies or derived caches.
@@ -272,9 +340,9 @@ namespace torchfea
         }
 
     private:
-        D m_definition;                                  ///< Persistent topology and references.
+        const D m_definition;                                  ///< Persistent topology and references.
         P m_parameters;                                  ///< Tensor-only inputs with independent, graph-connected CPU storage.
-        std::unordered_map<torch::Device, R> m_runtimes; ///< Calculation caches indexed by device.
+        std::unordered_map<torch::Device, std::shared_ptr<R>> m_runtimes; ///< Calculation caches indexed by device.
     };
 
     /// Components that prepare their runtime from named assembly dependencies.
@@ -282,21 +350,24 @@ namespace torchfea
     /// @tparam P Tensor-only parameters.
     /// @tparam R Calculation runtime.
     /// @tparam B Assembly component category.
-    template <class D, class P, class R, class B = AssemblyComponent>
+    template <class D, class P, class R, class B = AssemblyComponent<R>>
     class TypedAssemblyComponent : public TypedComponent<D, P, R, B>
     {
     public:
         using TypedComponent<D, P, R, B>::TypedComponent;
 
-        /// Refreshes all registered devices and includes the supplied assembly's device.
+        using B::build_runtimes;
+
+        /// Builds this model's runtime from its inputs and the parent's device-local geometry.
         ///
-        /// @param[in] p_runtime Assembly context providing device-specific geometry.
-        void build_runtimes(const AssemblyRuntime &p_runtime) final
+        /// @param[in] p_runtime Parent resolving target names and coordinate ranges.
+        /// @param[in,out] p_build Current hierarchy preparation.
+        /// @return Shared runtime registered by both model and parent.
+        std::shared_ptr<typename B::RuntimeType> build_runtimes(const AssemblyRuntime &p_runtime,
+                                                                RuntimeBuild &p_build) final
         {
-            this->_build_runtimes(assembly_device(p_runtime), [&](torch::Device device)
-                                   {
-                const auto &context = assembly_context(p_runtime, device);
-                return R(this->get_definition(), this->_get_parameters(), context); });
+            return this->_link_runtime(p_build, std::make_shared<R>(this->get_definition(),
+                                                                    this->_get_parameters(), p_runtime));
         }
     };
 } // namespace torchfea

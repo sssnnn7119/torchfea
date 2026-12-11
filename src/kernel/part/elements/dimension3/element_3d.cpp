@@ -1,7 +1,6 @@
 #include "part/elements/dimension3/element_3d.h"
 
-#include "part/elements/materials/linear_elastic.h"
-#include "part/elements/materials/neo_hookean.h"
+#include "part/elements/materials/base.h"
 
 #include <c10/util/ArrayRef.h>
 
@@ -16,7 +15,8 @@ namespace torchfea
 {
     Element3D::Element3D(ElementDefinition p_definition, const SolidQuadrature &p_quadrature,
                          const EmptyParameters &p_parameters)
-        : TypedComponent(std::move(p_definition), p_parameters), m_rule(p_quadrature)
+        : TypedComponent(std::move(p_definition), p_parameters), m_rule{p_quadrature.m_derivatives.defined() ? p_quadrature.m_derivatives.cpu() : torch::Tensor{},
+                 p_quadrature.m_weights.defined() ? p_quadrature.m_weights.cpu() : torch::Tensor{}}
     {
     }
     const SolidQuadrature &Element3D::quadrature() const
@@ -42,38 +42,21 @@ namespace torchfea
         const at::AutoGradMode guard(true);
         return this->m_weights.clone();
     }
-    std::shared_ptr<const BaseElementRuntime>
-    Element3D::create_runtime(const torch::Tensor &p_nodes, std::shared_ptr<const MaterialsBaseRuntime> &p_material) const
+    std::shared_ptr<const BaseElementRuntime> Element3D::build_runtimes(const torch::Tensor &p_nodes,
+                                                                        const int64_t p_offset, RuntimeBuild &p_build)
     {
-        return std::make_shared<Element3DRuntime>(*this, p_nodes, p_material);
+        const auto &model = this->get_definition().m_material;
+        TORCH_CHECK(model, "Invalid solid element material.");
+        auto material = model->build_runtimes(p_nodes.device(), p_build);
+        return this->_link_runtime(p_build, std::make_shared<Element3DRuntime>(*this, p_nodes, p_offset, std::move(material)));
     }
-    void Element3D::build_runtimes(const torch::Tensor &p_nodes, const int64_t p_offset)
-    {
-        this->_build_runtimes(p_nodes.device(), [&](torch::Device device)
-        {
-            return Element3DRuntime(*this, p_nodes.to(device), p_offset);
-        });
-    }
-    Element3DRuntime::Element3DRuntime(const Element3D &p_element, const torch::Tensor &p_nodes,
-                                       const int64_t p_offset)
-        : Element3DRuntime(p_element, p_nodes, p_offset, {})
-    {
-    }
-
-    Element3DRuntime::Element3DRuntime(const Element3D &p_element, const torch::Tensor &p_nodes,
-                                       std::shared_ptr<const MaterialsBaseRuntime> &p_material)
-        : Element3DRuntime(p_element, p_nodes, 0, p_material)
-    {
-        p_material = this->m_material_runtime;
-    }
-
     Element3DRuntime::Element3DRuntime(const Element3D &p_element, const torch::Tensor &p_nodes,
                                        const int64_t p_offset, std::shared_ptr<const MaterialsBaseRuntime> p_material)
         : m_material_runtime(std::move(p_material))
     {
         const auto &definition = p_element.get_definition();
         const auto &rule = p_element.quadrature();
-        TORCH_CHECK(definition.m_material, "Invalid solid element material.");
+        TORCH_CHECK(this->m_material_runtime, "Invalid solid element material.");
         TORCH_CHECK(definition.m_element_labels.size() == definition.m_elems.size(),
                     "Each solid connectivity row requires one element label.");
         const auto node_count = rule.m_derivatives.size(1);
@@ -104,21 +87,7 @@ namespace torchfea
         this->m_gradients = torch::einsum("qaj,eqji->eqai", {derivatives, torch::linalg_inv(jacobian)});
         this->m_weights = det * weights;
         this->m_device = p_nodes.device();
-        if (!this->m_material_runtime)
-        {
-            if (const auto linear = std::dynamic_pointer_cast<const LinearElastic>(definition.m_material))
-            {
-                this->m_material_runtime = std::make_shared<LinearElasticRuntime>(linear->get_parameters(), this->m_device);
-            }
-            else if (const auto neo = std::dynamic_pointer_cast<const NeoHookean>(definition.m_material))
-            {
-                this->m_material_runtime = std::make_shared<NeoHookeanRuntime>(neo->get_parameters(), this->m_device);
-            }
-            else
-            {
-                TORCH_CHECK(false, "Unsupported constitutive model for a solid element.");
-            }
-        }
+
     }
     int64_t Element3DRuntime::get_num_elements() const
     {

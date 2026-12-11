@@ -4,13 +4,13 @@
 
 namespace torchfea
 {
-    std::unique_ptr<BaseConstraintRuntime> CoupleDefinition::build(const ComponentParameters &p_parameters,
-                                                                   const AssemblyRuntime &p_runtime) const
+    std::unique_ptr<BaseConstraint> CoupleDefinition::create_component(const ComponentParameters &p_parameters) const
     {
         const auto *parameters = dynamic_cast<const EmptyParameters *>(&p_parameters);
         TORCH_CHECK(parameters, "Unexpected component parameter type.");
-        return std::make_unique<CoupleRuntime>(*this, *parameters, p_runtime);
+        return std::make_unique<Couple>(*this, *parameters);
     }
+
     CoupleRuntime::CoupleRuntime(const CoupleDefinition &p_definition, const EmptyParameters &, const AssemblyRuntime &p_runtime)
     {
         const auto &def = p_definition;

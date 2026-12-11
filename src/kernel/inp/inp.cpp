@@ -20,7 +20,7 @@ namespace torchfea::inp
                                    const double p_maximum_increment, const int64_t p_maximum_increments,
                                    const bool p_native_interactions)
     {
-        return FeaInp(export_controller(p_controller, p_nlgeom, p_initial_increment, p_minimum_increment,
+        return FeaInp(export_controller(p_controller, p_controller.get_assembly().m_parts, p_nlgeom, p_initial_increment, p_minimum_increment,
                                         p_maximum_increment, p_maximum_increments, p_native_interactions));
     }
 
@@ -33,10 +33,9 @@ namespace torchfea::inp
         return FeaInp(text::parse(source));
     }
 
-    std::unique_ptr<FEAController> FeaInp::to_controller(const bool p_create_instance,
-                                                         const torch::Device p_device) const
+    std::unique_ptr<FEAController> FeaInp::to_controller(const bool p_create_instance) const
     {
-        return import_controller(this->m_content, p_create_instance, p_device);
+        return import_controller(this->m_content, p_create_instance);
     }
 
     void FeaInp::to_inp(const std::filesystem::path &p_path) const

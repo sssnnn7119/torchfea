@@ -176,7 +176,7 @@ namespace torchfea::inp
         explicit Nodes(torch::Tensor p_labels = torch::empty({0}, torch::kLong),
                        torch::Tensor p_coordinates = torch::empty({0, 3}, torch::kDouble),
                        std::optional<std::string> p_node_set = {})
-            : m_labels(std::move(p_labels)), m_coordinates(std::move(p_coordinates)),
+            : m_labels(p_labels.cpu()), m_coordinates(p_coordinates.cpu()),
               m_node_set(std::move(p_node_set))
         {
         }
@@ -227,8 +227,8 @@ namespace torchfea::inp
                           torch::Tensor p_labels = torch::empty({0}, torch::kLong),
                           torch::Tensor p_connectivity = torch::empty({0, 4}, torch::kLong),
                           std::optional<std::string> p_element_set = {})
-            : m_element_type(std::move(p_element_type)), m_labels(std::move(p_labels)),
-              m_connectivity(std::move(p_connectivity)), m_element_set(std::move(p_element_set))
+            : m_element_type(std::move(p_element_type)), m_labels(p_labels.cpu()),
+              m_connectivity(p_connectivity.cpu()), m_element_set(std::move(p_element_set))
         {
         }
         /// Returns the keyword used in this record header.

@@ -11,40 +11,28 @@
 
 namespace torchfea
 {
-    /// Retains named source parts and owns one assembly with its runtime and one static solver.
+    /// Owns the assembly model and its static solver.
     class FEAController final
     {
     public:
-        /// Takes ownership of model inputs and initializes the single calculation runtime.
+        /// Transfers model inputs to the assembly and initializes its solver.
         ///
         /// @param[in] p_definition Move-only assembly configuration transferred with std::move.
         /// @param[in] p_parts Optional named meshes retained in addition to the parts referenced by
         /// instances; each registered pointer must be valid.
         /// @param[in] p_options Newton and continuation controls for the owned static solver.
-        /// @param[in] p_device Device for the model's reference geometry and assembled coordinates.
-        FEAController(AssemblyDefinition p_definition,
-                      std::map<std::string, std::shared_ptr<Part>> p_parts = {}, StaticOptions p_options = {},
-                      torch::Device p_device = torch::kCPU);
 
-        /// Destroys the solver, then the assembly with its runtime, then the named source parts.
+        FEAController(AssemblyDefinition p_definition,
+                      std::map<std::string, std::shared_ptr<Part>> p_parts = {}, StaticOptions p_options = {});
+
+        /// Destroys the solver before the assembly and its named parts.
         ~FEAController();
 
-        /// Borrows the named part registry for model inspection and conversion.
+        /// Looks up a named part model.
         ///
-        /// @return Registry borrowed for this controller's lifetime.
-        const std::map<std::string, std::shared_ptr<Part>> &get_parts() const;
-
-        /// Looks up a registered source part for model edits.
-        ///
-        /// @param[in] p_name Registered part name; unknown names raise std::out_of_range.
-        /// @return Source part borrowed for this controller's lifetime; refresh the assembly after edits.
-        Part &get_part(const std::string &p_name);
-
-        /// Provides read-only access to a registered source part.
-        ///
-        /// @param[in] p_name Registered part name; unknown names raise std::out_of_range.
-        /// @return Source part borrowed for this controller's lifetime.
-        const Part &get_part(const std::string &p_name) const;
+        /// @param[in] p_name Registered name; unknown names raise std::out_of_range.
+        /// @return Model borrowed from the assembly.
+        Part &get_part(const std::string &p_name) const;
 
         /// Provides access to the controller-owned source assembly for model edits.
         ///
@@ -90,7 +78,6 @@ namespace torchfea
             const std::function<torch::Tensor(const AssemblyRuntime &, const torch::Tensor &)> &p_objective);
 
     private:
-        std::map<std::string, std::shared_ptr<Part>> m_parts; ///< Registered source meshes retained here.
         std::unique_ptr<Assembly> m_assembly;                 ///< Owned model including its inputs and calculation runtime.
         std::unique_ptr<StaticImplicitSolver>
             m_solver; ///< Owned solver destroyed before its borrowed runtime.

@@ -58,7 +58,7 @@ namespace
         material.set_parameters(NeoHookeanParameters(mu * 2, kappa * 2));
         TORCH_CHECK(torch::allclose(runtime.strain_energy_density_C3(deformation).sum(), energy));
         material.build_runtimes();
-        TORCH_CHECK(torch::allclose(runtime.strain_energy_density_C3(deformation).sum(), energy * 2));
+        TORCH_CHECK(torch::allclose(material.get_runtime().strain_energy_density_C3(deformation).sum(), energy * 2));
         TORCH_CHECK(torch::allclose(snapshot.strain_energy_density_C3(deformation).sum(), energy));
         auto query = material.get_parameters();
         query.m_mu.zero_();

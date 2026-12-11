@@ -19,7 +19,7 @@ namespace torchfea
         double m_growth_factor = 1.5;       ///< Step growth after a successful trial.
         int m_maximum_cutbacks = 12;        ///< Maximum cutbacks per work condition.
         std::vector<torch::Device>
-            m_worker_devices;  ///< One device per worker; empty uses one assembly device.
+            m_worker_devices;  ///< One device per worker; empty runs one worker on CPU.
     };
 
     /// Solves the named work-condition tree on the configured assembly devices.
@@ -102,7 +102,7 @@ namespace torchfea
         /// @param[in,out] p_runtime Worker context sharing prepared device geometry.
         /// @param[in] p_index Registered work condition.
         /// @param[in] p_initial Root guess or accepted parent coordinates.
-        /// @return Accepted equilibrium state on the worker device.
+        /// @return Accepted CPU equilibrium state and its execution device.
         StaticResult _solve_step(AssemblyRuntime &p_runtime, size_t p_index, const torch::Tensor &p_initial);
 
         /// Solves the diagonally scaled Newton system.

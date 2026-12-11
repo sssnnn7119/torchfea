@@ -12,13 +12,11 @@ namespace torchfea
     /// Defines a kinematic relation and constructs its private runtime.
     struct ConstraintDefinition : ComponentDefinition
     {
-        /// Prepares standalone kinematic calculations from model inputs.
+        /// Constructs the CPU model for this assembly definition.
         ///
-        /// @param[in] p_parameters Continuous inputs of the concrete constraint type.
-        /// @param[in] p_runtime Assembly providing prepared geometry and coordinate offsets.
-        /// @return Independently owned constraint runtime with resolved kinematics.
-        virtual std::unique_ptr<BaseConstraintRuntime> build(const ComponentParameters &p_parameters,
-                                                             const AssemblyRuntime &p_runtime) const = 0;
+        /// @param[in] p_parameters Input parameters for the concrete model.
+        /// @return Model owned by the assembly across device preparations.
+        virtual std::unique_ptr<BaseConstraint> create_component(const ComponentParameters &p_parameters) const = 0;
     };
 
     /// Reconstructs dependent coordinates and pulls back force and tangent.
@@ -52,19 +50,19 @@ namespace torchfea
     };
 
     /// Constraint inputs preparing independent kinematic calculations.
-    class BaseConstraint : public AssemblyComponent
+    class BaseConstraint : public AssemblyComponent<BaseConstraintRuntime>
     {
     public:
         /// Borrows the prepared kinematics for runtime ownership transfer.
         ///
         /// @param[in] p_device Calculation device, CPU by default.
-        /// @return Mutable runtime borrowed until model destruction.
+        /// @return Mutable runtime borrowed until the next build on this device or model destruction.
         virtual BaseConstraintRuntime &get_runtime(torch::Device p_device = torch::kCPU) = 0;
 
         /// Borrows the prepared kinematics without accessing model inputs.
         ///
         /// @param[in] p_device Calculation device, CPU by default.
-        /// @return Read-only runtime borrowed until model destruction.
+        /// @return Read-only runtime borrowed until the next build on this device or model destruction.
         virtual const BaseConstraintRuntime &get_runtime(torch::Device p_device = torch::kCPU) const = 0;
     };
 }  // namespace torchfea

@@ -574,13 +574,7 @@ namespace torchfea
         {
             throw std::invalid_argument("Expected a sparse COO or CSR tensor");
         }
-        p_matrix = p_matrix.detach().to_sparse_csr();
-        if (p_backend != "cg")
-        {
-            const auto csr = p_matrix.cpu();
-            p_matrix = csr;
-        }
-        this->m_matrix = p_matrix;
+        this->m_matrix = p_matrix.detach().to_sparse_csr().cpu();
         if (p_backend == "cg")
         {
             this->m_backend = Backend::cg;
