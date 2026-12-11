@@ -25,29 +25,24 @@ namespace torchfea
         {
         }
 
-        /// Constructs a fresh unbound calculation component from this definition.
+        /// Prepares standalone prescribed-coordinate calculations from model inputs.
         ///
-        /// @return New independently owned component with unresolved runtime references.
-        std::unique_ptr<BaseBoundary> build() const override;
+        /// @param[in] p_parameters EmptyParameters required by the zero-displacement boundary.
+        /// @param[in] p_runtime Assembly providing coordinate ranges and topology selection.
+        /// @return Owned runtime containing resolved prescribed coordinates.
+        std::unique_ptr<BoundaryRuntime> build(const ComponentParameters &p_parameters,
+                                               const AssemblyRuntime &p_runtime) const override;
         std::string m_instance;             ///< Target instance.
         std::string m_set;                  ///< Target node set.
         std::vector<int64_t> m_components;  ///< Zero-based Cartesian component numbers.
     };
 
-    /// Eliminates prescribed components from the independent coordinate vector.
+    /// Node-set boundary inputs preparing independent prescribed-coordinate calculations.
     class BoundaryCondition final
         : public TypedComponent<BoundaryConditionDefinition, EmptyParameters, BoundaryRuntime, BaseBoundary>
     {
     public:
         using TypedComponent::TypedComponent;
-
-        /// Provides the full-coordinate indices prescribed by this component.
-        ///
-        /// @return Flattened full-coordinate indices of dependent or fixed components, int64.
-        const torch::Tensor &get_output_dofs() const override
-        {
-            return this->_get_runtime().m_indices;
-        }
 
         /// Refreshes geometry, named references and caches for this component.
         ///

@@ -17,31 +17,36 @@ namespace torchfea
         torch::Tensor m_weights;      ///< Natural quadrature weights [q].
     };
 
-    /// Instance-local integration geometry for one solid block.
-    struct Element3DRuntime
+    /// Standalone three-dimensional integration geometry, energy, force and tangent calculations.
+    class Element3DRuntime final : public BaseElementRuntime
     {
+    public:
         SolidQuadrature m_quadrature;     ///< Natural-coordinate integration rule for this block.
         torch::Tensor m_jacobian;         ///< Reference maps [element,q,3,3].
         torch::Tensor m_indices;          ///< Global displacement indices [element,node,3].
         torch::Tensor m_tangent_indices;  ///< Cached full COO tangent indices [2,nnz].
         torch::Tensor m_gradients;        ///< Spatial shape gradients [element,q,node,3].
         torch::Tensor m_weights;          ///< Reference-volume weights [element,q].
-        std::shared_ptr<const MaterialsBase> m_material;  ///< Constitutive model for this block.
-    };
+        std::shared_ptr<const MaterialsBaseRuntime> m_material;  ///< Independent constitutive calculations.
 
-    /// Three-dimensional isoparametric solid owning its integration geometry and constitutive runtime.
-    class Element3D : public TypedComponent<ElementDefinition, EmptyParameters, Element3DRuntime, BaseElement>
-    {
-    public:
-        using TypedComponent::TypedComponent;
-
-        /// Creates a calculation component using an existing natural integration rule.
+        /// Counts the prepared elements in this block.
         ///
-        /// @param[in] p_definition Connectivity and material of the source element block.
-        /// @param[in] p_quadrature Read-only natural integration rule retained by tensor handles.
-        /// @param[in] p_parameters Independent continuous inputs of this element block.
-        Element3D(ElementDefinition p_definition, const SolidQuadrature &p_quadrature,
-                  const EmptyParameters &p_parameters = {});
+        /// @return Number of element rows in the runtime index tensor.
+        int64_t get_num_elements() const override;
+
+        /// Counts the interpolation nodes used by each prepared element.
+        ///
+        /// @return Node count from the runtime index tensor.
+        int64_t get_num_nodes_per_element() const override;
+
+        /// Prepares standalone element geometry, indexing and constitutive calculations.
+        ///
+        /// @param[in] p_definition Source connectivity and material selection, read during preparation.
+        /// @param[in] p_quadrature Fixed natural-coordinate integration rule.
+        /// @param[in] p_nodes Prepared reference coordinates [node,3] on the calculation device.
+        /// @param[in] p_offset Start of this block's coordinate owner in the full displacement vector.
+        void update(const ElementDefinition &p_definition, const SolidQuadrature &p_quadrature,
+                    const torch::Tensor &p_nodes, int64_t p_offset);
 
         /// Copies the cached reference isoparametric mapping Jacobians.
         ///
@@ -57,22 +62,6 @@ namespace torchfea
         ///
         /// @return Independent graph-connected reference-volume weights [element,q].
         torch::Tensor get_weights() const;
-
-        /// Provides the natural-coordinate integration rule for this solid type.
-        ///
-        /// @return Natural-coordinate integration rule.
-        virtual const SolidQuadrature &quadrature() const;
-
-        /// Provides the original Abaqus face topology for a concrete solid type.
-        ///
-        /// @return Read-only local node rows in zero-based face order, borrowed from static type data.
-        std::span<const std::span<const int64_t>> get_surface_nodes() const override;
-
-        /// Refreshes geometry, named references and caches for this component.
-        ///
-        /// @param[in] p_nodes Reference coordinates [node,3].
-        /// @param[in] p_offset Start of this instance in the full displacement vector.
-        void update(const torch::Tensor &p_nodes, int64_t p_offset) override;
 
         /// Updates the independent-coordinate requirements of this component.
         ///
@@ -96,6 +85,51 @@ namespace torchfea
         /// @param[in] p_rgc Full displacement vector.
         /// @return Internal force and consistent tangent.
         ForceAndTangent get_force_and_tangent(const torch::Tensor &p_rgc) const override;
+
+    private:
+        /// Evaluates deformation gradients using the current full displacements.
+        ///
+        /// @param[in] p_rgc Full displacement vector.
+        /// @return Deformation gradients [element,q,3,3].
+        torch::Tensor _deformation(const torch::Tensor &p_rgc) const;
+
+        /// Evaluates force and the optional consistent tangent at one configuration.
+        ///
+        /// @param[in] p_rgc Full displacement vector.
+        /// @param[in] p_tangent Whether to evaluate the consistent tangent.
+        /// @return Internal force and optional tangent from the same state.
+        ForceAndTangent _evaluate(const torch::Tensor &p_rgc, bool p_tangent) const;
+    };
+
+    /// Three-dimensional element inputs and fixed interpolation metadata preparing a calculation runtime.
+    class Element3D : public TypedComponent<ElementDefinition, EmptyParameters, Element3DRuntime, BaseElement>
+    {
+    public:
+        using TypedComponent::TypedComponent;
+
+        /// Creates a calculation component using an existing natural integration rule.
+        ///
+        /// @param[in] p_definition Connectivity and material of the source element block.
+        /// @param[in] p_quadrature Read-only natural integration rule retained by tensor handles.
+        /// @param[in] p_parameters Independent continuous inputs of this element block.
+        Element3D(ElementDefinition p_definition, const SolidQuadrature &p_quadrature,
+                  const EmptyParameters &p_parameters = {});
+
+        /// Provides the natural-coordinate integration rule for this solid type.
+        ///
+        /// @return Natural-coordinate integration rule.
+        virtual const SolidQuadrature &quadrature() const;
+
+        /// Provides the original Abaqus face topology for a concrete solid type.
+        ///
+        /// @return Read-only local node rows in zero-based face order, borrowed from static type data.
+        std::span<const std::span<const int64_t>> get_surface_nodes() const override;
+
+        /// Refreshes geometry, named references and caches for this component.
+        ///
+        /// @param[in] p_nodes Reference coordinates [node,3].
+        /// @param[in] p_offset Start of this instance in the full displacement vector.
+        void update(const torch::Tensor &p_nodes, int64_t p_offset) override;
 
     protected:
         /// Evaluates the original polynomial derivatives at fixed natural integration points.
@@ -172,19 +206,5 @@ namespace torchfea
         /// @return Independently stored CPU float64 derivatives and weights for runtime calculations.
         static SolidQuadrature make_rule(std::span<const double> p_derivatives, int64_t p_node_count,
                                          std::span<const double> p_weights);
-
-    private:
-        /// Evaluates deformation gradients using the current full displacements.
-        ///
-        /// @param[in] p_rgc Full displacement vector.
-        /// @return Deformation gradients [element,q,3,3].
-        torch::Tensor _deformation(const torch::Tensor &p_rgc) const;
-
-        /// Evaluates force and the optional consistent tangent at one configuration.
-        ///
-        /// @param[in] p_rgc Full displacement vector.
-        /// @param[in] p_tangent Whether to evaluate the consistent tangent.
-        /// @return Internal force and optional tangent from the same state.
-        ForceAndTangent _evaluate(const torch::Tensor &p_rgc, bool p_tangent) const;
     };
 }  // namespace torchfea

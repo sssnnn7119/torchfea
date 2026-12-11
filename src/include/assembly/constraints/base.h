@@ -7,18 +7,22 @@
 namespace torchfea
 {
     class BaseConstraint;
+    class BaseConstraintRuntime;
 
     /// Defines a kinematic relation and constructs its private runtime.
     struct ConstraintDefinition : ComponentDefinition
     {
-        /// Constructs a fresh unbound calculation component from this definition.
+        /// Prepares standalone kinematic calculations from model inputs.
         ///
-        /// @return A new unbound constraint.
-        virtual std::unique_ptr<BaseConstraint> build() const = 0;
+        /// @param[in] p_parameters Continuous inputs of the concrete constraint type.
+        /// @param[in] p_runtime Assembly providing prepared geometry and coordinate offsets.
+        /// @return Independently owned constraint runtime with resolved kinematics.
+        virtual std::unique_ptr<BaseConstraintRuntime> build(const ComponentParameters &p_parameters,
+                                                             const AssemblyRuntime &p_runtime) const = 0;
     };
 
     /// Reconstructs dependent coordinates and pulls back force and tangent.
-    class BaseConstraint : public Component
+    class BaseConstraintRuntime : public ComponentRuntime
     {
     public:
         /// Provides the full-coordinate indices read by the kinematic relation.
@@ -45,5 +49,20 @@ namespace torchfea
         /// @param[in,out] p_values Full COO tangent coefficients, undefined for force only.
         virtual void modify_R_K(const torch::Tensor &p_rgc, torch::Tensor &p_force, torch::Tensor &p_indices,
                                 torch::Tensor &p_values) const = 0;
+    };
+
+    /// Constraint inputs preparing independent kinematic calculations.
+    class BaseConstraint : public Component
+    {
+    public:
+        /// Borrows the prepared kinematics for runtime ownership transfer.
+        ///
+        /// @return Mutable runtime borrowed until model destruction.
+        virtual BaseConstraintRuntime &get_runtime() = 0;
+
+        /// Borrows the prepared kinematics without accessing model inputs.
+        ///
+        /// @return Read-only runtime borrowed until model destruction.
+        virtual const BaseConstraintRuntime &get_runtime() const = 0;
     };
 }  // namespace torchfea

@@ -19,33 +19,42 @@ namespace torchfea
             return {young_modulus * nu / ((1 + nu) * (1 - 2 * nu)), young_modulus / (2 * (1 + nu))};
         }
     }  // namespace
-    std::shared_ptr<const MaterialsBase> LinearElastic::build_runtime(const torch::Device p_device) const
+    std::shared_ptr<const MaterialsBaseRuntime>
+    LinearElastic::build_runtime(const torch::Device p_device) const
     {
         auto material = std::make_shared<LinearElastic>(this->get_definition(), this->_get_parameters());
         material->update(p_device);
-        return material;
+        return std::make_shared<LinearElasticRuntime>(std::move(material->get_runtime()));
     }
     void LinearElastic::update(const std::optional<torch::Device> p_device)
     {
+        this->get_runtime().update(this->_get_parameters(), p_device);
+    }
+    void LinearElasticRuntime::update(const LinearElasticParameters &p_parameters,
+                                      const std::optional<torch::Device> p_device)
+    {
         const at::AutoGradMode guard(true);
-        const auto &parameters = this->_get_parameters();
+        const auto &parameters = p_parameters;
         TORCH_CHECK(parameters.m_E.defined() && parameters.m_E.is_floating_point() &&
                         parameters.m_nu.defined() && parameters.m_nu.is_floating_point(),
                     "Elastic constants must be floating tensors.");
         const auto device = p_device.value_or(parameters.m_E.device());
-        this->_get_runtime() = {parameters.m_E.to(device).clone(), parameters.m_nu.to(device).clone()};
+        LinearElasticRuntime runtime;
+        runtime.m_E = parameters.m_E.to(device).clone();
+        runtime.m_nu = parameters.m_nu.to(device).clone();
+        *this = std::move(runtime);
     }
-    torch::Tensor LinearElastic::strain_energy_density_C3(const torch::Tensor &p_F) const
+    torch::Tensor LinearElasticRuntime::strain_energy_density_C3(const torch::Tensor &p_F) const
     {
-        const auto [lambda, mu] = lame(this->_get_runtime(), p_F);
+        const auto [lambda, mu] = lame(*this, p_F);
         const auto strain = (p_F.transpose(-2, -1).matmul(p_F) - torch::eye(3, p_F.options())) * .5;
         const auto trace = strain.diagonal(0, -2, -1).sum(-1);
         return .5 * lambda * trace.square() + mu * strain.square().sum({-2, -1});
     }
     std::pair<torch::Tensor, torch::Tensor>
-    LinearElastic::material_Constitutive_C3(const torch::Tensor &p_F, const bool p_tangent) const
+    LinearElasticRuntime::material_Constitutive_C3(const torch::Tensor &p_F, const bool p_tangent) const
     {
-        const auto [lambda, mu] = lame(this->_get_runtime(), p_F);
+        const auto [lambda, mu] = lame(*this, p_F);
         const auto identity = torch::eye(3, p_F.options());
         const auto strain = (p_F.transpose(-2, -1).matmul(p_F) - identity) * .5;
         const auto second_piola =

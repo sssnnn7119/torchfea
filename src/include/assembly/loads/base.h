@@ -7,14 +7,16 @@
 namespace torchfea
 {
     class BaseLoad;
+    class BaseLoadRuntime;
 
     /// Persistent target definition and factory for one load type.
     struct LoadDefinition : ComponentDefinition
     {
-        /// Constructs a fresh unbound calculation component from this definition.
+        /// Prepares standalone load calculations for the selected assembly geometry.
         ///
-        /// @return Fresh load with independent runtime storage.
-        virtual std::unique_ptr<BaseLoad> build() const = 0;
+        /// @param[in] p_runtime Assembly providing prepared instances and coordinate offsets.
+        /// @return Independently owned load runtime, ready to receive work-condition inputs.
+        virtual std::unique_ptr<BaseLoadRuntime> build(const AssemblyRuntime &p_runtime) const = 0;
     };
 
     /// Heterogeneous base of a work condition's continuous inputs.
@@ -22,12 +24,10 @@ namespace torchfea
     {
     };
 
-    /// External energy provider applying its own continuation rule.
-    class BaseLoad : public EnergyProvider
+    /// Standalone external contributions and continuation rules of one prepared load.
+    class BaseLoadRuntime : public EnergyProvider
     {
     public:
-        using EnergyProvider::update;
-
         /// Copies one work condition's inputs into the prepared load runtime.
         ///
         /// @param[in] p_parameters Current interpolated load inputs, copied with their input graphs.
@@ -42,5 +42,20 @@ namespace torchfea
         virtual std::shared_ptr<const LoadParameters> interpolate_parameters(const LoadParameters *p_start,
                                                                              const LoadParameters &p_target,
                                                                              double p_alpha) const = 0;
+    };
+
+    /// Load model inputs preparing standalone numerical runtimes.
+    class BaseLoad : public Component
+    {
+    public:
+        /// Borrows the prepared load calculations for runtime ownership transfer.
+        ///
+        /// @return Mutable runtime borrowed until model destruction.
+        virtual BaseLoadRuntime &get_runtime() = 0;
+
+        /// Borrows the load calculations without accessing model inputs.
+        ///
+        /// @return Read-only runtime borrowed until model destruction.
+        virtual const BaseLoadRuntime &get_runtime() const = 0;
     };
 }  // namespace torchfea

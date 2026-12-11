@@ -1,16 +1,24 @@
 #include "assembly/constraints/couple.h"
-#include "assembly/assembly_runtime.h"
+#include "assembly/assembly.h"
 #include "utils/rotation.h"
 
 namespace torchfea
 {
-    std::unique_ptr<BaseConstraint> CoupleDefinition::build() const
+    std::unique_ptr<BaseConstraintRuntime> CoupleDefinition::build(const ComponentParameters &p_parameters,
+                                                                   const AssemblyRuntime &p_runtime) const
     {
-        return std::make_unique<Couple>(*this);
+        Couple component(*this);
+        component.set_parameters(p_parameters);
+        component.update(p_runtime);
+        return std::make_unique<CoupleRuntime>(std::move(component.get_runtime()));
     }
     void Couple::update(const AssemblyRuntime &p_runtime)
     {
-        const auto &def = this->get_definition();
+        this->get_runtime().update(this->get_definition(), p_runtime);
+    }
+    void CoupleRuntime::update(const CoupleDefinition &p_definition, const AssemblyRuntime &p_runtime)
+    {
+        const auto &def = p_definition;
         const auto &instance = p_runtime.get_instance(def.m_instance);
         const auto &part = instance.get_part();
         const auto nodes =
@@ -18,37 +26,38 @@ namespace torchfea
                           torch::TensorOptions().dtype(torch::kLong).device(p_runtime.get_device()));
         const auto &x = instance.get_nodes();
         const auto &point = p_runtime.get_reference_point(def.m_rp);
-        this->_get_runtime() = {x.index_select(0, nodes) - point.get_node().to(x),
-                                p_runtime.get_rgc_slice(def.m_instance).first + nodes.unsqueeze(1) * 3 +
-                                    torch::arange(3, nodes.options()),
-                                p_runtime.get_rgc_slice(def.m_rp).first + torch::arange(6, nodes.options())};
+        CoupleRuntime runtime;
+        runtime.m_offsets = x.index_select(0, nodes) - point.get_node().to(x);
+        runtime.m_nodes = p_runtime.get_rgc_slice(def.m_instance).first + nodes.unsqueeze(1) * 3 +
+                          torch::arange(3, nodes.options());
+        runtime.m_rp = p_runtime.get_rgc_slice(def.m_rp).first + torch::arange(6, nodes.options());
+        *this = std::move(runtime);
     }
-    torch::Tensor Couple::get_input_dofs() const
+    torch::Tensor CoupleRuntime::get_input_dofs() const
     {
-        return this->_get_runtime().m_rp;
+        return this->m_rp;
     }
-    torch::Tensor Couple::get_output_dofs() const
+    torch::Tensor CoupleRuntime::get_output_dofs() const
     {
-        return this->_get_runtime().m_nodes.flatten();
+        return this->m_nodes.flatten();
     }
-    void Couple::set_required_DoFs(torch::Tensor &p_mask) const
+    void CoupleRuntime::set_required_DoFs(torch::Tensor &p_mask) const
     {
         p_mask.index_fill_(0, this->get_output_dofs(), false);
         p_mask.index_fill_(0, this->get_input_dofs(), true);
     }
-    torch::Tensor Couple::modify_RGC(const torch::Tensor &p_rgc) const
+    torch::Tensor CoupleRuntime::modify_RGC(const torch::Tensor &p_rgc) const
     {
-        const auto q = p_rgc.index_select(0, this->_get_runtime().m_rp);
+        const auto q = p_rgc.index_select(0, this->m_rp);
         const auto rotation = Rotation::from_rotvec(q.slice(0, 3)).as_matrix();
         const auto displacement =
-            this->_get_runtime().m_offsets.matmul((rotation - torch::eye(3, q.options())).t()) +
-            q.slice(0, 0, 3);
+            this->m_offsets.matmul((rotation - torch::eye(3, q.options())).t()) + q.slice(0, 0, 3);
         return p_rgc.index_copy(0, this->get_output_dofs(), displacement.flatten());
     }
-    void Couple::modify_R_K(const torch::Tensor &p_rgc, torch::Tensor &p_force, torch::Tensor &p_indices,
-                            torch::Tensor &p_values) const
+    void CoupleRuntime::modify_R_K(const torch::Tensor &p_rgc, torch::Tensor &p_force,
+                                   torch::Tensor &p_indices, torch::Tensor &p_values) const
     {
-        const auto &runtime = this->_get_runtime();
+        const auto &runtime = *this;
         const auto [rotation, first, second] =
             Rotation::matrix_derivatives(p_rgc.index_select(0, runtime.m_rp).slice(0, 3));
         const auto jac = torch::cat({torch::eye(3, p_rgc.options()).expand({runtime.m_offsets.size(0), 3, 3}),

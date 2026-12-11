@@ -25,7 +25,7 @@ namespace torchfea
     };
 
     /// Provides component contributions before boundary and constraint elimination.
-    class EnergyProvider : public Component
+    class EnergyProvider : public ComponentRuntime
     {
     public:
         /// Evaluates the potential energy of this component.

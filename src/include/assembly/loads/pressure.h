@@ -24,10 +24,11 @@ namespace torchfea
         }
         std::string m_instance_name;  ///< Target instance.
         std::string m_surface_name;   ///< Face set on its part.
-        /// Constructs a fresh unbound calculation component from this definition.
+        /// Prepares standalone pressure calculations for the selected assembly geometry.
         ///
-        /// @return New independently owned component with unresolved runtime references.
-        std::unique_ptr<BaseLoad> build() const override;
+        /// @param[in] p_runtime Assembly providing the selected instance, surfaces and coordinate offset.
+        /// @return Owned pressure runtime retaining its prepared surface snapshots.
+        std::unique_ptr<BaseLoadRuntime> build(const AssemblyRuntime &p_runtime) const override;
     };
 
     /// Uniform follower pressure.
@@ -51,37 +52,34 @@ namespace torchfea
         torch::Tensor m_pressure;  ///< Positive inward pressure.
     };
 
-    /// Shared part surfaces and the instance placement used by one pressure calculation component.
-    struct PressureRuntime
+    /// Standalone follower-pressure calculations with shared reference surfaces and independent load state.
+    class PressureRuntime final : public BaseLoadRuntime
     {
-        std::vector<std::shared_ptr<const BaseSurface>> m_surfaces;  ///< Part-owned reference surface blocks.
+    public:
+        std::vector<std::shared_ptr<const SurfaceRuntime>>
+            m_surfaces;                   ///< Part-owned reference surface calculations.
         torch::Tensor m_rotation_matrix;  ///< Instance reference rotation [3,3], retaining placement graphs.
         torch::Tensor m_translation;      ///< Instance reference translation [3], retaining placement graphs.
         int64_t m_offset = 0;             ///< Instance start in the full displacement vector.
         torch::Tensor m_pressure;  ///< Independent float64 scalar pressure on the runtime device, with graph.
-    };
-
-    /// Pressure potential and its first two derivatives on oriented faces.
-    class Pressure final
-        : public TypedComponent<PressureDefinition, PressureParameters, PressureRuntime, BaseLoad>
-    {
-    public:
-        using TypedComponent::TypedComponent;
-
-        /// Retains the shared part surface blocks selected by this pressure component.
-        ///
-        /// @return Read-only T3, T6, Q4 or Q8 blocks; empty before the first successful update.
-        std::vector<std::shared_ptr<const BaseSurface>> get_surfaces() const;
-
-        /// Refreshes geometry, named references and caches for this component.
-        ///
-        /// @param[in] p_runtime Calculation runtime resolving geometry, named targets and global indices.
-        void update(const AssemblyRuntime &p_runtime) override;
 
         /// Copies the current pressure into prepared runtime storage without changing model parameters.
         ///
         /// @param[in] p_parameters Scalar floating pressure inputs; prepare geometry before applying them.
         void update(const LoadParameters &p_parameters) override;
+
+        /// Prepares standalone pressure geometry and optional initial pressure inputs.
+        ///
+        /// @param[in] p_definition Instance and part-surface selection read during preparation.
+        /// @param[in] p_parameters Initial pressure input, optionally undefined until a work condition.
+        /// @param[in] p_runtime Assembly providing independent placement and surface snapshots.
+        void update(const PressureDefinition &p_definition, const PressureParameters &p_parameters,
+                    const AssemblyRuntime &p_runtime);
+
+        /// Retains the shared part surface blocks selected by this pressure component.
+        ///
+        /// @return Read-only T3, T6, Q4 or Q8 blocks; empty before the first successful update.
+        std::vector<std::shared_ptr<const SurfaceRuntime>> get_surfaces() const;
 
         /// Updates the independent-coordinate requirements of this component.
         ///
@@ -130,5 +128,18 @@ namespace torchfea
         /// @param[in] p_tangent Whether to include the consistent tangent coefficients.
         /// @return Unassembled force and optional tangent in full coordinates, retaining input graphs.
         ForceAndTangent _evaluate(const torch::Tensor &p_rgc, bool p_tangent) const;
+    };
+
+    /// Pressure model inputs preparing standalone oriented-surface calculations.
+    class Pressure final
+        : public TypedComponent<PressureDefinition, PressureParameters, PressureRuntime, BaseLoad>
+    {
+    public:
+        using TypedComponent::TypedComponent;
+
+        /// Refreshes geometry, named references and caches for this component.
+        ///
+        /// @param[in] p_runtime Calculation runtime resolving geometry, named targets and global indices.
+        void update(const AssemblyRuntime &p_runtime) override;
     };
 }  // namespace torchfea

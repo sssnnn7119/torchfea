@@ -12,7 +12,7 @@
 
 namespace torchfea
 {
-    class BaseSurface;
+    class SurfaceRuntime;
 
     /// Topology and named selections in local node numbering.
     struct PartDefinition final : ComponentDefinition
@@ -44,6 +44,7 @@ namespace torchfea
 
         std::map<std::string, std::unique_ptr<BaseElement>> m_elements;  ///< Exclusively owned source blocks.
         std::map<std::string, std::vector<int64_t>> m_node_sets;         ///< Zero-based local node indices.
+        std::map<std::string, std::vector<int64_t>> m_element_sets;      ///< Part-local element labels.
         std::map<std::string, std::vector<std::pair<std::vector<int64_t>, int64_t>>>
             m_surfaces;  ///< Element-label groups paired with zero-based Abaqus face numbers; S1 is 0.
     };
@@ -69,15 +70,26 @@ namespace torchfea
     };
 
     /// Reference calculation snapshot shared by the instances of one part and runtime generation.
-    struct PartRuntime
+    class PartRuntime
     {
+    public:
         torch::Tensor m_nodes;  ///< Source identity used only during update to validate reference caches.
         torch::Tensor m_reference_nodes;  ///< Independent float64 calculation coordinates [node,3], retaining
                                           ///< the input graph.
-        std::vector<std::unique_ptr<const BaseElement>>
-            m_elements;  ///< Exclusively owned local calculation blocks.
-        std::map<std::string, std::vector<std::shared_ptr<const BaseSurface>>>
-            m_surfaces;  ///< Named T3, T6, Q4 and Q8 reference blocks owned by this part.
+        std::vector<std::unique_ptr<const BaseElementRuntime>>
+            m_elements;  ///< Exclusively owned standalone element calculations.
+        std::map<std::string, std::vector<std::shared_ptr<const SurfaceRuntime>>>
+            m_surfaces;  ///< Named T3, T6, Q4 and Q8 reference calculations.
+
+        /// Prepares standalone reference geometry and nested element and surface calculations.
+        ///
+        /// @param[in] p_definition Source topology, element types and material assignments.
+        /// @param[in] p_parameters Reference-coordinate inputs copied before numerical preparation.
+        /// @param[in] p_device Calculation device; omission uses the coordinate input device.
+        /// @param[in] p_previous Optional immutable snapshot supplying reusable surface caches.
+        void update(const PartDefinition &p_definition, const PartParameters &p_parameters,
+                    std::optional<torch::Device> p_device = {},
+                    std::shared_ptr<const PartRuntime> p_previous = {});
     };
 
     /// Shared reference mesh with element-owned materials.
@@ -92,16 +104,11 @@ namespace torchfea
         /// @return Independent graph-connected copy of reference nodes [node,3].
         torch::Tensor get_nodes() const;
 
-        /// Retains the reference calculation snapshot prepared for this part.
-        ///
-        /// @return Shared read-only calculation data, or null before the first successful update.
-        std::shared_ptr<const PartRuntime> get_runtime() const;
-
         /// Retains the shared reference surface blocks for one named Abaqus selection.
         ///
         /// @param[in] p_name Surface key in this part definition; update must have resolved the selection.
         /// @return Part-owned read-only blocks, retained independently of subsequent part cache replacement.
-        std::vector<std::shared_ptr<const BaseSurface>> get_surfaces(const std::string &p_name) const;
+        std::vector<std::shared_ptr<const SurfaceRuntime>> get_surfaces(const std::string &p_name) const;
 
         /// Extracts the nodes of each selected element face in the original Abaqus winding order.
         ///

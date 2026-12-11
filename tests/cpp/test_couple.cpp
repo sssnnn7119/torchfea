@@ -1,5 +1,5 @@
 #include "controller.h"
-#include "assembly/assembly_runtime.h"
+#include "assembly/assembly.h"
 #include "assembly/constraints/couple.h"
 #include "part/elements/dimension3/c3d4.h"
 #include "part/elements/materials/linear_elastic.h"

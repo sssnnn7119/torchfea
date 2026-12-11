@@ -1,5 +1,5 @@
 #pragma once
-#include "assembly/assembly_runtime.h"
+#include "assembly/assembly.h"
 #include "solver/static/result.h"
 #include <functional>
 #include <optional>

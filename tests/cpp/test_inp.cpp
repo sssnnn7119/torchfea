@@ -1,0 +1,306 @@
+#include "controller.h"
+#include "assembly/boundarys/boundary_condition_rp.h"
+#include "assembly/constraints/couple.h"
+#include "assembly/loads/pressure.h"
+#include "inp/inp.h"
+#include "inp/mesh.h"
+#include "inp/parse.h"
+#include "part/elements/materials/neo_hookean.h"
+#include "solver/static/solver.h"
+
+#include <cmath>
+#include <fstream>
+#include <iterator>
+#include <limits>
+#include <locale>
+
+using namespace torchfea::inp;
+
+namespace
+{
+    /// Verifies the complete imported Neo-Hookean pressure and reference-point adjoint flow.
+    void check_reference_rotation()
+    {
+        using namespace torchfea;
+        const auto source = "*Part,name=P\n*Node\n1,0,0,0\n2,1,0,0\n3,0,1,0\n4,0,0,1\n"
+                            "*Element,type=C3D4,elset=solid\n10,1,2,3,4\n*Nset,nset=base,generate\n1,3,1\n"
+                            "*Nset,nset=tip\n4\n*Surface,type=ELEMENT,name=face\nsolid,S3\n"
+                            "*Solid Section,elset=solid,material=Rubber\n,\n*End Part\n"
+                            "*Material,name=Rubber\n*Hyperelastic,neo hooke\n.225,.444444\n";
+        auto parts = FeaInp(text::parse(source)).to_parts();
+        const auto part = parts.at("P");
+        const auto design = part->get_nodes().requires_grad_(true);
+        part->set_parameters(PartParameters(design));
+        torchfea::AssemblyDefinition definition;
+        definition.m_instances.emplace("ins", std::pair{std::make_unique<InstanceDefinition>(part),
+                                                        std::make_unique<InstanceParameters>()});
+        definition.m_reference_points.emplace("rp",
+                                              std::pair{std::make_unique<ReferencePointDefinition>(),
+                                                        std::make_unique<ReferencePointParameters>(
+                                                            torch::tensor({1., 0., 1.}, torch::kDouble))});
+        definition.m_constraints.emplace("tip",
+                                         std::pair{std::make_unique<CoupleDefinition>("ins", "tip", "rp"),
+                                                   std::make_unique<EmptyParameters>()});
+        definition.m_boundaries.emplace("base", std::pair{std::make_unique<BoundaryConditionDefinition>(
+                                                              "ins", "base", std::vector<int64_t>{0, 1, 2}),
+                                                          std::make_unique<EmptyParameters>()});
+        definition.m_boundaries.emplace("rp", std::pair{std::make_unique<BoundaryConditionRpDefinition>(
+                                                            "rp", std::vector<int64_t>{0, 1, 2, 3, 5}),
+                                                        std::make_unique<EmptyParameters>()});
+        definition.m_loads.emplace("p", std::make_unique<PressureDefinition>("ins", "face"));
+        StaticOptions options;
+        options.m_tolerance = 1e-12;
+        FEAController controller(std::move(definition), std::move(parts), options);
+        controller.get_solver().add_step(
+            {"pressure",
+             {{"p", std::make_shared<PressureParameters>(torch::tensor(.01, torch::kDouble))}},
+             {}});
+        const auto result = controller.solve().front();
+        TORCH_CHECK(result.m_converged && result.m_gc.numel() == 1);
+        /// Reads the reference-point y rotation in full coordinates.
+        ///
+        /// @param[in] p_runtime Prepared assembly defining the point's full-coordinate range.
+        /// @param[in] p_gc Reduced displacements for the converged state.
+        /// @return Scalar reference-point y rotation in radians.
+        const auto rotation = [](const AssemblyRuntime &p_runtime, const torch::Tensor &p_gc)
+        {
+            return p_runtime.gc_to_rgc(p_gc)[p_runtime.get_rgc_slice("rp").first + 4];
+        };
+        const auto gradient = controller.get_sensitivity("pressure", design, rotation);
+        TORCH_CHECK(gradient.sizes() == design.sizes() && gradient.isfinite().all().item<bool>());
+        TORCH_CHECK(gradient.abs().max().item<double>() > 1e-5);
+        const auto direction = torch::arange(12, torch::kDouble).cos().reshape({4, 3});
+        /// Re-solves a perturbed geometry for an independent directional-difference reference.
+        ///
+        /// @param[in] p_delta Signed amplitude of the coordinate perturbation.
+        /// @return Reference-point y rotation at the perturbed equilibrium.
+        const auto evaluate = [&](const double p_delta)
+        {
+            part->set_parameters(PartParameters(design.detach() + p_delta * direction));
+            controller.get_assembly().update();
+            const auto state = controller.solve().front();
+            TORCH_CHECK(state.m_converged);
+            return rotation(controller.get_assembly().get_runtime(), state.m_gc).item<double>();
+        };
+        constexpr double difference_step = 1e-5;
+        const auto difference =
+            (evaluate(difference_step) - evaluate(-difference_step)) / (2 * difference_step);
+        TORCH_CHECK(std::abs((gradient * direction).sum().item<double>() - difference) < 1e-7);
+    }
+
+    class CommaDecimal final : public std::numpunct<char>
+    {
+    protected:
+        /// Uses a comma to exercise locale-independent Abaqus number parsing.
+        ///
+        /// @return Comma decimal separator.
+        char do_decimal_point() const override
+        {
+            return ',';
+        }
+    };
+}  // namespace
+
+/// Verifies INP round trips, typed edits, mesh labels and native part conversion.
+///
+/// @param[in] p_argc Number of command-line arguments.
+/// @param[in] p_argv Output directory followed by optional input decks to round-trip.
+/// @return Zero after all parsing and import checks succeed.
+int main(const int p_argc, char **p_argv)
+{
+    check_reference_rotation();
+    TORCH_CHECK(p_argc >= 2);
+    const auto directory = std::filesystem::path(p_argv[1]);
+    std::filesystem::create_directories(directory);
+    /// Reads generated INP text through the public file interface.
+    ///
+    /// @param[in] p_source Input deck text.
+    /// @return Parsed document retaining the exact supplied source.
+    const auto from_source = [&](const std::string &p_source)
+    {
+        const auto path = directory / "test-inp-input.inp";
+        std::ofstream file;
+        file.exceptions(std::ios::badbit | std::ios::failbit);
+        file.open(path, std::ios::binary);
+        file << p_source;
+        file.close();
+        return FeaInp::from_inp(path);
+    };
+    const auto model_text =
+        "*Part, name=Block\n*Node, nset=first\n90,0,0,1\n30,1,0,0\n"
+        "*Node, nset=second\n50,0,1,0\n10,0,0,0\n*Element, type=C3D4, elset=solid\n1001,10,30,50,90\n"
+        "*Element, type=C3D4, elset=solid\n2001,10,30,50,90\n*Solid Section, material=Steel, elset=solid\n,\n"
+        "*Surface, name=face, type=ELEMENT\n2001,S2\n*End Part\n*Material, name=Steel\n*Elastic\n1000,.3\n";
+    auto deck = text::parse(model_text);
+    TORCH_CHECK(deck.to_text() == model_text && deck.select<Part>().size() == 1);
+    const Mesh part(deck.select<Part>().at(0)->m_content);
+    TORCH_CHECK(part.get_node_set_labels("second").equal(torch::tensor({10, 50})));
+    TORCH_CHECK(part.get_element_set_labels("solid").equal(torch::tensor({1001, 2001})));
+    const auto file_deck = from_source(model_text);
+    const auto controller = file_deck.to_controller();
+    const auto &runtime = controller->get_assembly().get_runtime();
+    const auto gc = torch::arange(12, torch::kDouble);
+    TORCH_CHECK(runtime.gc_to_rgc(gc).equal(gc));
+    const auto &block = controller->get_part("Block").get_definition();
+    TORCH_CHECK(block.m_node_sets.at("second") == std::vector<int64_t>({3, 2}));
+    TORCH_CHECK(block.m_elements.at("C3D4")->get_definition().m_element_labels.size() == 2);
+    TORCH_CHECK(block.m_surfaces.at("face").at(0).first == std::vector<int64_t>({2000}));
+    TORCH_CHECK(block.m_surfaces.at("face").at(0).second == 1);
+    TORCH_CHECK(block.m_elements.at("C3D4")->get_definition().m_elems.front() ==
+                std::vector<int64_t>({3, 1, 2, 0}));
+    TORCH_CHECK(file_deck.to_controller(false)->get_assembly().get_definition().m_instances.empty());
+    const auto original_section = "*Solid Section, material=Steel, elset=solid\n,\n";
+    auto partitioned = std::string(model_text);
+    partitioned.replace(partitioned.find(original_section), std::string(original_section).size(),
+                        "*Elset,elset=left\n1001\n*Elset,elset=right\n2001\n"
+                        "*Solid Section,material=Steel,elset=left\n,\n"
+                        "*Solid Section,material=Rubber,elset=right\n,\n");
+    partitioned += "*Material,name=Rubber\n*Hyperelastic,neo hooke\n.225,.444444\n";
+    const auto partitioned_parts = FeaInp(text::parse(partitioned)).to_parts();
+    const auto &partitioned_definition = partitioned_parts.at("Block")->get_definition();
+    TORCH_CHECK(partitioned_definition.m_elements.size() == 2);
+    TORCH_CHECK(partitioned_definition.m_element_sets.at("left") == std::vector<int64_t>({1000}));
+    TORCH_CHECK(partitioned_definition.m_elements.at("C3D4:1")->get_definition().m_element_labels ==
+                std::vector<int64_t>({2000}));
+    const auto rubber = std::dynamic_pointer_cast<torchfea::NeoHookean>(
+        partitioned_definition.m_elements.at("C3D4:1")->get_definition().m_material);
+    TORCH_CHECK(rubber && std::abs(rubber->get_parameters().m_mu.item<double>() - .45) < 1e-14);
+    TORCH_CHECK(std::abs(rubber->get_parameters().m_kappa.item<double>() - 2 / .444444) < 1e-14);
+    for (const auto invalid_section :
+         {"*Solid Section,material=Steel,elset=missing\n,\n",
+          "*Solid Section,material=Missing,elset=solid\n,\n",
+          "*Solid Section,material=Steel,elset=solid\n,\n*Solid Section,material=Steel,elset=solid\n,\n",
+          "*Elset,elset=cycle1\ncycle2\n*Elset,elset=cycle2\ncycle1\n*Solid "
+          "Section,material=Steel,elset=cycle1\n,\n",
+          "*Elset,elset=partial\n1001\n*Solid Section,material=Steel,elset=partial\n,\n"})
+    {
+        auto invalid = std::string(model_text);
+        invalid.replace(invalid.find(original_section), std::string(original_section).size(),
+                        invalid_section);
+        bool rejected = false;
+        try
+        {
+            FeaInp(text::parse(invalid)).to_parts();
+        }
+        catch (const std::exception &)
+        {
+            rejected = true;
+        }
+        TORCH_CHECK(rejected);
+    }
+    const std::string source = "** keep\r\n*Step, name=one\r\n*Static\r\n.1,1\r\n*Cload\r\n1,1,4\r\n** "
+                               "load\r\n*Exotic\r\nopaque data\r\n*End Step";
+    deck = text::parse(source);
+    auto *step = deck.select<Step>().at(0);
+    step->m_content.select<ConcentratedLoad>().at(0)->m_values.at(0).m_magnitude = 9.;
+    step->m_nlgeom = true;
+    TORCH_CHECK(deck.to_text() ==
+                "** keep\r\n*STEP, name=one, nlgeom=YES, inc=100\r\n*Static\r\n.1,1\r\n*CLOAD\r\n1, 1, "
+                "9\r\n** load\r\n*Exotic\r\nopaque data\r\n*End Step");
+    TORCH_CHECK(step->m_content.select<RawRecord>().at(0)->get_keyword() == "EXOTIC");
+    deck = text::parse(
+        "*Node\n1,<X>,0,0\n*Nset,nset=generated,generate\n1,9,2\n*Nset,nset=nested\ngenerated,2\n");
+    TORCH_CHECK(deck.select<RawRecord>().at(0)->get_keyword() == "NODE");
+    TORCH_CHECK(Mesh(deck).get_node_set_labels("nested").equal(torch::tensor({1, 2, 3, 5, 7, 9})));
+    const auto comma_locale = std::locale(std::locale::classic(), new CommaDecimal);
+    const auto previous_locale = std::locale::global(comma_locale);
+    deck = text::parse("*Node\n1,+1.25D+2,-2.5d-1,5e-324\n");
+    const bool locale_unchanged = std::locale() == comma_locale;
+    std::locale::global(previous_locale);
+    TORCH_CHECK(locale_unchanged);
+    const auto nodes = deck.select<Nodes>().at(0);
+    TORCH_CHECK(nodes);
+    TORCH_CHECK(nodes->m_coordinates[0][0].item<double>() == 125.);
+    TORCH_CHECK(nodes->m_coordinates[0][1].item<double>() == -.25);
+    TORCH_CHECK(nodes->m_coordinates[0][2].item<double>() == std::numeric_limits<double>::denorm_min());
+    deck =
+        text::parse("*Node\n1,inf,-INFINITY,+NaN\n2,-0,9007199254740993,nan(payload)\n3,0e9999,0e-9999,0\n");
+    const auto special_nodes = deck.select<Nodes>().at(0);
+    TORCH_CHECK(special_nodes);
+    TORCH_CHECK(special_nodes->m_coordinates[0][0].item<double>() == std::numeric_limits<double>::infinity());
+    TORCH_CHECK(special_nodes->m_coordinates[0][1].item<double>() ==
+                -std::numeric_limits<double>::infinity());
+    TORCH_CHECK(std::isnan(special_nodes->m_coordinates[0][2].item<double>()));
+    TORCH_CHECK(std::signbit(special_nodes->m_coordinates[1][0].item<double>()));
+    TORCH_CHECK(special_nodes->m_coordinates[1][1].item<double>() == 9007199254740992.);
+    TORCH_CHECK(std::isnan(special_nodes->m_coordinates[1][2].item<double>()));
+    TORCH_CHECK(special_nodes->m_coordinates[2].equal(torch::zeros({3}, torch::kDouble)));
+    for (const auto field : {"1.25x", "0x1p2", "1e309", "1e-999", "++1", "+-1", "--1", "1e+", "5e-324x",
+                             "5e-324e", "5e-324e+", "nan(payload!)"})
+    {
+        deck = text::parse(std::string("*Node\n1,") + field + ",0,0\n");
+        TORCH_CHECK(deck.select<RawRecord>().at(0)->get_keyword() == "NODE");
+    }
+    deck = RecordList{};
+    deck.emplace<Surface>("a,b", "ELEMENT", std::vector<SurfaceEntry>{{"2", "S1"}});
+    TORCH_CHECK(text::parse(deck.to_text()).select<Surface>().at(0)->m_name == "a,b");
+
+    // The part header and its mesh have one owner. Renaming or moving a complete part
+    // immediately changes both the rendered file and the next solver import.
+    auto edited = text::parse(model_text);
+    auto *edited_part = edited.select<Part>().at(0);
+    edited_part->m_name = "Renamed";
+    TORCH_CHECK(from_source(edited.to_text()).to_controller()->get_part("Renamed").get_nodes().size(0) == 4);
+    TORCH_CHECK(text::parse(edited.to_text()).select<Part>().at(0)->m_name == "Renamed");
+    auto moved = std::move(edited.m_records.front());
+    edited.m_records.erase(edited.m_records.begin());
+    TORCH_CHECK(edited.select<Part>().empty() && edited.to_text().find("*End Part") == std::string::npos);
+    edited.m_records.push_back(std::move(moved));
+    TORCH_CHECK(from_source(edited.to_text()).to_controller()->get_part("Renamed").get_nodes().size(0) == 4);
+
+    const std::string blocks = "*Material, name=M\n*Density\n1\n*Unmodeled property\nabc\n"
+                               "*Assembly, name=A\n*Instance, name=I, part=P\n*End Instance\n*End Assembly\n"
+                               "*Step, name=S\n*Static\n.1, 1\n*End Step\n** keep\n"
+                               "*Part, name=Unclosed";
+    auto nested = text::parse(blocks);
+    TORCH_CHECK(nested.to_text() == blocks && nested.m_records.size() == 4);
+    const auto *material = nested.select<Material>().at(0);
+    TORCH_CHECK(material->m_content.select<Density>().size() == 1);
+    TORCH_CHECK(material->m_content.select<RawRecord>().at(0)->get_keyword() == "UNMODELED PROPERTY");
+    const auto *assembly_block = nested.select<Assembly>().at(0);
+    TORCH_CHECK(assembly_block->m_content.select<Instance>().size() == 1);
+    TORCH_CHECK(assembly_block->m_content.select<Instance>().at(0)->m_end->get_keyword() == "END INSTANCE");
+    TORCH_CHECK(assembly_block->m_end->get_keyword() == "END ASSEMBLY");
+    TORCH_CHECK(!nested.select<Part>().at(0)->m_end);
+
+    // Node labels must retain all 64 bits from text to the solver connectivity lookup.
+    std::string wide_labels(model_text);
+    for (size_t pos = wide_labels.find("90"); pos != std::string::npos;
+         pos = wide_labels.find("90", pos + 16))
+    {
+        wide_labels.replace(pos, 2, "9007199254740993");
+    }
+    const auto wide_deck = text::parse(wide_labels);
+    const Mesh wide_mesh(wide_deck.select<Part>().at(0)->m_content);
+    TORCH_CHECK(wide_mesh.get_node_labels()[0].item<int64_t>() == 9007199254740993LL);
+    TORCH_CHECK(from_source(wide_labels)
+                    .to_controller()
+                    ->get_part("Block")
+                    .get_definition()
+                    .m_elements.contains("C3D4"));
+    const auto malformed = text::parse("*Element,type=C3D4\n+-1,1,2,3,4\n");
+    TORCH_CHECK(malformed.select<RawRecord>().at(0)->get_keyword() == "ELEMENT");
+
+    for (int i = 2; i < p_argc; ++i)
+    {
+        const std::filesystem::path path(p_argv[i]);
+        const auto input = FeaInp::from_inp(path);
+        if (path.filename() == "C3D4.inp")
+        {
+            const auto imported = input.to_parts();
+            const auto &model = *imported.at("final_model");
+            TORCH_CHECK(imported.size() == 1 && model.get_nodes().size(0) == 20723);
+            TORCH_CHECK(
+                model.get_definition().m_elements.at("C3D4")->get_definition().m_element_labels.size() ==
+                94240);
+            TORCH_CHECK(model.get_definition().m_surfaces.at("surface_1_All").size() == 4);
+        }
+        const auto output = std::filesystem::path(p_argv[1]) / "roundtrip-copy.inp";
+        input.to_inp(output);
+        std::ifstream expected(path, std::ios::binary);
+        std::ifstream actual(output, std::ios::binary);
+        TORCH_CHECK(std::equal(std::istreambuf_iterator<char>(expected), {},
+                               std::istreambuf_iterator<char>(actual), {}),
+                    path.string());
+    }
+}

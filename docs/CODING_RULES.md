@@ -6,7 +6,7 @@
 
 本次重构仅调整架构本身，包括职责划分、接口、数据组织、对象所有权和生命周期。算法沿用重构前的旧实现，保持原有计算公式、求解策略和数值语义，并通过旧实现算例与数值对照验证等价性。算法优化或替换作为独立任务讨论和实施。具体范围见[新内核架构](ARCHITECTURE.md#重构范围)。
 
-组件采用 Definition、Parameters、Runtime 三部分结构，由 `TypedComponent` 统一持有 `m_definition`、`m_parameters`、`m_runtime`。Runtime 保存所属计算组件的缓存，通过组件更新流程构建和刷新；参与设计灵敏度的缓存保留自动微分关系。缓存的归属和更新约定见[组件的共同协议](ARCHITECTURE.md#21-组件的共同协议)。
+组件采用 Definition、Parameters、Runtime 三部分结构，由 `TypedComponent` 统一持有 `m_definition`、`m_parameters`、`m_runtime`。模型类管理输入、提供模型查询并转交更新请求；Runtime 独立准备数据并完成所属组件的计算。能量、力、切线、本构、自由度标记、运动学重建与约束映射方法定义在对应 Runtime 上。Runtime 之间直接引用已准备的运行数据，参与设计灵敏度的复制和缓存保留自动微分关系。职责与更新约定见[组件的共同协议](ARCHITECTURE.md#21-组件的共同协议)。
 
 **Definition 的数据成员统一使用 C++ 基础类型、枚举及 STL 标准数据结构。** 名称使用 `std::string`，拓扑与离散选择使用 `std::vector`、`std::array`、`std::map` 等标准容器；组件、子定义和参数记录的引用使用标准智能指针，并遵循下文的所有权约定。该规则同样适用于 `AssemblyDefinition` 及各类具体 Definition。Definition 中不直接存储 `torch::Tensor`、`c10::IValue` 或 Eigen 矩阵等计算类型。连续数值输入放入 Parameters，计算缓存放入 Runtime；`update()` 按运行设备将 STL 拓扑转换为计算所需的索引 Tensor。
 
@@ -18,7 +18,11 @@
 
 **Parameters 仅作为模型输入，数值计算统一读取 Runtime。** `set_parameters()` 保存下一次更新的输入，既有运行数据保持原值。`update()` 或材料运行对象的准备流程读取输入，将计算所需 Tensor 复制、转换到目标设备后保存于 Runtime，再建立派生缓存。能量、力、切线、本构及约束求值使用已准备的 Runtime 和本次调用的位移。输入查询可返回参数副本；更新阶段的输入身份比较只用于缓存复用判断。运行数据的复制保留自动微分关系，沿输入 → Parameters → Runtime → 计算结果回传梯度。
 
-载荷的模型参数与当前工况值分别保存。`update(assembly_runtime)` 准备载荷几何及模型初始参数，`update(load_parameters)` 将插值后的工况参数复制到载荷 Runtime。工况加载通过后者更新计算值，载荷组件保存的模型 Parameters 保持原值；插值沿用已有公式，输入 Tensor 先复制再参与准备过程。
+载荷的模型参数与当前工况值分别保存。模型的 `update(assembly_runtime)` 转交定义和参数，由 Runtime 准备载荷几何及初始值；载荷 Runtime 的 `update(load_parameters)` 复制插值后的当前工况值。工况加载通过 Runtime 更新计算值，模型 Parameters 保持原值；插值沿用已有公式，输入 Tensor 先复制再参与准备过程。
+
+**Runtime 类与所属模型类定义在同一个头文件，非内联实现放在同一个源文件。** 例如 `Element3D` 与 `Element3DRuntime` 同属 `element_3d.h/.cpp`，`Assembly` 与 `AssemblyRuntime` 同属 `assembly.h/.cpp`。模型通过 `get_runtime()` 提供明确的计算入口，数值方法直接调用 Runtime。`Component` 描述输入管理与更新协议，`ComponentRuntime` 描述自由度与计算运行协议，`EnergyProvider` 继承后者。
+
+`TypedComponent` 统一实现公共的 `get_runtime()`，分别返回 `R &` 和 `const R &`，并以 `final` 固定访问约定。具体模型直接继承该接口，内部同样调用 `get_runtime()`；多态模型基类保留对应 Runtime 基类的查询声明。共享快照存储也按引用借用，需要跨更新或模型销毁保留快照时，用 `auto snapshot = model.get_runtime()` 按值复制共享指针。
 
 装配配置中的组件定义和参数记录统一使用 `std::unique_ptr<const ...>`。Part 的源单元块同样使用 `unique_ptr` 独占，PartDefinition 与 AssemblyDefinition 均采用移动语义；组件通过 `set_definition(std::move(definition))` 转移定义所有权，参数结构体继续逐字段 `clone()`。InstanceDefinition 直接持有 `shared_ptr<Part>`，实例共享只读 PartRuntime；PartRuntime 使用 `unique_ptr` 独占准备后的参考单元计算对象。AssemblyRuntime 的实例、参考点、载荷、约束和边界集合使用 `unique_ptr`。`FEAController` 以 `m_parts` 持有命名 Part 注册表，并分别独占一个 Assembly 和当前 Solver，通过 `get_part(name)` 提供 Part 查询。Assembly 独占 AssemblyDefinition 和唯一 AssemblyRuntime，通过 `update()` 刷新运行态，通过 `get_runtime()` 提供借用引用；计算所需 Part 由实例直接引用。Controller 先销毁 Solver，再销毁 Assembly，最后释放 Part 注册表；Assembly 内部先释放运行态，再释放装配定义。求解与灵敏度入口保持原有算法；实例位移、力及切线沿用旧实现的坐标变换。AssemblyRuntime 通过 `const Assembly &` 借用所属装配，Assembly 保持地址稳定，实际共享的 Part 和计算快照按生命周期使用 `shared_ptr`；只读借用使用 `const T &` 或 `const T *`。
 
@@ -71,8 +75,8 @@
 - 目录按组件归属组织，并在 `src/include/` 与 `src/kernel/` 中保持对应。`part/` 保存 Part、单元、面单元和材料，`assembly/` 保存 Assembly、AssemblyRuntime、实例、参考点和装配条件。实体单元放在 `part/elements/dimension3/`，面单元在其 `surfaces/` 子目录，本构材料在 `part/elements/materials/`。载荷、约束和边界条件分别使用 `assembly/loads/`、`assembly/constraints/` 和 `assembly/boundarys/`。同一类别的公开基类放在该目录的 `base.h`，每个具体类型使用独立的同名头文件和源文件。
 - Part 与 Assembly 共用的 `Component`、`TypedComponent` 和 `EnergyProvider` 协议分别位于 `src/include/component.h`、`src/include/energy_provider.h`，对应的非内联实现放在 `src/kernel/`。
 - 单元公共基类保留维度无关的抽象协议。运动学、几何映射、积分、本构调用及其 Runtime 按单元维度归属；三维实体计算放在 `Element3D` 和 `Element3DRuntime` 中。
-- 参考面单元沿用 `BaseSurface`、`T3`、`T6`、`Q4`、`Q8` 分层，由 Part 持有并通过 `shared_ptr<const BaseSurface>` 只读共享。通用参考几何和积分缓存归入 `SurfaceRuntime`，实例放置、全局索引偏移及接触求解状态按各自上下文维护。内部共享缓存的只读借用与外部 Tensor 查询的副本隔离分别遵循各自接口契约。
-- 每个可独立使用的类或共享类型有自己的头文件。例如，`src/include/part/part.h` 的非内联实现放在 `src/kernel/part/part.cpp`。只服务于一个类的辅助类型可放在该类的 `private` 区。
+- 参考面单元沿用 `BaseSurface`、`T3`、`T6`、`Q4`、`Q8` 分层，由 Part 持有并通过 `shared_ptr<const SurfaceRuntime>` 只读共享。通用参考几何和积分缓存归入 `SurfaceRuntime`，实例放置、全局索引偏移及接触求解状态按各自上下文维护。内部共享缓存的只读借用与外部 Tensor 查询的副本隔离分别遵循各自接口契约。
+- 模型类与共享协议按类型组织头文件，Runtime 遵循与所属模型同文件的约定。例如，`src/include/part/part.h` 的非内联实现放在 `src/kernel/part/part.cpp`。只服务于一个类的辅助类型可放在该类的 `private` 区。
 - 每个实现文件首先包含自身对应的头文件。随后依次包含项目内头文件、LibTorch 等第三方头文件和标准库头文件，各组之间留一空行。私有头文件从 `src/include/` 根目录引用，如 `#include "part/part.h"`。
 - 头文件直接包含其声明所需的依赖。仅在实现中使用的依赖放进 `.cpp`。私有头文件使用 `#pragma once`，公开 C 头文件使用 `TORCHFEA_H` 宏保护。
 - 内核代码位于 `torchfea` 命名空间，跨文件复用的实现细节放在 `torchfea::detail`。仅在单个 `.cpp` 使用的自由函数和类型放在匿名命名空间。头文件使用限定名称，避免 `using namespace` 影响包含方。

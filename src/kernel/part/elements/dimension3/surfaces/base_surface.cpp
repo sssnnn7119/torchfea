@@ -12,16 +12,17 @@
 
 namespace torchfea
 {
-    const SurfaceRuntime &BaseSurface::get_runtime() const
-    {
-        return this->_get_runtime();
-    }
 
     void BaseSurface::update(const torch::Tensor &p_nodes)
     {
-        const auto &rule = this->quadrature();
+        this->get_runtime().update(this->get_definition(), this->quadrature(), p_nodes);
+    }
+    void SurfaceRuntime::update(const SurfaceDefinition &p_definition, const SurfaceQuadrature &p_quadrature,
+                                const torch::Tensor &p_nodes)
+    {
+        const auto &rule = p_quadrature;
         const auto node_count = rule.m_shape.size(2);
-        const auto &definition = this->get_definition();
+        const auto &definition = p_definition;
         std::vector<int64_t> connectivity;
         connectivity.reserve(definition.m_elems.size() * static_cast<std::size_t>(node_count));
         for (const auto &face : definition.m_elems)
@@ -41,16 +42,17 @@ namespace torchfea
         const auto area = torch::linalg_det(torch::einsum("eqim,eqin->eqmn", {jacobian, jacobian})).sqrt();
         const auto points = torch::einsum("qa,eai->eqi", {shape.select(1, 0), reference});
         const auto normals = torch::cross(jacobian.select(3, 0), jacobian.select(3, 1), 2);
-        this->_get_runtime() = {faces,
-                                reference,
-                                shape,
-                                rule.m_weights.to(nodes),
-                                jacobian,
-                                area,
-                                points,
-                                normals,
-                                ForceAndTangent::coo_indices(indices.flatten(1)),
-                                indices};
+        *this = {definition.m_elems,
+                 faces,
+                 reference,
+                 shape,
+                 rule.m_weights.to(nodes),
+                 jacobian,
+                 area,
+                 points,
+                 normals,
+                 ForceAndTangent::coo_indices(indices.flatten(1)),
+                 indices};
     }
     SurfaceQuadrature BaseSurface::make_rule(const std::span<const double> p_shape,
                                              const int64_t p_node_count,

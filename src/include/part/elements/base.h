@@ -11,6 +11,22 @@
 namespace torchfea
 {
     class MaterialsBase;
+    class MaterialsBaseRuntime;
+
+    /// Dimension-independent calculations of one prepared element block.
+    class BaseElementRuntime : public EnergyProvider
+    {
+    public:
+        /// Counts the elements represented by this runtime.
+        ///
+        /// @return Number of element connectivity rows.
+        virtual int64_t get_num_elements() const = 0;
+
+        /// Counts the nodes used by each element in this block.
+        ///
+        /// @return Fixed interpolation node count of this block.
+        virtual int64_t get_num_nodes_per_element() const = 0;
+    };
 
     /// Dimension-independent element topology and its assigned material.
     struct ElementDefinition final : ComponentDefinition
@@ -32,12 +48,22 @@ namespace torchfea
         std::shared_ptr<MaterialsBase> m_material;  ///< Material assigned to these elements.
     };
 
-    /// Dimension-independent protocol for element topology, runtime updates and energy contributions.
-    class BaseElement : public EnergyProvider
+    /// Dimension-independent model inputs, topology queries and runtime preparation.
+    class BaseElement : public Component
     {
     public:
         /// Releases an element through its polymorphic interface.
         ~BaseElement() override;
+
+        /// Borrows the prepared calculations for runtime ownership transfer or updates.
+        ///
+        /// @return Runtime borrowed until model destruction; prepare it before numerical evaluation.
+        virtual BaseElementRuntime &get_runtime() = 0;
+
+        /// Borrows the prepared calculations without accessing model inputs.
+        ///
+        /// @return Read-only runtime borrowed until model destruction.
+        virtual const BaseElementRuntime &get_runtime() const = 0;
 
         /// Provides the topology and material assigned to this element block.
         ///

@@ -31,10 +31,12 @@ namespace torchfea
         torch::Tensor m_weights;  ///< Natural integration weights [q], CPU float64.
     };
 
-    /// Reference geometry shared by all consumers of one surface block in a part.
-    struct SurfaceRuntime
+    /// Standalone reference integration geometry shared by consumers of one part surface block.
+    class SurfaceRuntime
     {
-        torch::Tensor m_connectivity;     ///< Part-local node rows [face,node], int64.
+    public:
+        std::vector<std::vector<int64_t>> m_elems;  ///< Independent original part-local face topology.
+        torch::Tensor m_connectivity;               ///< Part-local node rows [face,node], int64.
         torch::Tensor m_nodes;            ///< Part-reference face nodes [face,node,xyz], float64 with graph.
         torch::Tensor m_shape;            ///< Shape values and natural derivatives [q,3,node].
         torch::Tensor m_weights;          ///< Natural integration weights [q].
@@ -44,6 +46,14 @@ namespace torchfea
         torch::Tensor m_normals;          ///< Reference oriented area normals [face,q,xyz].
         torch::Tensor m_tangent_indices;  ///< Part-local dense COO degree-of-freedom pairs [2,nnz], int64.
         torch::Tensor m_indices;          ///< Part-local displacement indices [face,node,xyz], int64.
+
+        /// Prepares standalone reference interpolation and integration geometry.
+        ///
+        /// @param[in] p_definition Part-local face connectivity in the original interpolation order.
+        /// @param[in] p_quadrature Fixed shape values, natural derivatives and integration weights.
+        /// @param[in] p_nodes Prepared part-reference coordinates [node,3], retaining their geometry graph.
+        void update(const SurfaceDefinition &p_definition, const SurfaceQuadrature &p_quadrature,
+                    const torch::Tensor &p_nodes);
     };
 
     /// Base of the original T3, T6, Q4 and Q8 surface interpolation types.
@@ -56,11 +66,6 @@ namespace torchfea
         ///
         /// @return Shared read-only CPU float64 shape data and natural weights.
         virtual const SurfaceQuadrature &quadrature() const = 0;
-
-        /// Borrows the part-reference caches for read-only use by internal consumers.
-        ///
-        /// @return Shared reference data, valid until update or destruction; consumers must not mutate it.
-        const SurfaceRuntime &get_runtime() const;
 
         /// Refreshes this block's reference geometry in part-local coordinates.
         ///

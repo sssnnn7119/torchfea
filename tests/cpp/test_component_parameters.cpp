@@ -1,5 +1,5 @@
 #include "controller.h"
-#include "assembly/assembly_runtime.h"
+#include "assembly/assembly.h"
 #include "assembly/loads/pressure.h"
 #include "part/elements/dimension3/c3d4.h"
 #include "part/elements/materials/linear_elastic.h"
@@ -20,6 +20,8 @@ namespace
     static_assert(!std::is_move_constructible_v<torchfea::Assembly>);
     static_assert(!std::is_copy_assignable_v<torchfea::Assembly>);
     static_assert(!std::is_move_assignable_v<torchfea::Assembly>);
+    static_assert(std::is_base_of_v<torchfea::ComponentRuntime, torchfea::EnergyProvider>);
+    static_assert(!std::is_base_of_v<torchfea::Component, torchfea::EnergyProvider>);
 
     /// Verifies exclusive element ownership and definition transfer through the common component protocol.
     void check_definition_ownership()
@@ -116,8 +118,8 @@ namespace
             material->update();
         }
         const auto deformation = (torch::eye(3, torch::kDouble) * 1.05).reshape({1, 1, 3, 3});
-        const auto energy = material->strain_energy_density_C3(deformation).sum();
-        const auto original_response = material->material_Constitutive_C3(deformation, true);
+        const auto energy = material->get_runtime().strain_energy_density_C3(deformation).sum();
+        const auto original_response = material->get_runtime().material_Constitutive_C3(deformation, true);
         const auto gradients = torch::autograd::grad({energy}, {young_modulus, poisson_ratio});
         TORCH_CHECK(torch::allclose(gradients[0], energy / young_modulus, 1e-12, 1e-12));
         TORCH_CHECK(gradients[1].isfinite().item<bool>() && gradients[1].abs().item<double>() > 0.);
@@ -133,16 +135,17 @@ namespace
             queried.m_E.zero_();
             queried.m_nu.zero_();
         }
-        TORCH_CHECK(torch::allclose(material->strain_energy_density_C3(deformation).sum(), energy));
-        const auto retained_response = material->material_Constitutive_C3(deformation, true);
+        TORCH_CHECK(
+            torch::allclose(material->get_runtime().strain_energy_density_C3(deformation).sum(), energy));
+        const auto retained_response = material->get_runtime().material_Constitutive_C3(deformation, true);
         TORCH_CHECK(torch::allclose(retained_response.first, original_response.first));
         TORCH_CHECK(torch::allclose(retained_response.second, original_response.second));
         {
             const torch::NoGradGuard guard;
             material->update();
         }
-        const auto updated_energy = material->strain_energy_density_C3(deformation).sum();
-        const auto updated_response = material->material_Constitutive_C3(deformation, true);
+        const auto updated_energy = material->get_runtime().strain_energy_density_C3(deformation).sum();
+        const auto updated_response = material->get_runtime().material_Constitutive_C3(deformation, true);
         const auto updated_gradient = torch::autograd::grad({updated_energy}, {young_modulus}).front();
         TORCH_CHECK(torch::allclose(updated_energy, energy * 2., 1e-12, 1e-12));
         TORCH_CHECK(torch::allclose(updated_gradient, updated_energy / young_modulus, 1e-12, 1e-12));
@@ -174,23 +177,26 @@ namespace
         Pressure pressure(PressureDefinition("instance", "closed"),
                           PressureParameters(torch::tensor(.7, torch::kDouble)));
         pressure.update(runtime);
-        const auto initial_energy = pressure.get_potential_energy(coordinates);
-        const auto initial_response = pressure.get_force_and_tangent(coordinates);
+        BaseLoad &load_model = pressure;
+        const auto initial_energy = std::as_const(load_model).get_runtime().get_potential_energy(coordinates);
+        const auto initial_response = pressure.get_runtime().get_force_and_tangent(coordinates);
         pressure.set_parameters(PressureParameters(torch::tensor(1.4, torch::kDouble)));
-        TORCH_CHECK(torch::allclose(pressure.get_potential_energy(coordinates), initial_energy));
+        TORCH_CHECK(
+            torch::allclose(pressure.get_runtime().get_potential_energy(coordinates), initial_energy));
         pressure.update(runtime);
-        TORCH_CHECK(torch::allclose(pressure.get_potential_energy(coordinates), initial_energy * 2.));
+        TORCH_CHECK(
+            torch::allclose(pressure.get_runtime().get_potential_energy(coordinates), initial_energy * 2.));
 
         const auto magnitude = torch::tensor(2.1, torch::kDouble).requires_grad_(true);
         PressureParameters target(magnitude);
-        BaseLoad &load = pressure;
+        BaseLoadRuntime &load = load_model.get_runtime();
         {
             const torch::NoGradGuard guard;
             load.update(target);
             target.m_pressure.zero_();
         }
-        const auto applied_energy = pressure.get_potential_energy(coordinates);
-        const auto applied_response = pressure.get_force_and_tangent(coordinates);
+        const auto applied_energy = pressure.get_runtime().get_potential_energy(coordinates);
+        const auto applied_response = pressure.get_runtime().get_force_and_tangent(coordinates);
         TORCH_CHECK(torch::allclose(applied_energy, initial_energy * 3.));
         TORCH_CHECK(pressure.get_parameters().m_pressure.item<double>() == 1.4);
         TORCH_CHECK(
@@ -203,16 +209,54 @@ namespace
         ReferencePoint point(ReferencePointDefinition{}, ReferencePointParameters(position));
         point.update(runtime);
         point.set_parameters(ReferencePointParameters(position * 2.));
-        TORCH_CHECK(torch::allclose(point.get_node(), position));
+        TORCH_CHECK(torch::allclose(point.get_runtime().get_node(), position));
         {
             const torch::NoGradGuard guard;
             point.update(runtime);
-            auto queried = point.get_node();
+            auto queried = point.get_runtime().get_node();
             queried.zero_();
         }
-        TORCH_CHECK(torch::allclose(point.get_node(), position * 2.));
-        const auto position_gradient = torch::autograd::grad({point.get_node().sum()}, {position}).front();
+        TORCH_CHECK(torch::allclose(point.get_runtime().get_node(), position * 2.));
+        const auto position_gradient =
+            torch::autograd::grad({point.get_runtime().get_node().sum()}, {position}).front();
         TORCH_CHECK(torch::allclose(position_gradient, torch::full_like(position, 2.)));
+    }
+
+    /// Verifies standalone element and material calculations after their source models are destroyed.
+    void check_standalone_runtimes()
+    {
+        using namespace torchfea;
+        const auto modulus = torch::tensor(10., torch::kDouble).requires_grad_(true);
+        const auto nodes = torch::cat({torch::zeros({1, 3}, torch::kDouble), torch::eye(3, torch::kDouble)});
+        std::weak_ptr<LinearElastic> source_material;
+        std::unique_ptr<Element3DRuntime> runtime;
+        {
+            const auto material = std::make_shared<LinearElastic>(
+                LinearElasticDefinition{},
+                LinearElasticParameters(modulus, torch::tensor(.25, torch::kDouble)));
+            source_material = material;
+            C3D4 element(ElementDefinition({0}, {{0, 1, 2, 3}}, material));
+            element.update(nodes, 0);
+            runtime = std::make_unique<Element3DRuntime>(std::move(element.get_runtime()));
+        }
+        TORCH_CHECK(source_material.expired());
+        TORCH_CHECK(runtime->get_num_elements() == 1 && runtime->get_num_nodes_per_element() == 4);
+        const auto displacement = (torch::arange(12, torch::kDouble).sin() * .02).requires_grad_(true);
+        const auto direction = torch::arange(12, torch::kDouble).cos();
+        const auto energy = runtime->get_potential_energy(displacement);
+        const auto gradients = torch::autograd::grad({energy}, {displacement, modulus}, {}, true, true);
+        const auto response = runtime->get_force_and_tangent(displacement);
+        const auto force = torch::zeros_like(displacement)
+                               .index_add(0, response.m_force.m_indices, response.m_force.m_values);
+        TORCH_CHECK(torch::allclose(force, gradients[0], 1e-12, 1e-12));
+        TORCH_CHECK(torch::allclose(gradients[1], energy / modulus, 1e-12, 1e-12));
+        const auto tangent =
+            torch::zeros_like(displacement)
+                .index_add(0, response.m_indices[0],
+                           response.m_values * direction.index_select(0, response.m_indices[1]));
+        const auto curvature =
+            torch::autograd::grad({gradients[0].dot(direction)}, {displacement}, {}, true).front();
+        TORCH_CHECK(torch::allclose(tangent, curvature, 1e-12, 1e-12));
     }
 
     /// Verifies that an assembly owns its runtime and source inputs independently of a controller.
@@ -339,7 +383,7 @@ namespace
         TORCH_CHECK(&first.get_part() == part.get() && &second.get_part() == part.get());
         TORCH_CHECK(first.get_part_runtime() == second.get_part_runtime());
         TORCH_CHECK(first.get_part_runtime()->m_elements.size() == 1);
-        const auto reference_snapshot = first.get_part_runtime();
+        const auto reference_snapshot = std::as_const(*part).get_runtime();
 
         const auto trial = (torch::arange(24, torch::kDouble).sin() * .02).requires_grad_(true);
         const auto direction = torch::arange(24, torch::kDouble).cos();
@@ -408,6 +452,7 @@ int main()
     check_parameter_isolation();
     check_parameter_gradients();
     check_runtime_parameter_copies();
+    check_standalone_runtimes();
     check_assembly_lifetime();
     check_instance_runtimes();
     check_controller_lifetime();

@@ -13,6 +13,13 @@ add_library(torchfea_kernel STATIC
     src/kernel/energy_provider.cpp
     src/kernel/part/part.cpp
     src/kernel/part/elements/materials/linear_elastic.cpp
+    src/kernel/part/elements/materials/neo_hookean.cpp
+    src/kernel/inp/inp.cpp
+    src/kernel/inp/import.cpp
+    src/kernel/inp/mesh.cpp
+    src/kernel/inp/parse.cpp
+    src/kernel/inp/records.cpp
+    src/kernel/inp/text.cpp
     src/kernel/part/elements/base.cpp
     src/kernel/part/elements/dimension3/element_3d.cpp
     src/kernel/part/elements/dimension3/c3d4.cpp
@@ -31,7 +38,6 @@ add_library(torchfea_kernel STATIC
     src/kernel/assembly/constraints/couple.cpp
     src/kernel/utils/rotation.cpp
     src/kernel/assembly/assembly.cpp
-    src/kernel/assembly/assembly_runtime.cpp
     src/kernel/assembly/instance.cpp
     src/kernel/assembly/loads/pressure.cpp
     src/kernel/assembly/boundarys/base.cpp
@@ -52,14 +58,21 @@ option(TORCHFEA_BUILD_EXAMPLES "Build native kernel examples" ON)
 if(TORCHFEA_BUILD_EXAMPLES)
     add_executable(pressure_test example/kernel/pressure_test.cpp)
     target_link_libraries(pressure_test PRIVATE torchfea_kernel)
+    target_compile_definitions(pressure_test PRIVATE
+        TORCHFEA_EXAMPLE_OUTPUT_DIR="${CMAKE_CURRENT_BINARY_DIR}/example/pressure")
 endif()
 
 include(CTest)
 if(BUILD_TESTING)
-    foreach(test_name IN ITEMS static_kernel solid_elements surfaces couple component_parameters)
+    foreach(test_name IN ITEMS static_kernel solid_elements surfaces couple component_parameters neo_hookean inp)
         add_executable(test_${test_name} tests/cpp/test_${test_name}.cpp)
         target_link_libraries(test_${test_name} PRIVATE torchfea_kernel)
-        add_test(NAME ${test_name} COMMAND test_${test_name})
+        if(test_name STREQUAL "inp")
+            add_test(NAME ${test_name} COMMAND test_${test_name}
+                "${CMAKE_CURRENT_BINARY_DIR}/tests/inp" "${CMAKE_CURRENT_SOURCE_DIR}/example/models/C3D4.inp")
+        else()
+            add_test(NAME ${test_name} COMMAND test_${test_name})
+        endif()
         set_tests_properties(${test_name} PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1")
     endforeach()
 endif()

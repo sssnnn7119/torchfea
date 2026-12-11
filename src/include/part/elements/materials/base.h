@@ -7,16 +7,10 @@
 
 namespace torchfea
 {
-    /// Constitutive model owned by an element block.
-    class MaterialsBase : public Component
+    /// Constitutive calculations independent of material definitions and input records.
+    class MaterialsBaseRuntime : public ComponentRuntime
     {
     public:
-        /// Constructs an independent constitutive calculation object retaining its input graphs.
-        ///
-        /// @param[in] p_device Device on which the material runtime copies are prepared.
-        /// @return Prepared material calculation object with independent graph-connected runtime values.
-        virtual std::shared_ptr<const MaterialsBase> build_runtime(torch::Device p_device) const = 0;
-
         /// Evaluates stored energy density at solid integration points.
         ///
         /// @param[in] p_F Deformation gradients [element, quadrature, 3, 3].
@@ -30,5 +24,16 @@ namespace torchfea
         /// @return First Piola stress [e,q,i,J] and optional derivative [e,q,i,J,k,L].
         virtual std::pair<torch::Tensor, torch::Tensor> material_Constitutive_C3(const torch::Tensor &p_F,
                                                                                  bool p_tangent) const = 0;
+    };
+
+    /// Constitutive inputs preparing independent calculation runtimes for element blocks.
+    class MaterialsBase : public Component
+    {
+    public:
+        /// Prepares a standalone constitutive runtime retaining the source parameter graphs.
+        ///
+        /// @param[in] p_device Device on which runtime copies are prepared.
+        /// @return Independent read-only constitutive calculations owning their prepared tensors.
+        virtual std::shared_ptr<const MaterialsBaseRuntime> build_runtime(torch::Device p_device) const = 0;
     };
 }  // namespace torchfea

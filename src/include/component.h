@@ -46,8 +46,31 @@ namespace torchfea
         }
     };
 
+    /// Calculation protocol independent of model definitions and parameter records.
+    class ComponentRuntime
+    {
+    public:
+        /// Releases a calculation runtime through its shared protocol.
+        virtual ~ComponentRuntime() = default;
+
+        /// Counts the full-coordinate degrees of freedom owned by this runtime.
+        ///
+        /// @return Number of owned full coordinates, zero for contribution-only runtimes.
+        virtual int get_num_rgc_dofs() const
+        {
+            return 0;
+        }
+
+        /// Updates the independent-coordinate requirements of this runtime.
+        ///
+        /// @param[in,out] p_mask Boolean full-coordinate mask updated at runtime-owned indices.
+        virtual void set_required_DoFs(torch::Tensor &p_mask) const
+        {
+        }
+    };
+
     /// Runtime of a component with no cached calculations.
-    struct EmptyRuntime final
+    struct EmptyRuntime final : ComponentRuntime
     {
     };
 
@@ -73,25 +96,10 @@ namespace torchfea
         /// @param[in] p_parameters Parameter record of the expected concrete type.
         virtual void set_parameters(const ComponentParameters &p_parameters) = 0;
 
-        /// Counts the full-coordinate degrees of freedom owned by this component.
-        ///
-        /// @return Number of full coordinates owned by the component.
-        virtual int get_num_rgc_dofs() const
-        {
-            return 0;
-        }
-
         /// Refreshes geometry, named references and caches for this component.
         ///
         /// @param[in] p_runtime Current runtime resolving named targets.
         virtual void update(const AssemblyRuntime &p_runtime) = 0;
-
-        /// Updates the independent-coordinate requirements of this component.
-        ///
-        /// @param[in,out] p_mask Boolean mask of independent coordinates.
-        virtual void set_required_DoFs(torch::Tensor &p_mask) const
-        {
-        }
     };
 
     /// Owns a definition, tensor-only parameter record and component-local runtime.
@@ -148,6 +156,23 @@ namespace torchfea
             this->m_parameters = parameters->clone();
         }
 
+        /// Borrows the runtime storage for preparation, ownership transfer or explicit state updates.
+        ///
+        /// @return Mutable storage borrowed until model destruction; prepare it before calculation.
+        virtual R &get_runtime() final
+        {
+            return this->m_runtime;
+        }
+
+        /// Borrows the prepared runtime storage without reading model parameter inputs.
+        ///
+        /// @return Read-only storage borrowed until model destruction; copy shared handles to retain
+        /// snapshots.
+        virtual const R &get_runtime() const final
+        {
+            return this->m_runtime;
+        }
+
         /// Refreshes geometry, named references and caches for this component.
         ///
         /// @param[in] p_runtime Runtime resolving named references for this component.
@@ -162,22 +187,6 @@ namespace torchfea
         const P &_get_parameters() const
         {
             return this->m_parameters;
-        }
-
-        /// Provides internal access to component-owned runtime caches.
-        ///
-        /// @return Mutable caches owned by this component.
-        R &_get_runtime()
-        {
-            return this->m_runtime;
-        }
-
-        /// Provides internal access to component-owned runtime caches.
-        ///
-        /// @return Read-only caches owned by this component.
-        const R &_get_runtime() const
-        {
-            return this->m_runtime;
         }
 
     private:

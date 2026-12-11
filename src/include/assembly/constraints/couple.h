@@ -23,26 +23,28 @@ namespace torchfea
         std::string m_instance;  ///< Dependent instance.
         std::string m_set;       ///< Dependent node set.
         std::string m_rp;        ///< Driving reference point.
-        /// Constructs a fresh unbound calculation component from this definition.
+        /// Prepares standalone rigid-coupling calculations from model inputs.
         ///
-        /// @return New independently owned component with unresolved runtime references.
-        std::unique_ptr<BaseConstraint> build() const override;
+        /// @param[in] p_parameters EmptyParameters required by the rigid-coupling model.
+        /// @param[in] p_runtime Assembly providing instance nodes and the driving reference point.
+        /// @return Owned runtime with resolved rigid offsets and coordinate indices.
+        std::unique_ptr<BaseConstraintRuntime> build(const ComponentParameters &p_parameters,
+                                                     const AssemblyRuntime &p_runtime) const override;
     };
 
-    /// Resolved kinematics of one rigid-coupling calculation component.
-    struct CoupleRuntime
+    /// Standalone finite-rotation rigid kinematics and consistent residual and tangent mappings.
+    class CoupleRuntime final : public BaseConstraintRuntime
     {
+    public:
         torch::Tensor m_offsets;  ///< Reference offsets from the master [node,3].
         torch::Tensor m_nodes;    ///< Full dependent coordinate indices [node,3].
         torch::Tensor m_rp;       ///< Master indices [6].
-    };
 
-    /// Finite rotation rigid coupling with consistent geometric tangent.
-    class Couple final
-        : public TypedComponent<CoupleDefinition, EmptyParameters, CoupleRuntime, BaseConstraint>
-    {
-    public:
-        using TypedComponent::TypedComponent;
+        /// Prepares independent rigid offsets and coordinate indices.
+        ///
+        /// @param[in] p_definition Instance node selection and driving reference point.
+        /// @param[in] p_runtime Assembly providing placed nodes, reference position and coordinate ranges.
+        void update(const CoupleDefinition &p_definition, const AssemblyRuntime &p_runtime);
 
         /// Provides the full-coordinate indices read by the kinematic relation.
         ///
@@ -53,11 +55,6 @@ namespace torchfea
         ///
         /// @return Flattened full-coordinate indices of dependent or fixed components, int64.
         torch::Tensor get_output_dofs() const override;
-
-        /// Refreshes geometry, named references and caches for this component.
-        ///
-        /// @param[in] p_runtime Calculation runtime resolving geometry, named targets and global indices.
-        void update(const AssemblyRuntime &p_runtime) override;
 
         /// Updates the independent-coordinate requirements of this component.
         ///
@@ -78,5 +75,18 @@ namespace torchfea
         /// @param[in,out] p_values COO tangent entries [nnz], modified by the kinematic pullback.
         void modify_R_K(const torch::Tensor &p_rgc, torch::Tensor &p_force, torch::Tensor &p_indices,
                         torch::Tensor &p_values) const override;
+    };
+
+    /// Rigid-coupling model inputs preparing standalone kinematic calculations.
+    class Couple final
+        : public TypedComponent<CoupleDefinition, EmptyParameters, CoupleRuntime, BaseConstraint>
+    {
+    public:
+        using TypedComponent::TypedComponent;
+
+        /// Refreshes geometry, named references and caches for this component.
+        ///
+        /// @param[in] p_runtime Calculation runtime resolving geometry, named targets and global indices.
+        void update(const AssemblyRuntime &p_runtime) override;
     };
 }  // namespace torchfea

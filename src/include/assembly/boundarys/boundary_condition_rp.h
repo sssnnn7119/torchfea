@@ -23,26 +23,21 @@ namespace torchfea
         }
         std::string m_rp;                   ///< Registered reference point.
         std::vector<int64_t> m_components;  ///< Selected local components.
-        /// Constructs a fresh unbound calculation component from this definition.
+        /// Prepares standalone prescribed-coordinate calculations from model inputs.
         ///
-        /// @return New independently owned component with unresolved runtime references.
-        std::unique_ptr<BaseBoundary> build() const override;
+        /// @param[in] p_parameters EmptyParameters required by the zero-displacement boundary.
+        /// @param[in] p_runtime Assembly providing coordinate ranges and topology selection.
+        /// @return Owned runtime containing resolved prescribed coordinates.
+        std::unique_ptr<BoundaryRuntime> build(const ComponentParameters &p_parameters,
+                                               const AssemblyRuntime &p_runtime) const override;
     };
 
-    /// Eliminates selected reference point degrees of freedom.
+    /// Reference-point boundary inputs preparing independent prescribed-coordinate calculations.
     class BoundaryConditionRp final
         : public TypedComponent<BoundaryConditionRpDefinition, EmptyParameters, BoundaryRuntime, BaseBoundary>
     {
     public:
         using TypedComponent::TypedComponent;
-
-        /// Provides the full-coordinate indices prescribed by this component.
-        ///
-        /// @return Flattened full-coordinate indices of dependent or fixed components, int64.
-        const torch::Tensor &get_output_dofs() const override
-        {
-            return this->_get_runtime().m_indices;
-        }
 
         /// Refreshes geometry, named references and caches for this component.
         ///
