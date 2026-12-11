@@ -23,7 +23,7 @@ namespace torchfea
                 torch::stack({zero, -v[2], v[1], v[2], zero, -v[0], -v[1], v[0], zero}).reshape({3, 3});
             return torch::linalg_matrix_exp(skew);
         }
-    }  // namespace
+    } // namespace
     Instance::Instance(std::string p_name, InstanceDefinition p_definition,
                        const InstanceParameters &p_parameters)
         : TypedComponent(std::move(p_definition), p_parameters), m_name(std::move(p_name))
@@ -31,9 +31,9 @@ namespace torchfea
     }
     int InstanceRuntime::get_num_rgc_dofs() const
     {
-        const auto &part = this->m_part;
-        TORCH_CHECK(part, "Update the instance before querying its coordinate count.");
-        const auto count = part->m_reference_nodes.numel();
+        const auto &part = this->m_part_runtime;
+        TORCH_CHECK(part, "The instance has no prepared part.");
+        const auto count = part->m_nodes.numel();
         TORCH_CHECK(count <= std::numeric_limits<int>::max(), "Instance coordinate count exceeds int.");
         return static_cast<int>(count);
     }
@@ -50,14 +50,14 @@ namespace torchfea
     }
     std::shared_ptr<const PartRuntime> InstanceRuntime::get_part_runtime() const
     {
-        return this->m_part;
+        return this->m_part_runtime;
     }
     torch::Tensor InstanceRuntime::get_nodes() const
     {
         const at::AutoGradMode guard(true);
         const auto &runtime = *this;
-        TORCH_CHECK(runtime.m_part, "Update the instance before querying its placed coordinates.");
-        return runtime.m_part->m_reference_nodes.matmul(runtime.m_rotation_matrix.t()) +
+        TORCH_CHECK(runtime.m_part_runtime, "The instance has no prepared part.");
+        return runtime.m_part_runtime->m_nodes.matmul(runtime.m_rotation_matrix.t()) +
                runtime.m_translation;
     }
     torch::Tensor InstanceRuntime::get_rotation_matrix() const
@@ -70,22 +70,23 @@ namespace torchfea
         const at::AutoGradMode guard(true);
         return this->m_translation.clone();
     }
-    void Instance::update(const AssemblyRuntime &p_runtime)
+    void Instance::build_runtimes(const AssemblyRuntime &p_runtime)
     {
-        this->get_runtime().update(this->get_definition(), this->_get_parameters(), this->m_name, p_runtime);
+        this->_build_runtimes(p_runtime.get_device(), [&](torch::Device device)
+                              { return InstanceRuntime(this->get_definition(), this->_get_parameters(), this->m_name,
+                                                       assembly_context(p_runtime, device)); });
     }
-    void InstanceRuntime::update(const InstanceDefinition &p_definition,
-                                 const InstanceParameters &p_parameters, const std::string &p_name,
-                                 const AssemblyRuntime &p_runtime)
+    InstanceRuntime::InstanceRuntime(const InstanceDefinition &p_definition,
+                                     const InstanceParameters &p_parameters, const std::string &p_name,
+                                     const AssemblyRuntime &p_runtime)
     {
-        const at::AutoGradMode guard(true);
         TORCH_CHECK(p_definition.m_part, "Provide a part for this instance.");
         const auto &part = *p_definition.m_part;
-        const auto prepared = part.get_runtime();
-        TORCH_CHECK(prepared && prepared->m_reference_nodes.device() == p_runtime.get_device(),
+        const auto prepared = part.get_runtime(p_runtime.get_device());
+        TORCH_CHECK(prepared && prepared->m_nodes.device() == p_runtime.get_device(),
                     "Prepare the part on the assembly runtime device before updating an instance.");
         const auto &placement = p_parameters;
-        const auto &nodes = prepared->m_reference_nodes;
+        const auto &nodes = prepared->m_nodes;
         auto rotation = torch::eye(3, nodes.options());
         auto translation = torch::zeros({3}, nodes.options());
         if (placement.m_rotation.defined())
@@ -100,19 +101,18 @@ namespace torchfea
                         "Expected floating translation [3].");
             translation = placement.m_translation.to(nodes).clone();
         }
-        InstanceRuntime runtime;
-        runtime.m_rotation_matrix = rotation;
-        runtime.m_translation = translation;
-        runtime.m_part = prepared;
-        runtime.m_source_part = p_definition.m_part;
-        runtime.m_offset = p_runtime.get_rgc_slice(p_name).first;
-        *this = std::move(runtime);
+        this->m_rotation_matrix = rotation;
+        this->m_translation = translation;
+        this->m_part_runtime = prepared;
+        this->m_source_part = p_definition.m_part;
+        this->m_offset = p_runtime.get_rgc_slice(p_name).first;
+        this->m_device = p_runtime.get_device();
     }
     void InstanceRuntime::set_required_DoFs(torch::Tensor &p_mask) const
     {
         const auto &runtime = *this;
         auto local_mask = p_mask.slice(0, runtime.m_offset, runtime.m_offset + this->get_num_rgc_dofs());
-        for (const auto &block : runtime.m_part->m_elements)
+        for (const auto &block : runtime.m_part_runtime->m_elements_runtimes)
         {
             block->set_required_DoFs(local_mask);
         }
@@ -129,7 +129,7 @@ namespace torchfea
     {
         const auto local = this->_local_coordinates(p_rgc);
         auto energy = torch::zeros({}, p_rgc.options());
-        for (const auto &block : this->m_part->m_elements)
+        for (const auto &block : this->m_part_runtime->m_elements_runtimes)
         {
             energy = energy + block->get_potential_energy(local);
         }
@@ -143,7 +143,7 @@ namespace torchfea
         std::vector<torch::Tensor> forces;
         std::vector<torch::Tensor> rows;
         std::vector<torch::Tensor> values;
-        for (const auto &block : runtime.m_part->m_elements)
+        for (const auto &block : runtime.m_part_runtime->m_elements_runtimes)
         {
             const auto response = p_tangent ? block->get_force_and_tangent(local)
                                             : ForceAndTangent{block->get_force(local), {}, {}};
@@ -182,4 +182,4 @@ namespace torchfea
     {
         return this->_evaluate(p_rgc, true);
     }
-}  // namespace torchfea
+} // namespace torchfea

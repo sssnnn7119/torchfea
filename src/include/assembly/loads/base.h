@@ -28,10 +28,15 @@ namespace torchfea
     class BaseLoadRuntime : public EnergyProvider
     {
     public:
+        /// Creates private continuation state referencing this load's prepared geometry.
+        ///
+        /// @return Worker-owned load runtime.
+        virtual std::unique_ptr<BaseLoadRuntime> create_worker_runtime() const = 0;
+
         /// Copies one work condition's inputs into the prepared load runtime.
         ///
         /// @param[in] p_parameters Current interpolated load inputs, copied with their input graphs.
-        virtual void update(const LoadParameters &p_parameters) = 0;
+        virtual void set_work_condition(const LoadParameters &p_parameters) = 0;
 
         /// Interpolates absolute load parameters from the parent to the target condition.
         ///
@@ -45,17 +50,19 @@ namespace torchfea
     };
 
     /// Load model inputs preparing standalone numerical runtimes.
-    class BaseLoad : public Component
+    class BaseLoad : public AssemblyComponent
     {
     public:
         /// Borrows the prepared load calculations for runtime ownership transfer.
         ///
+        /// @param[in] p_device Calculation device, CPU by default.
         /// @return Mutable runtime borrowed until model destruction.
-        virtual BaseLoadRuntime &get_runtime() = 0;
+        virtual BaseLoadRuntime &get_runtime(torch::Device p_device = torch::kCPU) = 0;
 
         /// Borrows the load calculations without accessing model inputs.
         ///
+        /// @param[in] p_device Calculation device, CPU by default.
         /// @return Read-only runtime borrowed until model destruction.
-        virtual const BaseLoadRuntime &get_runtime() const = 0;
+        virtual const BaseLoadRuntime &get_runtime(torch::Device p_device = torch::kCPU) const = 0;
     };
 }  // namespace torchfea

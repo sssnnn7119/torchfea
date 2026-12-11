@@ -69,29 +69,29 @@ namespace torchfea::inp
         ///
         /// @param[in] p_element Source element block.
         /// @return Abaqus element type name.
-        std::string element_type(const BaseElement &p_element)
+        std::string element_type(const std::shared_ptr<BaseElement> &p_element)
         {
-            if (dynamic_cast<const C3D4 *>(&p_element))
+            if (std::dynamic_pointer_cast<const C3D4>(p_element))
             {
                 return "C3D4";
             }
-            if (dynamic_cast<const C3D6 *>(&p_element))
+            if (std::dynamic_pointer_cast<const C3D6>(p_element))
             {
                 return "C3D6";
             }
-            if (dynamic_cast<const C3D8 *>(&p_element))
+            if (std::dynamic_pointer_cast<const C3D8>(p_element))
             {
                 return "C3D8";
             }
-            if (dynamic_cast<const C3D10 *>(&p_element))
+            if (std::dynamic_pointer_cast<const C3D10>(p_element))
             {
                 return "C3D10";
             }
-            if (dynamic_cast<const C3D15 *>(&p_element))
+            if (std::dynamic_pointer_cast<const C3D15>(p_element))
             {
                 return "C3D15";
             }
-            if (dynamic_cast<const C3D20 *>(&p_element))
+            if (std::dynamic_pointer_cast<const C3D20>(p_element))
             {
                 return "C3D20";
             }
@@ -254,9 +254,10 @@ namespace torchfea::inp
                 }
                 for (const auto &[name, element] : definition.m_elements)
                 {
-                    const auto &inputs = element->get_definition();
-                    const auto *solid = dynamic_cast<const Element3D *>(element.get());
-                    TORCH_CHECK(solid && inputs.m_material, "Missing supported solid material.");
+                    const auto solid = std::dynamic_pointer_cast<const Element3D>(element);
+                    TORCH_CHECK(solid, "Missing supported solid element: ", name);
+                    const auto &inputs = solid->get_definition();
+                    TORCH_CHECK(inputs.m_material, "Missing supported solid material.");
                     std::vector<int64_t> connectivity;
                     for (const auto &row : inputs.m_elems)
                     {
@@ -281,20 +282,20 @@ namespace torchfea::inp
                         continue;
                     }
                     part.m_content.emplace<Elements>(
-                        element_type(*element), torch::tensor(element_labels, torch::kLong),
+                        element_type(element), torch::tensor(element_labels, torch::kLong),
                         torch::tensor(connectivity, torch::kLong).reshape({count, width}));
                     const auto quadrature = solid->quadrature().m_weights.numel();
                     std::string type;
                     torch::Tensor first;
                     torch::Tensor second;
-                    if (const auto *elastic = dynamic_cast<const LinearElastic *>(inputs.m_material.get()))
+                    if (const auto elastic = std::dynamic_pointer_cast<const LinearElastic>(inputs.m_material))
                     {
                         const auto parameters = elastic->get_parameters();
                         type = "Elastic";
                         first = element_field(parameters.m_E, count, quadrature);
                         second = element_field(parameters.m_nu, count, quadrature);
                     }
-                    else if (const auto *neo = dynamic_cast<const NeoHookean *>(inputs.m_material.get()))
+                    else if (const auto neo = std::dynamic_pointer_cast<const NeoHookean>(inputs.m_material))
                     {
                         const auto parameters = neo->get_parameters();
                         type = "NeoHookean";

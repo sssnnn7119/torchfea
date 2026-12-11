@@ -7,16 +7,11 @@ namespace torchfea
     BoundaryConditionRpDefinition::build(const ComponentParameters &p_parameters,
                                          const AssemblyRuntime &p_runtime) const
     {
-        BoundaryConditionRp component(*this);
-        component.set_parameters(p_parameters);
-        component.update(p_runtime);
-        return std::make_unique<BoundaryRuntime>(std::move(component.get_runtime()));
+        const auto *parameters = dynamic_cast<const EmptyParameters *>(&p_parameters);
+        TORCH_CHECK(parameters, "Unexpected component parameter type.");
+        return std::make_unique<BoundaryRuntime>(*this, *parameters, p_runtime);
     }
-    void BoundaryConditionRp::update(const AssemblyRuntime &p_runtime)
-    {
-        this->get_runtime().update(this->get_definition(), p_runtime);
-    }
-    void BoundaryRuntime::update(const BoundaryConditionRpDefinition &p_definition,
+    BoundaryRuntime::BoundaryRuntime(const BoundaryConditionRpDefinition &p_definition, const EmptyParameters &,
                                  const AssemblyRuntime &p_runtime)
     {
         const auto &def = p_definition;
@@ -29,5 +24,6 @@ namespace torchfea
             torch::tensor(def.m_components,
                           torch::TensorOptions().device(p_runtime.get_device()).dtype(torch::kLong)) +
             p_runtime.get_rgc_slice(def.m_rp).first;
+        this->m_device = this->m_indices.device();
     }
 }  // namespace torchfea

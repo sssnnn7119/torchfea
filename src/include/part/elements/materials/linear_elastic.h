@@ -47,7 +47,7 @@ namespace torchfea
         ///
         /// @param[in] p_parameters Elastic input tensors copied with their autograd graphs.
         /// @param[in] p_device Runtime calculation device; omission uses CPU.
-        void update(const LinearElasticParameters &p_parameters, std::optional<torch::Device> p_device = {});
+        LinearElasticRuntime(const LinearElasticParameters &p_parameters, std::optional<torch::Device> p_device = {});
 
         /// Evaluates stored energy density at solid integration points.
         ///
@@ -65,21 +65,10 @@ namespace torchfea
     };
 
     /// Saint Venant–Kirchhoff solid with Green–Lagrange strain.
-    class LinearElastic final : public TypedComponent<LinearElasticDefinition, LinearElasticParameters,
-                                                      LinearElasticRuntime, MaterialsBase>
+    class LinearElastic final
+        : public TypedMaterial<LinearElasticDefinition, LinearElasticParameters, LinearElasticRuntime>
     {
     public:
-        using TypedComponent::TypedComponent;
-
-        /// Constructs an independent constitutive calculation object retaining its input graphs.
-        ///
-        /// @param[in] p_device Device on which the material runtime copies are prepared.
-        /// @return Prepared material calculation object retaining the original parameter graphs.
-        std::shared_ptr<const MaterialsBaseRuntime> build_runtime(torch::Device p_device) const override;
-
-        /// Copies the elastic inputs into independent runtime storage without changing constitutive formulas.
-        ///
-        /// @param[in] p_device Runtime calculation device; omission uses CPU.
-        void update(std::optional<torch::Device> p_device = {});
+        using TypedMaterial::TypedMaterial;
     };
 }  // namespace torchfea

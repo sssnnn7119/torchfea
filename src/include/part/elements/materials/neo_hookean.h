@@ -48,7 +48,7 @@ namespace torchfea
         ///
         /// @param[in] p_parameters Floating shear and bulk modulus inputs.
         /// @param[in] p_device Runtime calculation device; omission uses CPU.
-        void update(const NeoHookeanParameters &p_parameters, std::optional<torch::Device> p_device = {});
+        NeoHookeanRuntime(const NeoHookeanParameters &p_parameters, std::optional<torch::Device> p_device = {});
 
         /// Evaluates the original isochoric and volumetric energy density.
         ///
@@ -67,20 +67,9 @@ namespace torchfea
 
     /// Model inputs for the original compressible Neo-Hookean constitutive law.
     class NeoHookean final
-        : public TypedComponent<NeoHookeanDefinition, NeoHookeanParameters, NeoHookeanRuntime, MaterialsBase>
+        : public TypedMaterial<NeoHookeanDefinition, NeoHookeanParameters, NeoHookeanRuntime>
     {
     public:
-        using TypedComponent::TypedComponent;
-
-        /// Prepares an independently owned constitutive snapshot for an element runtime.
-        ///
-        /// @param[in] p_device Device on which the runtime copies are prepared.
-        /// @return Read-only material runtime retaining the original parameter graphs.
-        std::shared_ptr<const MaterialsBaseRuntime> build_runtime(torch::Device p_device) const override;
-
-        /// Refreshes the runtime moduli from the model parameters.
-        ///
-        /// @param[in] p_device Runtime calculation device; omission uses CPU.
-        void update(std::optional<torch::Device> p_device = {});
+        using TypedMaterial::TypedMaterial;
     };
 }  // namespace torchfea

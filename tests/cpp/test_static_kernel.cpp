@@ -5,6 +5,7 @@
 #include "assembly/loads/pressure.h"
 #include <c10/util/Exception.h>
 
+#include <torch/cuda.h>
 #include <iostream>
 
 #include <cstdint>
@@ -64,25 +65,38 @@ namespace
 int main()
 {
     using namespace torchfea;
-    const auto E = scalar(10.).requires_grad_(true);
+    const auto E = scalar(10.);
     const auto material =
         std::make_shared<LinearElastic>(LinearElasticDefinition{}, LinearElasticParameters(E, scalar(.25)));
     PartDefinition mesh;
     mesh.m_elements.emplace("block",
-                            std::make_unique<C3D4>(ElementDefinition({0}, {{0, 1, 2, 3}}, material)));
+                            std::make_shared<C3D4>(ElementDefinition({0}, {{0, 1, 2, 3}}, material)));
     mesh.m_node_sets.emplace("base", std::vector<int64_t>{0, 1, 2});
     mesh.m_node_sets.emplace("tip", std::vector<int64_t>{3});
     mesh.m_surfaces.emplace("face", std::vector<std::pair<std::vector<int64_t>, int64_t>>{{{0}, 2}});
     auto X = torch::eye(3, torch::kDouble);
     X = torch::cat({torch::zeros({1, 3}, X.options()), X});
     const auto part = std::make_shared<Part>(std::move(mesh), PartParameters(X));
+    PartDefinition blocks;
+    for (const auto label : {0, 1})
+    {
+        blocks.m_elements.emplace(std::to_string(label),
+            std::make_shared<C3D4>(ElementDefinition({label}, {{0, 1, 2, 3}}, material)));
+    }
+    Part shared_material(std::move(blocks), PartParameters(X));
+    shared_material.build_runtimes();
+    const auto &elements = shared_material.get_runtime(torch::kCPU)->m_elements_runtimes;
+    const auto &first = dynamic_cast<const Element3DRuntime &>(*elements[0]);
+    const auto &second = dynamic_cast<const Element3DRuntime &>(*elements[1]);
+    TORCH_CHECK(first.m_material_runtime == second.m_material_runtime);
     StaticOptions options;
     options.m_tolerance = 1e-12;
     options.m_initial_increment = .5;
     FEAController controller(make_definition(part), {{"part", part}}, options);
     FEAController comparison_controller(make_definition(part), {{"part", part}}, options);
     auto *const runtime = &controller.get_assembly().get_runtime();
-    auto *const other = &comparison_controller.get_assembly().get_runtime();
+    auto &assembly = comparison_controller.get_assembly();
+    auto *const other = &assembly.get_runtime();
     const auto root = step("preload", .02);
     runtime->apply(nullptr, root, 1.);
     other->apply(nullptr, root, 1.);
@@ -105,34 +119,130 @@ int main()
     {
         TORCH_CHECK(r.m_converged);
     }
+    // The same CPU and its indexed alias share one geometry revision across both workers.
+    auto threaded_options = options;
+    threaded_options.m_worker_devices = {torch::Device("cpu"), torch::Device("cpu:0")};
+    StaticImplicitSolver parallel(threaded_options);
+    parallel.add_step(root);
+    parallel.add_step(step("close", .04));
+    parallel.add_step(step("release", .01), "preload");
+    parallel.add_step(step("hold", .04), "close");
+    const auto revision_before_solve = other->get_revision();
+    const auto threaded = parallel.solve(assembly);
+    TORCH_CHECK(other->get_revision() == revision_before_solve + 1);
+    TORCH_CHECK(&comparison_controller.get_assembly().get_runtime(torch::Device("cpu:0")) == other);
+    TORCH_CHECK(part->get_runtime(torch::kCPU) == other->get_instance("ins").get_part_runtime());
+    for (size_t i = 0; i < results.size(); ++i)
+    {
+        TORCH_CHECK(threaded[i].m_converged);
+        check_close(threaded[i].m_gc, results[i].m_gc);
+    }
+    check_close(threaded.back().m_gc, threaded[1].m_gc);
+    auto limited = threaded_options;
+    limited.m_maximum_iteration = 1;
+    limited.m_maximum_cutbacks = 1;
+    StaticImplicitSolver branching(limited);
+    branching.add_step(step("root", 0.));
+    branching.add_step(step("overload", 100.));
+    branching.add_step(step("skipped", 0.), "overload");
+    branching.add_step(step("sibling", 0.), "root");
+    const auto branches = branching.solve(assembly);
+    TORCH_CHECK(branches[0].m_converged && !branches[1].m_converged);
+    TORCH_CHECK(!branches[2].m_gc.defined() && branches[3].m_converged);
+
+    TORCH_CHECK(!branching.get_step("overload").m_result.m_converged &&
+                branching.get_step("overload").m_result.m_factor == branches[1].m_factor);
+    TORCH_CHECK(!branching.get_step("skipped").m_result.m_gc.defined());
+    check_close(branching.get_step("sibling").m_result.m_gc, branches[3].m_gc);
+
+    // Explicit CPU workers must not prepare the unused default device.
+    Assembly cold(make_definition(part), torch::Device("meta"));
+    StaticImplicitSolver cold_solver(threaded_options);
+    cold_solver.add_step(root);
+    check_close(cold_solver.solve(cold).front().m_gc, results.front().m_gc);
+    TORCH_CHECK(cold.get_runtime(torch::kCPU).get_revision() == 0);
+
+    StaticImplicitSolver invalid_target(threaded_options);
+    invalid_target.add_step(root);
+    invalid_target.add_step({"missing-pressure", {}, {}});
+    invalid_target.add_step(step("sibling", .01), "preload");
+    bool failed = false;
+    try
+    {
+        invalid_target.solve(assembly);
+    }
+    catch (const c10::Error &)
+    {
+        failed = true;
+    }
+    TORCH_CHECK(failed);
+    if (torch::cuda::is_available())
+    {
+        threaded_options.m_worker_devices = {torch::Device("cuda"), torch::Device("cuda:0")};
+        StaticImplicitSolver accelerator(threaded_options);
+        accelerator.add_step(root);
+        accelerator.add_step(step("close", .04));
+        accelerator.add_step(step("release", .01), "preload");
+        const auto gpu = accelerator.solve(assembly);
+        for (size_t i = 0; i < results.size(); ++i)
+        {
+            TORCH_CHECK(gpu[i].m_converged && gpu[i].m_gc.is_cuda());
+            check_close(gpu[i].m_gc.cpu(), results[i].m_gc);
+        }
+        TORCH_CHECK(part->get_runtime() == part->get_runtime(torch::kCPU));
+        TORCH_CHECK(part->get_runtime()->get_device().is_cpu());
+        const auto &cuda_runtime = comparison_controller.get_assembly().get_runtime(torch::Device("cuda"));
+        TORCH_CHECK(part->get_runtime(cuda_runtime.get_device()) ==
+                    cuda_runtime.get_instance("ins").get_part_runtime());
+        TORCH_CHECK(part->get_runtime(torch::kCPU) == other->get_instance("ins").get_part_runtime());
+    }
     StaticImplicitSolver separate(options);
     separate.add_step(root);
     separate.add_step(step("release", .01));
-    check_close(results[2].m_gc, separate.solve(*other).back().m_gc);
-    const auto grad = controller.get_sensitivity("close", E,
-                                                 [](const AssemblyRuntime &, const torch::Tensor &p_gc)
-                                                 {
-                                                     return p_gc.sum();
-                                                 });
+    check_close(results[2].m_gc, separate.solve(assembly).back().m_gc);
+    /// Assigns the Young modulus at the solved geometry.
+    /// @param[in] p_modulus Material design value.
+    const auto set_modulus = [&](const torch::Tensor &p_modulus)
+    {
+        material->set_parameters(LinearElasticParameters(p_modulus, scalar(.25)));
+    };
+    /// Sums the independent displacements at equilibrium.
+    ///
+    /// @param[in] p_gc Reduced displacement vector.
+    /// @return Scalar displacement objective.
+    const auto displacement = [](const AssemblyRuntime &, const torch::Tensor &p_gc)
+    {
+        return p_gc.sum();
+    };
+    const auto grad = controller.get_sensitivity("close", E, set_modulus, displacement);
+    const auto parallel_results = parallel.solve(assembly);
+    TORCH_CHECK(parallel_results[1].m_converged);
+    const auto parallel_gradient = parallel.get_sensitivity(assembly, "close", E, set_modulus, displacement);
+    check_close(grad, parallel_gradient);
+    const auto repeated = controller.get_sensitivity("close", E, set_modulus, displacement);
+    check_close(grad, repeated);
+    TORCH_CHECK(!grad.requires_grad() && !results[1].m_gc.requires_grad());
+    const auto backend = controller.get_solver().get_linear_solver_backend();
+    TORCH_CHECK(backend == "pardiso" || backend == "sparselu");
     const auto perturb = [&](const double p_delta)
     {
         material->set_parameters(LinearElasticParameters(scalar(10. + p_delta), scalar(.25)));
-        comparison_controller.get_assembly().update();
         StaticImplicitSolver independent(options);
         independent.add_step(step("close", .04));
-        const auto result = independent.solve(*other).front();
+        const auto result = independent.solve(assembly).front();
         TORCH_CHECK(result.m_converged);
         return result.m_gc;
     };
-    const auto plus = perturb(h);
-    const auto minus = perturb(-h);
-    check_close(grad, (plus - minus) / (2 * h));
+    // Resolve the displacement difference above the Newton stopping error.
+    const double design_step = .005;
+    const auto plus = perturb(design_step);
+    const auto minus = perturb(-design_step);
+    check_close(grad, (plus - minus) / (2 * design_step));
     material->set_parameters(LinearElasticParameters(scalar(10.), scalar(.25)));
-    const auto scale = scalar(1.1).requires_grad_(true);
+    const auto scale = scalar(1.1);
     const auto place = [&](const torch::Tensor &p_scale)
     {
         part->set_parameters(PartParameters(X * torch::stack({p_scale, scalar(1.), scalar(1.)})));
-        comparison_controller.get_assembly().update();
     };
     const auto reaction = [](const AssemblyRuntime &p_runtime, const torch::Tensor &p_gc)
     {
@@ -141,21 +251,22 @@ int main()
     place(scale);
     StaticImplicitSolver shape_solver(options);
     shape_solver.add_step(root);
-    TORCH_CHECK(shape_solver.solve(*other).front().m_converged);
-    const auto shape_grad = shape_solver.get_sensitivity(*other, "preload", scale, reaction);
+    TORCH_CHECK(shape_solver.solve(assembly).front().m_converged);
+    const auto shape_grad = shape_solver.get_sensitivity(assembly, "preload", scale, place, reaction);
     const auto shape_value = [&](const double p_delta)
     {
         place(scale.detach() + p_delta);
-        const auto result = shape_solver.solve(*other).front();
+        const auto result = shape_solver.solve(assembly).front();
         TORCH_CHECK(result.m_converged);
         return reaction(*other, result.m_gc);
     };
-    const auto high = shape_value(h);
-    const auto low = shape_value(-h);
+    const auto high = shape_value(design_step);
+    const auto low = shape_value(-design_step);
     TORCH_CHECK(shape_grad.abs().item<double>() > 1e-6);
-    check_close(shape_grad, (high - low) / (2 * h));
-    comparison_controller.set_solver(std::make_unique<StaticImplicitSolver>(options));
-    comparison_controller.get_solver().add_step(root);
+    check_close(shape_grad, (high - low) / (2 * design_step));
+    auto solver = std::make_unique<StaticImplicitSolver>(options);
+    solver->add_step(root);
+    comparison_controller.set_solver(std::move(solver));
     const auto owned_result = comparison_controller.solve().front();
     TORCH_CHECK(owned_result.m_converged);
     check_close(owned_result.m_gc, shape_solver.get_step("preload").m_gc);
@@ -171,7 +282,7 @@ int main()
     bool rejected = false;
     try
     {
-        comparison_controller.get_assembly().update();
+        comparison_controller.get_assembly().build_runtimes();
     }
     catch (const c10::Error &)
     {

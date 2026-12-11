@@ -62,11 +62,11 @@ namespace torchfea
             m_boundaries;  ///< Exclusively owned boundary definitions and parameters; both required.
     };
 
-    /// Owns the problem inputs and their single calculation runtime.
+    /// Owns the problem inputs and their device-indexed calculation runtimes.
     class Assembly final
     {
     public:
-        /// Takes ownership of the problem inputs and creates an initially unprepared runtime.
+        /// Takes ownership of the problem inputs and selects the default runtime device.
         ///
         /// @param[in] p_definition Move-only configuration transferred with std::move.
         /// @param[in] p_device Device for geometry, coordinate mappings and assembled quantities.
@@ -110,23 +110,44 @@ namespace torchfea
         /// @param[in] p_definition Move-only configuration transferred with std::move for the next update.
         void set_definition(AssemblyDefinition p_definition);
 
-        /// Provides access to this model's single calculation runtime.
+        /// Provides access to this model's default calculation runtime.
         ///
         /// @return Runtime borrowed for this assembly's lifetime, stable across updates.
         AssemblyRuntime &get_runtime();
 
-        /// Provides read-only access to this model's calculation runtime.
+        /// Reads the previously prepared default runtime.
         ///
         /// @return Runtime borrowed for this assembly's lifetime, stable across updates.
         const AssemblyRuntime &get_runtime() const;
 
+        /// Obtains the runtime for a device, creating its slot on first access.
+        ///
+        /// @param[in] p_device Requested calculation device.
+        /// @return Stable reference to the device slot.
+        AssemblyRuntime &get_runtime(torch::Device p_device);
+
+        /// Reads an existing device runtime.
+        ///
+        /// @param[in] p_device Previously registered device.
+        /// @return Stable reference to the device slot.
+        const AssemblyRuntime &get_runtime(torch::Device p_device) const;
+
         /// Rebuilds component caches and numbering from the current inputs.
         /// A failed update raises an exception and preserves the previous runtime data and revision.
-        void update();
+        void build_runtimes();
 
     private:
+        friend class StaticImplicitSolver;
+
+        /// Registers prepared device state or publishes it to its existing slot.
+        ///
+        /// @param[in] p_runtime Fully constructed runtime belonging to this assembly.
+        /// @return Stable slot for the prepared device.
+        AssemblyRuntime &_set_runtime(std::unique_ptr<AssemblyRuntime> p_runtime);
+
         AssemblyDefinition m_definition;             ///< Persistent problem definition.
-        std::unique_ptr<AssemblyRuntime> m_runtime;  ///< Single runtime borrowing this model.
+        std::unordered_map<torch::Device, std::unique_ptr<AssemblyRuntime>> m_runtimes;  ///< Device slots.
+        torch::Device m_default_device;  ///< Requested device when no worker devices are configured.
     };
 
     /// Global residual and COO tangent of the same configuration.
@@ -138,9 +159,20 @@ namespace torchfea
     };
 
     /// Holds resolved components and performs global assembly for its owning model.
-    class AssemblyRuntime final
+    class AssemblyRuntime final : public Runtime
     {
     public:
+        /// Constructs the calculation runtime borrowing its owning assembly.
+        ///
+        /// @param[in] p_assembly Owning model, valid for this runtime's entire lifetime.
+        /// @param[in] p_device Requested device; an unspecified accelerator index resolves to the current one.
+        AssemblyRuntime(Assembly &p_assembly, torch::Device p_device);
+
+        /// Shares prepared geometry and constructs independent load state for a worker.
+        ///
+        /// @param[in] p_source Prepared device runtime.
+        AssemblyRuntime(const AssemblyRuntime &p_source);
+
         /// Looks up the full-coordinate range of an instance or reference point.
         ///
         /// @param[in] p_name Registered instance name.
@@ -158,14 +190,6 @@ namespace torchfea
         /// @param[in] p_name Registered reference point name.
         /// @return Resolved six-coordinate reference point.
         const ReferencePointRuntime &get_reference_point(const std::string &p_name) const;
-
-        /// Reports the device used by this calculation runtime.
-        ///
-        /// @return Resolved tensor device, with the current accelerator index fixed at construction.
-        torch::Device get_device() const
-        {
-            return this->m_device;
-        }
 
         /// Reports the generation of the geometry and equation layout.
         ///
@@ -225,38 +249,33 @@ namespace torchfea
 
     private:
         friend class Assembly;
+        friend class StaticImplicitSolver;
+        friend const AssemblyRuntime &assembly_context(const AssemblyRuntime &, torch::Device);
+
         /// Resolved components, cached masks and equation layout for one analysis.
         struct State
         {
             std::map<std::string, std::unique_ptr<InstanceRuntime>>
-                m_instances;                                                  ///< Owned resolved placements.
-            std::map<std::string, std::unique_ptr<BaseLoadRuntime>> m_loads;  ///< Resolved loads.
+                m_instances_runtimes;                                                  ///< Owned resolved placements.
             std::map<std::string, std::unique_ptr<ReferencePointRuntime>>
-                m_points;  ///< Owned reference points.
+                m_reference_points_runtimes;  ///< Owned reference points.
             std::vector<std::unique_ptr<BaseConstraintRuntime>>
-                m_constraints;                                            ///< Kinematic execution order.
-            std::vector<std::unique_ptr<BoundaryRuntime>> m_boundaries;   ///< Resolved boundary masks.
+                m_constraints_runtimes;                                            ///< Kinematic execution order.
+            std::vector<std::unique_ptr<BoundaryRuntime>> m_boundaries_runtimes;   ///< Resolved boundary masks.
             std::map<std::string, std::pair<int64_t, int64_t>> m_slices;  ///< Full coordinate ranges.
             torch::Tensor m_fixed;    ///< Explicitly prescribed full coordinates.
             torch::Tensor m_free;     ///< Free full-coordinate indices.
             torch::Tensor m_inverse;  ///< Full-to-reduced index, -1 for fixed components.
         };
-        const Assembly &m_assembly;    ///< Borrowed owner, valid for this runtime's entire lifetime.
-        const torch::Device m_device;  ///< Resolved tensor device fixed by the owning assembly.
+        Assembly &m_assembly;    ///< Borrowed owner, valid for this runtime's entire lifetime.
         uint64_t m_revision = 0;       ///< Incremented after a successful geometry update.
-        State m_state;  ///< Prepared components and equation layout replaced after a successful update.
+        std::map<std::string, std::unique_ptr<BaseLoadRuntime>> m_loads_runtimes;  ///< Private continuation state.
+        std::shared_ptr<State> m_state;  ///< Prepared components and equation layout replaced after a successful update.
 
-        /// Constructs the calculation runtime borrowing its owning assembly.
+        /// Publishes a prepared snapshot and advances this slot's revision.
         ///
-        /// @param[in] p_assembly Owning model, valid for this runtime's entire lifetime.
-        /// @param[in] p_device Requested device; an unspecified accelerator index resolves to the current one.
-        AssemblyRuntime(const Assembly &p_assembly, torch::Device p_device);
-
-        /// Rebuilds prepared components and numbering, retaining previous data if preparation fails.
-        void update();
-
-        /// Resolves components and constructs geometry caches and equation numbering.
-        void _build();
+        /// @param[in,out] p_prepared Temporary runtime transferring its geometry and loads.
+        void _publish(AssemblyRuntime &p_prepared);
 
         /// Accumulates full-coordinate force entries and the optional COO tangent.
         ///

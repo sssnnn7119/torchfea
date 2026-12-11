@@ -21,7 +21,7 @@ int main()
     auto mat = std::make_shared<LinearElastic>(LinearElasticDefinition{},
                                                LinearElasticParameters(torch::tensor(8.), torch::tensor(.2)));
     PartDefinition mesh;
-    mesh.m_elements.emplace("tet", std::make_unique<C3D4>(ElementDefinition({0}, {{0, 1, 2, 3}}, mat)));
+    mesh.m_elements.emplace("tet", std::make_shared<C3D4>(ElementDefinition({0}, {{0, 1, 2, 3}}, mat)));
     mesh.m_node_sets.emplace("tip", std::vector<int64_t>{1, 3});
     mesh.m_surfaces.emplace("face", std::vector<std::pair<std::vector<int64_t>, int64_t>>{{{0}, 2}});
     auto part = std::make_shared<Part>(std::move(mesh), PartParameters(X));
@@ -65,7 +65,7 @@ int main()
     bool rejected = false;
     try
     {
-        controller.get_assembly().update();
+        controller.get_assembly().build_runtimes();
     }
     catch (const c10::Error &)
     {

@@ -52,7 +52,7 @@ namespace torchfea
     public:
         torch::Tensor m_rotation_matrix;            ///< Reference placement rotation [3,3].
         torch::Tensor m_translation;                ///< Reference placement translation [3].
-        std::shared_ptr<const PartRuntime> m_part;  ///< Shared immutable part calculation snapshot.
+        std::shared_ptr<const PartRuntime> m_part_runtime;  ///< Shared immutable part calculation snapshot.
         std::shared_ptr<Part>
             m_source_part;     ///< Source mesh retained for topology selection during preparation.
         int64_t m_offset = 0;  ///< Instance start in the full displacement vector.
@@ -68,7 +68,7 @@ namespace torchfea
         /// @param[in] p_parameters Translation and rotation inputs copied before preparing the placement.
         /// @param[in] p_name Instance key used to resolve its full-coordinate range.
         /// @param[in] p_runtime Assembly providing the device and coordinate range.
-        void update(const InstanceDefinition &p_definition, const InstanceParameters &p_parameters,
+        InstanceRuntime(const InstanceDefinition &p_definition, const InstanceParameters &p_parameters,
                     const std::string &p_name, const AssemblyRuntime &p_runtime);
 
         /// Counts the full-coordinate degrees of freedom owned by this component.
@@ -153,7 +153,7 @@ namespace torchfea
         /// Refreshes geometry, named references and caches for this component.
         ///
         /// @param[in] p_runtime Calculation runtime resolving geometry, named targets and global indices.
-        void update(const AssemblyRuntime &p_runtime) override;
+        void build_runtimes(const AssemblyRuntime &p_runtime);
 
     private:
         std::string m_name;  ///< Instance name in the assembly definition.

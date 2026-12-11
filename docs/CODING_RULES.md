@@ -6,27 +6,27 @@
 
 本次重构仅调整架构本身，包括职责划分、接口、数据组织、对象所有权和生命周期。算法沿用重构前的旧实现，保持原有计算公式、求解策略和数值语义，并通过旧实现算例与数值对照验证等价性。算法优化或替换作为独立任务讨论和实施。具体范围见[新内核架构](ARCHITECTURE.md#重构范围)。
 
-组件采用 Definition、Parameters、Runtime 三部分结构，由 `TypedComponent` 统一持有 `m_definition`、`m_parameters`、`m_runtime`。模型类管理输入、提供模型查询并转交更新请求；Runtime 独立准备数据并完成所属组件的计算。能量、力、切线、本构、自由度标记、运动学重建与约束映射方法定义在对应 Runtime 上。Runtime 之间直接引用已准备的运行数据，参与设计灵敏度的复制和缓存保留自动微分关系。职责与更新约定见[组件的共同协议](ARCHITECTURE.md#21-组件的共同协议)。
+组件采用 Definition、Parameters、Runtime 三部分结构，由 `TypedComponent` 统一持有 `m_definition`、`m_parameters`、按设备索引的 `m_runtimes`。持有具体 Runtime 的成员按类型命名，单个对象用 `m_part_runtime` 这样的单数形式，集合用 `m_elements_runtimes` 这样的复数形式。设备归属保存在 Runtime 中，组件用 Runtime 自身的设备作为映射键。模型的 `build_runtimes` 为各设备调用 Runtime 构造函数，全部成功后发布快照。构造函数完成本设备的几何解析、索引与缓存准备。模型类管理输入、提供模型查询并转交更新请求；Runtime 独立准备数据并完成所属组件的计算。能量、力、切线、本构、自由度标记、运动学重建与约束映射方法定义在对应 Runtime 上。Runtime 之间直接引用已准备的运行数据，参与设计灵敏度的复制和缓存保留自动微分关系。职责与更新约定见[组件的共同协议](ARCHITECTURE.md#21-组件的共同协议)。
 
-**Definition 的数据成员统一使用 C++ 基础类型、枚举及 STL 标准数据结构。** 名称使用 `std::string`，拓扑与离散选择使用 `std::vector`、`std::array`、`std::map` 等标准容器；组件、子定义和参数记录的引用使用标准智能指针，并遵循下文的所有权约定。该规则同样适用于 `AssemblyDefinition` 及各类具体 Definition。Definition 中不直接存储 `torch::Tensor`、`c10::IValue` 或 Eigen 矩阵等计算类型。连续数值输入放入 Parameters，计算缓存放入 Runtime；`update()` 按运行设备将 STL 拓扑转换为计算所需的索引 Tensor。
+**Definition 的数据成员统一使用 C++ 基础类型、枚举及 STL 标准数据结构。** 名称使用 `std::string`，拓扑与离散选择使用 `std::vector`、`std::array`、`std::map` 等标准容器；组件、子定义和参数记录的引用使用标准智能指针，并遵循下文的所有权约定。该规则同样适用于 `AssemblyDefinition` 及各类具体 Definition。Definition 中不直接存储 `torch::Tensor`、`c10::IValue` 或 Eigen 矩阵等计算类型。连续数值输入放入 Parameters，计算缓存放入 Runtime；Runtime 构造函数按运行设备将 STL 拓扑转换为计算所需的索引 Tensor。
 
 存储类型和布局的调整保留原有数据语义、选择标识、编号约定、节点顺序及积分规则。例如曲面继续用“单元标签集合 + Abaqus 局部面号”定义，面号在内核中沿用零起始约定，面节点连接关系由运行时按单元类型提取。
 
 `m_parameters` 保留为具体 Parameters 结构体，结构体的数据成员全部使用 `torch::Tensor`。模板采用 `TypedComponent<D, P, R, B = Component>`，其中 `P` 表示参数结构体。不同物理量保留具名字段，并逐个说明形状、单位、默认值和广播规则。参数为空的组件使用 `EmptyParameters`，可选 Tensor 字段保留原有未定义值语义。拓扑、名称和离散选择归入 Definition。
 
-参数结构体的构造函数只读接收各 Tensor 输入，逐字段使用 `clone()` 保存。每种 Parameters 提供返回同类型结构体的 `clone()`，按字段复制存储并保留自动微分关系。组件构造和 `set_parameters()` 通过该操作隔离输入，具体 TypedComponent 的 `get_parameters()` 按值返回字段独立的副本。灵敏度求导使用实际传入模型的原始 Tensor 字段。缓存初始化和刷新统一使用 `update()`。
+参数结构体的构造函数只读接收各 Tensor 输入，逐字段使用 `clone()` 保存。每种 Parameters 提供返回同类型结构体的 `clone()`，按字段复制存储并保留自动微分关系。组件构造和 `set_parameters()` 通过该操作隔离输入，具体 TypedComponent 的 `get_parameters()` 按值返回字段独立的副本。灵敏度求导使用实际传入模型的原始 Tensor 字段。每次构建都通过构造函数得到可直接求值的 Runtime。
 
-**模型输入统一使用 CPU，计算设备仅作用于 Runtime。** Parameters 的构造、设置和查询逐字段执行 CPU 转换与 `clone()`，保留输入计算图。`update()` 将所需数据复制到目标 Runtime 设备，同一套 Runtime 的坐标、材料、积分规则、曲面、索引和工况计算值使用同一设备。设备别名在 Runtime 创建时解析为实际设备，后续更新沿用该设备。Part 的参数身份缓存由 CPU 模型管理，PartRuntime 保存目标设备上的参考计算快照。
+**模型输入统一使用 CPU，计算设备仅作用于 Runtime。** Parameters 的构造、设置和查询逐字段执行 CPU 转换与 `clone()`，保留输入计算图。Runtime 构造函数将所需数据复制到目标 Runtime 设备，同一套 Runtime 的坐标、材料、积分规则、曲面、索引和工况计算值使用同一设备。设备别名在 Runtime 创建时解析为实际设备，后续更新沿用该设备。Part 的参数身份缓存由 CPU 模型管理，PartRuntime 保存目标设备上的参考计算快照。
 
-**Parameters 仅作为模型输入，数值计算统一读取 Runtime。** `set_parameters()` 保存下一次更新的输入，既有运行数据保持原值。`update()` 或材料运行对象的准备流程读取输入，将计算所需 Tensor 复制、转换到目标设备后保存于 Runtime，再建立派生缓存。能量、力、切线、本构及约束求值使用已准备的 Runtime 和本次调用的位移。输入查询可返回参数副本；更新阶段的输入身份比较只用于缓存复用判断。运行数据的复制保留自动微分关系，沿输入 → Parameters → Runtime → 计算结果回传梯度。
+**Parameters 仅作为模型输入，数值计算统一读取 Runtime。** `set_parameters()` 保存下一次更新的输入，既有运行数据保持原值。Runtime 构造函数读取输入，将计算所需 Tensor 复制、转换到目标设备后保存于 Runtime，再建立派生缓存。能量、力、切线、本构及约束求值使用已准备的 Runtime 和本次调用的位移。输入查询可返回参数副本；更新阶段的输入身份比较只用于缓存复用判断。运行数据的复制保留自动微分关系，沿输入 → Parameters → Runtime → 计算结果回传梯度。
 
-载荷的模型参数与当前工况值分别保存。模型的 `update(assembly_runtime)` 转交定义和参数，由 Runtime 准备载荷几何及初始值；载荷 Runtime 的 `update(load_parameters)` 复制插值后的当前工况值。工况加载通过 Runtime 更新计算值，模型 Parameters 保持原值；插值沿用已有公式，输入 Tensor 先复制再参与准备过程。
+载荷的模型参数与当前工况值分别保存。模型的 `build_runtimes(assembly_runtime)` 转交定义和参数，由 Runtime 准备载荷几何及初始值；载荷 Runtime 的 `set_work_condition(load_parameters)` 复制插值后的当前工况值。工况加载通过 Runtime 更新计算值，模型 Parameters 保持原值；插值沿用已有公式，输入 Tensor 先复制再参与准备过程。
 
 **Runtime 类与所属模型类定义在同一个头文件，非内联实现放在同一个源文件。** 例如 `Element3D` 与 `Element3DRuntime` 同属 `element_3d.h/.cpp`，`Assembly` 与 `AssemblyRuntime` 同属 `assembly.h/.cpp`。模型通过 `get_runtime()` 提供明确的计算入口，数值方法直接调用 Runtime。`Component` 描述输入管理与更新协议，`ComponentRuntime` 描述自由度与计算运行协议，`EnergyProvider` 继承后者。
 
 `TypedComponent` 统一实现公共的 `get_runtime()`，分别返回 `R &` 和 `const R &`，并以 `final` 固定访问约定。具体模型直接继承该接口，内部同样调用 `get_runtime()`；多态模型基类保留对应 Runtime 基类的查询声明。共享快照存储也按引用借用，需要跨更新或模型销毁保留快照时，用 `auto snapshot = model.get_runtime()` 按值复制共享指针。
 
-装配配置中的组件定义和参数记录统一使用 `std::unique_ptr<const ...>`。Part 的源单元块同样使用 `unique_ptr` 独占，PartDefinition 与 AssemblyDefinition 均采用移动语义；组件通过 `set_definition(std::move(definition))` 转移定义所有权，参数结构体继续逐字段 `clone()`。InstanceDefinition 直接持有 `shared_ptr<Part>`，实例共享只读 PartRuntime；PartRuntime 使用 `unique_ptr` 独占准备后的参考单元计算对象。AssemblyRuntime 的实例、参考点、载荷、约束和边界集合使用 `unique_ptr`。`FEAController` 以 `m_parts` 持有命名 Part 注册表，并分别独占一个 Assembly 和当前 Solver，通过 `get_part(name)` 提供 Part 查询。Assembly 独占 AssemblyDefinition 和唯一 AssemblyRuntime，通过 `update()` 刷新运行态，通过 `get_runtime()` 提供借用引用；计算所需 Part 由实例直接引用。Controller 先销毁 Solver，再销毁 Assembly，最后释放 Part 注册表；Assembly 内部先释放运行态，再释放装配定义。求解与灵敏度入口保持原有算法；实例位移、力及切线沿用旧实现的坐标变换。AssemblyRuntime 通过 `const Assembly &` 借用所属装配，Assembly 保持地址稳定，实际共享的 Part 和计算快照按生命周期使用 `shared_ptr`；只读借用使用 `const T &` 或 `const T *`。
+装配配置中的组件定义和参数记录统一使用 `std::unique_ptr<const ...>`。Part 的源单元块使用 `shared_ptr<BaseElement>` 持有，PartDefinition 与 AssemblyDefinition 均采用移动语义；组件通过 `set_definition(std::move(definition))` 转移定义所有权，参数结构体继续逐字段 `clone()`。InstanceDefinition 直接持有 `shared_ptr<Part>`，实例共享只读 PartRuntime；PartRuntime 使用 `shared_ptr<const BaseElementRuntime>` 持有准备后的参考单元计算对象。AssemblyRuntime 的实例、参考点、载荷、约束和边界集合使用 `unique_ptr`。`FEAController` 以 `m_parts` 持有命名 Part 注册表，并分别独占一个 Assembly 和当前 Solver，通过 `get_part(name)` 提供 Part 查询。Assembly 独占 AssemblyDefinition 和各设备的 AssemblyRuntime，通过 `build_runtimes()` 重建运行态，通过 `get_runtime()` 提供借用引用；计算所需 Part 由实例直接引用。Controller 先销毁 Solver，再销毁 Assembly，最后释放 Part 注册表；Assembly 内部先释放运行态，再释放装配定义。求解与灵敏度入口保持原有算法；实例位移、力及切线沿用旧实现的坐标变换。AssemblyRuntime 借用所属装配，Assembly 保持地址稳定，实际共享的 Part 和计算快照按生命周期使用 `shared_ptr`；只读借用使用 `const T &` 或 `const T *`。
 
 ## 第一版的适用范围
 
@@ -94,8 +94,9 @@
 ## 只读与编译期求值
 
 - **能用 `const` 就用 `const`。** 初始化后只读的局部变量声明为 `const` 或 `const auto`。形参只读借用时使用 `const T &` 或 `const T *`。只读的按值形参可在函数定义中加 `const`。只读成员函数声明为 `const`。在保留类原有赋值和移动语义的前提下，构造后固定的数据成员也声明为 `const`。
+- 模板接口由所属类型显式提供，避免使用 C++20 的 `requires` 子句和表达式探测成员函数。例如，材料的 `build_runtimes()` 由 `TypedMaterial` 提供。
 - **能在编译期确定的量和选择，就在编译期确定。** 固定维数、索引表和其他常量表达式使用 `constexpr`，类共享常量使用 `static constexpr`。适合常量求值的纯函数声明为 `constexpr`，需要编译期结果时用 `constexpr` 接收。模板中由类型或模板实参决定的分支使用 `if constexpr`，编译期可验证的约束使用 `static_assert`。
-- 单元类型固定的节点数、面数、面节点表、形函数系数和积分表使用 `constexpr` 基础类型及 STL 数组。固定次数的积分表生成循环、积分点处的形函数值及自然坐标导数在编译期求值，并以 `constexpr` 表保存。Tensor 计算入口负责复制预计算表；依赖模型节点坐标的雅可比、物理坐标梯度及积分权重继续通过 `update()` 建立并保留计算图。
+- 单元类型固定的节点数、面数、面节点表、形函数系数和积分表使用 `constexpr` 基础类型及 STL 数组。固定次数的积分表生成循环、积分点处的形函数值及自然坐标导数在编译期求值，并以 `constexpr` 表保存。Tensor 计算入口负责复制预计算表；依赖模型节点坐标的雅可比、物理坐标梯度及积分权重在 Runtime 构造时建立并保留计算图。
 - 第一版移植时，按 Python 基准的赋值、调用和语句顺序应用上述规则。由输入 Tensor 决定的形状、dtype、device 和可微参数在运行时取得。只读 Tensor 可以使用 `const` 并参与自动微分，原地写入的 Tensor 或视图须保留写入语义。
 
 ## 类头文件的声明顺序

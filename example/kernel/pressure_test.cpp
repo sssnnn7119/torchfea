@@ -1,7 +1,10 @@
 #include "controller.h"
+#include "logging.h"
 #include "inp/inp.h"
 #include "assembly/loads/pressure.h"
+#include "solver/sparse_solver.h"
 
+#include <utility>
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
@@ -95,23 +98,21 @@ int main(const int p_argc, char **p_argv)
         const std::filesystem::path output = p_argc > 2 ? p_argv[2] : "build/example/output/pressure_test";
         const torch::Device device(p_argc > 3 ? p_argv[3] : "cuda");
         std::filesystem::create_directories(output);
+        enable_logging(LogLevel::info, output / "pressure_test.log", LogLevel::debug);
         std::cout << "Reading " << input << std::endl;
+        const auto controller = inp::FeaInp::from_inp(input).to_controller(true);
         StaticOptions options;
         options.m_tolerance = 1e-8;
-        const auto controller = inp::FeaInp::from_inp(input).to_controller(true, device);
-        controller->set_solver(std::make_unique<StaticImplicitSolver>(options));
+        options.m_worker_devices = {device};
+
+        auto solver = std::make_unique<StaticImplicitSolver>(options);
         const auto &loads = controller->get_assembly().get_definition().m_loads;
-        controller->get_solver().add_step({"pressure",
-                                           {{loads.begin()->first, std::make_shared<PressureParameters>(
-                                                                       torch::tensor(.06, torch::kDouble))}},
-                                           {}});
+        solver->add_step({"pressure",
+                          {{loads.begin()->first, std::make_shared<PressureParameters>(torch::tensor(.06, torch::kDouble))}},
+                          {}});
+        controller->set_solver(std::move(solver));
         auto &part = controller->get_part("final_model");
-        const auto design = part.get_nodes();
-        part.set_parameters(PartParameters(design));
-        controller->get_assembly().update();
-        const auto &runtime = controller->get_assembly().get_runtime();
-        std::cout << "Nodes: " << design.size(0)
-                  << "; independent coordinates: " << runtime.get_initial_gc().numel()
+        std::cout << "Nodes: " << part.get_nodes().size(0)
                   << "; device: " << device << std::endl;
         std::cout << SparseSolver::pardiso_diagnostic() << std::endl;
         std::cout << "Solving pressure equilibrium..." << std::endl;
@@ -122,6 +123,9 @@ int main(const int p_argc, char **p_argv)
         {
             return EXIT_FAILURE;
         }
+
+        const auto &runtime = controller->get_assembly().get_runtime(result.m_gc.device());
+        std::cout << "Independent coordinates: " << result.m_gc.numel() << std::endl;
 
         /// Reads the physical y rotation independently of reduced-coordinate ordering.
         ///
@@ -137,7 +141,14 @@ int main(const int p_argc, char **p_argv)
                   << reference_rotation(runtime, result.m_gc).item<double>() << " rad" << std::endl;
         write_displacements(output / "pressure_displacements.csv", runtime, result.m_gc);
         std::cout << "Computing rotation sensitivity to all node coordinates..." << std::endl;
-        const auto gradient = controller->get_sensitivity("pressure", design, reference_rotation);
+        const auto design = part.get_nodes();
+        /// Assigns reference coordinates for the adjoint evaluation and subsequent numeric restoration.
+        /// @param[in] p_nodes Coordinates of all part nodes.
+        const auto set_nodes = [&part](const torch::Tensor &p_nodes)
+        {
+            part.set_parameters(PartParameters(p_nodes));
+        };
+        const auto gradient = controller->get_sensitivity("pressure", design, set_nodes, reference_rotation);
         write_sensitivity(output / "pressure_sensitivity.csv", design, gradient);
         std::cout << "Saved displacements and sensitivities [" << gradient.size(0) << ",3] to " << output
                   << std::endl;

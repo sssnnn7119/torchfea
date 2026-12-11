@@ -10,6 +10,8 @@
 
 namespace torchfea
 {
+    class Element3D;
+
     /// Three-dimensional natural-coordinate integration rule shared by one solid type.
     struct SolidQuadrature
     {
@@ -27,7 +29,7 @@ namespace torchfea
         torch::Tensor m_tangent_indices;  ///< Cached full COO tangent indices [2,nnz].
         torch::Tensor m_gradients;        ///< Spatial shape gradients [element,q,node,3].
         torch::Tensor m_weights;          ///< Reference-volume weights [element,q].
-        std::shared_ptr<const MaterialsBaseRuntime> m_material;  ///< Independent constitutive calculations.
+        std::shared_ptr<const MaterialsBaseRuntime> m_material_runtime;  ///< Independent constitutive calculations.
 
         /// Counts the prepared elements in this block.
         ///
@@ -41,12 +43,18 @@ namespace torchfea
 
         /// Prepares standalone element geometry, indexing and constitutive calculations.
         ///
-        /// @param[in] p_definition Source connectivity and material selection, read during preparation.
-        /// @param[in] p_quadrature Fixed natural-coordinate integration rule.
-        /// @param[in] p_nodes Prepared reference coordinates [node,3] on the calculation device.
-        /// @param[in] p_offset Start of this block's coordinate owner in the full displacement vector.
-        void update(const ElementDefinition &p_definition, const SolidQuadrature &p_quadrature,
-                    const torch::Tensor &p_nodes, int64_t p_offset);
+        /// @param[in] p_element Solid block supplying its connectivity, integration rule and material.
+        /// @param[in] p_nodes Reference coordinates [node,3] on the calculation device.
+        /// @param[in] p_offset Start of the coordinate owner in the full displacement vector.
+        Element3DRuntime(const Element3D &p_element, const torch::Tensor &p_nodes, int64_t p_offset = 0);
+
+        /// Prepares a part-local block sharing its material with other blocks of this part.
+        ///
+        /// @param[in] p_element Solid block supplying its connectivity, integration rule and material.
+        /// @param[in] p_nodes Part reference coordinates [node,3] on the calculation device.
+        /// @param[in,out] p_material Slot for this material in the current part preparation.
+        Element3DRuntime(const Element3D &p_element, const torch::Tensor &p_nodes,
+                         std::shared_ptr<const MaterialsBaseRuntime> &p_material);
 
         /// Copies the cached reference isoparametric mapping Jacobians.
         ///
@@ -87,6 +95,15 @@ namespace torchfea
         ForceAndTangent get_force_and_tangent(const torch::Tensor &p_rgc) const override;
 
     private:
+        /// Prepares geometry and constructs the assigned material when a shared snapshot is absent.
+        ///
+        /// @param[in] p_element Solid block supplying the integration rule and model inputs.
+        /// @param[in] p_nodes Reference coordinates [node,3] on the calculation device.
+        /// @param[in] p_offset First coordinate of this block's owner.
+        /// @param[in] p_material Constitutive snapshot from the current preparation, if available.
+        Element3DRuntime(const Element3D &p_element, const torch::Tensor &p_nodes, int64_t p_offset,
+                         std::shared_ptr<const MaterialsBaseRuntime> p_material);
+
         /// Evaluates deformation gradients using the current full displacements.
         ///
         /// @param[in] p_rgc Full displacement vector.
@@ -125,11 +142,22 @@ namespace torchfea
         /// @return Read-only local node rows in zero-based face order, borrowed from static type data.
         std::span<const std::span<const int64_t>> get_surface_nodes() const override;
 
+        /// Constructs the solid integration runtime for this part-local block.
+        ///
+        /// @param[in] p_nodes Reference coordinates [node,3] on the calculation device.
+        /// @param[in,out] p_material Shared constitutive snapshot for this material.
+        /// @return Prepared solid calculations.
+        std::shared_ptr<const BaseElementRuntime>
+        create_runtime(const torch::Tensor &p_nodes, std::shared_ptr<const MaterialsBaseRuntime> &p_material) const override;
+
         /// Refreshes geometry, named references and caches for this component.
         ///
         /// @param[in] p_nodes Reference coordinates [node,3].
         /// @param[in] p_offset Start of this instance in the full displacement vector.
-        void update(const torch::Tensor &p_nodes, int64_t p_offset) override;
+        void build_runtimes(const torch::Tensor &p_nodes, int64_t p_offset) override;
+
+    private:
+        SolidQuadrature m_rule;  ///< Fixed natural integration rule for a generic solid block.
 
     protected:
         /// Evaluates the original polynomial derivatives at fixed natural integration points.

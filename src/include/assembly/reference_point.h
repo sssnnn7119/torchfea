@@ -43,8 +43,10 @@ namespace torchfea
         /// Copies a reference-point input position into independent calculation storage.
         ///
         /// @param[in] p_parameters Floating reference-position input [3], copied with its graph.
-        /// @param[in] p_device Calculation device for the float64 runtime position.
-        void update(const ReferencePointParameters &p_parameters, torch::Device p_device);
+        /// @param[in] p_definition Reference point topology.
+        /// @param[in] p_runtime Assembly supplying the calculation device.
+        ReferencePointRuntime(const ReferencePointDefinition &p_definition, const ReferencePointParameters &p_parameters,
+                    const AssemblyRuntime &p_runtime);
 
         /// Counts the full-coordinate degrees of freedom owned by this component.
         ///
@@ -57,14 +59,11 @@ namespace torchfea
 
     /// Reference-point position inputs preparing independent calculation geometry.
     class ReferencePoint final
-        : public TypedComponent<ReferencePointDefinition, ReferencePointParameters, ReferencePointRuntime>
+        : public TypedAssemblyComponent<ReferencePointDefinition, ReferencePointParameters, ReferencePointRuntime>
     {
     public:
-        using TypedComponent::TypedComponent;
+        using TypedAssemblyComponent::TypedAssemblyComponent;
 
-        /// Refreshes geometry, named references and caches for this component.
-        ///
-        /// @param[in] p_runtime Calculation runtime resolving geometry, named targets and global indices.
-        void update(const AssemblyRuntime &p_runtime) override;
+
     };
 }  // namespace torchfea

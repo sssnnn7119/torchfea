@@ -17,7 +17,7 @@ namespace torchfea
     /// Topology and named selections in local node numbering.
     struct PartDefinition final : ComponentDefinition
     {
-        /// Creates an empty part definition owning its element blocks exclusively.
+        /// Creates an empty part definition with shared element blocks.
         PartDefinition() = default;
 
         /// Requires ownership transfer when reusing a part definition.
@@ -42,11 +42,11 @@ namespace torchfea
         /// @return This definition after ownership transfer.
         PartDefinition &operator=(PartDefinition &&p_definition) noexcept = default;
 
-        std::map<std::string, std::unique_ptr<BaseElement>> m_elements;  ///< Exclusively owned source blocks.
-        std::map<std::string, std::vector<int64_t>> m_node_sets;         ///< Zero-based local node indices.
-        std::map<std::string, std::vector<int64_t>> m_element_sets;      ///< Part-local element labels.
+        std::map<std::string, std::shared_ptr<BaseElement>> m_elements; ///< Shared source element blocks.
+        std::map<std::string, std::vector<int64_t>> m_node_sets;        ///< Zero-based local node indices.
+        std::map<std::string, std::vector<int64_t>> m_element_sets;     ///< Part-local element labels.
         std::map<std::string, std::vector<std::pair<std::vector<int64_t>, int64_t>>>
-            m_surfaces;  ///< Element-label groups paired with zero-based Abaqus face numbers; S1 is 0.
+            m_surfaces; ///< Element-label groups paired with zero-based Abaqus face numbers; S1 is 0.
     };
 
     /// Geometric design inputs of a shared reference mesh.
@@ -66,29 +66,27 @@ namespace torchfea
         {
             return PartParameters(this->m_nodes);
         }
-        torch::Tensor m_nodes;  ///< Floating reference coordinates [node,3].
+        torch::Tensor m_nodes; ///< Floating reference coordinates [node,3].
     };
 
     /// Reference calculation snapshot shared by the instances of one part and runtime generation.
-    class PartRuntime
+    class PartRuntime : public Runtime
     {
     public:
-        torch::Tensor m_reference_nodes;  ///< Independent float64 calculation coordinates [node,3], retaining
-                                          ///< the input graph.
-        std::vector<std::unique_ptr<const BaseElementRuntime>>
-            m_elements;  ///< Exclusively owned standalone element calculations.
+        torch::Tensor m_nodes; ///< Independent float64 calculation coordinates [node,3], retaining
+                               ///< the input graph.
+        std::vector<std::shared_ptr<const BaseElementRuntime>>
+            m_elements_runtimes; ///< One read-only runtime per source element block on this device.
         std::map<std::string, std::vector<std::shared_ptr<const SurfaceRuntime>>>
-            m_surfaces;  ///< Named T3, T6, Q4 and Q8 reference calculations.
+            m_surfaces_runtimes; ///< Named T3, T6, Q4 and Q8 reference calculations.
 
         /// Prepares standalone reference geometry and nested element and surface calculations.
         ///
         /// @param[in] p_definition Source topology, element types and material assignments.
         /// @param[in] p_parameters Reference-coordinate inputs copied before numerical preparation.
         /// @param[in] p_device Calculation device; omission uses CPU.
-        /// @param[in] p_previous Optional snapshot prepared from the same coordinate parameter storage.
-        void update(const PartDefinition &p_definition, const PartParameters &p_parameters,
-                    std::optional<torch::Device> p_device = {},
-                    std::shared_ptr<const PartRuntime> p_previous = {});
+        PartRuntime(const PartDefinition &p_definition, const PartParameters &p_parameters,
+                    torch::Device p_device = torch::kCPU);
     };
 
     /// Shared reference mesh with element-owned materials.
@@ -106,8 +104,9 @@ namespace torchfea
         /// Retains the shared reference surface blocks for one named Abaqus selection.
         ///
         /// @param[in] p_name Surface key in this part definition; update must have resolved the selection.
+        /// @param[in] p_device Calculation device of the requested surface blocks.
         /// @return Part-owned read-only blocks, retained independently of subsequent part cache replacement.
-        std::vector<std::shared_ptr<const SurfaceRuntime>> get_surfaces(const std::string &p_name) const;
+        std::vector<std::shared_ptr<const SurfaceRuntime>> get_surfaces(const std::string &p_name, torch::Device p_device = torch::kCPU) const;
 
         /// Extracts the nodes of each selected element face in the original Abaqus winding order.
         ///
@@ -118,10 +117,14 @@ namespace torchfea
         /// Refreshes the shared part-reference element and surface calculation snapshot.
         ///
         /// @param[in] p_device Runtime calculation device; omission uses CPU.
-        /// Unchanged reference surfaces are reused while element material snapshots are refreshed.
-        void update(std::optional<torch::Device> p_device = {});
+        void build_runtimes(std::optional<torch::Device> p_device = {});
 
     private:
-        torch::Tensor m_prepared_nodes;  ///< CPU parameter identity associated with the published snapshot.
+        friend class AssemblyRuntime;
+
+        /// Supplies the dependency for a single assembly device currently being built.
+        ///
+        /// @param[in] p_device Device of the owning assembly runtime.
+        void _prepare_for_assembly(torch::Device p_device);
     };
-}  // namespace torchfea
+} // namespace torchfea

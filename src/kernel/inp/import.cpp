@@ -86,31 +86,31 @@ namespace torchfea::inp
         /// @param[in] p_type Abaqus solid element name.
         /// @param[in] p_definition Owned connectivity, local labels and shared material inputs.
         /// @return Exclusively owned source element block.
-        std::unique_ptr<BaseElement> make_element(const std::string &p_type, ElementDefinition p_definition)
+        std::shared_ptr<BaseElement> make_element(const std::string &p_type, ElementDefinition p_definition)
         {
             if (p_type == "C3D4")
             {
-                return std::make_unique<C3D4>(std::move(p_definition));
+                return std::make_shared<C3D4>(std::move(p_definition));
             }
             if (p_type == "C3D6")
             {
-                return std::make_unique<C3D6>(std::move(p_definition));
+                return std::make_shared<C3D6>(std::move(p_definition));
             }
             if (p_type == "C3D8")
             {
-                return std::make_unique<C3D8>(std::move(p_definition));
+                return std::make_shared<C3D8>(std::move(p_definition));
             }
             if (p_type == "C3D10")
             {
-                return std::make_unique<C3D10>(std::move(p_definition));
+                return std::make_shared<C3D10>(std::move(p_definition));
             }
             if (p_type == "C3D15")
             {
-                return std::make_unique<C3D15>(std::move(p_definition));
+                return std::make_shared<C3D15>(std::move(p_definition));
             }
             if (p_type == "C3D20")
             {
-                return std::make_unique<C3D20>(std::move(p_definition));
+                return std::make_shared<C3D20>(std::move(p_definition));
             }
             throw std::invalid_argument("Unsupported solver element '" + p_type + "'.");
         }
@@ -120,7 +120,7 @@ namespace torchfea::inp
         /// @param[in] p_part Parsed part record.
         /// @param[in] p_materials Top-level material records indexed by name.
         /// @param[in] p_selections Additional part-local selections resolved from the assembly.
-        /// @return Native part inputs with independent coordinates and exclusively owned element blocks.
+        /// @return Native part inputs with independent coordinates and shared element blocks.
         std::shared_ptr<torchfea::Part>
         import_part(const Part &p_part, const std::map<std::string, const Material *> &p_materials,
                     const PartSelections &p_selections)

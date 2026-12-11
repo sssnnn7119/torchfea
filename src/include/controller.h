@@ -71,7 +71,7 @@ namespace torchfea
         /// @param[in] p_solver Required solver whose ownership is transferred with std::move.
         void set_solver(std::unique_ptr<StaticImplicitSolver> p_solver);
 
-        /// Solves the owned solver's work-condition tree on the single owned runtime.
+        /// Solves the owned solver's work-condition tree on its configured worker devices.
         ///
         /// @param[in] p_gc0 Optional root initial displacement vector, float64 on the runtime device.
         /// @return Accepted static states in registered step order, as supplied by the solver.
@@ -80,11 +80,13 @@ namespace torchfea
         /// Evaluates a scalar objective's total design gradient through the owned static solver.
         ///
         /// @param[in] p_name Converged work-condition name from the latest solve.
-        /// @param[in] p_design Original parameter-input tensor requiring gradients.
+        /// @param[in] p_design Design values at the solved equilibrium.
+        /// @param[in] p_apply_design Assigns supplied design values to model parameters.
         /// @param[in] p_objective Scalar objective of the runtime and independent displacements.
         /// @return Total design gradient with the same shape as p_design.
         torch::Tensor get_sensitivity(
             const std::string &p_name, const torch::Tensor &p_design,
+            const std::function<void(const torch::Tensor &)> &p_apply_design,
             const std::function<torch::Tensor(const AssemblyRuntime &, const torch::Tensor &)> &p_objective);
 
     private:

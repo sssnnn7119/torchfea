@@ -44,7 +44,8 @@ namespace torchfea
         ///
         /// @param[in] p_definition Instance node selection and driving reference point.
         /// @param[in] p_runtime Assembly providing placed nodes, reference position and coordinate ranges.
-        void update(const CoupleDefinition &p_definition, const AssemblyRuntime &p_runtime);
+        /// @param[in] p_parameters Empty input record for this definition.
+        CoupleRuntime(const CoupleDefinition &p_definition, const EmptyParameters &p_parameters, const AssemblyRuntime &p_runtime);
 
         /// Provides the full-coordinate indices read by the kinematic relation.
         ///
@@ -79,14 +80,11 @@ namespace torchfea
 
     /// Rigid-coupling model inputs preparing standalone kinematic calculations.
     class Couple final
-        : public TypedComponent<CoupleDefinition, EmptyParameters, CoupleRuntime, BaseConstraint>
+        : public TypedAssemblyComponent<CoupleDefinition, EmptyParameters, CoupleRuntime, BaseConstraint>
     {
     public:
-        using TypedComponent::TypedComponent;
+        using TypedAssemblyComponent::TypedAssemblyComponent;
 
-        /// Refreshes geometry, named references and caches for this component.
-        ///
-        /// @param[in] p_runtime Calculation runtime resolving geometry, named targets and global indices.
-        void update(const AssemblyRuntime &p_runtime) override;
+
     };
 }  // namespace torchfea

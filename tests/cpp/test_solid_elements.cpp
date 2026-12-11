@@ -53,7 +53,7 @@ namespace
         std::vector<int64_t> connectivity(static_cast<std::size_t>(X.size(0)));
         std::iota(connectivity.begin(), connectivity.end(), int64_t{0});
         T element(torchfea::ElementDefinition({17}, {connectivity}, mat));
-        element.update(X, 0);
+        element.build_runtimes(X, 0);
         TORCH_CHECK(std::abs(element.get_runtime().get_weights().sum().template item<double>() - p_volume) <
                     1e-6);
         const auto id = torch::einsum("ai,eqaj->eqij", {X, element.get_runtime().get_gradients()});
@@ -71,7 +71,7 @@ namespace
         }
         T batched(torchfea::ElementDefinition({17, 29}, {connectivity, second_connectivity}, mat));
         const auto combined_nodes = torch::cat({X, X + 2.});
-        batched.update(combined_nodes, 0);
+        batched.build_runtimes(combined_nodes, 0);
         TORCH_CHECK(std::abs(batched.get_runtime().get_weights().sum().template item<double>() -
                              2. * p_volume) < 1e-6);
         auto displacement = torch::zeros({combined_nodes.numel()}, X.options());
@@ -82,7 +82,7 @@ namespace
         TORCH_CHECK(force.m_values.slice(0, X.numel()).abs().max().template item<double>() > 0.);
 
         T empty(torchfea::ElementDefinition({}, {}, mat));
-        empty.update(X, 0);
+        empty.build_runtimes(X, 0);
         TORCH_CHECK(empty.get_runtime().get_weights().numel() == 0);
         TORCH_CHECK(empty.get_runtime()
                         .get_potential_energy(torch::zeros({X.numel()}, X.options()))
@@ -94,7 +94,7 @@ namespace
         bool rejected = false;
         try
         {
-            invalid.update(combined_nodes, 0);
+            invalid.build_runtimes(combined_nodes, 0);
         }
         catch (const c10::Error &)
         {

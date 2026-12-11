@@ -20,7 +20,7 @@ namespace
             (p_pointwise ? torch::tensor({{4., 5.}, {6., 7.}}, options) : torch::tensor(4.5, options))
                 .requires_grad_(true);
         NeoHookean material(NeoHookeanDefinition{}, NeoHookeanParameters(mu, kappa));
-        material.update();
+        material.build_runtimes();
         const auto &runtime = material.get_runtime();
         const auto identity = torch::eye(3, options).expand({2, 2, 3, 3});
         TORCH_CHECK(runtime.strain_energy_density_C3(identity).abs().max().item<double>() < 1e-14);
@@ -54,12 +54,12 @@ namespace
         }
         TORCH_CHECK(torch::allclose(gradients[0], shear_derivative, 1e-10, 1e-12));
         TORCH_CHECK(torch::allclose(gradients[1], bulk_derivative, 1e-10, 1e-12));
-        const auto snapshot = material.build_runtime(torch::kCPU);
+        const NeoHookeanRuntime snapshot(material.get_parameters(), torch::kCPU);
         material.set_parameters(NeoHookeanParameters(mu * 2, kappa * 2));
         TORCH_CHECK(torch::allclose(runtime.strain_energy_density_C3(deformation).sum(), energy));
-        material.update();
+        material.build_runtimes();
         TORCH_CHECK(torch::allclose(runtime.strain_energy_density_C3(deformation).sum(), energy * 2));
-        TORCH_CHECK(torch::allclose(snapshot->strain_energy_density_C3(deformation).sum(), energy));
+        TORCH_CHECK(torch::allclose(snapshot.strain_energy_density_C3(deformation).sum(), energy));
         auto query = material.get_parameters();
         query.m_mu.zero_();
         TORCH_CHECK(material.get_parameters().m_mu.gt(0).all().item<bool>());

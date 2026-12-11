@@ -4,11 +4,7 @@
 
 namespace torchfea
 {
-    void BoundaryCondition::update(const AssemblyRuntime &p_runtime)
-    {
-        this->get_runtime().update(this->get_definition(), p_runtime);
-    }
-    void BoundaryRuntime::update(const BoundaryConditionDefinition &p_definition,
+    BoundaryRuntime::BoundaryRuntime(const BoundaryConditionDefinition &p_definition, const EmptyParameters &,
                                  const AssemblyRuntime &p_runtime)
     {
         const auto &def = p_definition;
@@ -27,14 +23,14 @@ namespace torchfea
             torch::tensor(set, torch::TensorOptions().dtype(torch::kLong).device(p_runtime.get_device()));
         this->m_indices =
             (start + 3 * nodes.unsqueeze(1) + torch::tensor(def.m_components, nodes.options())).flatten();
+        this->m_device = this->m_indices.device();
     }
     std::unique_ptr<BoundaryRuntime>
     BoundaryConditionDefinition::build(const ComponentParameters &p_parameters,
                                        const AssemblyRuntime &p_runtime) const
     {
-        BoundaryCondition component(*this);
-        component.set_parameters(p_parameters);
-        component.update(p_runtime);
-        return std::make_unique<BoundaryRuntime>(std::move(component.get_runtime()));
+        const auto *parameters = dynamic_cast<const EmptyParameters *>(&p_parameters);
+        TORCH_CHECK(parameters, "Unexpected component parameter type.");
+        return std::make_unique<BoundaryRuntime>(*this, *parameters, p_runtime);
     }
 }  // namespace torchfea

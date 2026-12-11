@@ -75,9 +75,9 @@ namespace
             LinearElasticDefinition{}, LinearElasticParameters(torch::tensor(10.), torch::tensor(.25)));
         PartDefinition definition;
         definition.m_elements.emplace(
-            "z_selected", std::make_unique<T>(ElementDefinition({42}, {first_connectivity}, material)));
+            "z_selected", std::make_shared<T>(ElementDefinition({42}, {first_connectivity}, material)));
         definition.m_elements.emplace(
-            "a_other", std::make_unique<T>(ElementDefinition({7}, {second_connectivity}, material)));
+            "a_other", std::make_shared<T>(ElementDefinition({7}, {second_connectivity}, material)));
         for (std::size_t face = 0; face < p_faces.size(); ++face)
         {
             definition.m_surfaces["closed"].emplace_back(std::vector<int64_t>{42}, face);
@@ -118,9 +118,9 @@ namespace
         // Part update prepares all named surfaces; retain only the valid selections for the analysis.
         PartDefinition valid_definition;
         valid_definition.m_elements.emplace(
-            "z_selected", std::make_unique<T>(ElementDefinition({42}, {first_connectivity}, material)));
+            "z_selected", std::make_shared<T>(ElementDefinition({42}, {first_connectivity}, material)));
         valid_definition.m_elements.emplace(
-            "a_other", std::make_unique<T>(ElementDefinition({7}, {second_connectivity}, material)));
+            "a_other", std::make_shared<T>(ElementDefinition({7}, {second_connectivity}, material)));
         valid_definition.m_surfaces = part->get_definition().m_surfaces;
         valid_definition.m_surfaces.erase("missing");
         valid_definition.m_surfaces.erase("invalid");
@@ -132,7 +132,7 @@ namespace
         FEAController controller(std::move(assembly), {{"part", part}});
         const auto magnitude = torch::tensor(.7, torch::kDouble).requires_grad_(true);
         Pressure pressure(PressureDefinition("ins", "closed"), PressureParameters(magnitude));
-        pressure.update(controller.get_assembly().get_runtime());
+        pressure.build_runtimes(controller.get_assembly().get_runtime());
         for (const auto &surface : pressure.get_runtime().get_surfaces())
         {
             const auto count = surface->m_shape.size(2);
@@ -186,7 +186,7 @@ namespace
             LinearElasticDefinition{}, LinearElasticParameters(torch::tensor(10.), torch::tensor(.25)));
         PartDefinition definition;
         definition.m_elements.emplace(
-            "tet", std::make_unique<C3D4>(ElementDefinition({9}, {{0, 1, 2, 3}}, material)));
+            "tet", std::make_shared<C3D4>(ElementDefinition({9}, {{0, 1, 2, 3}}, material)));
         definition.m_surfaces["closed"] = {{{9}, 0}, {{9}, 1}, {{9}, 2}, {{9}, 3}};
         const auto part = std::make_shared<Part>(std::move(definition), PartParameters(nodes));
         const auto rotation = torch::tensor({.1, -.2, .3}, torch::kDouble).requires_grad_(true);
@@ -203,14 +203,14 @@ namespace
                        PressureParameters(torch::tensor(.7, torch::kDouble)));
         Pressure second(PressureDefinition("second", "closed"),
                         PressureParameters(torch::tensor(.7, torch::kDouble)));
-        first.update(runtime);
-        second.update(runtime);
+        first.build_runtimes(runtime);
+        second.build_runtimes(runtime);
         const auto shared = part->get_surfaces("closed");
         TORCH_CHECK(shared.size() == 1 && shared.front()->m_shape.size(2) == 3);
         TORCH_CHECK(first.get_runtime().get_surfaces().front() == shared.front());
         TORCH_CHECK(second.get_runtime().get_surfaces().front() == shared.front());
-        part->update();
-        TORCH_CHECK(part->get_surfaces("closed").front() == shared.front());
+        part->build_runtimes();
+        TORCH_CHECK(part->get_surfaces("closed").front() != shared.front());
 
         const auto &cache = *shared.front();
         TORCH_CHECK(cache.m_connectivity.size(0) == 4);
@@ -219,10 +219,10 @@ namespace
         TORCH_CHECK(cache.m_indices.max().item<int64_t>() < 12);
         PartDefinition independent_definition;
         independent_definition.m_elements.emplace(
-            "tet", std::make_unique<C3D4>(ElementDefinition({9}, {{0, 1, 2, 3}}, material)));
+            "tet", std::make_shared<C3D4>(ElementDefinition({9}, {{0, 1, 2, 3}}, material)));
         independent_definition.m_surfaces = part->get_definition().m_surfaces;
         Part independent(std::move(independent_definition), PartParameters(nodes));
-        independent.update();
+        independent.build_runtimes();
         TORCH_CHECK(independent.get_surfaces("closed").front() != shared.front());
 
         const auto zero = runtime.get_initial_gc();
@@ -266,15 +266,15 @@ namespace
         queried_rotation.zero_();
         TORCH_CHECK(torch::allclose(runtime.get_instance("second").get_rotation_matrix(), matrix));
         part->set_parameters(PartParameters(nodes * 1.1));
-        controller.get_assembly().update();
+        controller.get_assembly().build_runtimes();
         const auto refreshed = part->get_surfaces("closed");
         TORCH_CHECK(refreshed.front() != shared.front());
         TORCH_CHECK(
             torch::allclose(cache.m_nodes, nodes.index_select(0, triangles.flatten()).reshape({4, 3, 3})));
         TORCH_CHECK(std::abs(first.get_runtime().get_potential_energy(zero).item<double>() + .7 / 6.) <
                     1e-12);
-        first.update(runtime);
-        second.update(runtime);
+        first.build_runtimes(runtime);
+        second.build_runtimes(runtime);
         TORCH_CHECK(first.get_runtime().get_surfaces().front() == refreshed.front());
         TORCH_CHECK(second.get_runtime().get_surfaces().front() == refreshed.front());
         TORCH_CHECK(std::abs(first.get_runtime().get_potential_energy(zero).item<double>() +
@@ -282,10 +282,10 @@ namespace
 
         PartDefinition changed_definition;
         changed_definition.m_elements.emplace(
-            "tet", std::make_unique<C3D4>(ElementDefinition({9}, {{0, 1, 2, 3}}, material)));
+            "tet", std::make_shared<C3D4>(ElementDefinition({9}, {{0, 1, 2, 3}}, material)));
         changed_definition.m_surfaces["closed"] = {{{9}, 2}};
         part->set_definition(std::move(changed_definition));
-        controller.get_assembly().update();
+        controller.get_assembly().build_runtimes();
         TORCH_CHECK(part->get_surfaces("closed").front() != refreshed.front());
         TORCH_CHECK(part->get_surfaces("closed").front()->m_nodes.size(0) == 1);
         TORCH_CHECK(refreshed.front()->m_nodes.size(0) == 4);

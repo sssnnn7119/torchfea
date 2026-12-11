@@ -57,23 +57,31 @@ namespace torchfea
     {
     public:
         std::vector<std::shared_ptr<const SurfaceRuntime>>
-            m_surfaces;                   ///< Part-owned reference surface calculations.
+            m_surfaces_runtimes;                   ///< Part-owned reference surface calculations.
         torch::Tensor m_rotation_matrix;  ///< Instance reference rotation [3,3], retaining placement graphs.
         torch::Tensor m_translation;      ///< Instance reference translation [3], retaining placement graphs.
         int64_t m_offset = 0;             ///< Instance start in the full displacement vector.
         torch::Tensor m_pressure;  ///< Independent float64 scalar pressure on the runtime device, with graph.
 
+        /// Shares placement and surface data while isolating pressure updates.
+        ///
+        /// @return Worker-owned pressure runtime.
+        std::unique_ptr<BaseLoadRuntime> create_worker_runtime() const override
+        {
+            return std::make_unique<PressureRuntime>(*this);
+        }
+
         /// Copies the current pressure into prepared runtime storage without changing model parameters.
         ///
         /// @param[in] p_parameters Scalar floating pressure inputs; prepare geometry before applying them.
-        void update(const LoadParameters &p_parameters) override;
+        void set_work_condition(const LoadParameters &p_parameters) override;
 
         /// Prepares standalone pressure geometry and optional initial pressure inputs.
         ///
         /// @param[in] p_definition Instance and part-surface selection read during preparation.
         /// @param[in] p_parameters Initial pressure input, optionally undefined until a work condition.
         /// @param[in] p_runtime Assembly providing independent placement and surface snapshots.
-        void update(const PressureDefinition &p_definition, const PressureParameters &p_parameters,
+        PressureRuntime(const PressureDefinition &p_definition, const PressureParameters &p_parameters,
                     const AssemblyRuntime &p_runtime);
 
         /// Retains the shared part surface blocks selected by this pressure component.
@@ -132,14 +140,11 @@ namespace torchfea
 
     /// Pressure model inputs preparing standalone oriented-surface calculations.
     class Pressure final
-        : public TypedComponent<PressureDefinition, PressureParameters, PressureRuntime, BaseLoad>
+        : public TypedAssemblyComponent<PressureDefinition, PressureParameters, PressureRuntime, BaseLoad>
     {
     public:
-        using TypedComponent::TypedComponent;
+        using TypedAssemblyComponent::TypedAssemblyComponent;
 
-        /// Refreshes geometry, named references and caches for this component.
-        ///
-        /// @param[in] p_runtime Calculation runtime resolving geometry, named targets and global indices.
-        void update(const AssemblyRuntime &p_runtime) override;
+
     };
 }  // namespace torchfea

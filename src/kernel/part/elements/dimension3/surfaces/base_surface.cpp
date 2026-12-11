@@ -13,11 +13,14 @@
 namespace torchfea
 {
 
-    void BaseSurface::update(const torch::Tensor &p_nodes)
+    void BaseSurface::build_runtimes(const torch::Tensor &p_nodes)
     {
-        this->get_runtime().update(this->get_definition(), this->quadrature(), p_nodes);
+        this->_build_runtimes(p_nodes.device(), [&](torch::Device device)
+        {
+            return SurfaceRuntime(this->get_definition(), this->quadrature(), p_nodes.to(device));
+        });
     }
-    void SurfaceRuntime::update(const SurfaceDefinition &p_definition, const SurfaceQuadrature &p_quadrature,
+    SurfaceRuntime::SurfaceRuntime(const SurfaceDefinition &p_definition, const SurfaceQuadrature &p_quadrature,
                                 const torch::Tensor &p_nodes)
     {
         const auto &rule = p_quadrature;
@@ -42,17 +45,18 @@ namespace torchfea
         const auto area = torch::linalg_det(torch::einsum("eqim,eqin->eqmn", {jacobian, jacobian})).sqrt();
         const auto points = torch::einsum("qa,eai->eqi", {shape.select(1, 0), reference});
         const auto normals = torch::cross(jacobian.select(3, 0), jacobian.select(3, 1), 2);
-        *this = {definition.m_elems,
-                 faces,
-                 reference,
-                 shape,
-                 rule.m_weights.to(nodes),
-                 jacobian,
-                 area,
-                 points,
-                 normals,
-                 ForceAndTangent::coo_indices(indices.flatten(1)),
-                 indices};
+        this->m_device = nodes.device();
+        this->m_elems = definition.m_elems;
+        this->m_connectivity = faces;
+        this->m_nodes = reference;
+        this->m_shape = shape;
+        this->m_weights = rule.m_weights.to(nodes);
+        this->m_jacobian = jacobian;
+        this->m_det_jacobian = area;
+        this->m_points = points;
+        this->m_normals = normals;
+        this->m_tangent_indices = ForceAndTangent::coo_indices(indices.flatten(1));
+        this->m_indices = indices;
     }
     SurfaceQuadrature BaseSurface::make_rule(const std::span<const double> p_shape,
                                              const int64_t p_node_count,

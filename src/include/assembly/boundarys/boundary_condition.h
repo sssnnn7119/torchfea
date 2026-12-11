@@ -39,14 +39,11 @@ namespace torchfea
 
     /// Node-set boundary inputs preparing independent prescribed-coordinate calculations.
     class BoundaryCondition final
-        : public TypedComponent<BoundaryConditionDefinition, EmptyParameters, BoundaryRuntime, BaseBoundary>
+        : public TypedAssemblyComponent<BoundaryConditionDefinition, EmptyParameters, BoundaryRuntime, BaseBoundary>
     {
     public:
-        using TypedComponent::TypedComponent;
+        using TypedAssemblyComponent::TypedAssemblyComponent;
 
-        /// Refreshes geometry, named references and caches for this component.
-        ///
-        /// @param[in] p_runtime Calculation runtime resolving geometry, named targets and global indices.
-        void update(const AssemblyRuntime &p_runtime) override;
+
     };
 }  // namespace torchfea

@@ -13,36 +13,23 @@ namespace torchfea
                                                      const torch::Tensor &p_F)
         {
             TORCH_CHECK(p_values.m_E.defined() && p_values.m_nu.defined(),
-                        "Update the material before constitutive evaluation.");
+                        "Material runtime has no constitutive parameters.");
             const auto young_modulus = p_values.m_E.to(p_F);
             const auto nu = p_values.m_nu.to(p_F);
             return {young_modulus * nu / ((1 + nu) * (1 - 2 * nu)), young_modulus / (2 * (1 + nu))};
         }
     }  // namespace
-    std::shared_ptr<const MaterialsBaseRuntime>
-    LinearElastic::build_runtime(const torch::Device p_device) const
-    {
-        auto material = std::make_shared<LinearElastic>(this->get_definition(), this->_get_parameters());
-        material->update(p_device);
-        return std::make_shared<LinearElasticRuntime>(std::move(material->get_runtime()));
-    }
-    void LinearElastic::update(const std::optional<torch::Device> p_device)
-    {
-        this->get_runtime().update(this->_get_parameters(), p_device);
-    }
-    void LinearElasticRuntime::update(const LinearElasticParameters &p_parameters,
+    LinearElasticRuntime::LinearElasticRuntime(const LinearElasticParameters &p_parameters,
                                       const std::optional<torch::Device> p_device)
     {
-        const at::AutoGradMode guard(true);
         const auto &parameters = p_parameters;
         TORCH_CHECK(parameters.m_E.defined() && parameters.m_E.is_floating_point() &&
                         parameters.m_nu.defined() && parameters.m_nu.is_floating_point(),
                     "Elastic constants must be floating tensors.");
         const auto device = p_device.value_or(torch::Device(torch::kCPU));
-        LinearElasticRuntime runtime;
-        runtime.m_E = parameters.m_E.to(device).clone();
-        runtime.m_nu = parameters.m_nu.to(device).clone();
-        *this = std::move(runtime);
+        this->m_E = parameters.m_E.to(device).clone();
+        this->m_nu = parameters.m_nu.to(device).clone();
+        this->m_device = this->m_E.device();
     }
     torch::Tensor LinearElasticRuntime::strain_energy_density_C3(const torch::Tensor &p_F) const
     {

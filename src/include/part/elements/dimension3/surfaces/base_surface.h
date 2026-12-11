@@ -32,7 +32,7 @@ namespace torchfea
     };
 
     /// Standalone reference integration geometry shared by consumers of one part surface block.
-    class SurfaceRuntime
+    class SurfaceRuntime : public Runtime
     {
     public:
         std::vector<std::vector<int64_t>> m_elems;  ///< Independent original part-local face topology.
@@ -52,7 +52,7 @@ namespace torchfea
         /// @param[in] p_definition Part-local face connectivity in the original interpolation order.
         /// @param[in] p_quadrature Fixed shape values, natural derivatives and integration weights.
         /// @param[in] p_nodes Prepared part-reference coordinates [node,3], retaining their geometry graph.
-        void update(const SurfaceDefinition &p_definition, const SurfaceQuadrature &p_quadrature,
+        SurfaceRuntime(const SurfaceDefinition &p_definition, const SurfaceQuadrature &p_quadrature,
                     const torch::Tensor &p_nodes);
     };
 
@@ -70,7 +70,7 @@ namespace torchfea
         /// Refreshes this block's reference geometry in part-local coordinates.
         ///
         /// @param[in] p_nodes Part-reference coordinates [node,3]; caches retain the geometry graph.
-        void update(const torch::Tensor &p_nodes);
+        void build_runtimes(const torch::Tensor &p_nodes);
 
     protected:
         /// Evaluates the original surface shape values and derivatives at fixed natural integration points.

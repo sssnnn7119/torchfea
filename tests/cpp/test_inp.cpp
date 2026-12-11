@@ -8,6 +8,7 @@
 #include "part/elements/materials/neo_hookean.h"
 #include "solver/static/solver.h"
 
+#include <utility>
 #include <cmath>
 #include <fstream>
 #include <iterator>
@@ -40,7 +41,7 @@ namespace
     /// @param[in] p_options Static solver controls supplied by the caller.
     void configure_solver(torchfea::FEAController &p_controller, const torchfea::StaticOptions p_options)
     {
-        p_controller.set_solver(std::make_unique<torchfea::StaticImplicitSolver>(p_options));
+        auto solver = std::make_unique<torchfea::StaticImplicitSolver>(p_options);
         const auto &loads = p_controller.get_assembly().get_definition().m_loads;
         for (const auto &[name, pressure] :
              std::vector<std::pair<std::string, double>>{{"pressure", .01}, {"hold", .01}, {"release", 0.}})
@@ -51,8 +52,9 @@ namespace
                 step.m_load_parameters.emplace(load_name, std::make_shared<torchfea::PressureParameters>(
                                                               torch::tensor(pressure, torch::kDouble)));
             }
-            p_controller.get_solver().add_step(std::move(step));
+            solver->add_step(std::move(step));
         }
+        p_controller.set_solver(std::move(solver));
     }
 
     /// Verifies model import, caller-configured solving, job export and reference-point differentiation.
@@ -81,9 +83,7 @@ namespace
         TORCH_CHECK(controller->get_solver().get_step_names().empty());
         configure_solver(*controller, options);
         auto &part = controller->get_part("P");
-        const auto design = part.get_nodes().requires_grad_(true);
-        part.set_parameters(PartParameters(design));
-        controller->get_assembly().update();
+        const auto design = part.get_nodes();
         const auto results = controller->solve();
         TORCH_CHECK(results.size() == 3);
         for (const auto &result : results)
@@ -113,7 +113,16 @@ namespace
         {
             return p_runtime.gc_to_rgc(p_gc)[p_runtime.get_rgc_slice("rp").first + 4];
         };
-        const auto gradient = controller->get_sensitivity("pressure", design, rotation);
+        /// Assigns reference coordinates for the adjoint evaluation and subsequent numeric restoration.
+        /// @param[in] p_nodes Coordinates of all part nodes.
+        const auto set_nodes = [&part](const torch::Tensor &p_nodes)
+        {
+            part.set_parameters(PartParameters(p_nodes));
+        };
+        TORCH_CHECK(!results.front().m_gc.requires_grad() && !design.requires_grad());
+        const auto gradient = controller->get_sensitivity("pressure", design, set_nodes, rotation);
+        TORCH_CHECK(!gradient.requires_grad() && !part.get_nodes().requires_grad());
+        TORCH_CHECK(!controller->get_assembly().get_runtime().get_instance("ins").get_nodes().requires_grad());
         TORCH_CHECK(gradient.sizes() == design.sizes() && gradient.isfinite().all().item<bool>());
         TORCH_CHECK(gradient.abs().max().item<double>() > 1e-5);
         const auto direction = torch::arange(12, torch::kDouble).cos().reshape({4, 3});
@@ -124,7 +133,7 @@ namespace
         const auto evaluate = [&](const double p_delta)
         {
             part.set_parameters(PartParameters(design.detach() + p_delta * direction));
-            controller->get_assembly().update();
+            controller->get_assembly().build_runtimes();
             const auto states = controller->solve();
             TORCH_CHECK(states.front().m_converged);
             return rotation(controller->get_assembly().get_runtime(), states.front().m_gc).item<double>();

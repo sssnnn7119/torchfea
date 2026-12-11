@@ -7,16 +7,11 @@ namespace torchfea
     std::unique_ptr<BaseConstraintRuntime> CoupleDefinition::build(const ComponentParameters &p_parameters,
                                                                    const AssemblyRuntime &p_runtime) const
     {
-        Couple component(*this);
-        component.set_parameters(p_parameters);
-        component.update(p_runtime);
-        return std::make_unique<CoupleRuntime>(std::move(component.get_runtime()));
+        const auto *parameters = dynamic_cast<const EmptyParameters *>(&p_parameters);
+        TORCH_CHECK(parameters, "Unexpected component parameter type.");
+        return std::make_unique<CoupleRuntime>(*this, *parameters, p_runtime);
     }
-    void Couple::update(const AssemblyRuntime &p_runtime)
-    {
-        this->get_runtime().update(this->get_definition(), p_runtime);
-    }
-    void CoupleRuntime::update(const CoupleDefinition &p_definition, const AssemblyRuntime &p_runtime)
+    CoupleRuntime::CoupleRuntime(const CoupleDefinition &p_definition, const EmptyParameters &, const AssemblyRuntime &p_runtime)
     {
         const auto &def = p_definition;
         const auto &instance = p_runtime.get_instance(def.m_instance);
@@ -26,12 +21,11 @@ namespace torchfea
                           torch::TensorOptions().dtype(torch::kLong).device(p_runtime.get_device()));
         const auto &x = instance.get_nodes();
         const auto &point = p_runtime.get_reference_point(def.m_rp);
-        CoupleRuntime runtime;
-        runtime.m_offsets = x.index_select(0, nodes) - point.get_node().to(x);
-        runtime.m_nodes = p_runtime.get_rgc_slice(def.m_instance).first + nodes.unsqueeze(1) * 3 +
+        this->m_offsets = x.index_select(0, nodes) - point.get_node().to(x);
+        this->m_nodes = p_runtime.get_rgc_slice(def.m_instance).first + nodes.unsqueeze(1) * 3 +
                           torch::arange(3, nodes.options());
-        runtime.m_rp = p_runtime.get_rgc_slice(def.m_rp).first + torch::arange(6, nodes.options());
-        *this = std::move(runtime);
+        this->m_rp = p_runtime.get_rgc_slice(def.m_rp).first + torch::arange(6, nodes.options());
+        this->m_device = p_runtime.get_device();
     }
     torch::Tensor CoupleRuntime::get_input_dofs() const
     {

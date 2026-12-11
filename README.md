@@ -10,7 +10,7 @@ The refactor preserves the existing numerical algorithms.
 
 `FEAController` retains named Parts and owns one Assembly and one static solver.
 Instances reference Parts directly and share their prepared reference geometry.
-The Assembly owns its definition and one AssemblyRuntime.
+The Assembly owns its definition and a runtime for each prepared device.
 
 See the [architecture](docs/ARCHITECTURE.md), [coding rules](docs/CODING_RULES.md)
 and [INP interface](docs/INP.md) for the component and ownership contracts.
@@ -61,7 +61,7 @@ build/native/pressure_test
 ```
 
 Run from the repository root to use the default input `example/models/C3D4.inp`.
-CMake sets the default output directory under the build directory.
+The example uses CUDA by default.
 For a multiconfiguration generator, use `build/native/Release/pressure_test`.
 Optional arguments are the input INP, output directory and device:
 
@@ -69,18 +69,19 @@ Optional arguments are the input INP, output directory and device:
 build/native/pressure_test example/models/C3D4.inp build/c3d4 cpu
 ```
 
-Default outputs are under `build/native/example/pressure/`:
+Default outputs are under `build/example/output/pressure_test/`:
 
 | File | Contents |
 | --- | --- |
 | `pressure_displacements.csv` | Part name, zero-based node index, reference coordinates and full nodal displacements |
+| `pressure_test.log` | Newton iterations, backend, timings and final residual |
 | `pressure_sensitivity.csv` | `part,node_index,x,y,z,dRy_dx,dRy_dy,dRy_dz` |
 
 The CPU run converges at full pressure with a head y rotation of approximately
 `1.67711225 rad`. The example obtains the rotation through the reference point's
 full-coordinate slice, keeping the objective independent of reduced-coordinate
-ordering. The original coordinate Tensor enables gradients before being copied
-into PartParameters; sensitivity is evaluated against that original Tensor.
+ordering. The static solve runs with gradient recording disabled. The subsequent adjoint
+call binds a differentiable coordinate copy through the Part parameter setter.
 
 ## Implemented interfaces
 
@@ -94,13 +95,30 @@ into PartParameters; sensitivity is evaluated against that original Tensor.
 | Sensitivity | Adjoint gradient of a scalar objective with respect to original Tensor inputs |
 | INP | Four document/model conversion entry points, part and assembly import, and static job export |
 
+Given a root work condition `root`, configure the worker devices and register the step before transferring the solver to the controller:
+
+```cpp
+torchfea::StaticOptions options;
+options.m_worker_devices = {torch::Device("cpu"), torch::Device("cpu"), torch::Device("cuda:0")};
+auto solver = std::make_unique<torchfea::StaticImplicitSolver>(options);
+solver->add_step(root);
+controller->set_solver(std::move(solver));
+```
+
+Register steps with `add_step(step, parent_name)`. Siblings become eligible together
+after the parent converges. Workers on the same device share geometry and maintain
+independent loads. Results follow registration order and retain their execution
+device. Read a named result with `solver.get_step(name).m_result`. An empty device
+list runs on the assembly's default device.
+
 The sparse direct solver discovers MKL PARDISO dynamically and falls back to
-Eigen SparseLU. The current Newton path uses automatic backend selection. Direct
+Eigen SparseLU. CPU Newton steps use a direct solve. On CUDA, Newton uses CG until the scaled
+residual is below 0.01 or the small-step counter exceeds five. Direct
 factorization runs on CPU, including when assembly tensors use a CUDA device.
 The full bundled example has been verified on CPU.
 
-Call `set_parameters()` to save new model inputs, then
-`controller.get_assembly().update()` before solving again. Runtime methods read
+Call `set_parameters()` to save new model inputs. `solver.solve(assembly)` prepares the element and assembly
+runtimes once per requested device before the workers start. Runtime methods read
 prepared calculation data. Work conditions update load runtimes through
 `AssemblyRuntime::apply()`.
 
@@ -112,7 +130,7 @@ the Solver and work conditions after import, as shown in the example. `FeaInp` e
 The following modules remain to be migrated:
 
 - Model and result persistence, model identity, and restart from saved results.
-- Named result queries, work-condition state restoration and integration-point postprocessing.
+- Work-condition state restoration and integration-point postprocessing.
 - Additional constitutive laws, loads, constraints and contact.
 - C API, C++ facade and Python ctypes packaging.
 

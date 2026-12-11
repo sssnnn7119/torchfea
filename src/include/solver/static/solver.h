@@ -3,6 +3,7 @@
 #include "solver/static/result.h"
 #include <functional>
 #include <optional>
+#include <string>
 
 namespace torchfea
 {
@@ -16,10 +17,12 @@ namespace torchfea
         double m_minimum_increment = 1e-4;  ///< Smallest retry fraction.
         double m_cutback_factor = .5;       ///< Step reduction after a failed trial.
         double m_growth_factor = 1.5;       ///< Step growth after a successful trial.
-        int m_maximum_cutbacks = 12;        ///< Maximum consecutive cutbacks.
+        int m_maximum_cutbacks = 12;        ///< Maximum cutbacks per work condition.
+        std::vector<torch::Device>
+            m_worker_devices;  ///< One device per worker; empty uses one assembly device.
     };
 
-    /// Solves the named work-condition tree on an assembly runtime.
+    /// Solves the named work-condition tree on the configured assembly devices.
     class StaticImplicitSolver
     {
     public:
@@ -27,6 +30,11 @@ namespace torchfea
         ///
         /// @param[in] p_options Newton and continuation controls.
         explicit StaticImplicitSolver(StaticOptions p_options = {});
+
+        /// Reports the backend used by the latest Newton linear solve.
+        ///
+        /// @return Actual sparse solver backend, or not_run before a linear solve in the latest analysis.
+        std::string get_linear_solver_backend() const;
 
         /// Lists registered work conditions in their solve order.
         ///
@@ -45,12 +53,12 @@ namespace torchfea
         /// @param[in] p_parent Earlier step name. Defaults to the previous step.
         void add_step(WorkCondition p_step, std::optional<std::string> p_parent = {});
 
-        /// Solves all registered steps in insertion order.
+        /// Schedules ready steps on the configured workers and returns results in registration order.
         ///
-        /// @param[in,out] p_runtime Runtime receiving each step.
+        /// @param[in,out] p_assembly Model supplying component definitions and parameters for each worker device.
         /// @param[in] p_gc0 Optional root initial guess.
         /// @return Results in insertion order. A skipped descendant has undefined coordinates.
-        std::vector<StaticResult> solve(AssemblyRuntime &p_runtime, const torch::Tensor &p_gc0 = {});
+        std::vector<StaticResult> solve(Assembly &p_assembly, const torch::Tensor &p_gc0 = {});
 
         /// Looks up a named load target and its latest converged displacements.
         ///
@@ -60,28 +68,72 @@ namespace torchfea
 
         /// Evaluates a scalar objective's total design gradient by an adjoint solve.
         ///
-        /// @param[in,out] p_runtime Runtime holding the graph-connected design inputs.
+        /// @param[in,out] p_assembly Model used for the converged solve.
         /// @param[in] p_name Converged target for the objective.
-        /// @param[in] p_design Caller tensor used by the model's parameters.
+        /// @param[in] p_design Design values at the solved equilibrium.
+        /// @param[in] p_apply_design Assigns supplied design values to model parameters.
         /// @param[in] p_objective Scalar objective of the runtime and reduced coordinates.
         /// @return Total design gradient including implicit equilibrium response.
         torch::Tensor get_sensitivity(
-            AssemblyRuntime &p_runtime, const std::string &p_name, const torch::Tensor &p_design,
+            Assembly &p_assembly, const std::string &p_name, const torch::Tensor &p_design,
+            const std::function<void(const torch::Tensor &)> &p_apply_design,
             const std::function<torch::Tensor(const AssemblyRuntime &, const torch::Tensor &)> &p_objective);
 
     private:
-        StaticOptions m_options;                       ///< Newton and increment controls.
-        std::vector<WorkCondition> m_steps;            ///< Insertion-ordered conditions.
-        std::vector<std::optional<size_t>> m_parents;  ///< Earlier parent indices.
-        std::map<std::string, size_t> m_indices;       ///< Lookup by unique name.
-        std::vector<StaticResult> m_results;           ///< States of the last solve.
-        const AssemblyRuntime *m_runtime = nullptr;    ///< Runtime of the latest solve.
-        uint64_t m_revision = 0;                       ///< Geometry revision at equilibrium.
+        StaticOptions m_options;                                  ///< Newton and increment controls.
+        std::vector<WorkCondition> m_steps;                       ///< Insertion-ordered conditions.
+        std::vector<std::optional<size_t>> m_parents;             ///< Earlier parent indices.
+        std::map<std::string, size_t> m_indices;                  ///< Lookup by unique name.
+        const Assembly *m_assembly = nullptr;               ///< Model of the latest solve.
+        std::unordered_map<torch::Device, uint64_t> m_revisions;  ///< Geometry versions at equilibrium.
+        std::string m_linear_solver_backend = "not_run";          ///< Last solved step in registration order.
+
+        /// Newton progress and backend policy local to one work condition.
+        struct IterationState
+        {
+            int64_t m_iter_now = 0;             ///< Iteration in the current increment.
+            int64_t m_low_alpha_count = 0;      ///< Consecutive small line-search multipliers.
+            std::string m_backend = "not_run";  ///< Actual backend used for this step.
+            std::string m_label;                ///< Work condition and device for concurrent progress rows.
+        };
+
+        /// Solves one eligible step using private load and iteration state.
+        ///
+        /// @param[in,out] p_runtime Worker context sharing prepared device geometry.
+        /// @param[in] p_index Registered work condition.
+        /// @param[in] p_initial Root guess or accepted parent coordinates.
+        /// @return Accepted equilibrium state on the worker device.
+        StaticResult _solve_step(AssemblyRuntime &p_runtime, size_t p_index, const torch::Tensor &p_initial);
+
+        /// Solves the diagonally scaled Newton system.
+        /// @param[in,out] p_state Current step iteration and backend history.
+        /// @param[in] p_K_indices Reduced COO row and column indices.
+        /// @param[in] p_K_values Reduced tangent entries.
+        /// @param[in] p_R Negative equilibrium residual.
+        /// @param[in] p_alpha0 Previous line-search multiplier.
+        /// @param[in] p_dGC0 Previous displacement direction for CG initialization.
+        /// @return Unscaled displacement correction.
+        torch::Tensor _solve_linear_equation(IterationState &p_state, const torch::Tensor &p_K_indices,
+                                             const torch::Tensor &p_K_values, const torch::Tensor &p_R,
+                                             double p_alpha0, const torch::Tensor &p_dGC0);
+
+        /// Backtracks the Newton direction against the energy decrease and displacement bounds.
+        /// @param[in] p_runtime Prepared equilibrium model.
+        /// @param[in] p_GC0 Current displacements.
+        /// @param[in] p_dGC Trial displacement correction.
+        /// @param[in] p_R Equilibrium residual.
+        /// @param[in] p_energy0 Current potential energy.
+        /// @return Accepted multiplier, displacement and energy.
+        std::tuple<double, torch::Tensor, torch::Tensor>
+        _line_search(const AssemblyRuntime &p_runtime, const torch::Tensor &p_GC0, torch::Tensor p_dGC,
+                     const torch::Tensor &p_R, const torch::Tensor &p_energy0) const;
+
         /// Solves equilibrium at the current load using Newton iteration and backtracking.
         ///
         /// @param[in] p_runtime Calculation runtime resolving geometry, named targets and global indices.
+        /// @param[in,out] p_state Current step iteration and backend history.
         /// @param[in,out] p_gc Flat independent displacement vector on the runtime device, float64.
         /// @return True when the equilibrium residual satisfies the configured tolerance.
-        bool _iterate(const AssemblyRuntime &p_runtime, torch::Tensor &p_gc) const;
+        bool _iterate(const AssemblyRuntime &p_runtime, torch::Tensor &p_gc, IterationState &p_state);
     };
 }  // namespace torchfea

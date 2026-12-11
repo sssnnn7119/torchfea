@@ -17,15 +17,16 @@ INP 模块以 `5349e85294464e9f7ec3d916dbbf350d9cc3b957` 的四个入口为基�
 
 const auto deck = torchfea::inp::FeaInp::from_inp("example/models/C3D4.inp");
 const auto controller = deck.to_controller();
-auto &part = controller->get_part("final_model");
-const auto design = part.get_nodes().requires_grad_(true);
-part.set_parameters(torchfea::PartParameters(design));
-controller->get_assembly().update();
+const auto &loads = controller->get_assembly().get_definition().m_loads;
+controller->get_solver().add_step({"pressure",
+    {{loads.begin()->first, std::make_shared<torchfea::PressureParameters>(torch::tensor(.06, torch::kDouble))}},
+    {}});
+const auto result = controller->solve().front();
 ```
 
 `to_controller()` 建立 Part 注册表，并按 INP 的 Assembly 创建实例、参考点、耦合、边界和载荷定义。实例直接引用 Part，参考运行数据在同一 Part 的实例之间共享。坐标和导入材料常数使用 CPU float64，Runtime 按指定设备准备计算数据。
 
-Controller 自带默认 Solver。调用方可通过 `set_solver()` 设置求解器，再通过 `add_step()` 配置工况及各载荷的参数。INP 中的 Solver 设置、步骤顺序、载荷幅值与幅值历程保留在文档中；模型转换提取各步骤中的载荷几何定义。当前曲线和工况值由调用方通过原生接口设置。完整流程见 [C3D4 算例](../example/kernel/pressure_test.cpp)。
+Controller 自带默认 Solver。调用方用 `std::make_unique` 创建求解器，通过 `solver->add_step()` 配置工况及各载荷参数，再用 `set_solver(std::move(solver))` 将所有权交给 Controller。INP 中的 Solver 设置、步骤顺序、载荷幅值与幅值历程保留在文档中；模型转换提取各步骤中的载荷几何定义。当前曲线和工况值由调用方通过原生接口设置。完整流程见 [C3D4 算例](../example/kernel/pressure_test.cpp)。
 
 `to_controller(false)` 仅导入 Part 注册表，便于调用方自行建立 Assembly。对于只包含 Part 的网格文件，默认调用为每个 Part 创建单位放置实例；对于显式 Assembly，使用文件中的实例和变换。
 

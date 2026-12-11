@@ -25,13 +25,15 @@ namespace torchfea
         ///
         /// @param[in] p_definition Instance, node set and Cartesian component selection.
         /// @param[in] p_runtime Assembly providing topology selection and full-coordinate ranges.
-        void update(const BoundaryConditionDefinition &p_definition, const AssemblyRuntime &p_runtime);
+        /// @param[in] p_parameters Empty input record for this definition.
+        BoundaryRuntime(const BoundaryConditionDefinition &p_definition, const EmptyParameters &p_parameters, const AssemblyRuntime &p_runtime);
 
         /// Resolves prescribed reference-point components into standalone coordinate indices.
         ///
         /// @param[in] p_definition Reference point and local component selection.
         /// @param[in] p_runtime Assembly providing the reference point's coordinate range.
-        void update(const BoundaryConditionRpDefinition &p_definition, const AssemblyRuntime &p_runtime);
+        /// @param[in] p_parameters Empty input record for this definition.
+        BoundaryRuntime(const BoundaryConditionRpDefinition &p_definition, const EmptyParameters &p_parameters, const AssemblyRuntime &p_runtime);
 
         /// Removes prescribed coordinates from the independent-coordinate mask.
         ///
@@ -52,17 +54,19 @@ namespace torchfea
     };
 
     /// Selects full coordinates fixed at zero in this analysis.
-    class BaseBoundary : public Component
+    class BaseBoundary : public AssemblyComponent
     {
     public:
         /// Borrows the prepared boundary prescription for runtime ownership transfer.
         ///
+        /// @param[in] p_device Calculation device, CPU by default.
         /// @return Mutable runtime borrowed until model destruction.
-        virtual BoundaryRuntime &get_runtime() = 0;
+        virtual BoundaryRuntime &get_runtime(torch::Device p_device = torch::kCPU) = 0;
 
         /// Borrows the prepared prescription without accessing model inputs.
         ///
+        /// @param[in] p_device Calculation device, CPU by default.
         /// @return Read-only runtime borrowed until model destruction.
-        virtual const BoundaryRuntime &get_runtime() const = 0;
+        virtual const BoundaryRuntime &get_runtime(torch::Device p_device = torch::kCPU) const = 0;
     };
 }  // namespace torchfea

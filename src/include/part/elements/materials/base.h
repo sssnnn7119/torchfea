@@ -29,11 +29,27 @@ namespace torchfea
     /// Constitutive inputs preparing independent calculation runtimes for element blocks.
     class MaterialsBase : public Component
     {
+    };
+
+    /// Common update operation for material models with device-local constitutive runtimes.
+    /// @tparam D Material definition.
+    /// @tparam P Tensor-valued material parameters.
+    /// @tparam R Constitutive runtime.
+    template <class D, class P, class R>
+    class TypedMaterial : public TypedComponent<D, P, R, MaterialsBase>
+    {
     public:
-        /// Prepares a standalone constitutive runtime retaining the source parameter graphs.
+        using TypedComponent<D, P, R, MaterialsBase>::TypedComponent;
+
+        /// Refreshes all registered devices using the current material parameters.
         ///
-        /// @param[in] p_device Device on which runtime copies are prepared.
-        /// @return Independent read-only constitutive calculations owning their prepared tensors.
-        virtual std::shared_ptr<const MaterialsBaseRuntime> build_runtime(torch::Device p_device) const = 0;
+        /// @param[in] p_device Additional device to prepare. The first update defaults to CPU.
+        void build_runtimes(std::optional<torch::Device> p_device = {})
+        {
+            this->_build_runtimes(p_device, [this](torch::Device p_target)
+            {
+                return R(this->_get_parameters(), p_target);
+            });
+        }
     };
 }  // namespace torchfea

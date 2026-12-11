@@ -2,36 +2,22 @@
 
 namespace torchfea
 {
-    std::shared_ptr<const MaterialsBaseRuntime> NeoHookean::build_runtime(const torch::Device p_device) const
-    {
-        auto runtime = std::make_shared<NeoHookeanRuntime>();
-        runtime->update(this->_get_parameters(), p_device);
-        return runtime;
-    }
-
-    void NeoHookean::update(const std::optional<torch::Device> p_device)
-    {
-        this->get_runtime().update(this->_get_parameters(), p_device);
-    }
-
-    void NeoHookeanRuntime::update(const NeoHookeanParameters &p_parameters,
+    NeoHookeanRuntime::NeoHookeanRuntime(const NeoHookeanParameters &p_parameters,
                                    const std::optional<torch::Device> p_device)
     {
-        const at::AutoGradMode guard(true);
         TORCH_CHECK(p_parameters.m_mu.defined() && p_parameters.m_mu.is_floating_point() &&
                         p_parameters.m_kappa.defined() && p_parameters.m_kappa.is_floating_point(),
                     "Neo-Hookean moduli must be floating tensors.");
         const auto device = p_device.value_or(torch::Device(torch::kCPU));
-        NeoHookeanRuntime runtime;
-        runtime.m_mu = p_parameters.m_mu.to(device).clone();
-        runtime.m_kappa = p_parameters.m_kappa.to(device).clone();
-        *this = std::move(runtime);
+        this->m_mu = p_parameters.m_mu.to(device).clone();
+        this->m_kappa = p_parameters.m_kappa.to(device).clone();
+        this->m_device = this->m_mu.device();
     }
 
     torch::Tensor NeoHookeanRuntime::strain_energy_density_C3(const torch::Tensor &p_F) const
     {
         TORCH_CHECK(this->m_mu.defined() && this->m_kappa.defined(),
-                    "Update the material before constitutive evaluation.");
+                    "Material runtime has no constitutive parameters.");
         const auto jacobian = p_F.det();
         const auto invariant = p_F.square().sum({-1, -2}) * jacobian.pow(-2. / 3.);
         return this->m_mu.to(p_F) / 2 * (invariant - 3) + this->m_kappa.to(p_F) / 2 * (jacobian - 1).square();
@@ -41,7 +27,7 @@ namespace torchfea
     NeoHookeanRuntime::material_Constitutive_C3(const torch::Tensor &p_F, const bool p_tangent) const
     {
         TORCH_CHECK(this->m_mu.defined() && this->m_kappa.defined(),
-                    "Update the material before constitutive evaluation.");
+                    "Material runtime has no constitutive parameters.");
         const auto inverse = p_F.inverse();
         const auto determinant = p_F.det();
         const auto isochoric = determinant.pow(-2. / 3.);

@@ -52,17 +52,19 @@ namespace torchfea
     };
 
     /// Constraint inputs preparing independent kinematic calculations.
-    class BaseConstraint : public Component
+    class BaseConstraint : public AssemblyComponent
     {
     public:
         /// Borrows the prepared kinematics for runtime ownership transfer.
         ///
+        /// @param[in] p_device Calculation device, CPU by default.
         /// @return Mutable runtime borrowed until model destruction.
-        virtual BaseConstraintRuntime &get_runtime() = 0;
+        virtual BaseConstraintRuntime &get_runtime(torch::Device p_device = torch::kCPU) = 0;
 
         /// Borrows the prepared kinematics without accessing model inputs.
         ///
+        /// @param[in] p_device Calculation device, CPU by default.
         /// @return Read-only runtime borrowed until model destruction.
-        virtual const BaseConstraintRuntime &get_runtime() const = 0;
+        virtual const BaseConstraintRuntime &get_runtime(torch::Device p_device = torch::kCPU) const = 0;
     };
 }  // namespace torchfea

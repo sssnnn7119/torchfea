@@ -1,6 +1,7 @@
 #include "part/elements/dimension3/element_3d.h"
 
-#include "part/elements/materials/base.h"
+#include "part/elements/materials/linear_elastic.h"
+#include "part/elements/materials/neo_hookean.h"
 
 #include <c10/util/ArrayRef.h>
 
@@ -15,13 +16,12 @@ namespace torchfea
 {
     Element3D::Element3D(ElementDefinition p_definition, const SolidQuadrature &p_quadrature,
                          const EmptyParameters &p_parameters)
-        : TypedComponent(std::move(p_definition), p_parameters)
+        : TypedComponent(std::move(p_definition), p_parameters), m_rule(p_quadrature)
     {
-        this->get_runtime().m_quadrature = p_quadrature;
     }
     const SolidQuadrature &Element3D::quadrature() const
     {
-        return this->get_runtime().m_quadrature;
+        return this->m_rule;
     }
     std::span<const std::span<const int64_t>> Element3D::get_surface_nodes() const
     {
@@ -42,15 +42,37 @@ namespace torchfea
         const at::AutoGradMode guard(true);
         return this->m_weights.clone();
     }
-    void Element3D::update(const torch::Tensor &p_nodes, const int64_t p_offset)
+    std::shared_ptr<const BaseElementRuntime>
+    Element3D::create_runtime(const torch::Tensor &p_nodes, std::shared_ptr<const MaterialsBaseRuntime> &p_material) const
     {
-        this->get_runtime().update(this->get_definition(), this->quadrature(), p_nodes, p_offset);
+        return std::make_shared<Element3DRuntime>(*this, p_nodes, p_material);
     }
-    void Element3DRuntime::update(const ElementDefinition &p_definition, const SolidQuadrature &p_quadrature,
-                                  const torch::Tensor &p_nodes, const int64_t p_offset)
+    void Element3D::build_runtimes(const torch::Tensor &p_nodes, const int64_t p_offset)
     {
-        const auto &definition = p_definition;
-        const auto &rule = p_quadrature;
+        this->_build_runtimes(p_nodes.device(), [&](torch::Device device)
+        {
+            return Element3DRuntime(*this, p_nodes.to(device), p_offset);
+        });
+    }
+    Element3DRuntime::Element3DRuntime(const Element3D &p_element, const torch::Tensor &p_nodes,
+                                       const int64_t p_offset)
+        : Element3DRuntime(p_element, p_nodes, p_offset, {})
+    {
+    }
+
+    Element3DRuntime::Element3DRuntime(const Element3D &p_element, const torch::Tensor &p_nodes,
+                                       std::shared_ptr<const MaterialsBaseRuntime> &p_material)
+        : Element3DRuntime(p_element, p_nodes, 0, p_material)
+    {
+        p_material = this->m_material_runtime;
+    }
+
+    Element3DRuntime::Element3DRuntime(const Element3D &p_element, const torch::Tensor &p_nodes,
+                                       const int64_t p_offset, std::shared_ptr<const MaterialsBaseRuntime> p_material)
+        : m_material_runtime(std::move(p_material))
+    {
+        const auto &definition = p_element.get_definition();
+        const auto &rule = p_element.quadrature();
         TORCH_CHECK(definition.m_material, "Invalid solid element material.");
         TORCH_CHECK(definition.m_element_labels.size() == definition.m_elems.size(),
                     "Each solid connectivity row requires one element label.");
@@ -75,15 +97,28 @@ namespace torchfea
         const auto det = torch::linalg_det(jacobian);
         TORCH_CHECK(det.gt(0).all().item<bool>(), "Nonpositive reference volume in solid element.");
         const auto indices = nodes.unsqueeze(-1) * 3 + torch::arange(3, nodes.options()) + p_offset;
-        Element3DRuntime runtime;
-        runtime.m_quadrature = {derivatives, weights};
-        runtime.m_jacobian = jacobian;
-        runtime.m_indices = indices;
-        runtime.m_tangent_indices = ForceAndTangent::coo_indices(indices.flatten(1));
-        runtime.m_gradients = torch::einsum("qaj,eqji->eqai", {derivatives, torch::linalg_inv(jacobian)});
-        runtime.m_weights = det * weights;
-        runtime.m_material = definition.m_material->build_runtime(p_nodes.device());
-        *this = std::move(runtime);
+        this->m_quadrature = {derivatives, weights};
+        this->m_jacobian = jacobian;
+        this->m_indices = indices;
+        this->m_tangent_indices = ForceAndTangent::coo_indices(indices.flatten(1));
+        this->m_gradients = torch::einsum("qaj,eqji->eqai", {derivatives, torch::linalg_inv(jacobian)});
+        this->m_weights = det * weights;
+        this->m_device = p_nodes.device();
+        if (!this->m_material_runtime)
+        {
+            if (const auto linear = std::dynamic_pointer_cast<const LinearElastic>(definition.m_material))
+            {
+                this->m_material_runtime = std::make_shared<LinearElasticRuntime>(linear->get_parameters(), this->m_device);
+            }
+            else if (const auto neo = std::dynamic_pointer_cast<const NeoHookean>(definition.m_material))
+            {
+                this->m_material_runtime = std::make_shared<NeoHookeanRuntime>(neo->get_parameters(), this->m_device);
+            }
+            else
+            {
+                TORCH_CHECK(false, "Unsupported constitutive model for a solid element.");
+            }
+        }
     }
     int64_t Element3DRuntime::get_num_elements() const
     {
@@ -106,14 +141,14 @@ namespace torchfea
     torch::Tensor Element3DRuntime::get_potential_energy(const torch::Tensor &p_rgc) const
     {
         const auto &runtime = *this;
-        return (runtime.m_material->strain_energy_density_C3(this->_deformation(p_rgc)) * runtime.m_weights)
+        return (runtime.m_material_runtime->strain_energy_density_C3(this->_deformation(p_rgc)) * runtime.m_weights)
             .sum();
     }
     ForceAndTangent Element3DRuntime::_evaluate(const torch::Tensor &p_rgc, const bool p_tangent) const
     {
         const auto &runtime = *this;
         const auto [stress, constitutive_tangent] =
-            runtime.m_material->material_Constitutive_C3(this->_deformation(p_rgc), p_tangent);
+            runtime.m_material_runtime->material_Constitutive_C3(this->_deformation(p_rgc), p_tangent);
         const auto &gradients = runtime.m_gradients;
         const auto force =
             torch::einsum("eqij,eqaj,eq->eai", {stress, gradients, runtime.m_weights}).flatten();

@@ -17,7 +17,6 @@ namespace torchfea
         {
             TORCH_CHECK(part, "Missing part: ", name);
         }
-        this->m_assembly->update();
     }
 
     FEAController::~FEAController() = default;
@@ -65,14 +64,15 @@ namespace torchfea
 
     std::vector<StaticResult> FEAController::solve(const torch::Tensor &p_gc0)
     {
-        return this->m_solver->solve(this->m_assembly->get_runtime(), p_gc0);
+        return this->m_solver->solve(*this->m_assembly, p_gc0);
     }
 
     torch::Tensor FEAController::get_sensitivity(
         const std::string &p_name, const torch::Tensor &p_design,
-        const std::function<torch::Tensor(const AssemblyRuntime &, const torch::Tensor &)> &p_objective)
+        const std::function<void(const torch::Tensor &)> &p_apply_design,
+            const std::function<torch::Tensor(const AssemblyRuntime &, const torch::Tensor &)> &p_objective)
     {
-        return this->m_solver->get_sensitivity(this->m_assembly->get_runtime(), p_name, p_design,
+        return this->m_solver->get_sensitivity(*this->m_assembly, p_name, p_design, p_apply_design,
                                                p_objective);
     }
 }  // namespace torchfea
