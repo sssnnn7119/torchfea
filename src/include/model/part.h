@@ -1,6 +1,10 @@
 #pragma once
+
 #include "model/elements/base.h"
+
 #include <map>
+#include <memory>
+#include <string>
 
 namespace torchfea
 {
@@ -11,21 +15,36 @@ namespace torchfea
         std::map<std::string, torch::Tensor> m_node_sets;  ///< Zero-based local node indices [n].
         std::map<std::string, torch::Tensor> m_surfaces;   ///< Oriented triangle connectivity [face,3].
     };
-    /// Geometric design variables.
+
+    /// Geometric design inputs of a shared reference mesh.
     struct PartParameters final : ComponentParameters
     {
-        /// @param[in] p_nodes Floating reference coordinates [node,xyz].
-        explicit PartParameters(torch::Tensor p_nodes) : m_nodes(std::move(p_nodes))
+        /// Copies the reference geometry into isolated tensor storage.
+        ///
+        /// @param[in] p_nodes Floating reference coordinates [node,3], copied with their graph.
+        explicit PartParameters(const torch::Tensor &p_nodes) : m_nodes(_clone_tensor(p_nodes))
         {
         }
-        torch::Tensor m_nodes;  ///< Reference geometry retaining its graph.
+
+        /// Copies each parameter field into independent tensor storage.
+        ///
+        /// @return Field-wise independent copy retaining the input graph.
+        PartParameters clone() const
+        {
+            return PartParameters(this->m_nodes);
+        }
+        torch::Tensor m_nodes;  ///< Floating reference coordinates [node,3].
     };
+
     /// Shared reference mesh with element-owned materials.
-    class Part final : public TypedComponent<PartDefinition, PartParameters>
+    class Part final : public TypedComponent<PartDefinition, PartParameters, EmptyRuntime>
     {
     public:
         using TypedComponent::TypedComponent;
-        /// @return Validated graph-connected reference node tensor [node,3].
-        const torch::Tensor &get_nodes() const;
+
+        /// Copies the reference node coordinates and preserves their autograd graph.
+        ///
+        /// @return Independent graph-connected copy of reference nodes [node,3].
+        torch::Tensor get_nodes() const;
     };
 }  // namespace torchfea

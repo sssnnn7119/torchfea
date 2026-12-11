@@ -1,6 +1,7 @@
 #include "model/constraints/couple.h"
 #include "model/assembler.h"
 #include "utils/rotation.h"
+
 namespace torchfea
 {
     std::unique_ptr<BaseConstraint> CoupleDefinition::build() const
@@ -10,24 +11,25 @@ namespace torchfea
     void Couple::update(const Assembler &p_assembler)
     {
         const auto &def = this->get_definition();
-        const auto &instance = p_assembler.instance(def.m_instance);
-        const auto &part = p_assembler.part(instance.get_definition().m_part_name);
-        const auto nodes = part.get_definition().m_node_sets.at(def.m_set).to(p_assembler.device());
+        const auto &instance = p_assembler.get_instance(def.m_instance);
+        const auto &part = p_assembler.get_part(instance.get_definition().m_part_name);
+        const auto nodes = part.get_definition().m_node_sets.at(def.m_set).to(p_assembler.get_device());
         TORCH_CHECK(nodes.dim() == 1 && nodes.scalar_type() == torch::kLong, "Expected int64 node set.");
         const auto &x = instance.get_nodes();
-        const auto &point = p_assembler.reference_point(def.m_rp);
-        this->m_runtime = {x.index_select(0, nodes) - point.get_parameters().m_node.to(x),
-                           p_assembler.rgc_slice(def.m_instance).first + nodes.unsqueeze(1) * 3 +
-                               torch::arange(3, nodes.options()),
-                           p_assembler.rgc_slice(def.m_rp).first + torch::arange(6, nodes.options())};
+        const auto &point = p_assembler.get_reference_point(def.m_rp);
+        this->_get_runtime() = {x.index_select(0, nodes) - point.get_parameters().m_node.to(x),
+                                p_assembler.get_rgc_slice(def.m_instance).first + nodes.unsqueeze(1) * 3 +
+                                    torch::arange(3, nodes.options()),
+                                p_assembler.get_rgc_slice(def.m_rp).first +
+                                    torch::arange(6, nodes.options())};
     }
     torch::Tensor Couple::get_input_dofs() const
     {
-        return this->m_runtime.m_rp;
+        return this->_get_runtime().m_rp;
     }
     torch::Tensor Couple::get_output_dofs() const
     {
-        return this->m_runtime.m_nodes.flatten();
+        return this->_get_runtime().m_nodes.flatten();
     }
     void Couple::set_required_DoFs(torch::Tensor &p_mask) const
     {
@@ -36,18 +38,17 @@ namespace torchfea
     }
     torch::Tensor Couple::modify_RGC(const torch::Tensor &p_rgc) const
     {
-        const auto q = p_rgc.index_select(0, this->m_runtime.m_rp);
+        const auto q = p_rgc.index_select(0, this->_get_runtime().m_rp);
         const auto rotation = Rotation::from_rotvec(q.slice(0, 3)).as_matrix();
         const auto displacement =
-            this->m_runtime.m_offsets.matmul((rotation - torch::eye(3, q.options())).t()) + q.slice(0, 0, 3);
+            this->_get_runtime().m_offsets.matmul((rotation - torch::eye(3, q.options())).t()) +
+            q.slice(0, 0, 3);
         return p_rgc.index_copy(0, this->get_output_dofs(), displacement.flatten());
     }
-    void Couple::modify_R_K(const torch::Tensor &p_rgc,
-                            torch::Tensor &p_force,
-                            torch::Tensor &p_indices,
+    void Couple::modify_R_K(const torch::Tensor &p_rgc, torch::Tensor &p_force, torch::Tensor &p_indices,
                             torch::Tensor &p_values) const
     {
-        const auto &runtime = this->m_runtime;
+        const auto &runtime = this->_get_runtime();
         const auto [rotation, first, second] =
             Rotation::matrix_derivatives(p_rgc.index_select(0, runtime.m_rp).slice(0, 3));
         const auto jac = torch::cat({torch::eye(3, p_rgc.options()).expand({runtime.m_offsets.size(0), 3, 3}),
@@ -58,7 +59,9 @@ namespace torchfea
         const auto force = p_force.index_select(0, slaves);
         p_force = p_force.index_fill(0, slaves, 0.).index_add(0, runtime.m_rp, jac.t().matmul(force));
         if (!p_indices.defined())
+        {
             return;
+        }
         const auto lookup = torch::full({p_rgc.numel()}, -1, slaves.options())
                                 .index_copy(0, slaves, torch::arange(slaves.numel(), slaves.options()));
         for (int axis = 0; axis < 2; ++axis)

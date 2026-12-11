@@ -1,5 +1,7 @@
 #include "model/elements/dimension3/c3d6.h"
+
 #include <cmath>
+
 namespace torchfea
 {
     const SolidQuadrature &C3D6::quadrature() const
@@ -14,8 +16,8 @@ namespace torchfea
                                                      {0.0, 0.0, 0.5, 0.0, 0.0, 0.5, 0.0}},
                                                     torch::kDouble);
 
-            auto weights = torch::tensor({1.0 / 2.0, 1.0 / 2.0}, torch::kDouble);
-            auto points = torch::tensor(
+            const auto weights = torch::tensor({1.0 / 2.0, 1.0 / 2.0}, torch::kDouble);
+            const auto points = torch::tensor(
                 {{1.0 / 3.0, 1.0 / 3.0, 1.0 / std::sqrt(3.0)}, {1.0 / 3.0, 1.0 / 3.0, -1.0 / std::sqrt(3.0)}},
                 torch::kDouble);
             return make_rule(coefficients, points, weights);

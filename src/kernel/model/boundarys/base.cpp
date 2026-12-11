@@ -1,4 +1,5 @@
 #include "model/boundarys/base.h"
+
 namespace torchfea
 {
     void BaseBoundary::set_required_DoFs(torch::Tensor &p_mask) const

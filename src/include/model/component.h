@@ -1,9 +1,9 @@
 #pragma once
+
+#include <ATen/core/grad_mode.h>
 #include <torch/types.h>
-#include <memory>
-#include <stdexcept>
-#include <string>
-#include <vector>
+
+#include <utility>
 
 namespace torchfea
 {
@@ -12,15 +12,42 @@ namespace torchfea
     /// Persistent topology and names of referenced components.
     struct ComponentDefinition
     {
+        /// Releases the component definition.
         virtual ~ComponentDefinition() = default;
     };
-    /// Continuous tensor inputs, retaining the caller's autograd history.
+
+    /// Base of parameter records whose data members are exclusively tensors.
     struct ComponentParameters
     {
+        /// Releases the tensor-only parameter record.
         virtual ~ComponentParameters() = default;
+
+    protected:
+        /// Copies an optional tensor while preserving its autograd history.
+        ///
+        /// @param[in] p_value Input tensor, optionally undefined for an omitted parameter.
+        /// @return Independent storage retaining the input's autograd history.
+        static torch::Tensor _clone_tensor(const torch::Tensor &p_value)
+        {
+            const at::AutoGradMode guard(true);
+            return p_value.defined() ? p_value.clone() : torch::Tensor{};
+        }
     };
-    /// Parameters of a component with no continuous inputs.
+
+    /// Parameter record of a component with no continuous inputs.
     struct EmptyParameters final : ComponentParameters
+    {
+        /// Copies each parameter field into independent tensor storage.
+        ///
+        /// @return Empty independent parameter record.
+        EmptyParameters clone() const
+        {
+            return {};
+        }
+    };
+
+    /// Runtime of a component with no cached calculations.
+    struct EmptyRuntime final
     {
     };
 
@@ -28,68 +55,134 @@ namespace torchfea
     class Component
     {
     public:
+        /// Releases the component and its owned resources.
         virtual ~Component() = default;
+
+        /// Provides the current topology and referenced component names.
+        ///
         /// @return Persistent topology and references.
         virtual const ComponentDefinition &get_definition() const = 0;
+
+        /// Replaces the definition for the next runtime update.
+        ///
         /// @param[in] p_definition New definition of the same concrete type.
         virtual void set_definition(const ComponentDefinition &p_definition) = 0;
-        /// @return Current differentiable inputs, by reference.
-        virtual const ComponentParameters &get_parameters() const = 0;
-        /// @param[in] p_parameters New inputs of the expected concrete type.
+
+        /// Copies a parameter record of the expected type into this component.
+        ///
+        /// @param[in] p_parameters Parameter record of the expected concrete type.
         virtual void set_parameters(const ComponentParameters &p_parameters) = 0;
-        /// @param[in] p_assembler Current runtime resolving named targets.
-        virtual void update(const Assembler &p_assembler) = 0;
+
+        /// Counts the full-coordinate degrees of freedom owned by this component.
+        ///
         /// @return Number of full coordinates owned by the component.
         virtual int get_num_rgc_dofs() const
         {
             return 0;
         }
+
+        /// Refreshes geometry, named references and caches for this component.
+        ///
+        /// @param[in] p_assembler Current runtime resolving named targets.
+        virtual void update(const Assembler &p_assembler) = 0;
+
+        /// Updates the independent-coordinate requirements of this component.
+        ///
         /// @param[in,out] p_mask Boolean mask of independent coordinates.
         virtual void set_required_DoFs(torch::Tensor &p_mask) const
         {
         }
     };
 
-    /// Stores a component's concrete definition and parameters by value.
+    /// Owns a definition, tensor-only parameter record and component-local runtime.
     /// @tparam D Persistent definition type.
-    /// @tparam P Tensor parameter type.
+    /// @tparam P Parameter record providing a field-wise clone operation.
+    /// @tparam R Runtime cache type.
     /// @tparam B Component category.
-    template <class D, class P, class B = Component>
+    template <class D, class P, class R, class B = Component>
     class TypedComponent : public B
     {
     public:
+        /// Constructs a component with isolated parameter fields and its own runtime.
+        ///
         /// @param[in] p_definition Persistent topology and references.
-        /// @param[in] p_parameters Differentiable tensor inputs.
-        explicit TypedComponent(D p_definition, P p_parameters = {})
-            : m_definition(std::move(p_definition)), m_parameters(std::move(p_parameters))
+        /// @param[in] p_parameters Tensor-only record copied into independent storage.
+        explicit TypedComponent(D p_definition, const P &p_parameters = {})
+            : m_definition(std::move(p_definition)), m_parameters(p_parameters.clone())
         {
         }
+
+        /// Provides the current topology and referenced component names.
+        ///
+        /// @return Persistent topology and references.
         const D &get_definition() const final
         {
             return this->m_definition;
         }
-        const P &get_parameters() const final
-        {
-            return this->m_parameters;
-        }
+
+        /// Replaces the definition for the next runtime update.
+        ///
+        /// @param[in] p_definition New definition of the same concrete type.
         void set_definition(const ComponentDefinition &p_definition) final
         {
             const auto *definition = dynamic_cast<const D *>(&p_definition);
             TORCH_CHECK(definition, "Unexpected component definition type.");
             this->m_definition = *definition;
         }
+
+        /// Copies the current parameter record for external queries.
+        ///
+        /// @return Parameter record with independent tensor storage and preserved autograd history.
+        P get_parameters() const
+        {
+            return this->m_parameters.clone();
+        }
+
+        /// Copies a parameter record of the expected type into this component.
+        ///
+        /// @param[in] p_parameters New record of the same concrete parameter type.
         void set_parameters(const ComponentParameters &p_parameters) final
         {
             const auto *parameters = dynamic_cast<const P *>(&p_parameters);
-            TORCH_CHECK(parameters, "Unexpected parameters for component: ", typeid(D).name());
-            this->m_parameters = *parameters;
+            TORCH_CHECK(parameters, "Unexpected component parameter type.");
+            this->m_parameters = parameters->clone();
         }
-        void update(const Assembler &) override
+
+        /// Refreshes geometry, named references and caches for this component.
+        ///
+        /// @param[in] p_assembler Runtime resolving named references for this component.
+        void update(const Assembler &p_assembler) override
         {
+        }
+
+    protected:
+        /// Borrows the internal parameter record for component calculations.
+        ///
+        /// @return Read-only internal parameters for component calculations.
+        const P &_get_parameters() const
+        {
+            return this->m_parameters;
+        }
+
+        /// Provides internal access to component-owned runtime caches.
+        ///
+        /// @return Mutable caches owned by this component.
+        R &_get_runtime()
+        {
+            return this->m_runtime;
+        }
+
+        /// Provides internal access to component-owned runtime caches.
+        ///
+        /// @return Read-only caches owned by this component.
+        const R &_get_runtime() const
+        {
+            return this->m_runtime;
         }
 
     private:
         D m_definition;  ///< Persistent topology and references.
-        P m_parameters;  ///< Current input tensor handles.
+        P m_parameters;  ///< Tensor-only inputs with independent, graph-connected storage.
+        R m_runtime;     ///< Caches owned by this computation component.
     };
 }  // namespace torchfea

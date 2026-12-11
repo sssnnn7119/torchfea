@@ -9,6 +9,7 @@ endif()
 
 add_library(torchfea_kernel STATIC
     src/kernel/logging.cpp
+    src/kernel/controller.cpp
     src/kernel/model/energy_provider.cpp
     src/kernel/model/part.cpp
     src/kernel/model/elements/materials/linear_elastic.cpp
@@ -49,7 +50,7 @@ endif()
 
 include(CTest)
 if(BUILD_TESTING)
-    foreach(test_name IN ITEMS static_kernel solid_elements couple)
+    foreach(test_name IN ITEMS static_kernel solid_elements couple component_parameters)
         add_executable(test_${test_name} tests/cpp/test_${test_name}.cpp)
         target_link_libraries(test_${test_name} PRIVATE torchfea_kernel)
         add_test(NAME ${test_name} COMMAND test_${test_name})

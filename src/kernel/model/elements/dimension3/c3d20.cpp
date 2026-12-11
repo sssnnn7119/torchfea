@@ -1,5 +1,7 @@
 #include "model/elements/dimension3/c3d20.h"
+
 #include <cmath>
+
 namespace torchfea
 {
     const SolidQuadrature &C3D20::quadrature() const

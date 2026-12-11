@@ -2,6 +2,18 @@
 
 本规范适用于 TorchFEA 的 LibTorch 内核、对外 C 接口及其 C++ 适配代码。命名和文件布局沿用 cpgeo 的习惯。下文的路径和签名用于示范新代码的写法。
 
+## 本次架构重构
+
+本次重构仅调整架构本身，包括职责划分、接口、数据组织、对象所有权和生命周期。算法沿用重构前的旧实现，保持原有计算公式、求解策略和数值语义，并通过旧实现算例与数值对照验证等价性。算法优化或替换作为独立任务讨论和实施。具体范围见[新内核架构](ARCHITECTURE.md#重构范围)。
+
+组件采用 Definition、Parameters、Runtime 三部分结构，由 `TypedComponent` 统一持有 `m_definition`、`m_parameters`、`m_runtime`。Runtime 保存所属计算组件的缓存，通过组件更新流程构建和刷新；参与设计灵敏度的缓存保留自动微分关系。缓存的归属和更新约定见[组件的共同协议](ARCHITECTURE.md#21-组件的共同协议)。
+
+`m_parameters` 保留为具体 Parameters 结构体，结构体的数据成员全部使用 `torch::Tensor`。模板采用 `TypedComponent<D, P, R, B = Component>`，其中 `P` 表示参数结构体。不同物理量保留具名字段，并逐个说明形状、单位、默认值和广播规则。参数为空的组件使用 `EmptyParameters`，可选 Tensor 字段保留原有未定义值语义。拓扑、名称和离散选择归入 Definition。
+
+参数结构体的构造函数只读接收各 Tensor 输入，逐字段使用 `clone()` 保存。每种 Parameters 提供返回同类型结构体的 `clone()`，按字段复制存储并保留自动微分关系。组件构造和 `set_parameters()` 通过该操作隔离输入，具体 TypedComponent 的 `get_parameters()` 按值返回字段独立的副本。灵敏度求导使用实际传入模型的原始 Tensor 字段。缓存初始化和刷新统一使用 `update()`。
+
+装配配置中的组件定义和参数记录统一使用 `std::unique_ptr<const ...>`，配置采用独占所有权和移动语义，传入 Assembly 时显式使用 `std::move`。Assembler 与 Instance 的计算组件集合使用 `unique_ptr` 独占各自对象。`FEAController` 通过成员分别独占一个 Assembly、一个 Assembler 和当前 Solver，并按 Solver、运行态、源模型的顺序销毁。求解与灵敏度入口调用所持有的求解器实现，保持原有算法。Assembler 通过 `const Assembly &` 借用源装配；源 Part 等实际共享输入按生命周期使用 `shared_ptr`。借用只读对象使用 `const T &` 或 `const T *`，借用引用的有效期由 Controller 保证。
+
 ## 第一版的适用范围
 
 第一版直接移植已有 Python 静力内核时，原名和调用关系优先。形参使用 `p_`，数据成员使用 `m_`，当前对象的非静态成员使用 `this->`。下表的通用大小写与语义命名规则用于新增标识符。头文件的声明分组和 `private` 数据成员在前的规则同样适用于移植代码。辅助函数归属规则用于新增辅助函数，已有 Python 方法保留在原类中。C API 相关目录、命名和示例供后续封装阶段使用。详见[第一版迁移要求](CPP_MIGRATION_REQUIREMENTS.md)。
@@ -82,7 +94,10 @@
 | --- | --- | --- |
 | 本次调用只读 | `const torch::Tensor &p_values` | 实现及其创建的视图均须遵守只读约定 |
 | 原地修改调用方数据 | `torch::Tensor &p_values` | 名称体现修改动作，注释标明被修改的参数 |
-| 对象需要保留 Tensor | `torch::Tensor p_values` | 按值接收句柄，可用 `std::move(p_values)` 存入成员 |
+| 对象需要保留共享 Tensor | `torch::Tensor p_values` | 按值接收句柄，可用 `std::move(p_values)` 存入成员 |
+| 构造参数结构体 | 各字段使用 `const torch::Tensor &p_value` | 逐字段 `clone()` 保存独立存储，保留自动微分关系 |
+| 设置组件参数 | `const ComponentParameters &p_parameters` | 检查具体类型后，调用结构体的按字段 `clone()` |
+| 查询组件参数 | 按值返回具体 Parameters 结构体 | 返回字段独立的 `clone()` 副本 |
 | 交付 Tensor 结果 | 返回 `torch::Tensor` | 注明结果是独立存储还是与输入或成员共享存储 |
 
 复制 Tensor 句柄会共享底层存储。`const` 引用表达本次调用的只读承诺，其他别名仍可修改数据。接口承诺独立副本时应显式复制数据，例如使用 `clone()`。

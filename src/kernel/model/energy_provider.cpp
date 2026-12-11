@@ -1,4 +1,7 @@
 #include "model/energy_provider.h"
+
+#include <array>
+
 namespace torchfea
 {
     torch::Tensor ForceAndTangent::coo_indices(const torch::Tensor &p_dofs)

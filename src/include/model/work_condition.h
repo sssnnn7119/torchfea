@@ -1,6 +1,11 @@
 #pragma once
+
 #include "model/loads/base.h"
+
 #include <map>
+#include <memory>
+#include <string>
+
 namespace torchfea
 {
     /// Absolute target loads and accepted reduced coordinates for one solve step.

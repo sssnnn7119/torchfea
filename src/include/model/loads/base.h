@@ -1,22 +1,33 @@
 #pragma once
+
 #include "model/energy_provider.h"
+
+#include <memory>
+
 namespace torchfea
 {
     class BaseLoad;
+
     /// Persistent target definition and factory for one load type.
     struct LoadDefinition : ComponentDefinition
     {
+        /// Constructs a fresh unbound calculation component from this definition.
+        ///
         /// @return Fresh load with independent runtime storage.
         virtual std::unique_ptr<BaseLoad> build() const = 0;
     };
+
     /// Heterogeneous base of a work condition's continuous inputs.
     struct LoadParameters : ComponentParameters
     {
     };
+
     /// External energy provider applying its own continuation rule.
     class BaseLoad : public EnergyProvider
     {
     public:
+        /// Interpolates absolute load parameters from the parent to the target condition.
+        ///
         /// @param[in] p_start Parent's parameters, null at the root.
         /// @param[in] p_target Target parameters for this step.
         /// @param[in] p_alpha Absolute progress in [0,1].

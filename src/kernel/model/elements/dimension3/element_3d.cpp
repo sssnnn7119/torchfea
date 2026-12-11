@@ -1,8 +1,10 @@
 #include "model/elements/dimension3/element_3d.h"
+
+#include <vector>
+
 namespace torchfea
 {
-    SolidQuadrature Element3D::make_rule(const torch::Tensor &p_coefficients,
-                                         const torch::Tensor &p_points,
+    SolidQuadrature Element3D::make_rule(const torch::Tensor &p_coefficients, const torch::Tensor &p_points,
                                          const torch::Tensor &p_weights)
     {
         constexpr int powers[][3] = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {1, 1, 0},
@@ -20,7 +22,9 @@ namespace torchfea
                 {
                     const int power = powers[term][dim] - (dim == axis);
                     if (power > 0)
+                    {
                         value = value * p_points.select(1, dim).pow(power);
+                    }
                 }
                 columns.push_back(value);
             }

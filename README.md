@@ -2,7 +2,9 @@
 
 **Developed by Zenan Song**
 
-On the `rebuildcpp` branch the native kernel is being rewritten. The current executable example builds a C3D4 pressure problem from mesh and problem definitions, constructs an independent assembler, and solves it on the CPU.
+On the `rebuildcpp` branch the native kernel is being rewritten. The current executable example builds a C3D4 pressure problem from mesh and problem definitions, lets `FEAController` own its assembly, single assembler and static solver, and solves it on the CPU.
+
+See the [new kernel architecture](docs/ARCHITECTURE.md) for component responsibilities, runtime ownership, solve and sensitivity flows, and the next design decisions.
 
 ```sh
 cmake -S . -B build/native -DCMAKE_BUILD_TYPE=Release

@@ -1,7 +1,35 @@
 #include "model/elements/base.h"
+
+#include <utility>
+
 namespace torchfea
 {
-    ElementRuntime BaseElement::prepare(const torch::Tensor &p_nodes, const int64_t p_offset) const
+    BaseElement::BaseElement(ElementDefinition p_definition, const SolidQuadrature &p_quadrature,
+                             const EmptyParameters &p_parameters)
+        : TypedComponent(std::move(p_definition), p_parameters)
+    {
+        this->_get_runtime().m_quadrature = p_quadrature;
+    }
+    const SolidQuadrature &BaseElement::quadrature() const
+    {
+        return this->_get_runtime().m_quadrature;
+    }
+    torch::Tensor BaseElement::get_jacobian() const
+    {
+        const at::AutoGradMode guard(true);
+        return this->_get_runtime().m_jacobian.clone();
+    }
+    torch::Tensor BaseElement::get_gradients() const
+    {
+        const at::AutoGradMode guard(true);
+        return this->_get_runtime().m_gradients.clone();
+    }
+    torch::Tensor BaseElement::get_weights() const
+    {
+        const at::AutoGradMode guard(true);
+        return this->_get_runtime().m_weights.clone();
+    }
+    void BaseElement::update(const torch::Tensor &p_nodes, const int64_t p_offset)
     {
         const auto &definition = this->get_definition();
         const auto &rule = this->quadrature();
@@ -10,16 +38,58 @@ namespace torchfea
                         definition.m_elems.size(1) == rule.m_derivatives.size(1),
                     "Invalid solid element definition.");
         const auto nodes = definition.m_elems.to(p_nodes.device());
-        const auto X = p_nodes.index_select(0, nodes.flatten()).view({nodes.size(0), nodes.size(1), 3});
+        const auto element_nodes =
+            p_nodes.index_select(0, nodes.flatten()).view({nodes.size(0), nodes.size(1), 3});
         const auto derivatives = rule.m_derivatives.to(p_nodes);
-        const auto jacobian = torch::einsum("eai,qaj->eqij", {X, derivatives});
+        const auto jacobian = torch::einsum("eai,qaj->eqij", {element_nodes, derivatives});
         const auto det = torch::linalg_det(jacobian);
         TORCH_CHECK(det.gt(0).all().item<bool>(), "Nonpositive reference volume in solid element.");
         const auto indices = nodes.unsqueeze(-1) * 3 + torch::arange(3, nodes.options()) + p_offset;
-        return {indices,
-                ForceAndTangent::coo_indices(indices.flatten(1)),
-                torch::einsum("qaj,eqji->eqai", {derivatives, torch::linalg_inv(jacobian)}),
-                det * rule.m_weights.to(p_nodes),
-                definition.m_material->build_runtime()};
+        this->_get_runtime() = {rule,
+                                jacobian,
+                                indices,
+                                ForceAndTangent::coo_indices(indices.flatten(1)),
+                                torch::einsum("qaj,eqji->eqai", {derivatives, torch::linalg_inv(jacobian)}),
+                                det * rule.m_weights.to(p_nodes),
+                                definition.m_material->build_runtime()};
+    }
+    void BaseElement::set_required_DoFs(torch::Tensor &p_mask) const
+    {
+        p_mask.index_fill_(0, this->_get_runtime().m_indices.flatten(), true);
+    }
+    torch::Tensor BaseElement::_deformation(const torch::Tensor &p_rgc) const
+    {
+        const auto &runtime = this->_get_runtime();
+        const auto u = p_rgc.index({runtime.m_indices});
+        return torch::eye(3, u.options()) + torch::einsum("eai,eqaj->eqij", {u, runtime.m_gradients});
+    }
+    torch::Tensor BaseElement::get_potential_energy(const torch::Tensor &p_rgc) const
+    {
+        const auto &runtime = this->_get_runtime();
+        return (runtime.m_material->strain_energy_density_C3(this->_deformation(p_rgc)) * runtime.m_weights)
+            .sum();
+    }
+    ForceAndTangent BaseElement::_evaluate(const torch::Tensor &p_rgc, const bool p_tangent) const
+    {
+        const auto &runtime = this->_get_runtime();
+        const auto [stress, constitutive_tangent] =
+            runtime.m_material->material_Constitutive_C3(this->_deformation(p_rgc), p_tangent);
+        const auto &gradients = runtime.m_gradients;
+        const auto force =
+            torch::einsum("eqij,eqaj,eq->eai", {stress, gradients, runtime.m_weights}).flatten();
+        return {{runtime.m_indices.flatten(), force},
+                p_tangent ? runtime.m_tangent_indices : torch::empty({2, 0}, runtime.m_indices.options()),
+                p_tangent ? torch::einsum("eqaj,eqijkl,eqbl,eq->eaibk",
+                                          {gradients, constitutive_tangent, gradients, runtime.m_weights})
+                                .flatten()
+                          : p_rgc.slice(0, 0, 0)};
+    }
+    ForceContribution BaseElement::get_force(const torch::Tensor &p_rgc) const
+    {
+        return this->_evaluate(p_rgc, false).m_force;
+    }
+    ForceAndTangent BaseElement::get_force_and_tangent(const torch::Tensor &p_rgc) const
+    {
+        return this->_evaluate(p_rgc, true);
     }
 }  // namespace torchfea
