@@ -1,5 +1,5 @@
 #pragma once
-#include "model/assembler.h"
+#include "assembly/assembly_runtime.h"
 #include "solver/static/result.h"
 #include <functional>
 #include <optional>
@@ -19,7 +19,7 @@ namespace torchfea
         int m_maximum_cutbacks = 12;        ///< Maximum consecutive cutbacks.
     };
 
-    /// Solves the named work-condition tree on an assembler.
+    /// Solves the named work-condition tree on an assembly runtime.
     class StaticImplicitSolver
     {
     public:
@@ -36,10 +36,10 @@ namespace torchfea
 
         /// Solves all registered steps in insertion order.
         ///
-        /// @param[in,out] p_assembler Runtime receiving each step.
+        /// @param[in,out] p_runtime Runtime receiving each step.
         /// @param[in] p_gc0 Optional root initial guess.
         /// @return Results in insertion order. A skipped descendant has undefined coordinates.
-        std::vector<StaticResult> solve(Assembler &p_assembler, const torch::Tensor &p_gc0 = {});
+        std::vector<StaticResult> solve(AssemblyRuntime &p_runtime, const torch::Tensor &p_gc0 = {});
 
         /// Looks up a named load target and its latest converged displacements.
         ///
@@ -49,14 +49,14 @@ namespace torchfea
 
         /// Evaluates a scalar objective's total design gradient by an adjoint solve.
         ///
-        /// @param[in,out] p_assembler Runtime holding the graph-connected design inputs.
+        /// @param[in,out] p_runtime Runtime holding the graph-connected design inputs.
         /// @param[in] p_name Converged target for the objective.
         /// @param[in] p_design Caller tensor used by the model's parameters.
         /// @param[in] p_objective Scalar objective of the runtime and reduced coordinates.
         /// @return Total design gradient including implicit equilibrium response.
         torch::Tensor get_sensitivity(
-            Assembler &p_assembler, const std::string &p_name, const torch::Tensor &p_design,
-            const std::function<torch::Tensor(const Assembler &, const torch::Tensor &)> &p_objective);
+            AssemblyRuntime &p_runtime, const std::string &p_name, const torch::Tensor &p_design,
+            const std::function<torch::Tensor(const AssemblyRuntime &, const torch::Tensor &)> &p_objective);
 
     private:
         StaticOptions m_options;                       ///< Newton and increment controls.
@@ -64,13 +64,13 @@ namespace torchfea
         std::vector<std::optional<size_t>> m_parents;  ///< Earlier parent indices.
         std::map<std::string, size_t> m_indices;       ///< Lookup by unique name.
         std::vector<StaticResult> m_results;           ///< States of the last solve.
-        const Assembler *m_runtime = nullptr;          ///< Runtime of the latest solve.
+        const AssemblyRuntime *m_runtime = nullptr;    ///< Runtime of the latest solve.
         uint64_t m_revision = 0;                       ///< Geometry revision at equilibrium.
         /// Solves equilibrium at the current load using Newton iteration and backtracking.
         ///
-        /// @param[in] p_assembler Calculation runtime resolving geometry, named targets and global indices.
+        /// @param[in] p_runtime Calculation runtime resolving geometry, named targets and global indices.
         /// @param[in,out] p_gc Flat independent displacement vector on the runtime device, float64.
         /// @return True when the equilibrium residual satisfies the configured tolerance.
-        bool _iterate(const Assembler &p_assembler, torch::Tensor &p_gc) const;
+        bool _iterate(const AssemblyRuntime &p_runtime, torch::Tensor &p_gc) const;
     };
 }  // namespace torchfea

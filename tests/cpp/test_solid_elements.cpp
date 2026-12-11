@@ -1,10 +1,10 @@
-#include "model/elements/dimension3/c3d4.h"
-#include "model/elements/dimension3/c3d6.h"
-#include "model/elements/dimension3/c3d8.h"
-#include "model/elements/dimension3/c3d10.h"
-#include "model/elements/dimension3/c3d15.h"
-#include "model/elements/dimension3/c3d20.h"
-#include "model/elements/materials/linear_elastic.h"
+#include "part/elements/dimension3/c3d4.h"
+#include "part/elements/dimension3/c3d6.h"
+#include "part/elements/dimension3/c3d8.h"
+#include "part/elements/dimension3/c3d10.h"
+#include "part/elements/dimension3/c3d15.h"
+#include "part/elements/dimension3/c3d20.h"
+#include "part/elements/materials/linear_elastic.h"
 
 #include <array>
 #include <cstdint>

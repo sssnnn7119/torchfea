@@ -1,16 +1,16 @@
 #include "controller.h"
-#include "model/elements/dimension3/c3d4.h"
-#include "model/elements/dimension3/c3d6.h"
-#include "model/elements/dimension3/c3d8.h"
-#include "model/elements/dimension3/c3d10.h"
-#include "model/elements/dimension3/c3d15.h"
-#include "model/elements/dimension3/c3d20.h"
-#include "model/elements/materials/linear_elastic.h"
-#include "model/elements/dimension3/surfaces/t3.h"
-#include "model/elements/dimension3/surfaces/t6.h"
-#include "model/elements/dimension3/surfaces/q4.h"
-#include "model/elements/dimension3/surfaces/q8.h"
-#include "model/loads/pressure.h"
+#include "part/elements/dimension3/c3d4.h"
+#include "part/elements/dimension3/c3d6.h"
+#include "part/elements/dimension3/c3d8.h"
+#include "part/elements/dimension3/c3d10.h"
+#include "part/elements/dimension3/c3d15.h"
+#include "part/elements/dimension3/c3d20.h"
+#include "part/elements/materials/linear_elastic.h"
+#include "part/elements/dimension3/surfaces/t3.h"
+#include "part/elements/dimension3/surfaces/t6.h"
+#include "part/elements/dimension3/surfaces/q4.h"
+#include "part/elements/dimension3/surfaces/q8.h"
+#include "assembly/loads/pressure.h"
 
 #include <torch/csrc/autograd/autograd.h>
 
@@ -131,7 +131,7 @@ namespace
         FEAController controller(std::move(assembly), {{"part", part}});
         const auto magnitude = torch::tensor(.7, torch::kDouble).requires_grad_(true);
         Pressure pressure(PressureDefinition("ins", "closed"), PressureParameters(magnitude));
-        pressure.update(controller.get_assembler());
+        pressure.update(controller.get_assembly().get_runtime());
         for (const auto &surface : pressure.get_surfaces())
         {
             const auto count = surface->get_runtime().m_shape.size(2);
@@ -196,13 +196,13 @@ namespace
                                      std::pair{std::make_unique<InstanceDefinition>(part),
                                                std::make_unique<InstanceParameters>(translation, rotation)});
         FEAController controller(std::move(assembly), {{"part", part}});
-        auto &assembler = controller.get_assembler();
+        auto &runtime = controller.get_assembly().get_runtime();
         Pressure first(PressureDefinition("first", "closed"),
                        PressureParameters(torch::tensor(.7, torch::kDouble)));
         Pressure second(PressureDefinition("second", "closed"),
                         PressureParameters(torch::tensor(.7, torch::kDouble)));
-        first.update(assembler);
-        second.update(assembler);
+        first.update(runtime);
+        second.update(runtime);
         const auto shared = part->get_surfaces("closed");
         TORCH_CHECK(shared.size() == 1 && dynamic_cast<const T3 *>(shared.front().get()));
         TORCH_CHECK(first.get_surfaces().front() == shared.front());
@@ -223,7 +223,7 @@ namespace
         independent.update();
         TORCH_CHECK(independent.get_surfaces("closed").front() != shared.front());
 
-        const auto zero = assembler.get_initial_gc();
+        const auto zero = runtime.get_initial_gc();
         TORCH_CHECK(zero.numel() == 24);
         TORCH_CHECK(std::abs(first.get_potential_energy(zero).item<double>() + .7 / 6.) < 1e-12);
         TORCH_CHECK(torch::allclose(first.get_potential_energy(zero), second.get_potential_energy(zero),
@@ -236,14 +236,14 @@ namespace
             torch::zeros({12}, zero.options()).index_add(0, first_force.m_indices, first_force.m_values);
         const auto rotated_force = torch::zeros({12}, zero.options())
                                        .index_add(0, second_force.m_indices - 12, second_force.m_values);
-        const auto matrix = assembler.get_instance("second").get_rotation_matrix();
+        const auto matrix = runtime.get_instance("second").get_rotation_matrix();
         TORCH_CHECK(torch::allclose(rotated_force.reshape({4, 3}),
                                     local_force.reshape({4, 3}).matmul(matrix.t()), 1e-10, 1e-10));
 
         const auto displacement = (torch::arange(24, zero.options()).sin() * .02).requires_grad_(true);
         const auto energy = second.get_potential_energy(displacement);
         const auto placed =
-            assembler.get_instance("second").get_nodes() + displacement.slice(0, 12).reshape({4, 3});
+            runtime.get_instance("second").get_nodes() + displacement.slice(0, 12).reshape({4, 3});
         const auto triangles = torch::tensor({{0, 2, 1}, {0, 1, 3}, {1, 2, 3}, {0, 3, 2}}, torch::kLong);
         const auto vertices = placed.index_select(0, triangles.flatten()).reshape({4, 3, 3});
         const auto reference_energy =
@@ -259,18 +259,18 @@ namespace
             TORCH_CHECK(torch::allclose(actual_gradient[index], reference_gradient[index], 1e-10, 1e-10));
         }
 
-        auto queried_rotation = assembler.get_instance("second").get_rotation_matrix();
+        auto queried_rotation = runtime.get_instance("second").get_rotation_matrix();
         queried_rotation.zero_();
-        TORCH_CHECK(torch::allclose(assembler.get_instance("second").get_rotation_matrix(), matrix));
+        TORCH_CHECK(torch::allclose(runtime.get_instance("second").get_rotation_matrix(), matrix));
         part->set_parameters(PartParameters(nodes * 1.1));
-        assembler.update();
+        controller.get_assembly().update();
         const auto refreshed = part->get_surfaces("closed");
         TORCH_CHECK(refreshed.front() != shared.front());
         TORCH_CHECK(
             torch::allclose(cache.m_nodes, nodes.index_select(0, triangles.flatten()).reshape({4, 3, 3})));
         TORCH_CHECK(std::abs(first.get_potential_energy(zero).item<double>() + .7 / 6.) < 1e-12);
-        first.update(assembler);
-        second.update(assembler);
+        first.update(runtime);
+        second.update(runtime);
         TORCH_CHECK(first.get_surfaces().front() == refreshed.front());
         TORCH_CHECK(second.get_surfaces().front() == refreshed.front());
         TORCH_CHECK(std::abs(first.get_potential_energy(zero).item<double>() + .7 / 6. * 1.1 * 1.1 * 1.1) <
@@ -281,7 +281,7 @@ namespace
             "tet", std::make_unique<C3D4>(ElementDefinition({9}, {{0, 1, 2, 3}}, material)));
         changed_definition.m_surfaces["closed"] = {{{9}, 2}};
         part->set_definition(std::move(changed_definition));
-        assembler.update();
+        controller.get_assembly().update();
         TORCH_CHECK(part->get_surfaces("closed").front() != refreshed.front());
         TORCH_CHECK(part->get_surfaces("closed").front()->get_runtime().m_nodes.size(0) == 1);
         TORCH_CHECK(refreshed.front()->get_runtime().m_nodes.size(0) == 4);

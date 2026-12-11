@@ -1,9 +1,9 @@
 #include "controller.h"
-#include "model/assembler.h"
-#include "model/constraints/couple.h"
-#include "model/elements/dimension3/c3d4.h"
-#include "model/elements/materials/linear_elastic.h"
-#include "model/loads/pressure.h"
+#include "assembly/assembly_runtime.h"
+#include "assembly/constraints/couple.h"
+#include "part/elements/dimension3/c3d4.h"
+#include "part/elements/materials/linear_elastic.h"
+#include "assembly/loads/pressure.h"
 
 #include <c10/util/Exception.h>
 
@@ -34,7 +34,7 @@ int main()
                                                  std::make_unique<EmptyParameters>()});
     def.m_loads.emplace("p", std::make_unique<PressureDefinition>("ins", "face"));
     FEAController controller(std::move(def), {{"part", part}});
-    auto *const runtime = &controller.get_assembler();
+    auto *const runtime = &controller.get_assembly().get_runtime();
     runtime->apply(nullptr, {"p", {{"p", std::make_shared<PressureParameters>(torch::tensor(.2))}}, {}}, 1.);
     const auto q = torch::arange(1, 13, torch::kDouble) * .01;
     const auto d = torch::arange(12, torch::kDouble).cos();
@@ -65,7 +65,7 @@ int main()
     bool rejected = false;
     try
     {
-        runtime->update();
+        controller.get_assembly().update();
     }
     catch (const c10::Error &)
     {

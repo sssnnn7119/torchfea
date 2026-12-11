@@ -1,0 +1,125 @@
+#pragma once
+
+#include "component.h"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <utility>
+#include <vector>
+
+namespace torchfea
+{
+    /// Derived face-node topology extracted from the part's Abaqus surface selections.
+    struct SurfaceDefinition final : ComponentDefinition
+    {
+        /// Stores the extracted node rows in the original interpolation order.
+        ///
+        /// @param[in] p_elems Zero-based part-local connectivity, one equally sized row per face.
+        explicit SurfaceDefinition(std::vector<std::vector<int64_t>> p_elems) : m_elems(std::move(p_elems))
+        {
+        }
+
+        std::vector<std::vector<int64_t>> m_elems;  ///< Extracted part-local face-node rows.
+    };
+
+    /// Original interpolation and quadrature for one T3, T6, Q4 or Q8 face type.
+    struct SurfaceQuadrature
+    {
+        torch::Tensor m_shape;    ///< Shape values and natural derivatives [q,3,node], CPU float64.
+        torch::Tensor m_weights;  ///< Natural integration weights [q], CPU float64.
+    };
+
+    /// Reference geometry shared by all consumers of one surface block in a part.
+    struct SurfaceRuntime
+    {
+        torch::Tensor m_connectivity;     ///< Part-local node rows [face,node], int64.
+        torch::Tensor m_nodes;            ///< Part-reference face nodes [face,node,xyz], float64 with graph.
+        torch::Tensor m_shape;            ///< Shape values and natural derivatives [q,3,node].
+        torch::Tensor m_weights;          ///< Natural integration weights [q].
+        torch::Tensor m_jacobian;         ///< Reference surface maps [face,q,xyz,2].
+        torch::Tensor m_det_jacobian;     ///< Reference surface area factors [face,q].
+        torch::Tensor m_points;           ///< Reference integration points [face,q,xyz].
+        torch::Tensor m_normals;          ///< Reference oriented area normals [face,q,xyz].
+        torch::Tensor m_tangent_indices;  ///< Part-local dense COO degree-of-freedom pairs [2,nnz], int64.
+        torch::Tensor m_indices;          ///< Part-local displacement indices [face,node,xyz], int64.
+    };
+
+    /// Base of the original T3, T6, Q4 and Q8 surface interpolation types.
+    class BaseSurface : public TypedComponent<SurfaceDefinition, EmptyParameters, SurfaceRuntime>
+    {
+    public:
+        using TypedComponent::TypedComponent;
+
+        /// Provides this surface type's original shape functions and integration rule.
+        ///
+        /// @return Shared read-only CPU float64 shape data and natural weights.
+        virtual const SurfaceQuadrature &quadrature() const = 0;
+
+        /// Borrows the part-reference caches for read-only use by internal consumers.
+        ///
+        /// @return Shared reference data, valid until update or destruction; consumers must not mutate it.
+        const SurfaceRuntime &get_runtime() const;
+
+        /// Refreshes this block's reference geometry in part-local coordinates.
+        ///
+        /// @param[in] p_nodes Part-reference coordinates [node,3]; caches retain the geometry graph.
+        void update(const torch::Tensor &p_nodes);
+
+    protected:
+        /// Evaluates the original surface shape values and derivatives at fixed natural integration points.
+        ///
+        /// @tparam p_node_count Fixed nodes per face.
+        /// @tparam p_coefficient_count Number of row-major polynomial coefficients.
+        /// @tparam p_coordinate_count Number of flattened natural point coordinates, divisible by two.
+        /// @param[in] p_coefficients Row-major original shape polynomial coefficients [node,term].
+        /// @param[in] p_points Row-major natural integration coordinates [q,2].
+        /// @return Fixed shape values and two natural derivatives in row-major [q,3,node] order.
+        template <std::size_t p_node_count, std::size_t p_coefficient_count, std::size_t p_coordinate_count>
+        static constexpr std::array<double, p_coordinate_count / 2 * 3 * p_node_count>
+        make_shape(const std::array<double, p_coefficient_count> &p_coefficients,
+                   const std::array<double, p_coordinate_count> &p_points)
+        {
+            static_assert(p_node_count > 0);
+            static_assert(p_coefficient_count > 0 && p_coefficient_count % p_node_count == 0);
+            static_assert(p_coordinate_count % 2 == 0);
+            /// Fixed number of polynomial terms per node.
+            constexpr std::size_t term_count = p_coefficient_count / p_node_count;
+            static_assert(term_count <= 8);
+            std::array<double, p_coordinate_count / 2 * 3 * p_node_count> shape{};
+            for (std::size_t point_index = 0; point_index < p_coordinate_count / 2; ++point_index)
+            {
+                const double g = p_points[point_index * 2];
+                const double h = p_points[point_index * 2 + 1];
+                /// Original polynomial basis followed by its g and h derivatives.
+                const std::array<std::array<double, 8>, 3> basis{
+                    {{1., g, h, g * h, g * g, h * h, g * g * h, g * h * h},
+                     {0., 1., 0., h, 2. * g, 0., 2. * g * h, h * h},
+                     {0., 0., 1., g, 0., 2. * h, g * g, 2. * g * h}}};
+                for (std::size_t row = 0; row < 3; ++row)
+                {
+                    for (std::size_t node = 0; node < p_node_count; ++node)
+                    {
+                        double value = 0.;
+                        for (std::size_t term = 0; term < term_count; ++term)
+                        {
+                            value += p_coefficients[node * term_count + term] * basis[row][term];
+                        }
+                        shape[(point_index * 3 + row) * p_node_count + node] = value;
+                    }
+                }
+            }
+            return shape;
+        }
+
+        /// Copies a precomputed shape table and weights into runtime tensor storage.
+        ///
+        /// @param[in] p_shape Row-major fixed shape values and natural derivatives [q,3,node].
+        /// @param[in] p_node_count Fixed nodes per face of this type.
+        /// @param[in] p_weights Natural integration weights [q].
+        /// @return Independently stored CPU float64 shape values, derivatives and weights.
+        static SurfaceQuadrature make_rule(std::span<const double> p_shape, int64_t p_node_count,
+                                           std::span<const double> p_weights);
+    };
+}  // namespace torchfea

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "model/assembly.h"
+#include "assembly/assembly.h"
 #include "solver/static/solver.h"
 
 #include <functional>
@@ -11,9 +11,7 @@
 
 namespace torchfea
 {
-    class Assembler;
-
-    /// Owns one assembly, one calculation runtime and one static solver for a finite element model.
+    /// Retains named source parts and owns one assembly with its runtime and one static solver.
     class FEAController final
     {
     public:
@@ -21,15 +19,27 @@ namespace torchfea
         ///
         /// @param[in] p_definition Move-only assembly configuration transferred with std::move.
         /// @param[in] p_parts Optional named meshes retained in addition to the parts referenced by
-        /// instances.
+        /// instances; each registered pointer must be valid.
         /// @param[in] p_options Newton and continuation controls for the owned static solver.
         /// @param[in] p_device Device for the model's reference geometry and assembled coordinates.
         FEAController(AssemblyDefinition p_definition,
                       std::map<std::string, std::shared_ptr<Part>> p_parts = {}, StaticOptions p_options = {},
                       torch::Device p_device = torch::kCPU);
 
-        /// Destroys the solver, then the calculation runtime, then the source assembly and meshes.
+        /// Destroys the solver, then the assembly with its runtime, then the named source parts.
         ~FEAController();
+
+        /// Looks up a registered source part for model edits.
+        ///
+        /// @param[in] p_name Registered part name; unknown names raise std::out_of_range.
+        /// @return Source part borrowed for this controller's lifetime; refresh the assembly after edits.
+        Part &get_part(const std::string &p_name);
+
+        /// Provides read-only access to a registered source part.
+        ///
+        /// @param[in] p_name Registered part name; unknown names raise std::out_of_range.
+        /// @return Source part borrowed for this controller's lifetime.
+        const Part &get_part(const std::string &p_name) const;
 
         /// Provides access to the controller-owned source assembly for model edits.
         ///
@@ -56,16 +66,6 @@ namespace torchfea
         /// @param[in] p_solver Required solver whose ownership is transferred with std::move.
         void set_solver(std::unique_ptr<StaticImplicitSolver> p_solver);
 
-        /// Provides access to the single calculation runtime for geometry and cache updates.
-        ///
-        /// @return Runtime borrowed for this controller's lifetime, stable across updates.
-        Assembler &get_assembler();
-
-        /// Provides read-only access to the single calculation runtime.
-        ///
-        /// @return Runtime borrowed for this controller's lifetime.
-        const Assembler &get_assembler() const;
-
         /// Solves the owned solver's work-condition tree on the single owned runtime.
         ///
         /// @param[in] p_gc0 Optional root initial displacement vector, float64 on the runtime device.
@@ -80,14 +80,12 @@ namespace torchfea
         /// @return Total design gradient with the same shape as p_design.
         torch::Tensor get_sensitivity(
             const std::string &p_name, const torch::Tensor &p_design,
-            const std::function<torch::Tensor(const Assembler &, const torch::Tensor &)> &p_objective);
+            const std::function<torch::Tensor(const AssemblyRuntime &, const torch::Tensor &)> &p_objective);
 
     private:
-        std::map<std::string, std::shared_ptr<Part>>
-            m_parts;                             ///< Source meshes retained for runtime updates.
-        std::unique_ptr<Assembly> m_assembly;    ///< Exclusively owned source assembly.
-        std::unique_ptr<Assembler> m_assembler;  ///< Single owned runtime destroyed before model inputs.
+        std::map<std::string, std::shared_ptr<Part>> m_parts; ///< Registered source meshes retained here.
+        std::unique_ptr<Assembly> m_assembly;                 ///< Owned model including its inputs and calculation runtime.
         std::unique_ptr<StaticImplicitSolver>
-            m_solver;  ///< Owned solver destroyed before its borrowed runtime.
+            m_solver; ///< Owned solver destroyed before its borrowed runtime.
     };
-}  // namespace torchfea
+} // namespace torchfea

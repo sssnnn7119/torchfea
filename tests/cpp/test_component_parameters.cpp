@@ -1,7 +1,8 @@
 #include "controller.h"
-#include "model/assembler.h"
-#include "model/elements/dimension3/c3d4.h"
-#include "model/elements/materials/linear_elastic.h"
+#include "assembly/assembly_runtime.h"
+#include "assembly/loads/pressure.h"
+#include "part/elements/dimension3/c3d4.h"
+#include "part/elements/materials/linear_elastic.h"
 
 #include <c10/util/Exception.h>
 #include <torch/csrc/autograd/autograd.h>
@@ -15,6 +16,10 @@ namespace
     static_assert(!std::is_copy_assignable_v<torchfea::PartDefinition>);
     static_assert(std::is_nothrow_move_constructible_v<torchfea::PartDefinition>);
     static_assert(std::is_nothrow_move_assignable_v<torchfea::PartDefinition>);
+    static_assert(!std::is_copy_constructible_v<torchfea::Assembly>);
+    static_assert(!std::is_move_constructible_v<torchfea::Assembly>);
+    static_assert(!std::is_copy_assignable_v<torchfea::Assembly>);
+    static_assert(!std::is_move_assignable_v<torchfea::Assembly>);
 
     /// Verifies exclusive element ownership and definition transfer through the common component protocol.
     void check_definition_ownership()
@@ -68,7 +73,7 @@ namespace
             FEAController controller(std::move(definition));
             part.reset();
             TORCH_CHECK(!weak_part.expired());
-            const auto &instance = controller.get_assembler().get_instance("instance");
+            const auto &instance = controller.get_assembly().get_runtime().get_instance("instance");
             TORCH_CHECK(&instance.get_part() == expected);
             TORCH_CHECK(instance.get_part_runtime() == instance.get_part().get_runtime());
             controller.get_solver().add_step({"root", {}, {}});
@@ -108,9 +113,11 @@ namespace
             material = std::make_unique<torchfea::LinearElastic>(
                 torchfea::LinearElasticDefinition{},
                 torchfea::LinearElasticParameters(young_modulus, poisson_ratio));
+            material->update();
         }
         const auto deformation = (torch::eye(3, torch::kDouble) * 1.05).reshape({1, 1, 3, 3});
         const auto energy = material->strain_energy_density_C3(deformation).sum();
+        const auto original_response = material->material_Constitutive_C3(deformation, true);
         const auto gradients = torch::autograd::grad({energy}, {young_modulus, poisson_ratio});
         TORCH_CHECK(torch::allclose(gradients[0], energy / young_modulus, 1e-12, 1e-12));
         TORCH_CHECK(gradients[1].isfinite().item<bool>() && gradients[1].abs().item<double>() > 0.);
@@ -126,13 +133,126 @@ namespace
             queried.m_E.zero_();
             queried.m_nu.zero_();
         }
+        TORCH_CHECK(torch::allclose(material->strain_energy_density_C3(deformation).sum(), energy));
+        const auto retained_response = material->material_Constitutive_C3(deformation, true);
+        TORCH_CHECK(torch::allclose(retained_response.first, original_response.first));
+        TORCH_CHECK(torch::allclose(retained_response.second, original_response.second));
+        {
+            const torch::NoGradGuard guard;
+            material->update();
+        }
         const auto updated_energy = material->strain_energy_density_C3(deformation).sum();
+        const auto updated_response = material->material_Constitutive_C3(deformation, true);
         const auto updated_gradient = torch::autograd::grad({updated_energy}, {young_modulus}).front();
         TORCH_CHECK(torch::allclose(updated_energy, energy * 2., 1e-12, 1e-12));
         TORCH_CHECK(torch::allclose(updated_gradient, updated_energy / young_modulus, 1e-12, 1e-12));
+        TORCH_CHECK(torch::allclose(updated_response.first, original_response.first * 2., 1e-12, 1e-12));
+        TORCH_CHECK(torch::allclose(updated_response.second, original_response.second * 2., 1e-12, 1e-12));
     }
 
-    /// Verifies single-runtime ownership, stable references and source-input lifetime.
+    /// Verifies isolated pressure and reference-point runtime inputs and their design gradients.
+    void check_runtime_parameter_copies()
+    {
+        using namespace torchfea;
+        const auto nodes = torch::cat({torch::zeros({1, 3}, torch::kDouble), torch::eye(3, torch::kDouble)});
+        const auto material = std::make_shared<LinearElastic>(
+            LinearElasticDefinition{},
+            LinearElasticParameters(torch::tensor(10., torch::kDouble), torch::tensor(.25, torch::kDouble)));
+        PartDefinition mesh;
+        mesh.m_elements.emplace("tet",
+                                std::make_unique<C3D4>(ElementDefinition({0}, {{0, 1, 2, 3}}, material)));
+        mesh.m_surfaces.emplace("closed", std::vector<std::pair<std::vector<int64_t>, int64_t>>{
+                                              {{0}, 0}, {{0}, 1}, {{0}, 2}, {{0}, 3}});
+        const auto part = std::make_shared<Part>(std::move(mesh), PartParameters(nodes));
+        AssemblyDefinition definition;
+        definition.m_instances.emplace("instance", std::pair{std::make_unique<InstanceDefinition>(part),
+                                                             std::make_unique<InstanceParameters>()});
+        Assembly assembly(std::move(definition));
+        assembly.update();
+        const auto &runtime = assembly.get_runtime();
+        const auto coordinates = runtime.gc_to_rgc(runtime.get_initial_gc());
+        Pressure pressure(PressureDefinition("instance", "closed"),
+                          PressureParameters(torch::tensor(.7, torch::kDouble)));
+        pressure.update(runtime);
+        const auto initial_energy = pressure.get_potential_energy(coordinates);
+        const auto initial_response = pressure.get_force_and_tangent(coordinates);
+        pressure.set_parameters(PressureParameters(torch::tensor(1.4, torch::kDouble)));
+        TORCH_CHECK(torch::allclose(pressure.get_potential_energy(coordinates), initial_energy));
+        pressure.update(runtime);
+        TORCH_CHECK(torch::allclose(pressure.get_potential_energy(coordinates), initial_energy * 2.));
+
+        const auto magnitude = torch::tensor(2.1, torch::kDouble).requires_grad_(true);
+        PressureParameters target(magnitude);
+        BaseLoad &load = pressure;
+        {
+            const torch::NoGradGuard guard;
+            load.update(target);
+            target.m_pressure.zero_();
+        }
+        const auto applied_energy = pressure.get_potential_energy(coordinates);
+        const auto applied_response = pressure.get_force_and_tangent(coordinates);
+        TORCH_CHECK(torch::allclose(applied_energy, initial_energy * 3.));
+        TORCH_CHECK(pressure.get_parameters().m_pressure.item<double>() == 1.4);
+        TORCH_CHECK(
+            torch::allclose(applied_response.m_force.m_values, initial_response.m_force.m_values * 3.));
+        TORCH_CHECK(torch::allclose(applied_response.m_values, initial_response.m_values * 3.));
+        const auto gradient = torch::autograd::grad({applied_energy}, {magnitude}).front();
+        TORCH_CHECK(torch::allclose(gradient, applied_energy / magnitude, 1e-12, 1e-12));
+
+        const auto position = torch::tensor({.1, .2, .3}, torch::kDouble).requires_grad_(true);
+        ReferencePoint point(ReferencePointDefinition{}, ReferencePointParameters(position));
+        point.update(runtime);
+        point.set_parameters(ReferencePointParameters(position * 2.));
+        TORCH_CHECK(torch::allclose(point.get_node(), position));
+        {
+            const torch::NoGradGuard guard;
+            point.update(runtime);
+            auto queried = point.get_node();
+            queried.zero_();
+        }
+        TORCH_CHECK(torch::allclose(point.get_node(), position * 2.));
+        const auto position_gradient = torch::autograd::grad({point.get_node().sum()}, {position}).front();
+        TORCH_CHECK(torch::allclose(position_gradient, torch::full_like(position, 2.)));
+    }
+
+    /// Verifies that an assembly owns its runtime and source inputs independently of a controller.
+    void check_assembly_lifetime()
+    {
+        using namespace torchfea;
+        std::weak_ptr<Part> weak_part;
+        {
+            auto part = std::make_shared<Part>(PartDefinition{},
+                                               PartParameters(torch::zeros({1, 3}, torch::kDouble)));
+            const auto *expected = part.get();
+            weak_part = part;
+            AssemblyDefinition definition;
+            definition.m_instances.emplace("instance", std::pair{std::make_unique<InstanceDefinition>(part),
+                                                                 std::make_unique<InstanceParameters>()});
+            Assembly assembly(std::move(definition));
+            auto &runtime = assembly.get_runtime();
+            part.reset();
+            TORCH_CHECK(!weak_part.expired() && runtime.get_revision() == 0);
+            assembly.update();
+            TORCH_CHECK(runtime.get_revision() == 1);
+            TORCH_CHECK(&runtime.get_instance("instance").get_part() == expected);
+            TORCH_CHECK(runtime.get_instance("instance").get_num_rgc_dofs() == 3);
+            TORCH_CHECK(&std::as_const(assembly).get_runtime() == &runtime);
+
+            StaticImplicitSolver solver;
+            solver.add_step({"root", {}, {}});
+            TORCH_CHECK(solver.solve(runtime).front().m_converged);
+
+            assembly.set_definition(AssemblyDefinition{});
+            TORCH_CHECK(&runtime.get_instance("instance").get_part() == expected);
+            assembly.update();
+            TORCH_CHECK(&assembly.get_runtime() == &runtime && runtime.get_revision() == 2);
+            TORCH_CHECK(runtime.gc_to_rgc(runtime.get_initial_gc()).numel() == 0);
+            TORCH_CHECK(weak_part.expired());
+        }
+        TORCH_CHECK(weak_part.expired());
+    }
+
+    /// Verifies solver and model ownership, stable runtime references and source-input lifetime.
     void check_controller_lifetime()
     {
         std::weak_ptr<torchfea::Part> source_part;
@@ -140,16 +260,21 @@ namespace
             auto part = std::make_shared<torchfea::Part>(
                 torchfea::PartDefinition{}, torchfea::PartParameters(torch::zeros({1, 3}, torch::kDouble)));
             source_part = part;
+            const auto *expected = part.get();
             torchfea::FEAController controller(torchfea::AssemblyDefinition{}, {{"part", part}});
-            auto &runtime = controller.get_assembler();
+            auto &runtime = controller.get_assembly().get_runtime();
             part.reset();
             TORCH_CHECK(!source_part.expired());
-            TORCH_CHECK(&controller.get_assembler() == &runtime);
-            TORCH_CHECK(&std::as_const(controller).get_assembler() == &runtime);
+            TORCH_CHECK(&controller.get_part("part") == expected);
+            TORCH_CHECK(&std::as_const(controller).get_part("part") == expected);
+            TORCH_CHECK(&controller.get_assembly().get_runtime() == &runtime);
+            TORCH_CHECK(&std::as_const(controller).get_assembly().get_runtime() == &runtime);
             const auto revision = runtime.get_revision();
-            runtime.update();
-            TORCH_CHECK(&controller.get_assembler() == &runtime && runtime.get_revision() == revision + 1);
+            controller.get_assembly().update();
+            TORCH_CHECK(&controller.get_assembly().get_runtime() == &runtime &&
+                        runtime.get_revision() == revision + 1);
             TORCH_CHECK(std::as_const(controller).get_assembly().get_definition().m_instances.empty());
+            TORCH_CHECK(!source_part.expired() && &controller.get_part("part") == expected);
             controller.get_solver().add_step({"root", {}, {}});
             const auto states = controller.solve(runtime.get_initial_gc());
             TORCH_CHECK(states.size() == 1 && states.front().m_converged);
@@ -168,7 +293,7 @@ namespace
             TORCH_CHECK(rejected && &controller.get_solver() == accepted_solver);
 
             torchfea::FEAController other_controller(torchfea::AssemblyDefinition{}, {});
-            TORCH_CHECK(&other_controller.get_assembler() != &runtime);
+            TORCH_CHECK(&other_controller.get_assembly().get_runtime() != &runtime);
             other_controller.get_solver().add_step({"independent", {}, {}});
             TORCH_CHECK(other_controller.solve().front().m_converged);
             TORCH_CHECK(controller.get_solver().get_step("root").m_gc.defined());
@@ -194,7 +319,8 @@ namespace
         return definition;
     }
 
-    /// Verifies independent element geometry, numbering and material caches across instances and assemblers.
+    /// Verifies independent element geometry, numbering and material caches across instances and assembly
+    /// runtimes.
     void check_instance_runtimes()
     {
         const auto nodes = torch::cat({torch::zeros({1, 3}, torch::kDouble), torch::eye(3, torch::kDouble)});
@@ -207,7 +333,7 @@ namespace
                                            torchfea::ElementDefinition({0}, {{0, 1, 2, 3}}, material)));
         const auto part = std::make_shared<torchfea::Part>(std::move(mesh), torchfea::PartParameters(nodes));
         torchfea::FEAController controller(make_instance_definition(part), {{"part", part}});
-        auto *const runtime = &controller.get_assembler();
+        auto *const runtime = &controller.get_assembly().get_runtime();
         const auto &first = runtime->get_instance("first");
         const auto &second = runtime->get_instance("second");
         TORCH_CHECK(&first.get_part() == part.get() && &second.get_part() == part.get());
@@ -242,12 +368,12 @@ namespace
         material->set_parameters(torchfea::LinearElasticParameters(torch::tensor(12., torch::kDouble),
                                                                    torch::tensor(.25, torch::kDouble)));
         torchfea::FEAController other_controller(make_instance_definition(part), {{"part", part}});
-        auto *const other = &other_controller.get_assembler();
+        auto *const other = &other_controller.get_assembly().get_runtime();
         TORCH_CHECK(runtime->get_instance("first").get_part_runtime() == reference_snapshot);
         TORCH_CHECK(other->get_instance("first").get_part_runtime() != reference_snapshot);
         TORCH_CHECK(torch::allclose(runtime->assemble_rgc_force(coordinates), system.m_force));
         TORCH_CHECK(!torch::allclose(other->assemble_rgc_force(coordinates), system.m_force));
-        runtime->update();
+        controller.get_assembly().update();
         TORCH_CHECK(torch::allclose(runtime->assemble_rgc_force(coordinates),
                                     other->assemble_rgc_force(coordinates)));
 
@@ -261,7 +387,7 @@ namespace
         bool rejected = false;
         try
         {
-            runtime->update();
+            controller.get_assembly().update();
         }
         catch (const c10::Error &)
         {
@@ -270,7 +396,7 @@ namespace
         TORCH_CHECK(rejected && runtime->get_revision() == revision);
         TORCH_CHECK(torch::allclose(runtime->assemble_rgc_force(coordinates), accepted_force));
     }
-} // namespace
+}  // namespace
 
 /// Runs parameter ownership, autograd and component-runtime regression checks.
 ///
@@ -281,6 +407,8 @@ int main()
     check_direct_part_lifetime();
     check_parameter_isolation();
     check_parameter_gradients();
+    check_runtime_parameter_copies();
+    check_assembly_lifetime();
     check_instance_runtimes();
     check_controller_lifetime();
 }

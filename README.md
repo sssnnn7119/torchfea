@@ -2,7 +2,7 @@
 
 **Developed by Zenan Song**
 
-On the `rebuildcpp` branch the native kernel is being rewritten. The current executable example builds a C3D4 pressure problem from mesh and problem definitions, lets `FEAController` own its assembly, single assembler and static solver, and solves it on the CPU.
+On the `rebuildcpp` branch the native kernel is being rewritten. The current executable example builds a C3D4 pressure problem from mesh and problem definitions and solves it on the CPU. `FEAController` retains named parts and owns the assembly and static solver; the assembly owns its definition and single `AssemblyRuntime`.
 
 See the [new kernel architecture](docs/ARCHITECTURE.md) for component responsibilities, runtime ownership, solve and sensitivity flows, and the next design decisions.
 
@@ -164,8 +164,8 @@ Run from the repository root. This CPU example uses the bundled C3D4 model:
 ```cpp
 #include "controller.h"
 #include "inp/inp.h"
-#include "model/boundarys/boundary_condition.h"
-#include "model/loads/pressure.h"
+#include "assembly/boundarys/boundary_condition.h"
+#include "assembly/loads/pressure.h"
 #include "solver/static/solver.h"
 
 #include <cstdlib>
@@ -246,20 +246,31 @@ Results are saved only when an NPZ path is supplied.
 
 ## Architecture and persistence
 
-The main call path is `FEAController → Assembly → StaticImplicitSolver → StaticResult`.
-The controller initializes the assembly before binding the same assembly to the
-solver. Parts own mesh and element data; instances share parts while retaining
-their own transforms and coordinate mappings.
+`FEAController` retains the named part registry and owns an `Assembly` and a
+`StaticImplicitSolver`. The assembly owns its input definition and one
+`AssemblyRuntime`. The controller prepares the assembly and passes its runtime to the solver, which returns
+`StaticResult` objects. Parts own mesh and element data; instances share parts while
+retaining their own transforms and coordinate mappings.
 
-The assembly maps full redundant generalized coordinates (`RGC`) to the reduced
-free coordinates (`GC`) using its block shapes, masks and indices. Each solver
-owns and maintains its `GC` and `RGC` tensors, creates their initial values when
-bound to an initialized assembly, and projects its retained `RGC` through the
-current masks when solving without an explicit initial guess. Results retain
-independent coordinate snapshots. Constraints reconstruct coordinates in dependency
-order and merge residual/tangent contributions in reverse order. Boundaries
-mask prescribed degrees of freedom. Elements and loads provide the energy,
-force and sparse tangent contributions.
+Use `controller.get_part(name)` to access a registered part,
+`controller.get_assembly().get_runtime()` to access the runtime and
+`controller.get_assembly().update()` to refresh it after changing model inputs.
+An assembly can also be constructed and updated independently, then passed to a
+solver through `assembly.get_runtime()`.
+
+Parameter records store model inputs. Runtime preparation copies the required
+tensors while preserving their autograd graphs; energy, force and tangent
+evaluations use those runtime values. Call `update()` after `set_parameters()`;
+standalone materials also require an initial `update()`. Work conditions update
+load runtime values while retaining the load's model parameter record.
+
+`AssemblyRuntime` maps reduced free coordinates (`GC`) to full redundant generalized
+coordinates (`RGC`) using its masks, indices and constraint order. The solver retains
+the accepted `GC` for each work condition and uses the parent condition or a supplied
+initial guess for the next solve. Constraints reconstruct coordinates in dependency
+order and merge residual/tangent contributions in reverse order. Boundaries mask
+prescribed degrees of freedom. Elements and loads provide the energy, force and
+sparse tangent contributions.
 
 `TensorTraversable` in `interfaces.h` defines the common tensor-traversal
 interface used by models, surfaces and results. Their `detach_tensor_attributes`
@@ -293,12 +304,12 @@ Tests are enabled by default through CMake's `BUILD_TESTING` option. Set
 ## Repository layout and development rules
 
 ```text
-src/include/             # C++ declarations and model interfaces
-src/kernel/              # Matching implementations
-  inp/                   # INP records, parsing, writing and native model conversion
-  model/                 # Parts, instances, elements, materials and conditions
+src/include/             # C++ declarations and shared component/energy protocols
+  part/                  # Part, elements, surfaces and materials
+  assembly/              # Assembly, runtime, instances and conditions
   solver/                # Sparse solver and static solve/result/sensitivity paths
-  detail/                # NPZ implementation helpers
+  utils/                 # Shared numerical utilities
+src/kernel/              # Implementations matching the header layout
 example/kernel/          # C++ example calling the kernel directly
 example/c/               # C example calling the public C API
 example/cpp/             # C++ facade example over the public C API

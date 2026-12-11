@@ -10,33 +10,33 @@ endif()
 add_library(torchfea_kernel STATIC
     src/kernel/logging.cpp
     src/kernel/controller.cpp
-    src/kernel/model/energy_provider.cpp
-    src/kernel/model/part.cpp
-    src/kernel/model/elements/materials/linear_elastic.cpp
-    src/kernel/model/elements/base.cpp
-    src/kernel/model/elements/dimension3/element_3d.cpp
-    src/kernel/model/elements/dimension3/c3d4.cpp
-    src/kernel/model/elements/dimension3/c3d6.cpp
-    src/kernel/model/elements/dimension3/c3d8.cpp
-    src/kernel/model/elements/dimension3/c3d10.cpp
-    src/kernel/model/elements/dimension3/c3d15.cpp
-    src/kernel/model/elements/dimension3/c3d20.cpp
-    src/kernel/model/elements/dimension3/surfaces/surfaces.cpp
-    src/kernel/model/elements/dimension3/surfaces/base_surface.cpp
-    src/kernel/model/elements/dimension3/surfaces/t3.cpp
-    src/kernel/model/elements/dimension3/surfaces/t6.cpp
-    src/kernel/model/elements/dimension3/surfaces/q4.cpp
-    src/kernel/model/elements/dimension3/surfaces/q8.cpp
-    src/kernel/model/reference_point.cpp
-    src/kernel/model/constraints/couple.cpp
+    src/kernel/energy_provider.cpp
+    src/kernel/part/part.cpp
+    src/kernel/part/elements/materials/linear_elastic.cpp
+    src/kernel/part/elements/base.cpp
+    src/kernel/part/elements/dimension3/element_3d.cpp
+    src/kernel/part/elements/dimension3/c3d4.cpp
+    src/kernel/part/elements/dimension3/c3d6.cpp
+    src/kernel/part/elements/dimension3/c3d8.cpp
+    src/kernel/part/elements/dimension3/c3d10.cpp
+    src/kernel/part/elements/dimension3/c3d15.cpp
+    src/kernel/part/elements/dimension3/c3d20.cpp
+    src/kernel/part/elements/dimension3/surfaces/surfaces.cpp
+    src/kernel/part/elements/dimension3/surfaces/base_surface.cpp
+    src/kernel/part/elements/dimension3/surfaces/t3.cpp
+    src/kernel/part/elements/dimension3/surfaces/t6.cpp
+    src/kernel/part/elements/dimension3/surfaces/q4.cpp
+    src/kernel/part/elements/dimension3/surfaces/q8.cpp
+    src/kernel/assembly/reference_point.cpp
+    src/kernel/assembly/constraints/couple.cpp
     src/kernel/utils/rotation.cpp
-    src/kernel/model/assembly.cpp
-    src/kernel/model/assembler.cpp
-    src/kernel/model/instance.cpp
-    src/kernel/model/loads/pressure.cpp
-    src/kernel/model/boundarys/base.cpp
-    src/kernel/model/boundarys/boundary_condition_rp.cpp
-    src/kernel/model/boundarys/boundary_condition.cpp
+    src/kernel/assembly/assembly.cpp
+    src/kernel/assembly/assembly_runtime.cpp
+    src/kernel/assembly/instance.cpp
+    src/kernel/assembly/loads/pressure.cpp
+    src/kernel/assembly/boundarys/base.cpp
+    src/kernel/assembly/boundarys/boundary_condition_rp.cpp
+    src/kernel/assembly/boundarys/boundary_condition.cpp
     src/kernel/solver/sparse_solver.cpp
     src/kernel/solver/static/solver.cpp)
 target_compile_features(torchfea_kernel PUBLIC cxx_std_20)

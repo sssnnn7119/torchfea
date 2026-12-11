@@ -1,7 +1,7 @@
 #include "controller.h"
-#include "model/elements/dimension3/c3d4.h"
-#include "model/elements/materials/linear_elastic.h"
-#include "model/loads/pressure.h"
+#include "part/elements/dimension3/c3d4.h"
+#include "part/elements/materials/linear_elastic.h"
+#include "assembly/loads/pressure.h"
 #include <iostream>
 
 #include <cstdint>

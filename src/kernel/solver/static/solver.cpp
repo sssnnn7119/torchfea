@@ -37,7 +37,7 @@ namespace torchfea
     {
         return this->m_steps.at(this->m_indices.at(p_name));
     }
-    bool StaticImplicitSolver::_iterate(const Assembler &p_assembler, torch::Tensor &p_gc) const
+    bool StaticImplicitSolver::_iterate(const AssemblyRuntime &p_runtime, torch::Tensor &p_gc) const
     {
         if (p_gc.numel() == 0)
         {
@@ -45,7 +45,7 @@ namespace torchfea
         }
         for (int i = 0; i < this->m_options.m_maximum_iteration; ++i)
         {
-            const auto system = p_assembler.assemble_gc_system(p_gc);
+            const auto system = p_runtime.assemble_gc_system(p_gc);
             if (system.m_force.abs().max().item<double>() <= this->m_options.m_tolerance)
             {
                 return true;
@@ -62,12 +62,12 @@ namespace torchfea
             {
                 return false;
             }
-            const auto energy = p_assembler.total_potential_energy(p_gc).item<double>();
+            const auto energy = p_runtime.total_potential_energy(p_gc).item<double>();
             double alpha = 1.;
             for (; alpha >= 1e-12; alpha *= .5)
             {
                 const auto trial = p_gc + alpha * direction;
-                const auto next = p_assembler.total_potential_energy(trial).item<double>();
+                const auto next = p_runtime.total_potential_energy(trial).item<double>();
                 if (std::isfinite(next) && next <= energy + .3 * alpha * slope + 1e-15 * std::abs(energy))
                 {
                     p_gc = trial;
@@ -79,15 +79,16 @@ namespace torchfea
                 return false;
             }
         }
-        return p_assembler.assemble_gc_force(p_gc).abs().max().item<double>() <= this->m_options.m_tolerance;
+        return p_runtime.assemble_gc_force(p_gc).abs().max().item<double>() <= this->m_options.m_tolerance;
     }
-    std::vector<StaticResult> StaticImplicitSolver::solve(Assembler &p_assembler, const torch::Tensor &p_gc0)
+    std::vector<StaticResult> StaticImplicitSolver::solve(AssemblyRuntime &p_runtime,
+                                                          const torch::Tensor &p_gc0)
     {
         TORCH_CHECK(!this->m_steps.empty(), "Define a root work condition first.");
-        const auto initial = p_gc0.defined() ? p_gc0 : p_assembler.get_initial_gc();
-        p_assembler.gc_to_rgc(initial);
-        this->m_runtime = &p_assembler;
-        this->m_revision = p_assembler.get_revision();
+        const auto initial = p_gc0.defined() ? p_gc0 : p_runtime.get_initial_gc();
+        p_runtime.gc_to_rgc(initial);
+        this->m_runtime = &p_runtime;
+        this->m_revision = p_runtime.get_revision();
         this->m_results.assign(this->m_steps.size(), {});
         for (auto &step : this->m_steps)
         {
@@ -108,14 +109,14 @@ namespace torchfea
             while (result.m_factor < 1.)
             {
                 const auto trial_factor = std::min(1., result.m_factor + increment);
-                p_assembler.apply(parent, step, trial_factor);
+                p_runtime.apply(parent, step, trial_factor);
                 auto gc = result.m_gc;
                 bool accepted = false;
                 {
                     torch::NoGradGuard guard;
                     try
                     {
-                        accepted = this->_iterate(p_assembler, gc);
+                        accepted = this->_iterate(p_runtime, gc);
                     }
                     catch (const std::runtime_error &)
                     {
@@ -140,7 +141,7 @@ namespace torchfea
                     }
                 }
             }
-            p_assembler.apply(parent, step, result.m_factor);
+            p_runtime.apply(parent, step, result.m_factor);
             result.m_converged = result.m_factor == 1.;
             if (result.m_converged)
             {
@@ -150,18 +151,18 @@ namespace torchfea
         return this->m_results;
     }
     torch::Tensor StaticImplicitSolver::get_sensitivity(
-        Assembler &p_assembler, const std::string &p_name, const torch::Tensor &p_design,
-        const std::function<torch::Tensor(const Assembler &, const torch::Tensor &)> &p_objective)
+        AssemblyRuntime &p_runtime, const std::string &p_name, const torch::Tensor &p_design,
+        const std::function<torch::Tensor(const AssemblyRuntime &, const torch::Tensor &)> &p_objective)
     {
         const auto i = this->m_indices.at(p_name);
-        TORCH_CHECK(this->m_runtime == &p_assembler && this->m_revision == p_assembler.get_revision() &&
+        TORCH_CHECK(this->m_runtime == &p_runtime && this->m_revision == p_runtime.get_revision() &&
                         i < this->m_results.size() && this->m_results[i].m_converged,
                     "Solve this model and step before sensitivity.");
         TORCH_CHECK(p_design.requires_grad(), "The design tensor must require gradients.");
         auto &result = this->m_results[i];
-        p_assembler.apply(nullptr, this->m_steps[i], 1.);
+        p_runtime.apply(nullptr, this->m_steps[i], 1.);
         auto gc = result.m_gc.detach().clone().requires_grad_(true);
-        const auto objective = p_objective(p_assembler, gc);
+        const auto objective = p_objective(p_runtime, gc);
         TORCH_CHECK(objective.numel() == 1, "Expected a scalar objective.");
         const auto gradient = torch::autograd::grad({objective + gc.sum() * 0}, {gc}, {}, true).front();
         auto lagrangian = objective + p_design.sum() * 0;
@@ -170,13 +171,13 @@ namespace torchfea
             if (!result.m_adjoint)
             {
                 torch::NoGradGuard guard;
-                const auto system = p_assembler.assemble_gc_system(gc);
+                const auto system = p_runtime.assemble_gc_system(gc);
                 result.m_adjoint.reset(new SparseSolver(
                     SparseSolver::from_coo(system.m_indices.flip({0}), system.m_values, gc.numel())));
                 result.m_adjoint->factorize();
             }
             const auto adjoint = result.m_adjoint->solve(gradient.detach()).detach();
-            lagrangian = lagrangian - adjoint.dot(p_assembler.assemble_gc_force(gc));
+            lagrangian = lagrangian - adjoint.dot(p_runtime.assemble_gc_force(gc));
         }
         return torch::autograd::grad({lagrangian}, {p_design}, {}, true).front();
     }

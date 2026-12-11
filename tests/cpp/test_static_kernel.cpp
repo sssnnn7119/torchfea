@@ -1,8 +1,8 @@
 #include "controller.h"
 #include "solver/static/solver.h"
-#include "model/elements/dimension3/c3d4.h"
-#include "model/elements/materials/linear_elastic.h"
-#include "model/loads/pressure.h"
+#include "part/elements/dimension3/c3d4.h"
+#include "part/elements/materials/linear_elastic.h"
+#include "assembly/loads/pressure.h"
 #include <c10/util/Exception.h>
 
 #include <iostream>
@@ -81,8 +81,8 @@ int main()
     options.m_initial_increment = .5;
     FEAController controller(make_definition(part), {{"part", part}}, options);
     FEAController comparison_controller(make_definition(part), {{"part", part}}, options);
-    auto *const runtime = &controller.get_assembler();
-    auto *const other = &comparison_controller.get_assembler();
+    auto *const runtime = &controller.get_assembly().get_runtime();
+    auto *const other = &comparison_controller.get_assembly().get_runtime();
     const auto root = step("preload", .02);
     runtime->apply(nullptr, root, 1.);
     other->apply(nullptr, root, 1.);
@@ -110,14 +110,14 @@ int main()
     separate.add_step(step("release", .01));
     check_close(results[2].m_gc, separate.solve(*other).back().m_gc);
     const auto grad = controller.get_sensitivity("close", E,
-                                                 [](const Assembler &, const torch::Tensor &p_gc)
+                                                 [](const AssemblyRuntime &, const torch::Tensor &p_gc)
                                                  {
                                                      return p_gc.sum();
                                                  });
     const auto perturb = [&](const double p_delta)
     {
         material->set_parameters(LinearElasticParameters(scalar(10. + p_delta), scalar(.25)));
-        other->update();
+        comparison_controller.get_assembly().update();
         StaticImplicitSolver independent(options);
         independent.add_step(step("close", .04));
         const auto result = independent.solve(*other).front();
@@ -132,9 +132,9 @@ int main()
     const auto place = [&](const torch::Tensor &p_scale)
     {
         part->set_parameters(PartParameters(X * torch::stack({p_scale, scalar(1.), scalar(1.)})));
-        other->update();
+        comparison_controller.get_assembly().update();
     };
-    const auto reaction = [](const Assembler &p_runtime, const torch::Tensor &p_gc)
+    const auto reaction = [](const AssemblyRuntime &p_runtime, const torch::Tensor &p_gc)
     {
         return p_runtime.assemble_rgc_force(p_gc).reshape({-1, 3})[0][2];
     };
@@ -171,7 +171,7 @@ int main()
     bool rejected = false;
     try
     {
-        other->update();
+        comparison_controller.get_assembly().update();
     }
     catch (const c10::Error &)
     {
