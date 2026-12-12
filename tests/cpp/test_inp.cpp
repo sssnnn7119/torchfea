@@ -336,11 +336,31 @@ int main(const int p_argc, char **p_argv)
     TORCH_CHECK(part.get_node_set_labels("second").equal(torch::tensor({10, 50})));
     TORCH_CHECK(part.get_element_set_labels("solid").equal(torch::tensor({1001, 2001})));
     const auto file_deck = from_source(model_text);
+    const auto multi_part = from_source(
+        std::string("*Part,name=Unused\n*End Part\n") + model_text +
+        "*Assembly,name=A\n*Instance,name=unused,part=Missing\n*End Instance\n*End Assembly\n");
+    const auto selected = multi_part.to_part("Block");
+    TORCH_CHECK(selected->m_node_sets.at("second") == std::vector<int64_t>({3, 2}));
+    TORCH_CHECK(selected->m_elements_def.at("C3D4")->m_material_def);
+    selected->m_order = 2;
+    TORCH_CHECK(multi_part.to_part("Block")->m_order == 1);
+    bool unknown_part = false;
+    try
+    {
+        file_deck.to_part("Missing");
+    }
+    catch (const std::out_of_range &error)
+    {
+        unknown_part = std::string(error.what()).find("Missing") != std::string::npos;
+    }
+    TORCH_CHECK(unknown_part);
     const auto controller = file_deck.to_controller();
     const auto &runtime = controller->initialize().get_runtime();
     const auto gc = torch::arange(12, torch::kDouble);
     TORCH_CHECK(runtime.gc_to_rgc(gc).equal(gc));
     const auto &block = controller->get_assembly().get_part("Block").get_definition();
+    TORCH_CHECK(selected->m_parameters.m_nodes.equal(block.m_parameters.m_nodes));
+    TORCH_CHECK(selected->m_surfaces == block.m_surfaces && selected->m_element_sets == block.m_element_sets);
     TORCH_CHECK(block.m_node_sets.at("second") == std::vector<int64_t>({3, 2}));
     TORCH_CHECK(block.m_elements_def.at("C3D4")->m_element_labels.size() == 2);
     TORCH_CHECK(block.m_surfaces.at("face").at(0).first == std::vector<int64_t>({2000}));

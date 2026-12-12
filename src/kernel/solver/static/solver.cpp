@@ -5,6 +5,7 @@
 
 #include <c10/core/DeviceGuard.h>
 #include <c10/core/StreamGuard.h>
+#include <c10/util/ScopeExit.h>
 
 #include <chrono>
 #include <cmath>
@@ -316,8 +317,16 @@ namespace torchfea
         }
         else
         {
-            // Leaving this scope joins every worker before the solver reads the results.
-            std::vector<std::jthread> workers;
+            // The queue handles cancellation. Join even if starting a later worker throws.
+            std::vector<std::thread> workers;
+            workers.reserve(contexts.size());
+            const auto join_workers = c10::make_scope_exit([&workers]
+            {
+                for (auto &worker : workers)
+                {
+                    worker.join();
+                }
+            });
             for (auto &context : contexts)
             {
                 workers.emplace_back(run, std::ref(*context));

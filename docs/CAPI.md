@@ -83,6 +83,10 @@ torchfea_status solve_model(const char *p_path, const char *p_step,
 3. 创建 AssemblyDefinition，按名称设置 Part、Instance、ReferencePoint、Couple、两种边界和所需的载荷定义。设置 Part 时保存当前快照，后续修改源 PartDefinition 后需重新设置。其余只读子定义通过共享指针保留。
 4. 用 `torchfea_create_FEAController` 创建控制器，再添加工况。编辑已有模型时，先对控制器借出的定义调用 `AssemblyDefinition_clone`，可用 `AssemblyDefinition_get_part` 取得可编辑的 Part 副本。新控制器不继承旧控制器的工况树。
 
+## 从 INP 导入单个零件
+
+调用 `torchfea_function_FeaInp_to_part(inp, "final_model", &part)` 可获得独立的 `torchfea_handle_part_definition *`，此后可立即释放 INP 文档。将零件交给 `torchfea_function_AssemblyDefinition_set_part` 后，用 `torchfea_destroy_PartDefinition(part)` 释放调用方的句柄。未找到名称时返回 `TORCHFEA_OUT_OF_RANGE`，输出句柄为 NULL。完整的装配过程见 [C99 示例](../example/c/pressure_test.c)。
+
 ## 从 INP 配置求解
 
 1. 调用 `FeaInp_from_inp` 和 `FeaInp_to_controller` 导入支持的模型定义。工况和求解选项由调用者提供，详见 [INP 转换](INP.md)。下文方法名省略 `torchfea_function_`。

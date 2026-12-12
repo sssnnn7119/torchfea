@@ -1,0 +1,102 @@
+"""Solve the C3D4 pressure example and differentiate the head rotation."""
+
+import csv
+import logging
+import sys
+from pathlib import Path
+
+import torch
+import torchfea as fe
+
+
+def reference_rotation(runtime: fe.AssemblyRuntime, gc: torch.Tensor) -> torch.Tensor:
+    begin, _ = runtime.get_rgc_slice("RP1")
+    return runtime.gc_to_rgc(gc)[begin + 4]
+
+
+def set_nodes(assembly: fe.Assembly, nodes: torch.Tensor) -> None:
+    assembly.get_part("final_model").set_parameters(fe.PartParameters(nodes))
+
+
+def objective(states: dict[str, fe.StaticSensitivityState]) -> torch.Tensor:
+    state = states["pressure"]
+    return reference_rotation(state.runtime, state.gc)
+
+
+def write_csv(
+    path: Path, nodes: torch.Tensor, values: torch.Tensor, columns: list[str]
+) -> None:
+    with path.open("w", newline="") as file:
+        writer = csv.writer(file, lineterminator="\n")
+        writer.writerow(["part", "node_index", "x", "y", "z", *columns])
+        rows = torch.cat((nodes.detach().cpu(), values.detach().cpu()), dim=1)
+        for i, row in enumerate(rows.tolist()):
+            writer.writerow(["final_model", i, *(format(x, ".17g") for x in row)])
+
+
+def main(
+    path: str = "example/models/C3D4.inp",
+    output_dir: str = "build/example/output/pressure_test",
+    device: str = "cuda",
+) -> None:
+    output = Path(output_dir)
+    output.mkdir(parents=True, exist_ok=True)
+    fe.enable_logging(logging.INFO, output / "pressure_test.log", logging.DEBUG)
+
+    part = fe.FeaInp.from_inp(path).to_part("final_model")
+    assembly = fe.AssemblyDefinition()
+    assembly.add_part(part, "final_model")
+    assembly.add_instance(fe.InstanceDefinition("final_model"), "final_model-1")
+    assembly.add_reference_point(
+        fe.ReferencePointDefinition(fe.ReferencePointParameters([0, 0, 80])), "RP1"
+    )
+    assembly.add_constraint(
+        fe.CoupleDefinition("final_model-1", "surface_0_Head", "RP1"), "head"
+    )
+    assembly.add_boundary(
+        fe.BoundaryConditionDefinition("final_model-1", "surface_0_Bottom"), "fixed"
+    )
+    assembly.add_load(
+        fe.PressureDefinition("final_model-1", "surface_1_All"), "pressure"
+    )
+
+    options = fe.StaticOptions(tolerance=1e-8, worker_devices=[device])
+    controller = fe.FEAController(assembly, options)
+    controller.solver.add_step(
+        fe.WorkCondition("pressure", {"pressure": fe.PressureParameters(0.06)})
+    )
+    controller.save_model(output / "pressure.tfea")
+
+    result = controller.solve()[0]
+    result.save(output / "pressure.tres")
+    print(f"Converged: {result.converged}, load factor: {result.factor}")
+    gc = result.gc
+    if not result.converged or gc is None:
+        return
+
+    runtime = controller.assembly.get_runtime(result.execution_device)
+    gc = gc.to(runtime.device)
+    print(
+        f"Head reference-point rotation about y: {reference_rotation(runtime, gc).item():.12g} rad"
+    )
+    nodes = runtime.get_instance("final_model-1").nodes
+    begin, end = runtime.get_rgc_slice("final_model-1")
+    displacements = runtime.gc_to_rgc(gc)[begin:end].reshape(-1, 3)
+    write_csv(
+        output / "pressure_displacements.csv", nodes, displacements, ["ux", "uy", "uz"]
+    )
+
+    design = controller.assembly.get_part("final_model").nodes
+    gradient = controller.sensitivity_analyzer.get_sensitivity(
+        "pressure", design, set_nodes, objective
+    )
+    write_csv(
+        output / "pressure_sensitivity.csv",
+        design,
+        gradient,
+        ["dRy_dx", "dRy_dy", "dRy_dz"],
+    )
+
+
+if __name__ == "__main__":
+    main(*sys.argv[1:])

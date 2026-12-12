@@ -29,6 +29,11 @@ namespace torchfea::inp
         return FeaInp(text::parse(source));
     }
 
+    std::shared_ptr<PartDefinition> FeaInp::to_part(const std::string &p_name) const
+    {
+        return import_part(this->m_content, p_name);
+    }
+
     std::unique_ptr<FEAController> FeaInp::to_controller(const bool p_create_instance) const
     {
         return import_controller(this->m_content, p_create_instance);

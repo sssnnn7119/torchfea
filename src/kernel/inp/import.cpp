@@ -125,15 +125,30 @@ namespace torchfea::inp
             throw std::invalid_argument("Unsupported solver element '" + p_type + "'.");
         }
 
+        /// Indexes the document materials shared by the solid sections of one or more parts.
+        ///
+        /// @param[in] p_content Document owning the material records.
+        /// @return Borrowed material records indexed by their unique names.
+        std::map<std::string, const Material *> collect_materials(const RecordList &p_content)
+        {
+            std::map<std::string, const Material *> materials;
+            for (const auto *material : p_content.select<Material>())
+            {
+                TORCH_CHECK(materials.emplace(material->m_name, material).second,
+                            "Duplicate material: ", material->m_name);
+            }
+            return materials;
+        }
+
         /// Converts one part's labels, selections, material partitions and Abaqus face groups.
         ///
         /// @param[in] p_part Parsed part record.
         /// @param[in] p_materials Top-level material records indexed by name.
         /// @param[in] p_selections Additional part-local selections resolved from the assembly.
         /// @return Native part inputs with independent coordinates and shared element blocks.
-        std::shared_ptr<const PartDefinition>
-        import_part(const Part &p_part, const std::map<std::string, const Material *> &p_materials,
-                    const PartSelections &p_selections)
+        std::shared_ptr<PartDefinition>
+        convert_part(const Part &p_part, const std::map<std::string, const Material *> &p_materials,
+                     const PartSelections &p_selections)
         {
             const Mesh source(p_part.m_content);
             const auto node_labels = labels(source.get_node_labels());
@@ -384,17 +399,11 @@ namespace torchfea::inp
                     this->_read_couplings();
                     this->_read_conditions();
                 }
-                std::map<std::string, const Material *> materials;
-                for (const auto *material : this->m_content.select<Material>())
-                {
-                    TORCH_CHECK(materials.emplace(material->m_name, material).second,
-                                "Duplicate material: ", material->m_name);
-                }
+                const auto materials = collect_materials(this->m_content);
                 auto &parts = this->m_assembly_def.m_parts_def;
                 for (const auto &[name, source] : this->m_parts)
                 {
-                    parts.emplace(name, import_part(*source, materials,
-                                                    this->m_selections.try_emplace(name).first->second));
+                    parts.emplace(name, convert_part(*source, materials, this->m_selections[name]));
                 }
                 TORCH_CHECK(!parts.empty() || !this->m_assembly_def.m_reference_points_def.empty(),
                             "The solver importer needs solid parts or assembly reference points.");
@@ -1397,6 +1406,24 @@ namespace torchfea::inp
             }
         };
     }  // namespace
+
+    std::shared_ptr<PartDefinition> import_part(const RecordList &p_content, const std::string &p_name)
+    {
+        const Part *selected = nullptr;
+        for (const auto *part : p_content.select<Part>())
+        {
+            if (part->m_name == p_name)
+            {
+                TORCH_CHECK(!selected, "Duplicate part: ", p_name);
+                selected = part;
+            }
+        }
+        if (!selected)
+        {
+            throw std::out_of_range("Unknown INP part: " + p_name);
+        }
+        return convert_part(*selected, collect_materials(p_content), {});
+    }
 
     std::unique_ptr<FEAController>
     import_controller(const RecordList &p_content, const bool p_create_instance)

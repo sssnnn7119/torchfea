@@ -95,31 +95,66 @@ int main(int argc, char **argv)
     const char *device = argc > 3 ? argv[3] : "cuda";
     const char *step = "pressure";
 
-    /* Import the part, instance, reference point, coupling, boundary and pressure surface. */
     char *log_path = output_path(output, "pressure_test.log");
     run(torchfea_function_Logging_enable_logging(TORCHFEA_LOG_INFO, log_path, TORCHFEA_LOG_DEBUG));
     free(log_path);
     printf("Reading %s\n", input);
+
+    /* Import the part, then define the assembly explicitly. */
     torchfea_handle_fea_inp *inp;
-    torchfea_handle_fea_controller *controller;
+    torchfea_handle_part_definition *part_def;
     run(torchfea_function_FeaInp_from_inp(input, &inp));
-    run(torchfea_function_FeaInp_to_controller(inp, 1, &controller));
+    run(torchfea_function_FeaInp_to_part(inp, "final_model", &part_def));
     torchfea_destroy_FeaInp(inp);
+
+    torchfea_handle_assembly_definition *model;
+    run(torchfea_create_AssemblyDefinition(&model));
+    run(torchfea_function_AssemblyDefinition_set_part(model, "final_model", part_def));
+    torchfea_destroy_PartDefinition(part_def);
+
+    torchfea_handle_instance_definition *instance;
+    run(torchfea_create_InstanceDefinition("final_model", NULL, NULL, &instance));
+    run(torchfea_function_AssemblyDefinition_set_instance(model, "final_model-1", instance));
+    torchfea_destroy_InstanceDefinition(instance);
+
+    const double center[] = {0., 0., 80.};
+    const int64_t shape[] = {3};
+    torchfea_handle_tensor *node;
+    torchfea_handle_reference_point_definition *point;
+    run(torchfea_create_Tensor(center, 3, shape, 1, &node));
+    run(torchfea_create_ReferencePointDefinition(node, &point));
+    torchfea_destroy_Tensor(node);
+    run(torchfea_function_AssemblyDefinition_set_reference_point(model, "RP1", point));
+    torchfea_destroy_ReferencePointDefinition(point);
+
+    torchfea_handle_constraint_definition *couple;
+    run(torchfea_create_CoupleDefinition("final_model-1", "surface_0_Head", "RP1", &couple));
+    run(torchfea_function_AssemblyDefinition_set_constraint(model, "head", couple));
+    torchfea_destroy_ConstraintDefinition(couple);
+
+    const int64_t fixed[] = {0, 1, 2};
+    torchfea_handle_boundary_definition *boundary;
+    run(torchfea_create_BoundaryConditionDefinition("final_model-1", "surface_0_Bottom", fixed, 3, &boundary));
+    run(torchfea_function_AssemblyDefinition_set_boundary(model, "fixed", boundary));
+    torchfea_destroy_BoundaryDefinition(boundary);
+
+    torchfea_handle_load_definition *load;
+    run(torchfea_create_PressureDefinition("final_model-1", "surface_1_All", &load));
+    run(torchfea_function_AssemblyDefinition_set_load(model, "pressure", load));
+    torchfea_destroy_LoadDefinition(load);
 
     /* Configure the static solver and its pressure step. */
     torchfea_static_options options;
-    torchfea_function_StaticOptions_get_defaults(&options);
+    run(torchfea_function_StaticOptions_get_defaults(&options));
     options.m_tolerance = 1e-8;
     options.m_worker_devices = &device;
     options.m_worker_count = 1;
-    run(torchfea_function_FEAController_set_solver(controller, &options));
+    torchfea_handle_fea_controller *controller;
+    run(torchfea_create_FEAController(model, &options, &controller));
+    torchfea_destroy_AssemblyDefinition(model);
     torchfea_handle_static_implicit_solver *solver;
-    const torchfea_handle_assembly_definition *definition;
-    const char *load;
-    torchfea_function_FEAController_get_solver(controller, &solver);
-    torchfea_function_FEAController_get_definition(controller, &definition);
-    run(torchfea_function_AssemblyDefinition_get_load_name(definition, 0, &load));
-    add_pressure_step(solver, step, load);
+    run(torchfea_function_FEAController_get_solver(controller, &solver));
+    add_pressure_step(solver, step, "pressure");
     char *model_path = output_path(output, "pressure.tfea");
     run(torchfea_function_FEAController_save_model(controller, model_path));
     free(model_path);

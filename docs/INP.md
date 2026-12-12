@@ -1,15 +1,28 @@
-# INP 与 Controller 转换
+# INP 与 Part、Controller 转换
 
-INP 模块以 `5349e85294464e9f7ec3d916dbbf350d9cc3b957` 的四个入口为基础，适配当前的 Part、Assembly 和 Runtime 架构。`FeaInp` 的公共接口如下。
+`FeaInp` 的公共接口如下。
 
 | 入口 | 职责 |
 | --- | --- |
 | `from_inp(path)` | 读取 INP 文档并保留原始记录 |
 | `to_inp(path)` | 将文档写入 INP 文件 |
 | `from_controller(controller, ...)` | 将模型、装配条件及已配置的静力工况导出为 INP 文档 |
+| `to_part(name)` | 按名称导入一个可编辑的 PartDefinition，供调用方构造 AssemblyDefinition |
 | `to_controller(create_instance)` | 导入 Part、Assembly 及支持的装配条件，Solver 和工况由调用方配置 |
 
-## 导入与求解
+## 按名称导入单个零件
+
+```cpp
+const auto deck = torchfea::inp::FeaInp::from_inp("example/models/C3D4.inp");
+const auto part = deck.to_part("final_model");
+torchfea::AssemblyDefinition assembly;
+assembly.m_parts_def.emplace("final_model", part);
+assembly.m_instances_def.emplace("final_model-1", std::make_shared<torchfea::InstanceDefinition>("final_model"));
+```
+
+`to_part` 精确匹配 `*Part` 名称，返回独立的 `std::shared_ptr<torchfea::PartDefinition>`。零件保留节点、单元、材料分区、节点集、单元集和零件内的单元面。材料从文档的 `*Material` 记录解析。装配级集合、实例变换、载荷和边界由调用方另行定义。找不到名称时抛出 `std::out_of_range`。完整示例见 [C++ 压力算例](../example/kernel/pressure_test.cpp)。
+
+## 导入整个模型与求解
 
 ```cpp
 #include "inp/inp.h"
@@ -25,7 +38,7 @@ const auto result = controller->solve().front();
 
 `to_controller()` 在 AssemblyDefinition 中按名称登记只读 PartDefinition 指针，并按 INP 的 Assembly 创建实例、参考点、耦合、边界和载荷定义。实例通过名称解析到对应的 Part 本体，参考运行数据在同一 Part 的实例之间共享。坐标和导入材料常数使用 CPU float64，Runtime 按指定设备准备计算数据。
 
-Controller 自带默认 Solver。调用方用 `std::make_unique` 创建求解器，通过 `solver->add_step()` 配置工况及各载荷参数，再用 `set_solver(std::move(solver))` 将所有权交给 Controller。INP 中的 Solver 设置、步骤顺序、载荷幅值与幅值历程保留在文档中；模型转换提取各步骤中的载荷几何定义。当前曲线和工况值由调用方通过原生接口设置。完整流程见 [C3D4 算例](../example/kernel/pressure_test.cpp)。
+Controller 自带默认 Solver。调用方可直接通过 `get_solver().add_step()` 配置工况及各载荷参数。INP 中的 Solver 设置、步骤顺序、载荷幅值与幅值历程保留在文档中；模型转换提取各步骤中的载荷几何定义。当前曲线和工况值由调用方通过原生接口设置。完整流程见 [C3D4 算例](../example/kernel/pressure_test.cpp)。
 
 `to_controller(false)` 仅导入 Part 注册表，便于调用方自行建立 Assembly。对于只包含 Part 的网格文件，默认调用为每个 Part 创建单位放置实例；对于显式 Assembly，使用文件中的实例和变换。
 

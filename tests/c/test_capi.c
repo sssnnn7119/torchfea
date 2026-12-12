@@ -253,8 +253,16 @@ static torchfea_handle_fea_controller *make_controller(double p_height, const ch
     torchfea_handle_fea_controller *controller;
     torchfea_static_options options;
     OK(torchfea_function_FeaInp_from_inp("pressure.inp", &inp));
+    torchfea_handle_part_definition *imported_part;
+    CHECK(torchfea_function_FeaInp_to_part(inp, "missing", &imported_part) == TORCHFEA_OUT_OF_RANGE);
+    CHECK(imported_part == NULL);
+    OK(torchfea_function_FeaInp_to_part(inp, "P", &imported_part));
     OK(torchfea_function_FeaInp_to_controller(inp, 1, &controller));
     torchfea_destroy_FeaInp(inp);
+    int64_t imported_face;
+    OK(torchfea_function_PartDefinition_get_surface_face(imported_part, "face", 0, &imported_face));
+    CHECK(imported_face == 2);
+    torchfea_destroy_PartDefinition(imported_part);
     OK(torchfea_function_StaticOptions_get_defaults(&options));
     options.m_tolerance = 1e-12;
     options.m_worker_devices = &p_device;

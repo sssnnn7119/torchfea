@@ -17,6 +17,24 @@ parent runtime and the corresponding child model share the same child runtime.
 See the [architecture](docs/ARCHITECTURE.md), [coding rules](docs/CODING_RULES.md)
 and [INP interface](docs/INP.md) for the component and ownership contracts.
 
+## Python
+
+The [ctypes package](docs/PYTHON.md) uses the C API for computation and exchanges
+PyTorch tensors with the kernel, including their autograd history. It provides
+typed definitions, working components, parameters, device runtimes and solver
+callbacks. From a Python 3.12+ environment with PyTorch 2.9.1, CMake, setuptools
+and wheel installed, run
+
+```sh
+python -m pip install --no-build-isolation -e .
+python example/python/pressure_test.py example/models/C3D4.inp build/c3d4-python cpu
+```
+
+An existing CMake build also provides a ready-to-import package in
+`build/native/python` via the `torchfea_python` target. Set `PYTHONPATH` to that
+directory to use it without installation. Pass `-DTORCHFEA_BUILD_PYTHON=OFF`
+for a native-only build.
+
 ## Build
 
 Use CMake 3.20 or later, C and C++20 compilers and an external LibTorch installation.
@@ -48,11 +66,11 @@ and include the native headers from `src/include/`.
 
 ## C3D4 pressure and shape sensitivity example
 
-The [C99 example](example/c/pressure_test.c) and the [native C++ example](example/kernel/pressure_test.cpp) run the same
+The [Python example](example/python/pressure_test.py), [C99 example](example/c/pressure_test.c) and [native C++ example](example/kernel/pressure_test.cpp) run the same
 [C3D4 input deck](example/models/C3D4.inp) with one Part, 20,723 nodes and 94,240
 tetrahedral elements:
 
-- Import the mesh, material, instances, reference point, coupling, fixed boundary and pressure definition from INP.
+- Import only `final_model` using `FeaInp.to_part`, including its mesh, materials, sets and surfaces. Create the assembly and its conditions in the example.
 - Fix `surface_0_Bottom` and couple `surface_0_Head` to a reference point at `(0,0,80)`.
 - Apply pressure `0.06` to `surface_1_All` and solve in float64.
 - Compute the derivative of the reference point's y rotation with respect to
@@ -65,7 +83,7 @@ build/native/pressure_test_c
 
 Run from the repository root to use the default input `example/models/C3D4.inp`.
 The example uses CUDA by default.
-The native target is `pressure_test`. Both accept the same arguments and use the same output filenames.
+The native target is `pressure_test`. All three accept the same arguments and use the same output filenames.
 For a multiconfiguration generator, use `build/native/Release/pressure_test_c`.
 Optional arguments are the input INP, output directory and device:
 
@@ -180,16 +198,15 @@ across the ABI using a matching PyTorch installation.
 
 INP conversion imports Parts and supported assembly definitions. The caller configures
 the Solver and work conditions after import, as shown in the example. `FeaInp` exposes
-`from_controller`, `to_controller`, `from_inp` and `to_inp`.
+`from_controller`, `to_controller`, `to_part`, `from_inp` and `to_inp`.
 The following modules remain to be migrated:
 
 - Model identity checks and automatic restart from saved results.
 - Work-condition state restoration and integration-point postprocessing.
 - Additional constitutive laws and Abaqus interaction mappings beyond the [supported subset](docs/INP.md).
-- C++ facade and Python ctypes packaging.
+- C++ facade.
 
-The existing Python packaging files describe the previous implementation; the
-current build entry point is CMake. See the [C3D4 capability review](docs/ARCHITECTURE.md#原-c3d4-算例所需能力)
+See the [C3D4 capability review](docs/ARCHITECTURE.md#原-c3d4-算例所需能力)
 for the remaining work around the full example.
 
 ## Tests and layout

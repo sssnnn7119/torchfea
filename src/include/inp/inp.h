@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <string>
 
 namespace torchfea::inp
 {
@@ -33,6 +34,13 @@ namespace torchfea::inp
         /// @param[in] p_path Source INP file; failure to read raises std::ios_base::failure.
         /// @return Parsed document retaining the original text.
         static FeaInp from_inp(const std::filesystem::path &p_path);
+
+        /// Imports a single part without creating instances or applying assembly conditions.
+        ///
+        /// @param[in] p_name Exact name of the Abaqus part.
+        /// @return Independent definition with mesh, materials, sets and part-local surfaces.
+        /// @throws std::out_of_range If the document contains no part with this name.
+        std::shared_ptr<PartDefinition> to_part(const std::string &p_name) const;
 
         /// Imports model geometry, placements, constraints, boundaries and load definitions.
         ///

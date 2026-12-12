@@ -1,3 +1,4 @@
+#include "assembly/constraints/couple.h"
 #include "assembly/loads/pressure.h"
 #include "controller.h"
 #include "inp/inp.h"
@@ -100,22 +101,30 @@ int main(const int p_argc, char **p_argv)
         std::filesystem::create_directories(output);
         enable_logging(LogLevel::info, output / "pressure_test.log", LogLevel::debug);
         std::cout << "Reading " << input << std::endl;
-        const auto controller = inp::FeaInp::from_inp(input).to_controller(true);
+        AssemblyDefinition assembly;
+        assembly.m_parts_def["final_model"] = inp::FeaInp::from_inp(input).to_part("final_model");
+        assembly.m_instances_def["final_model-1"] = std::make_shared<InstanceDefinition>("final_model");
+        assembly.m_reference_points_def["RP1"] = std::make_shared<ReferencePointDefinition>(
+            ReferencePointParameters(torch::tensor({0., 0., 80.}, torch::kDouble)));
+        assembly.m_constraints_def["head"] =
+            std::make_shared<CoupleDefinition>("final_model-1", "surface_0_Head", "RP1");
+        assembly.m_boundaries_def["fixed"] =
+            std::make_shared<BoundaryConditionDefinition>("final_model-1", "surface_0_Bottom");
+        assembly.m_loads_def["pressure"] =
+            std::make_shared<PressureDefinition>("final_model-1", "surface_1_All");
+
         StaticOptions options;
         options.m_tolerance = 1e-8;
         options.m_worker_devices = {device};
-
-        auto solver = std::make_unique<StaticImplicitSolver>(options);
-        const auto &loads = controller->get_definition().m_loads_def;
-        solver->add_step({"pressure",
-                          {{loads.begin()->first, std::make_shared<PressureParameters>(torch::tensor(.06, torch::kDouble))}}});
-        controller->set_solver(std::move(solver));
-        controller->save_model(output / "pressure.tfea");
-        std::cout << "Nodes: " << controller->get_definition().m_parts_def.at("final_model")->m_parameters.m_nodes.size(0)
+        FEAController controller(std::move(assembly), options);
+        controller.get_solver().add_step(
+            {"pressure", {{"pressure", std::make_shared<PressureParameters>(torch::tensor(.06, torch::kDouble))}}});
+        controller.save_model(output / "pressure.tfea");
+        std::cout << "Nodes: " << controller.get_definition().m_parts_def.at("final_model")->m_parameters.m_nodes.size(0)
                   << "; device: " << device << std::endl;
         std::cout << SparseSolver::pardiso_diagnostic() << std::endl;
         std::cout << "Solving pressure equilibrium..." << std::endl;
-        const auto result = controller->solve().front();
+        const auto result = controller.solve().front();
         result.save(output / "pressure.tres");
         std::cout << "Converged: " << (result.m_converged ? "yes" : "no")
                   << "; load factor: " << result.m_factor << std::endl;
@@ -124,7 +133,7 @@ int main(const int p_argc, char **p_argv)
             return EXIT_FAILURE;
         }
 
-        const auto &runtime = controller->get_assembly().get_runtime(result.m_execution_device);
+        const auto &runtime = controller.get_assembly().get_runtime(result.m_execution_device);
         const auto gc = result.m_gc.to(runtime.get_device());
         std::cout << "Independent coordinates: " << result.m_gc.numel() << std::endl;
 
@@ -142,7 +151,7 @@ int main(const int p_argc, char **p_argv)
                   << reference_rotation(runtime, gc).item<double>() << " rad" << std::endl;
         write_displacements(output / "pressure_displacements.csv", runtime, gc);
         std::cout << "Computing rotation sensitivity to all node coordinates..." << std::endl;
-        auto &part = controller->get_assembly().get_part("final_model");
+        auto &part = controller.get_assembly().get_part("final_model");
         const auto design = part.get_parameters().m_nodes;
         /// @param[in,out] p_assembly Independent assembly used for the design graph.
         /// @param[in] p_nodes Coordinates of the source mesh before interpolation.
@@ -150,7 +159,7 @@ int main(const int p_argc, char **p_argv)
         {
             p_assembly.get_part("final_model").set_parameters(PartParameters(p_nodes));
         };
-        const auto gradient = controller->get_sensitivity_analyzer().get_sensitivity(
+        const auto gradient = controller.get_sensitivity_analyzer().get_sensitivity(
             {"pressure"}, design, set_nodes, [&](const auto &p_states)
             {
                 const auto &state = p_states.at("pressure");

@@ -470,7 +470,7 @@ obj_total = obj_part_x + obj_part_y
 | 形状灵敏度 | 通过参考点全坐标切片取得绕 y 轴转角，原算例全部节点的 `[20723,3]` 梯度已导出。支持多工况联合标量目标及载荷 Jacobian 灵敏度 | 扩展至其他载荷类型 |
 | 结果读取与后处理 | 可按工况名查询 StaticResult，Runtime 提供全位移重建和残差组装 | 支持自动恢复载荷状态、实例节点结果和积分点物理量查询 |
 | 保存与继续计算 | 模型和单步结果可独立读写，支持将已保存的 GC 用作初值 | 校验模型身份并自动恢复求解进度 |
-| 对外调用 | [C API](CAPI.md) 通过动态库提供直接建模、INP 和模型读写、工况配置、静力求解、稀疏系统装配、结果查询及灵敏度回调。[纯 C 压力示例](../example/c/pressure_test.c) 可与原生内核对照 | C++ 包装和 Python ctypes 封装 |
+| 对外调用 | [C API](CAPI.md) 通过动态库提供直接建模、INP 和模型读写、工况配置、静力求解、稀疏系统装配、结果查询及灵敏度回调。[Python ctypes 绑定](PYTHON.md) 提供对应的模型类、PyTorch 张量和类型提示。[纯 C 压力示例](../example/c/pressure_test.c) 和 [Python 压力示例](../example/python/pressure_test.py) 可与原生内核对照 | C++ 包装 |
 
 原算例的 CPU float64 运行结果为：压力 `0.06`，载荷因子 `1`，参考点绕 y 轴转角约 `1.67711225 rad`。节点位移和全部坐标灵敏度输出至默认输出目录 `build/example/output/pressure_test/`。NeoHookean 的应力与能量自动微分、本构切线与应力差分，以及导入的小型模型的参考点转角灵敏度与坐标差分均纳入 CTest；原模型梯度全部有限，刚体平移和一致缩放方向上的导数接近零。INP 使用范围与接口见 [INP 文档](INP.md)。
 
@@ -493,4 +493,4 @@ obj_total = obj_part_x + obj_part_y
 
 编码细节沿用 [C++ 编码规范](CODING_RULES.md)：类型使用大驼峰，函数与文件使用蛇形，形参加 `p_`，成员加 `m_`，显式使用 `this->`；接口注释说明 Tensor 形状、索引、所有权和计算图关系。
 
-INP 通过 `FeaInp` 的 `from_controller`、`to_controller`、`from_inp` 和 `to_inp` 四个入口完成文档与模型转换。导入创建 Part 和 Assembly，恢复实例、参考点、集合、曲面、边界、约束和载荷定义；Controller 自带的 Solver 由调用方配置，工况目标通过原生接口提供。导出读取模型输入和已配置的静力工况。具体映射见 [INP 接口](INP.md)。
+`FeaInp.from_inp` 解析文档。用 `to_part(name)` 可以单独取得一个零件定义并自行组装模型。用 `to_controller()` 导入整个模型时，内核创建 Part 和 Assembly 定义，恢复实例、参考点、集合、曲面、边界、约束和载荷定义；Controller 自带的 Solver 由调用方配置，工况目标通过原生接口提供。导出读取模型输入和已配置的静力工况。具体映射见 [INP 接口](INP.md)。
