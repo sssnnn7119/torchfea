@@ -1,10 +1,9 @@
 #pragma once
 
 #include "assembly/assembly.h"
+#include "solver/static/sensitivity_analyzer.h"
 #include "solver/static/solver.h"
 
-#include <functional>
-#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -74,32 +73,27 @@ namespace torchfea
         /// @return New assembly, borrowed until the next build or solve.
         Assembly &build_assembly();
 
-        /// Rebuilds and links the complete model, prepares worker runtimes and solves the configured steps.
-        /// @param[in] p_gc0 Optional root initial displacement vector.
-        /// @return Static results in registered step order.
-        std::vector<StaticResult> initialize(const torch::Tensor &p_gc0 = {});
+        /// Rebuilds the model and prepares the solver's worker runtimes without executing any steps.
+        ///
+        /// @return Prepared assembly, borrowed until the next build, initialization or solve.
+        Assembly &initialize();
 
-        /// Solves the owned solver's work-condition tree on its configured worker devices.
+        /// Initializes a fresh assembly and solves the configured work-condition tree.
         ///
         /// @param[in] p_gc0 Optional root initial displacement vector, float64 on the runtime device.
         /// @return Accepted static states in registered step order, as supplied by the solver.
         std::vector<StaticResult> solve(const torch::Tensor &p_gc0 = {});
 
-        /// Evaluates a scalar objective's total design gradient through the owned static solver.
-        ///
-        /// @param[in] p_name Converged work-condition name from the latest solve.
-        /// @param[in] p_design Design values at the solved equilibrium.
-        /// @param[in] p_apply_design Assigns supplied design values to model parameters.
-        /// @param[in] p_objective Scalar objective of the runtime and independent displacements.
-        /// @return Total design gradient with the same shape as p_design.
-        torch::Tensor get_sensitivity(
-            const std::string &p_name, const torch::Tensor &p_design,
-            const std::function<void(const torch::Tensor &)> &p_apply_design,
-            const std::function<torch::Tensor(const AssemblyRuntime &, const torch::Tensor &)> &p_objective);
+        /// @return Analyzer using the current solver's latest converged work conditions.
+        const StaticSensitivityAnalyzer &get_sensitivity_analyzer() const noexcept
+        {
+            return this->m_sensitivity_analyzer;
+        }
 
     private:
-        AssemblyDefinition m_assembly_def;              ///< Persistent inputs for each new analysis.
-        std::shared_ptr<Assembly> m_assembly;           ///< Current model, replaced on each build or solve.
-        std::unique_ptr<StaticImplicitSolver> m_solver; ///< Solver destroyed before its model.
+        AssemblyDefinition m_assembly_def;                       ///< Persistent inputs for each new analysis.
+        std::shared_ptr<Assembly> m_assembly;                    ///< Current model, replaced on each build or solve.
+        std::unique_ptr<StaticImplicitSolver> m_solver;          ///< Solver destroyed before its model.
+        StaticSensitivityAnalyzer m_sensitivity_analyzer{*this}; ///< Static postprocessing of the latest solve.
     };
 } // namespace torchfea

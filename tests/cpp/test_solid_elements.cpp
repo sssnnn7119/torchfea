@@ -6,6 +6,8 @@
 #include "part/elements/dimension3/c3d8.h"
 #include "part/elements/materials/linear_elastic.h"
 
+#include <torch/csrc/autograd/autograd.h>
+
 #include <array>
 #include <cstdint>
 #include <numeric>
@@ -31,6 +33,32 @@ namespace
         std::to_array<double>({3., -2., 5., 77., 75., 99., 67., 2., 61., 64., 220., 12.});
     static_assert(SolidShapeProbe::make_derivatives<1>(polynomial_coefficients, polynomial_points) ==
                   polynomial_gradients);
+
+    /// Two tetrahedra sharing a face contribute once per ordered node pair, including with an offset.
+    void check_shared_face()
+    {
+        using namespace torchfea;
+        const auto nodes = torch::tensor({{0., 0., 0.}, {1., 0., 0.}, {0., 1., 0.},
+                                          {0., 0., 1.}, {0., 0., -1.}}, torch::kDouble);
+        const auto material = std::make_shared<LinearElasticDefinition>(
+            LinearElasticParameters(torch::tensor(10., torch::kDouble), torch::tensor(.25, torch::kDouble)));
+        const C3D4Definition definition({1, 2}, {{0, 1, 2, 3}, {0, 2, 1, 4}}, material);
+        constexpr int64_t offset = 6;
+        const auto runtime = definition.create_component()->build_runtimes(nodes, offset);
+        const auto direction = torch::arange(offset + nodes.numel(), nodes.options()).cos();
+        const auto displacement = (direction.sin() * .02).requires_grad_(true);
+        const auto response = runtime->get_force_and_tangent(displacement);
+        constexpr int64_t entries = (2 * 4 * 4 - 3 * 3) * 9;
+        const auto keys = response.m_indices[0] * displacement.numel() + response.m_indices[1];
+        TORCH_CHECK(keys.numel() == entries && std::get<0>(torch::_unique(keys)).numel() == entries);
+        TORCH_CHECK(response.m_indices.min().item<int64_t>() == offset);
+        const auto force = torch::autograd::grad({runtime->get_potential_energy(displacement)},
+                                                 {displacement}, {}, true, true).front();
+        const auto curvature = torch::autograd::grad({force.dot(direction)}, {displacement}).front();
+        const auto action = torch::zeros_like(displacement).index_add(
+            0, response.m_indices[0], response.m_values * direction.index_select(0, response.m_indices[1]));
+        TORCH_CHECK(torch::allclose(action, curvature, 1e-10, 1e-12));
+    }
 
     /// Verifies integration geometry and STL connectivity conversion for one solid type.
     ///
@@ -125,6 +153,7 @@ namespace
 /// @return Zero after all checks succeed.
 int main()
 {
+    check_shared_face();
     using namespace torchfea;
     const auto tet = torch::tensor({{0., 0., 0.}, {1., 0., 0.}, {0., 1., 0.}, {0., 0., 1.}}, torch::kDouble);
     const auto wedge =

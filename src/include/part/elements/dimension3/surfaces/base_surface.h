@@ -60,7 +60,6 @@ namespace torchfea
         torch::Tensor m_det_jacobian;     ///< Reference surface area factors [face,q].
         torch::Tensor m_points;           ///< Reference integration points [face,q,xyz].
         torch::Tensor m_normals;          ///< Reference oriented area normals [face,q,xyz].
-        torch::Tensor m_tangent_indices;  ///< Part-local dense COO degree-of-freedom pairs [2,nnz], int64.
         torch::Tensor m_indices;          ///< Part-local displacement indices [face,node,xyz], int64.
 
         /// Prepares standalone reference interpolation and integration geometry.

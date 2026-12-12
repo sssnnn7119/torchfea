@@ -25,6 +25,14 @@ namespace torchfea
         class FeaInp;
     }
 
+    /// Global residual and COO tangent of the same configuration.
+    struct System
+    {
+        torch::Tensor m_force;   ///< Flat equilibrium residual.
+        torch::Tensor m_indices; ///< Row and column indices [2,nnz].
+        torch::Tensor m_values;  ///< Tangent values [nnz].
+    };
+
     class AssemblyRuntime;
 
     /// Continuous inputs of Assembly, currently empty.
@@ -57,14 +65,6 @@ namespace torchfea
 
         /// @return Model retaining this definition or a copy of a standalone definition.
         std::shared_ptr<Assembly> create_component() const;
-    };
-
-    /// Global residual and COO tangent of the same configuration.
-    struct System
-    {
-        torch::Tensor m_force;   ///< Flat equilibrium residual.
-        torch::Tensor m_indices; ///< Row and column indices [2,nnz].
-        torch::Tensor m_values;  ///< Tangent values [nnz].
     };
 
     /// Holds resolved components and performs global assembly for its owning model.
@@ -130,6 +130,10 @@ namespace torchfea
         /// @param[in] p_name Registered reference point name.
         /// @return Resolved six-coordinate reference point.
         const ReferencePointRuntime &get_reference_point(const std::string &p_name) const;
+
+        /// @param[in] p_name Registered load in this worker's private load state.
+        /// @return Mutable load runtime for work-condition differentiation.
+        BaseLoadRuntime &get_load(const std::string &p_name) { return *this->m_loads_runtime.at(p_name); }
 
         /// Looks up a named load runtime.
         ///

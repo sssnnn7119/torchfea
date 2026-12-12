@@ -24,18 +24,21 @@ flowchart LR
     W[WorkCondition：工况目标] --> S
     A <--> S
     S --> R[StaticResult：接受状态]
-    S --> G[目标函数与设计灵敏度]
+    C --> G[StaticSensitivityAnalyzer：静力灵敏度分析]
+    R --> G
+    W --> G
 ```
 
 | 对象 | 职责 | 主要数据 |
 | --- | --- | --- |
-| `FEAController` | 管理整棵模型的生命周期 | Assembly、静力 Solver |
+| `FEAController` | 管理整棵模型的生命周期 | Assembly、静力 Solver、静力灵敏度分析器 |
 | `Part` | 描述共享参考网格 | 节点坐标、单元块、材料、节点集、曲面 |
 | `Assembly` | 构建并持有装配组件 | 根定义的只读共享指针、子本体注册表、按设备索引的 AssemblyRuntime |
 | 组件 `Runtime` | 保存所属组件的运行缓存 | 几何映射、积分数据、已解析目标、自由度索引 |
 | `AssemblyRuntime` | 建立并协调计算运行态 | 组件运行对象、全局自由度布局、约束执行顺序、组装数据 |
 | `WorkCondition` | 描述一个求解步骤的目标 | 工况名、各载荷的绝对目标参数、收敛位移 |
 | `StaticImplicitSolver` | 管理步骤关系和求解过程 | 线程设备、就绪工况、父子关系、计算结果 |
+| `StaticSensitivityAnalyzer` | 计算载荷 Jacobian 和标量目标的设计梯度 | 工况快照、载荷参数、伴随方程、计算图 |
 | `StaticResult` | 保存某一步的接受状态 | GC、是否收敛、加载进度、线性求解后端 |
 
 `FEAController` 持有装配本体的共享指针。Assembly 保活根定义，定义树为子本体提供稳定地址。Solver 按工作设备向 Assembly 请求运行态。
@@ -185,7 +188,7 @@ Controller 在每次求解开始时创建新的 Assembly，绑定直接父节点
 1. Assembly 为命名 Part 建立 PartRuntime，包括尚未放置的 Part。Part 将目标设备的参考节点传给各单元块和面单元。实体块取得材料模型构造的本构 Runtime，再构造自身的积分几何。
 2. 每个命名 Part 在该设备上只构建一次。Instance 按 Part 名从当前 AssemblyRuntime 取出已构建的快照，再计算实例姿态。多个实例引用同一个 Part 时共享这份快照。Assembly 为实例和参考点分配完整坐标区间。
 3. 各载荷、约束和边界模型利用该设备的实例、参考点和编号构造 Runtime。AssemblyRuntime 按名称保存各子对象的 `shared_ptr`，根据约束依赖顺序和边界条件完成自由度编号。
-4. 同设备的工作线程共享几何和编号，每个线程持有独立的载荷工况状态。灵敏度只在目标工况的求解设备上重建带计算图的树，完成后恢复数值快照。
+4. 同设备的工作线程共享几何和编号，每个线程持有独立的载荷工况状态。灵敏度分析在独立的 Assembly 上按需构建各目标设备的计算图，已求解的数值快照保持不变。
 
 组件的设备表和父 Runtime 指向同一份子 Runtime。组件在自身构建成功时登记快照，Assembly 在该设备完成自由度编号后登记整棵树。设备列表默认是 `{torch::kCPU}`。若某个设备构建失败，异常直接传给调用方。此前完成的设备仍可使用，失败设备上已完成的组件也保留到下一次全量构建。外部通过共享指针单独持有的快照按自身生命周期释放。
 
@@ -232,15 +235,21 @@ Runtime 按数据依赖归属。Part 参考单元与面数据由 Part 持有并�
 
 完整坐标接口 `assemble_rgc_force()` 和 `assemble_rgc_system()` 提供完整残差及切线，支持反力等后处理。独立坐标接口 `assemble_gc_force()` 和 `assemble_gc_system()` 将约束贡献逆序映射至独立分量，形成求解系统。
 
-`ForceContribution` 保存带全局索引的力项；`ForceAndTangent` 进一步保存 COO 切线项；`System` 表示全局组装结果。稀疏矩阵构造时合并重复条目。
+`ForceContribution` 保存带索引的力项，`ForceAndTangent` 还保存 COO 切线项，`System` 表示全局组装结果。
+
+构建 Runtime 时，`Element3DRuntime` 在每个实体单元块内按有序节点对去重，`PressureRuntime` 在同一载荷选中的全部曲面内去重。每个节点对对应一个按行展开的 `3×3` 切线块，`m_index_matrix_coalesce` 记录局部节点对到该块的映射。气压还按节点合并力项，`m_index_force_coalesce` 覆盖同一载荷的所有面型。不同载荷保持独立。
+
+Newton 迭代只复用索引和映射。每次求值重新计算各项贡献，用 `index_add_` 累加到新建张量中，保留自动微分关系。实例对合并后的实体切线块执行 `R K Rᵀ` 并添加实例偏移。自定义实体单元向实例返回切线时也应将每个节点对的九个分量连续排列。跨单元块、载荷和约束的剩余重复项在构造求解器 CSR 时合并。
 
 ## 5. 工况与静力求解
 
 `FEAController` 通过 `unique_ptr<StaticImplicitSolver>` 持有当前求解器。构造 Controller 时可以传入 `StaticOptions`，后续通过 `get_solver()` 配置工况，或通过 `set_solver()` 转交新的求解器。求解器借用引用在替换或 Controller 销毁前有效。
 
-`controller.solve(gc0)` 和 `controller.initialize(gc0)` 每次都从 Controller 的 AssemblyDefinition 构造完整的本体树，通过 `assembly.bind_parents()` 绑定父弱指针，然后根据当前 Solver 的设备列表创建 Runtime，调用 `solver.solve_prepared(assembly, gc0)` 执行整棵工况树。同一次求解的各工况共享本次构建的设备几何。
+`controller.initialize()` 从 AssemblyDefinition 重建完整本体树，绑定父弱指针，按当前 Solver 的设备列表创建 Runtime，返回准备好的 `Assembly &`。初始化无需注册工况，也不会执行求解。
 
-跨次求解的修改写入 `controller.get_definition()`。例如，更新网格时可复制相应的 PartDefinition，设置新的 PartParameters，再替换注册表中的只读定义指针。本体上的 `set_parameters()` 只修改当前模型的工作参数。调用 `solve()`、`initialize()` 或 `build_assembly()` 后，重新取得 Assembly、Part 和 Runtime 的借用引用。灵敏度回调通过 Controller 取得已收敛的本体，将设计变量写入其工作参数，使用该工况所在设备的运行态进行伴随计算。
+`controller.solve(gc0)` 每次都会调用一次 `initialize()`，再调用 `solver.solve_prepared(assembly, gc0)` 执行整棵工况树。直接调用 `solve()` 即可完成初始化和求解。同一次求解的各工况共享本次构建的设备几何。
+
+跨次求解的修改写入 `controller.get_definition()`。例如，更新网格时可复制相应的 PartDefinition，设置新的 PartParameters，再替换注册表中的只读定义指针。本体上的 `set_parameters()` 只修改当前模型的工作参数。调用 `solve()`、`initialize()` 或 `build_assembly()` 后，重新取得 Assembly、Part 和 Runtime 的借用引用。灵敏度回调通过传入的分析用 Assembly 写入设计参数。
 
 [`StaticImplicitSolver`](../src/include/solver/static/solver.h) 通过 `add_step()` 注册步骤。第一步从根状态开始，后续步骤默认延续前一步，也可以指定一个已注册步骤作为父步骤，形成分支加载路径。
 
@@ -255,7 +264,23 @@ Runtime 按数据依赖归属。Part 参考单元与面数据由 Part 持有并�
 
 结果按步骤注册顺序返回。每个工况通过 `solver.get_step(name).m_result` 保存本步的位移、收敛状态、加载进度和线性求解后端。达到目标时，`m_gc` 提供收敛位移；提前停止时，`m_result` 保留最后接受的增量，后代步骤标记为跳过。
 
-`SparseSolver` 负责稀疏线性系统求解与分解复用，提供自动直接求解选择、PARDISO、Eigen SparseLU 和 CG。静力求解流程与具体线性求解后端分开组织。
+### 静力迭代与回退
+
+[`StaticImplicitSolver`](../src/kernel/solver/static/solver.cpp) 的单工况流程以 Python 提交 `1bd4599` 中的 `solver/static/solver.py` 为基准。每次尝试载荷增量时，`_solve_iteration` 都从上一次接受的位移开始，清零 Newton 方向、线搜索步长和两个独立的计数器。
+
+`_solve_linear_equation` 按刚度对角项的绝对值开方做对称缩放，零缩放系数替换为 1。前一次线搜索的 `alpha < 0.1` 时，连续小步计数加一，否则清零。按表中顺序选择第一条满足的规则。
+
+| 条件 | 线性求解方法 | CG 容差 | CG 迭代上限 |
+| --- | --- | --- | --- |
+| CPU、缩放后残差的最大绝对值小于 `1e-2`，或连续小步计数大于 5 | 直接法，求解后清零连续小步计数 | — | — |
+| 连续小步计数为 1 至 5 | CG | `1e-5` | 3000 |
+| 连续小步计数为 0 | CG | `1e-3` | 1200 |
+
+第一次求解的 `alpha` 初值为 0，因此首次使用 CG 时采用 3000 次上限。CG 将 CSR 矩阵保留在计算设备上，以缩放后的上一轮 Newton 方向为初值，按残差平方范数与右端项平方范数之比判断收敛。达到上限后返回当前近似解，交给线搜索。直接法在 CPU 上执行，x86 优先使用 PARDISO，不可用或失败时回退到 Eigen SparseLU，其他架构使用 Eigen SparseLU。
+
+`_line_search` 从 `alpha = 1` 开始。势能非有限、未满足充分下降条件或位移增量超过 `m_maximum_step_length` 时，步长减半。步长低于 `1e-12` 时退回本轮初始位移，残差超过容差则本次增量失败。对非零步长，另一个计数器 `low_alpha` 在 `alpha < 0.1` 时加一，否则减五且下限为零。计数超过 10 时放弃本次增量。
+
+`_solve_with_cutback` 在失败时恢复最后接受的载荷和位移。默认将失败增量减半，成功后将增量放大至 1.5 倍，并限制在剩余加载范围内。一个工况内失败次数累计达到 12 次或当前失败增量已达到最小值 `1e-4` 时停止重试。
 
 ### 工作线程与工况调度
 
@@ -275,20 +300,61 @@ Runtime 按数据依赖归属。Part 参考单元与面数据由 Part 持有并�
 
 组件参数结构体中的 Tensor 字段 `p` 是连续模型输入和灵敏度求导的统一入口。几何、材料和放置通过 `set_parameters()` 保存输入，再按依赖关系刷新 Runtime；工况中的载荷输入经插值后直接更新载荷 Runtime。数值求值使用 Runtime 副本，参数复制和缓存构建保留自动微分关系，Newton 迭代在关闭梯度记录的环境中计算平衡位移。
 
-Controller 的 `get_sensitivity(step_name, design, apply_design, objective)` 先恢复指定工况，在收敛位移处分解刚度矩阵 K。随后求解器复制设计值与位移并开启梯度，调用 `apply_design(design)` 将设计量写入模型参数，再更新 Runtime。目标函数接收 Runtime 和 GC，返回依赖 GC 的标量 J。
+静力平衡收敛后，通过 `controller.get_sensitivity_analyzer()` 获取 [StaticSensitivityAnalyzer](../src/include/solver/static/sensitivity_analyzer.h)。所有入口均要求给出至少一个已收敛的工况名。不同分支可同时选取。重新初始化、替换求解器或重建已求解的设备 Runtime 后，需要重新求解。
 
-沿用旧版伴随计算，令 R 为平衡残差，p 为设计量。目标函数的第一次反传给出直接项和位移偏导，第二次反传计算残差对设计量的贡献。
+| 方法 | 返回值 |
+| --- | --- |
+| `get_jacobian(steps, loads)` | 按工况名、载荷名索引的位移 Jacobian，形状为 `[n_gc, n_load_parameters]`。省略载荷名时计算全部载荷 |
+| `get_sensitivity(steps, design, apply_design, objective)` | 联合标量目标对设计张量的总导数 |
+| `get_jacobian_sensitivity(steps, loads, design, apply_design, objective)` | 联合目标允许依赖指定载荷的 Jacobian。载荷列表为空时仅计算普通灵敏度 |
 
-```text
-K W = −∂J/∂gc
-dJ/dp = ∂J/∂p + Wᵀ ∂R/∂p
+分析器从本次求解的定义构造独立 Assembly。它将输入设计张量复制为可求导的 CPU 叶子，调用一次 `apply_design(assembly, design)`，再按所选工况的执行设备建立 Runtime。回调在传入的 Assembly 上设置几何、材料或放置参数，设计值须对应已求解的平衡点。若绕过 Controller 直接修改了工作参数，回调也要重现这些修改。
+
+目标回调只执行一次。每个 `StaticSensitivityState` 提供本工况的 `m_runtime`、`m_gc` 和 `m_jacobian`。同设备工况共享几何，载荷各自独立。目标中的张量位于各自执行设备，跨设备组合时可将标量项转到 CPU。返回给调用方的导数均为脱离计算图的 CPU 张量。分析完成或回调抛异常后，分析器释放临时模型和稀疏分解，原有模型、载荷和收敛坐标保持不变。
+
+以下示例以原始节点坐标为设计变量，联合两个工况的位移和压力响应。工况名、Part 名和载荷名按实际模型填写。
+
+```cpp
+const auto &analyzer = controller.get_sensitivity_analyzer();
+const auto nodes = controller.get_part("mesh").get_parameters().m_nodes;
+const auto apply_design = [](Assembly &p_model, const torch::Tensor &p_nodes)
+{
+    p_model.get_part("mesh").set_parameters(PartParameters(p_nodes));
+};
+const auto jacobians = analyzer.get_jacobian({"open", "close"}, {"pressure"});
+const auto gradient = analyzer.get_jacobian_sensitivity(
+    {"open", "close"}, {"pressure"}, nodes, apply_design, [](const auto &p_states)
+    {
+        const auto &open = p_states.at("open");
+        const auto &close = p_states.at("close");
+        return (close.m_gc.cpu() - open.m_gc.cpu()).square().sum()
+             + close.m_jacobian.at("pressure").square().sum().cpu();
+    });
 ```
 
-每次灵敏度调用结束后释放刚度分解，以普通设计值恢复模型和当前工况。调用方可以直接传入 CPU 参数查询返回的 Tensor。
+### 伴随计算
 
-若优化器使用独立设计变量 `x`，则通过可微映射 `p(x)` 构造组件参数，并沿参数与 Runtime 的计算图取得 `dJ/dx`。参数字段统一为 Tensor 和统一更新入口属于数据组织调整，伴随方程及求导方法沿用旧实现。
+[静力灵敏度实现](../src/kernel/solver/static/sensitivity_analyzer.cpp) 的步骤编号与旧版 Python `src/torchfea/solver/static/solver.py` 对应。以下记约化残差为 R，广义坐标为 GC，设计变量为 x，载荷参数为 p，切线为 K = ∂R/∂GC。内置静力单元与保守载荷沿用对称切线假设。
 
-运行态保存当前应用的载荷。`solve()` 结束时各设备对应本设备最后登记且实际执行的步骤，`get_sensitivity()` 会应用指定工况的完整目标载荷。针对某一步进行后处理时，应同时使用该步 GC 和对应载荷状态。
+**载荷 Jacobian** 先施加目标工况，再按给定载荷顺序和各个载荷的参数顺序逐列计算残差的 Jacobian 向量积，得到 Rdp。随后复用或建立刚度分解，求解 `K * jacobian = -Rdp`，最后按载荷名切分各列。自定义载荷通过 `BaseLoadRuntime::enable_parameter_gradients()` 绑定独立的参数叶子。C++ 保留每个载荷自己的展平张量，逐列求导时直接选取对应分量，避免原地改写参数。
+
+**普通灵敏度** 沿用 Python `get_sensitivity` 的步骤 0–7。先在各工况的数值平衡点施加载荷、分解 K。再为设计变量与 GC 开启梯度，调用 `apply_design` 并构建可微 Runtime。目标函数的第一次反传得到直接设计梯度与位移偏导 LdU。普通目标应依赖至少一个所选工况的 GC。逐工况求解 `K * W = -LdU`，对 `Wᵀ R` 进行第二次反传，将隐式响应累加到设计梯度。
+
+**Jacobian 灵敏度** 沿用 Python `get_jacobian_sensitivity_multistep` 的步骤 0–9。先施加设计变量并构建可微 Runtime，再为各工况施加载荷、分解 K 并计算 Jacobian。将每一步的 GC 和 Jacobian 设置为独立叶子，联合目标只反传一次，得到 Ldx 和 Ldy。对每个工况分别执行以下计算。
+
+```text
+W0 = -solve(K, Ldx)
+W1 = solve(K, Ldy[:, j])
+GC_now = GC + jacobian[:, j] * (p_j - detach(p_j))
+Kdp = dK(GC_now, p) / dp_j
+wKdp += Kdp @ W1
+obj_part_y -= d(W1ᵀ R(GC_now, p)) / dp_j
+wKdpKinv = solve(K, wKdp)
+obj_part_x = (W0 + wKdpKinv)ᵀ R
+obj_total = obj_part_x + obj_part_y
+```
+
+按列计算时跳过 `sum(abs(Ldy[:, j])) < 1e-8` 的列。仅在 `sum(abs(wKdp)) > 1e-8` 时求解刚度修正项。Kdp 通过刚度 COO 系数的方向导数构造，残差项求导时保留计算图。逐工况反传 `obj_total`，直到最后一个工况才释放共享计算图。每个工况完成后释放自己的稀疏分解。
 
 ## 7. 代码布局与当前实现范围
 
@@ -301,7 +367,7 @@ dJ/dp = ∂J/∂p + Wᵀ ∂R/∂p
 | `part/elements/dimension3/` | 三维实体单元及积分规则 |
 | `part/elements/materials/` | 本构接口与具体材料 |
 | `assembly/loads/`、`assembly/constraints/`、`assembly/boundarys/` | 载荷、运动学约束与边界条件 |
-| `src/include/solver/`、`src/kernel/solver/` | 稀疏线性求解与静力求解 |
+| `src/include/solver/`、`src/kernel/solver/` | 稀疏线性求解、静力求解与静力灵敏度分析 |
 | `example/kernel/` | 直接调用内核的完整算例 |
 | `tests/cpp/` | 单元积分、耦合、组装、工况分支与灵敏度验证 |
 
@@ -325,7 +391,7 @@ dJ/dp = ∂J/∂p + Wᵀ ∂R/∂p
 | --- | --- | --- |
 | INP 与模型转换 | Part 与 Assembly 的支持组件已接入导入和导出，包括集合、Abaqus 曲面、材料分区、实例姿态和装配条件；材料支持 LinearElastic 与 NeoHookean，Solver 及工况由调用方配置 | 随内核组件扩展材料与载荷映射 |
 | 装配与静力求解 | 从 INP 导入原网格、NeoHookean、压力定义、底部固定与顶部参考点耦合，再由调用方配置静力求解器与工况，完整 CPU 算例已收敛 | 后续扩大不同设备与更多载荷的验证范围 |
-| 形状灵敏度 | 通过参考点全坐标切片取得绕 y 轴转角，原算例全部节点的 `[20723,3]` 梯度已导出 | 后续扩展多目标与多工况后处理入口 |
+| 形状灵敏度 | 通过参考点全坐标切片取得绕 y 轴转角，原算例全部节点的 `[20723,3]` 梯度已导出。支持多工况联合标量目标及载荷 Jacobian 灵敏度 | 扩展至其他载荷类型 |
 | 结果读取与后处理 | StaticResult 保存当前内存中的 reduced coordinates、收敛状态和载荷进度；Runtime 提供全位移重建和残差组装 | 提供具名工况结果查询、对应载荷状态恢复、实例节点结果和积分点物理量查询 |
 | 保存与继续计算 | 原持久化模块尚待迁移 | 迁移模型及结果保存读取、模型标识和恢复求解流程 |
 | 对外调用 | 当前 CMake 构建原生内核 | 按当前接口迁移 C API、C++ 包装和 Python ctypes；同步打包配置 |

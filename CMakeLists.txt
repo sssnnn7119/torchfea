@@ -45,6 +45,7 @@ add_library(torchfea_kernel STATIC
     src/kernel/assembly/boundarys/boundary_condition_rp.cpp
     src/kernel/assembly/boundarys/boundary_condition.cpp
     src/kernel/solver/sparse_solver.cpp
+    src/kernel/solver/static/sensitivity_analyzer.cpp
     src/kernel/solver/static/solver.cpp)
 target_compile_features(torchfea_kernel PUBLIC cxx_std_20)
 target_include_directories(torchfea_kernel PUBLIC src/include)

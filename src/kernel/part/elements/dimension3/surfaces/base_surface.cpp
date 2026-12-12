@@ -1,7 +1,5 @@
 #include "part/elements/dimension3/surfaces/base_surface.h"
 
-#include "energy_provider.h"
-
 #include <c10/util/ArrayRef.h>
 
 #include <cstddef>
@@ -48,7 +46,6 @@ namespace torchfea
         this->m_det_jacobian = area;
         this->m_points = points;
         this->m_normals = normals;
-        this->m_tangent_indices = ForceAndTangent::coo_indices(indices.flatten(1));
         this->m_indices = indices;
     }
 

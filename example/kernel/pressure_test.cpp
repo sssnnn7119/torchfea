@@ -96,7 +96,7 @@ int main(const int p_argc, char **p_argv)
     {
         const std::filesystem::path input = p_argc > 1 ? p_argv[1] : "example/models/C3D4.inp";
         const std::filesystem::path output = p_argc > 2 ? p_argv[2] : "build/example/output/pressure_test";
-        const torch::Device device(p_argc > 3 ? p_argv[3] : "cuda");
+        const torch::Device device(p_argc > 3 ? p_argv[3] : "cpu");
         std::filesystem::create_directories(output);
         enable_logging(LogLevel::info, output / "pressure_test.log", LogLevel::debug);
         std::cout << "Reading " << input << std::endl;
@@ -143,13 +143,17 @@ int main(const int p_argc, char **p_argv)
         std::cout << "Computing rotation sensitivity to all node coordinates..." << std::endl;
         auto &part = controller->get_part("final_model");
         const auto design = part.get_parameters().m_nodes;
-        /// Assigns reference coordinates for the adjoint evaluation and subsequent numeric restoration.
+        /// @param[in,out] p_assembly Independent assembly used for the design graph.
         /// @param[in] p_nodes Coordinates of the source mesh before interpolation.
-        const auto set_nodes = [&part](const torch::Tensor &p_nodes)
+        const auto set_nodes = [](Assembly &p_assembly, const torch::Tensor &p_nodes)
         {
-            part.set_parameters(PartParameters(p_nodes));
+            p_assembly.get_part("final_model").set_parameters(PartParameters(p_nodes));
         };
-        const auto gradient = controller->get_sensitivity("pressure", design, set_nodes, reference_rotation);
+        const auto gradient = controller->get_sensitivity_analyzer().get_sensitivity(
+            {"pressure"}, design, set_nodes, [&](const auto &p_states)
+            {
+                const auto &state = p_states.at("pressure");
+                return reference_rotation(state.m_runtime, state.m_gc); });
         write_sensitivity(output / "pressure_sensitivity.csv", design, gradient);
         std::cout << "Saved displacements and sensitivities [" << gradient.size(0) << ",3] to " << output
                   << std::endl;

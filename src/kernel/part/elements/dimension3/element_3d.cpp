@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -44,7 +45,8 @@ namespace torchfea
         this->m_quadrature = {derivatives, weights};
         this->m_jacobian = jacobian;
         this->m_indices = indices;
-        this->m_tangent_indices = ForceAndTangent::coo_indices(indices.flatten(1));
+        std::tie(this->m_tangent_indices, this->m_index_matrix_coalesce) =
+            ForceAndTangent::coo_indices({nodes}, p_nodes.size(0), p_offset);
         this->m_gradients = torch::einsum("qaj,eqji->eqai", {derivatives, torch::linalg_inv(jacobian)});
         this->m_weights = det * weights;
         this->m_device = p_nodes.device();
@@ -115,12 +117,17 @@ namespace torchfea
         const auto &gradients = runtime.m_gradients;
         const auto force =
             torch::einsum("eqij,eqaj,eq->eai", {stress, gradients, runtime.m_weights}).flatten();
-        return {{runtime.m_indices.flatten(), force},
-                p_tangent ? runtime.m_tangent_indices : torch::empty({2, 0}, runtime.m_indices.options()),
-                p_tangent ? torch::einsum("eqaj,eqijkl,eqbl,eq->eaibk",
-                                          {gradients, constitutive_tangent, gradients, runtime.m_weights})
-                                .flatten()
-                          : p_rgc.slice(0, 0, 0)};
+        if (!p_tangent)
+        {
+            return {{runtime.m_indices.flatten(), force}, {}, {}};
+        }
+
+        // Adjacent elements contribute to the same 3x3 block before the instance rotates it.
+        const auto blocks = torch::einsum("eqaj,eqijkl,eqbl,eq->eabik",
+                                          {gradients, constitutive_tangent, gradients, runtime.m_weights});
+        const auto values = blocks.new_zeros({runtime.m_tangent_indices.size(1) / 9, 9})
+                                .index_add_(0, runtime.m_index_matrix_coalesce, blocks.reshape({-1, 9}));
+        return {{runtime.m_indices.flatten(), force}, runtime.m_tangent_indices, values.flatten()};
     }
 
     void Element3D::bind_parent(std::weak_ptr<const Part> p_parent)

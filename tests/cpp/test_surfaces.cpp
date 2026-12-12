@@ -165,6 +165,14 @@ namespace
         TORCH_CHECK(std::abs(energy.template item<double>() - p_energy) < 1e-10);
         const auto gradient = torch::autograd::grad({energy}, {displacement}, {}, true, true)[0];
         const auto result = pressure->get_runtime().get_force_and_tangent(displacement);
+        // Shared nodes and edges must also be merged across triangular and quadrilateral face groups.
+        TORCH_CHECK(result.m_force.m_indices.numel() == 3 * node_count);
+        TORCH_CHECK(torch::equal(result.m_force.m_indices, torch::arange(3 * node_count, torch::kLong)));
+        const auto keys = result.m_indices[0] * displacement.numel() + result.m_indices[1];
+        TORCH_CHECK(keys.numel() == std::get<0>(torch::_unique(keys)).numel());
+        const auto tangent_gradient =
+            torch::autograd::grad({result.m_values.square().sum()}, {magnitude}, {}, true).front();
+        TORCH_CHECK(torch::allclose(tangent_gradient, 2. * result.m_values.square().sum() / magnitude));
         const auto force =
             torch::zeros_like(zero).index_add(0, result.m_force.m_indices, result.m_force.m_values);
         TORCH_CHECK(torch::allclose(force, gradient, 1e-10, 1e-10));
@@ -257,6 +265,10 @@ namespace
                                     second->get_runtime().get_potential_energy(zero), 1e-12, 1e-12));
         const auto first_force = first->get_runtime().get_force(zero);
         const auto second_force = second->get_runtime().get_force(zero);
+        const auto first_system = first->get_runtime().get_force_and_tangent(zero);
+        const auto second_system = second->get_runtime().get_force_and_tangent(zero);
+        TORCH_CHECK(first_system.m_indices.size(1) == 4 * 4 * 9);
+        TORCH_CHECK(torch::equal(first_system.m_indices + 12, second_system.m_indices));
         TORCH_CHECK(first_force.m_indices.max().item<int64_t>() < 12);
         TORCH_CHECK(second_force.m_indices.min().item<int64_t>() >= 12);
         const auto local_force =

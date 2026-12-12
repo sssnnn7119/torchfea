@@ -144,11 +144,8 @@ namespace torchfea
                 auto tangent = response.m_values;
                 if (tangent.numel())
                 {
-                    tangent = torch::einsum("pi,eaibj,qj->eapbq",
-                                            {runtime.m_rotation_matrix,
-                                             tangent.reshape({block->get_num_elements(),
-                                                              block->get_num_nodes_per_element(), 3,
-                                                              block->get_num_nodes_per_element(), 3}),
+                    tangent = torch::einsum("pi,nij,qj->npq",
+                                            {runtime.m_rotation_matrix, tangent.reshape({-1, 3, 3}),
                                              runtime.m_rotation_matrix})
                                   .flatten();
                 }

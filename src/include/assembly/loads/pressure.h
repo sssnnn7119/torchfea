@@ -74,6 +74,10 @@ namespace torchfea
         torch::Tensor m_rotation_matrix;  ///< Instance reference rotation [3,3], retaining placement graphs.
         torch::Tensor m_translation;      ///< Instance reference translation [3], retaining placement graphs.
         int64_t m_offset = 0;             ///< Instance start in the full displacement vector.
+        torch::Tensor m_force_indices;          ///< Full coordinates of distinct loaded nodes.
+        torch::Tensor m_index_force_coalesce;   ///< Local [face,a] to loaded node across all face groups.
+        torch::Tensor m_tangent_indices;        ///< One 3x3 COO block per loaded node pair.
+        torch::Tensor m_index_matrix_coalesce;  ///< Local [face,a,b] to unique node-pair block.
         torch::Tensor m_pressure;  ///< Independent float64 scalar pressure on the runtime device, with graph.
 
         /// Prepares standalone pressure geometry and optional initial pressure inputs.
@@ -101,6 +105,14 @@ namespace torchfea
         ///
         /// @param[in] p_parameters Scalar floating pressure inputs; prepare geometry before applying them.
         void set_work_condition(const LoadParameters &p_parameters) override;
+
+        /// @return One independent pressure variable for this work condition's Jacobian.
+        torch::Tensor enable_parameter_gradients() override
+        {
+            const auto pressure = this->m_pressure.detach().clone().reshape({1}).requires_grad_(true);
+            this->m_pressure = pressure.reshape({});
+            return pressure;
+        }
 
         /// Updates the independent-coordinate requirements of this component.
         ///

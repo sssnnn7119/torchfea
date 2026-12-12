@@ -685,13 +685,19 @@ namespace
             auto edited = std::make_shared<torchfea::PartDefinition>(*controller.get_definition().m_parts_def.at("part"));
             edited->m_parameters = torchfea::PartParameters(nodes);
             controller.get_definition().m_parts_def.at("part") = edited;
-            const auto states = controller.initialize(gc0);
+            const auto &prepared = controller.initialize();
+            TORCH_CHECK(&prepared == &controller.get_assembly());
             TORCH_CHECK(&controller.get_assembly() != initial_model.get());
             TORCH_CHECK(&controller.get_part("part") != expected);
             TORCH_CHECK(controller.get_part("part").get_parent().lock().get() == &controller.get_assembly());
-            const auto &initialized = controller.get_assembly().get_runtime();
+            const auto &initialized = prepared.get_runtime();
             TORCH_CHECK(initialized.get_revision() == 0);
             TORCH_CHECK(torch::equal(initialized.get_part("part").m_nodes, nodes));
+            TORCH_CHECK(!controller.get_solver().get_step("root").m_gc.defined());
+            const auto prepared_model = prepared.weak_from_this();
+            const auto states = controller.solve(gc0);
+            TORCH_CHECK(prepared_model.expired());
+            TORCH_CHECK(std::as_const(controller).get_assembly().get_runtime().get_revision() == 0);
             TORCH_CHECK(states.size() == 1 && states.front().m_converged);
             TORCH_CHECK(std::as_const(controller).get_solver().get_step("root").m_gc.defined());
 
@@ -711,10 +717,10 @@ namespace
             torchfea::StaticOptions options;
             options.m_worker_devices = {torch::kCPU, torch::Device("cpu:0")};
             other_controller.set_solver(std::make_unique<torchfea::StaticImplicitSolver>(options));
+            const auto &other_prepared = other_controller.initialize();
+            TORCH_CHECK(other_prepared.get_runtime().get_revision() == 0);
+            const auto first_model = other_prepared.weak_from_this();
             other_controller.get_solver().add_step({"independent", {}, {}});
-            TORCH_CHECK(other_controller.initialize().front().m_converged);
-            TORCH_CHECK(other_controller.get_assembly().get_runtime().get_revision() == 0);
-            const std::weak_ptr<const torchfea::Assembly> first_model = other_controller.get_assembly().weak_from_this();
             TORCH_CHECK(other_controller.solve().front().m_converged);
             TORCH_CHECK(first_model.expired());
             TORCH_CHECK(other_controller.get_assembly().get_runtime().get_revision() == 0);

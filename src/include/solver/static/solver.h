@@ -11,7 +11,7 @@ namespace torchfea
     /// Newton convergence and adaptive load increments.
     struct StaticOptions
     {
-        int m_maximum_iteration = 10000;    ///< Maximum Newton iterations per trial.
+        int m_maximum_iteration = 10000;    ///< Stop when the completed Newton count exceeds this limit.
         double m_tolerance = 1e-5;          ///< Equilibrium residual tolerance.
         double m_initial_increment = 1.;    ///< Initial load fraction.
         double m_maximum_increment = 1.;    ///< Largest load fraction per trial.
@@ -21,6 +21,7 @@ namespace torchfea
         int m_maximum_cutbacks = 12;        ///< Maximum cutbacks per work condition.
         std::vector<torch::Device>
             m_worker_devices;  ///< One device per worker; empty runs one worker on CPU.
+        double m_maximum_step_length = 1e10; ///< Maximum absolute displacement update in a line search.
     };
 
     /// Solves the named work-condition tree on the configured assembly devices.
@@ -79,19 +80,6 @@ namespace torchfea
         /// @return Static results in registered step order.
         std::vector<StaticResult> solve_prepared(Assembly &p_assembly, const torch::Tensor &p_gc0);
 
-        /// Evaluates a scalar objective's total design gradient by an adjoint solve.
-        ///
-        /// @param[in,out] p_assembly Model used for the converged solve.
-        /// @param[in] p_name Converged target for the objective.
-        /// @param[in] p_design Design values at the solved equilibrium.
-        /// @param[in] p_apply_design Assigns supplied design values to model parameters.
-        /// @param[in] p_objective Scalar objective of the runtime and reduced coordinates.
-        /// @return Total design gradient including implicit equilibrium response.
-        torch::Tensor get_sensitivity(
-            Assembly &p_assembly, const std::string &p_name, const torch::Tensor &p_design,
-            const std::function<void(const torch::Tensor &)> &p_apply_design,
-            const std::function<torch::Tensor(const AssemblyRuntime &, const torch::Tensor &)> &p_objective);
-
     private:
         /// Newton progress and backend policy local to one work condition.
         struct IterationState
@@ -110,25 +98,14 @@ namespace torchfea
         std::unordered_map<torch::Device, uint64_t> m_revisions;  ///< Geometry versions at equilibrium.
         std::string m_linear_solver_backend = "not_run";          ///< Last solved step in registration order.
 
-        /// Solves one eligible step using private load and iteration state.
+        /// Retries failed load increments from the last accepted equilibrium.
         ///
         /// @param[in,out] p_runtime Worker context sharing prepared device geometry.
         /// @param[in] p_index Registered work condition.
-        /// @param[in] p_initial Root guess or accepted parent coordinates.
+        /// @param[in] p_GC Root guess or accepted parent coordinates.
         /// @return Accepted CPU equilibrium state and its execution device.
-        StaticResult _solve_step(AssemblyRuntime &p_runtime, size_t p_index, const torch::Tensor &p_initial);
-
-        /// Solves the diagonally scaled Newton system.
-        /// @param[in,out] p_state Current step iteration and backend history.
-        /// @param[in] p_K_indices Reduced COO row and column indices.
-        /// @param[in] p_K_values Reduced tangent entries.
-        /// @param[in] p_R Negative equilibrium residual.
-        /// @param[in] p_alpha0 Previous line-search multiplier.
-        /// @param[in] p_dGC0 Previous displacement direction for CG initialization.
-        /// @return Unscaled displacement correction.
-        torch::Tensor _solve_linear_equation(IterationState &p_state, const torch::Tensor &p_K_indices,
-                                             const torch::Tensor &p_K_values, const torch::Tensor &p_R,
-                                             double p_alpha0, const torch::Tensor &p_dGC0);
+        StaticResult _solve_with_cutback(AssemblyRuntime &p_runtime, size_t p_index,
+                                         const torch::Tensor &p_GC) const;
 
         /// Backtracks the Newton direction against the energy decrease and displacement bounds.
         /// @param[in] p_runtime Prepared equilibrium model.
@@ -144,9 +121,24 @@ namespace torchfea
         /// Solves equilibrium at the current load using Newton iteration and backtracking.
         ///
         /// @param[in] p_runtime Calculation runtime resolving geometry, named targets and global indices.
-        /// @param[in,out] p_state Current step iteration and backend history.
-        /// @param[in,out] p_gc Flat independent displacement vector on the runtime device, float64.
+        /// @param[in,out] p_GC Reduced displacements on the runtime device.
+        /// @param[in,out] p_state Step-local iteration count and linear solver history.
         /// @return True when the equilibrium residual satisfies the configured tolerance.
-        bool _iterate(const AssemblyRuntime &p_runtime, torch::Tensor &p_gc, IterationState &p_state);
+        bool _solve_iteration(const AssemblyRuntime &p_runtime, torch::Tensor &p_GC,
+                              IterationState &p_state) const;
+
+        /// Solves the diagonally scaled Newton system.
+        /// @param[in,out] p_state Current step iteration and backend history.
+        /// @param[in] p_K_indices Reduced COO row and column indices.
+        /// @param[in] p_K_values Reduced tangent entries.
+        /// @param[in] p_R Negative equilibrium residual.
+        /// @param[in] p_alpha0 Previous line-search multiplier.
+        /// @param[in] p_dGC0 Previous displacement direction for CG initialization.
+        /// @return Unscaled displacement correction.
+        torch::Tensor _solve_linear_equation(IterationState &p_state, const torch::Tensor &p_K_indices,
+                                             const torch::Tensor &p_K_values, const torch::Tensor &p_R,
+                                             double p_alpha0, const torch::Tensor &p_dGC0) const;
+
+        friend class StaticSensitivityAnalyzer;
     };
 }  // namespace torchfea

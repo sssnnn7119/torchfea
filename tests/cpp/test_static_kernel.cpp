@@ -3,6 +3,7 @@
 #include "part/elements/dimension3/c3d4.h"
 #include "part/elements/dimension3/surfaces/base_surface.h"
 #include "part/elements/materials/linear_elastic.h"
+#include "solver/sparse_solver.h"
 #include "solver/static/solver.h"
 
 #include <c10/util/Exception.h>
@@ -58,6 +59,253 @@ namespace
         definition.m_loads_def.emplace("p", std::make_shared<PressureDefinition>("ins", "face"));
         return definition;
     }
+
+    /// Checks CG stopping, Newton backend switches and load retries against Python 1bd4599.
+    /// @param[in] p_mesh Single tetrahedron with one free displacement.
+    /// @param[in] p_device Worker device for both the sparse system and the pressure model.
+    void check_static_solver(const PartDefinition &p_mesh, const torch::Device p_device)
+    {
+        // A warm start with a squared relative residual of 5e-5 passes only the loose CG tolerance.
+        const auto indices = torch::tensor({{0, 1}, {0, 1}}, torch::kLong).to(p_device);
+        const auto values = torch::tensor({1., 3.}, torch::kDouble).to(p_device);
+        auto cg = SparseSolver::from_coo(indices, values, 2, "cg");
+        TORCH_CHECK(cg.m_matrix.device() == values.device());
+        const auto b = torch::ones_like(values);
+        const auto x0 = torch::tensor({1., .33}, values.options());
+        check_close(cg.solve(b, x0, 1e-3, 1200), x0);
+        check_close(cg.solve(b, x0, 1e-5, 3000), b / values);
+        check_close(cg.solve(b, {}, 1e-5, 1), b * .5);
+        check_close(cg.solve(b, {}, 1e-5, 2), b / values);
+
+        const auto model = make_definition(p_mesh).create_component();
+        model->bind_parents();
+        StaticOptions options;
+        options.m_worker_devices = {p_device};
+        options.m_maximum_cutbacks = 1;
+        const auto solve = [&](const double p_pressure)
+        {
+            StaticImplicitSolver solver(options);
+            solver.add_step(step("pressure", p_pressure));
+            return solver.solve(*model).front();
+        };
+        const auto is_direct = [](const StaticResult &p_result)
+        {
+            return p_result.m_backend == "pardiso" || p_result.m_backend == "sparselu";
+        };
+
+        // The first quarter converges. The next trial at 0.625 fails and restores the quarter load.
+        options.m_initial_increment = .25;
+        options.m_maximum_iteration = 1;
+        const auto partial = solve(.06);
+        TORCH_CHECK(!partial.m_converged && partial.m_factor == .25 && is_direct(partial));
+        check_close(partial.m_gc, scalar(-0.0012523515863749279));
+        const auto &load = dynamic_cast<const PressureRuntime &>(model->get_runtime(p_device).get_load("p"));
+        check_close(load.m_pressure.cpu(), scalar(.015));
+
+        // A full Newton step leaves enough residual for the second accelerator solve to use loose CG.
+        options.m_initial_increment = 1.;
+        const auto full = solve(1.5);
+        TORCH_CHECK(!full.m_converged && (p_device.is_cpu() ? is_direct(full) : full.m_backend == "cg"));
+
+        // Python checks iter_now > maximum_iteration. Stop after solves 5, 6 and 7 to see the reset.
+        options.m_maximum_step_length = 1e-3;
+        for (const int limit : {4, 5, 6})
+        {
+            options.m_maximum_iteration = limit;
+            const auto failed = solve(.3);
+            TORCH_CHECK(!failed.m_converged && failed.m_factor == 0.);
+            TORCH_CHECK((p_device.is_cpu() || limit == 5) ? is_direct(failed) : failed.m_backend == "cg");
+            check_close(failed.m_gc, scalar(0.));
+        }
+
+        // Eleven small steps reject the full load. Retry at half load, then finish from that equilibrium.
+        options.m_maximum_iteration = 10000;
+        TORCH_CHECK(!solve(.3).m_converged);
+        options.m_maximum_cutbacks = 2;
+        const auto retried = solve(.3);
+        TORCH_CHECK(retried.m_converged && retried.m_factor == 1. && is_direct(retried));
+        check_close(retried.m_gc, scalar(-0.02600564676735468));
+    }
+
+    /// Checks pressure columns and a coupled two-step objective against independent equilibrium solves.
+    void check_sensitivity_analyzer(const PartDefinition &p_mesh, const StaticOptions &p_options)
+    {
+        const auto make_model = [&](const double p_E, const double p_delta)
+        {
+            auto mesh = p_mesh;
+            const auto &block = *mesh.m_elements_def.at("block");
+            const auto law = std::make_shared<LinearElasticDefinition>(LinearElasticParameters(scalar(p_E), scalar(.25)));
+            mesh.m_elements_def.at("block") =
+                std::make_shared<C3D4Definition>(block.m_element_labels, block.m_elems, law);
+            mesh.m_surfaces["double"] = {{{0}, 2}, {{0}, 2}};
+            auto definition = make_definition(mesh);
+            definition.m_loads_def.emplace("q", std::make_shared<PressureDefinition>("ins", "double"));
+            auto controller = std::make_unique<FEAController>(std::move(definition), p_options);
+            for (const auto &[name, pressure] : std::map<std::string, double>{{"a", .02}, {"b", .05}})
+            {
+                auto target = step(name, pressure + p_delta);
+                target.m_load_parameters.emplace("q", std::make_shared<PressureParameters>(scalar(.01)));
+                controller->get_solver().add_step(std::move(target));
+            }
+            for (const auto &result : controller->solve())
+            {
+                TORCH_CHECK(result.m_converged);
+            }
+            return controller;
+        };
+        const auto model = make_model(10., 0.);
+        const auto &analyzer = model->get_sensitivity_analyzer();
+        const auto &runtime = model->get_assembly().get_runtime();
+        const auto &last_load = dynamic_cast<const PressureRuntime &>(runtime.get_load("p"));
+        const auto jacobians = analyzer.get_jacobian({"b", "a"});
+        // Reference values from the Python StaticImplicitSolver on this same two-load tetrahedron.
+        check_close(jacobians.at("a").at("p"), scalar(-0.08417794232319405));
+        check_close(jacobians.at("a").at("q"), scalar(-0.1683558846463881));
+        check_close(jacobians.at("b").at("p"), scalar(-0.08482658665312563));
+        check_close(jacobians.at("b").at("q"), scalar(-0.16965317330625126));
+        const auto subset = analyzer.get_jacobian({"a"}, {"q"});
+        TORCH_CHECK(subset.size() == 1 && subset.at("a").size() == 1);
+        check_close(subset.at("a").at("q"), jacobians.at("a").at("q"));
+        constexpr double h = 1e-4;
+        const auto plus = make_model(10., h);
+        const auto minus = make_model(10., -h);
+        for (const auto &[name, loads] : jacobians)
+        {
+            const auto displacement = [&](const FEAController &p_controller)
+            {
+                return p_controller.get_solver().get_step(name).m_gc;
+            };
+            const auto difference = (displacement(*plus) - displacement(*minus)) / (2 * h);
+            TORCH_CHECK(loads.at("p").is_cpu() && !loads.at("p").requires_grad());
+            check_close(loads.at("p").select(1, 0), difference);
+            check_close(loads.at("q"), 2 * loads.at("p"));
+        }
+
+        int applications = 0;
+        const auto apply = [&](Assembly &p_model, const torch::Tensor &p_E)
+        {
+            ++applications;
+            TORCH_CHECK(p_E.requires_grad() && &p_model != &model->get_assembly());
+            auto &block = dynamic_cast<C3D4 &>(p_model.get_part("part").get_element("block"));
+            block.get_material().set_parameters(LinearElasticParameters(p_E, scalar(.25)));
+        };
+        const auto design = scalar(10.).requires_grad_(true);
+        const auto gradient = analyzer.get_jacobian_sensitivity(
+            {"b", "a"}, {"q", "p"}, design, apply, [](const auto &p_states)
+            {
+                const auto &a = p_states.at("a");
+                const auto &b = p_states.at("b");
+                TORCH_CHECK(a.m_runtime.get_part_runtime("part") == b.m_runtime.get_part_runtime("part"));
+                check_close(dynamic_cast<const PressureRuntime &>(a.m_runtime.get_load("p")).m_pressure, scalar(.02));
+                check_close(dynamic_cast<const PressureRuntime &>(b.m_runtime.get_load("p")).m_pressure, scalar(.05));
+                return (a.m_jacobian.at("p") * b.m_jacobian.at("q")).sum() + a.m_gc.sum() - b.m_gc.sum();
+            });
+        TORCH_CHECK(applications == 1 && !gradient.requires_grad() && !design.grad().defined());
+        check_close(gradient, scalar(-0.0031535516575619013));
+        const auto single = analyzer.get_sensitivity({"a"}, design, apply, [](const auto &p_states)
+        {
+            return p_states.at("a").m_gc.sum();
+        });
+        check_close(single, scalar(0.00033671176929276757));
+        const auto standard = analyzer.get_sensitivity({"a", "b"}, design, apply, [](const auto &p_states)
+        {
+            return p_states.at("a").m_gc.sum() - p_states.at("b").m_gc.sum();
+        });
+        const auto evaluate = [&](const double p_E)
+        {
+            const auto perturbed = make_model(p_E, 0.);
+            const auto jac = perturbed->get_sensitivity_analyzer().get_jacobian({"a", "b"});
+            const auto &solver = perturbed->get_solver();
+            const auto delta = solver.get_step("a").m_gc.sum() - solver.get_step("b").m_gc.sum();
+            return torch::stack({delta, delta + (jac.at("a").at("p") * jac.at("b").at("q")).sum()});
+        };
+        constexpr double dE = .001;
+        const auto difference = (evaluate(10. + dE) - evaluate(10. - dE)) / (2 * dE);
+        check_close(torch::stack({standard, gradient}), difference);
+
+        // The first backward pass must count the direct design term exactly once.
+        const auto modulus = [](const auto &p_states)
+        {
+            const auto &block = *p_states.at("a").m_runtime.get_part("part").m_elements_runtime.at("block");
+            const auto &solid = dynamic_cast<const Element3DRuntime &>(block);
+            return dynamic_cast<const LinearElasticRuntime &>(*solid.m_material_runtime).m_E;
+        };
+        const auto with_direct = analyzer.get_sensitivity({"a", "b"}, design, apply, [&](const auto &p_states)
+        {
+            return modulus(p_states) + p_states.at("a").m_gc.sum() - p_states.at("b").m_gc.sum();
+        });
+        check_close(with_direct, standard + 1.);
+
+        // Python skips W1 when the column's absolute objective gradient sums to less than 1e-8.
+        const auto negligible = analyzer.get_jacobian_sensitivity(
+            {"a"}, {"p"}, design, apply, [](const auto &p_states)
+            {
+                return 1e-9 * p_states.at("a").m_jacobian.at("p").sum();
+            });
+        TORCH_CHECK(negligible.item<double>() == 0.);
+
+        bool missing_gc = false;
+        try
+        {
+            analyzer.get_sensitivity({"a"}, design, apply, modulus);
+        }
+        catch (const c10::Error &error)
+        {
+            missing_gc = std::string(error.what()).find("displacement GC") != std::string::npos;
+        }
+        TORCH_CHECK(missing_gc);
+
+        bool failed = false;
+        try
+        {
+            analyzer.get_sensitivity({"a"}, design, apply, [](const auto &) -> torch::Tensor
+            {
+                throw std::runtime_error("objective failed");
+            });
+        }
+        catch (const std::runtime_error &)
+        {
+            failed = true;
+        }
+        TORCH_CHECK(failed && &runtime == &model->get_assembly().get_runtime());
+        check_close(last_load.m_pressure, scalar(.05));
+        TORCH_CHECK(!last_load.m_pressure.requires_grad());
+        check_close(analyzer.get_jacobian({"a"}).at("a").at("p"), jacobians.at("a").at("p"));
+        const auto expect_rejected = [&](const std::vector<std::string> &p_steps,
+                                         const std::vector<std::string> &p_loads)
+        {
+            try
+            {
+                analyzer.get_jacobian(p_steps, p_loads);
+            }
+            catch (const c10::Error &)
+            {
+                return;
+            }
+            TORCH_CHECK(false, "Invalid or stale work condition accepted.");
+        };
+        expect_rejected({}, {});
+        expect_rejected({"a", "a"}, {});
+        expect_rejected({"missing"}, {});
+        expect_rejected({"a"}, {"missing"});
+        expect_rejected({"a"}, {"p", "p"});
+        model->get_solver().add_step({"unsolved", {}, {}});
+        expect_rejected({"unsolved"}, {});
+        model->get_assembly().build_runtimes();
+        expect_rejected({"a"}, {});
+        model->initialize();
+        expect_rejected({"a"}, {});
+
+        FEAController empty(AssemblyDefinition{});
+        empty.get_solver().add_step({"idle", {}, {}});
+        TORCH_CHECK(empty.solve().front().m_converged);
+        const auto &empty_analysis = empty.get_sensitivity_analyzer();
+        TORCH_CHECK(empty_analysis.get_jacobian({"idle"}).at("idle").empty());
+        const auto zero = empty_analysis.get_sensitivity(
+            {"idle"}, design, [](Assembly &, const torch::Tensor &) {},
+            [](const auto &p_states) { return p_states.at("idle").m_gc.sum(); });
+        check_close(zero, scalar(0.));
+    }
 }  // namespace
 /// Runs the pressure model and its configured numerical checks.
 ///
@@ -95,6 +343,8 @@ int main()
     StaticOptions options;
     options.m_tolerance = 1e-12;
     options.m_initial_increment = .5;
+    check_static_solver(mesh, torch::kCPU);
+    check_sensitivity_analyzer(mesh, options);
     FEAController controller(make_definition(mesh), options);
     FEAController comparison_controller(make_definition(mesh), options);
     auto *const runtime = &controller.build_assembly().get_runtime();
@@ -185,26 +435,24 @@ int main()
         failed = true;
     }
     TORCH_CHECK(failed);
-    /// Assigns the Young modulus at the solved geometry.
-    /// @param[in] p_modulus Material design value.
-    const auto set_modulus = [&](const torch::Tensor &p_modulus)
+    const auto set_modulus = [](Assembly &p_model, const torch::Tensor &p_modulus)
     {
-        dynamic_cast<C3D4 &>(controller.get_part("part").get_element("block")).get_material().set_parameters(LinearElasticParameters(p_modulus, scalar(.25)));
-        comparison_material.set_parameters(LinearElasticParameters(p_modulus, scalar(.25)));
+        auto &solid = dynamic_cast<C3D4 &>(p_model.get_part("part").get_element("block"));
+        solid.get_material().set_parameters(LinearElasticParameters(p_modulus, scalar(.25)));
     };
-    /// Sums the independent displacements at equilibrium.
-    ///
-    /// @param[in] p_gc Reduced displacement vector.
-    /// @return Scalar displacement objective.
-    const auto displacement = [](const AssemblyRuntime &, const torch::Tensor &p_gc)
+    const auto displacement = [](const auto &p_states)
     {
-        return p_gc.sum();
+        return p_states.at("close").m_gc.sum();
     };
+    const auto &analyzer = controller.get_sensitivity_analyzer();
+    const auto &comparison_analyzer = comparison_controller.get_sensitivity_analyzer();
     std::vector<std::weak_ptr<const Runtime>> gpu_snapshots;
     if (torch::cuda::is_available())
     {
+        check_static_solver(mesh, torch::Device("cuda:0"));
         threaded_options.m_worker_devices = {torch::Device("cuda"), torch::Device("cuda:0")};
-        StaticImplicitSolver accelerator(threaded_options);
+        comparison_controller.set_solver(std::make_unique<StaticImplicitSolver>(threaded_options));
+        auto &accelerator = comparison_controller.get_solver();
         accelerator.add_step(root);
         accelerator.add_step(step("close", .04));
         accelerator.add_step(step("release", .01), "preload");
@@ -228,9 +476,22 @@ int main()
         const auto &cuda_runtime = comparison_controller.get_assembly().get_runtime(torch::Device("cuda"));
         TORCH_CHECK(part->get_shared_runtime(cuda_runtime.get_device()) ==
                     cuda_runtime.get_instance("ins").get_part_runtime());
-        const auto gpu_gradient = accelerator.get_sensitivity(assembly, "close", E, set_modulus, displacement);
+        const auto gpu_gradient = comparison_analyzer.get_sensitivity({"close"}, E, set_modulus, displacement);
         TORCH_CHECK(gpu_gradient.is_cpu());
-        check_close(gpu_gradient, controller.get_sensitivity("close", E, set_modulus, displacement));
+        check_close(gpu_gradient, analyzer.get_sensitivity({"close"}, E, set_modulus, displacement));
+        const auto gpu_jacobian = comparison_analyzer.get_jacobian({"close"}).at("close").at("p");
+        TORCH_CHECK(gpu_jacobian.is_cpu());
+        check_close(gpu_jacobian, analyzer.get_jacobian({"close"}).at("close").at("p"));
+        const auto jacobian_norm = [](const auto &p_states)
+        {
+            return p_states.at("close").m_jacobian.at("p").square().sum();
+        };
+        const auto cpu_dy = analyzer.get_jacobian_sensitivity({"close"}, {"p"}, E, set_modulus, jacobian_norm);
+        const auto gpu_dy =
+            comparison_analyzer.get_jacobian_sensitivity({"close"}, {"p"}, E, set_modulus, jacobian_norm);
+        TORCH_CHECK(gpu_dy.is_cpu());
+        check_close(cpu_dy, gpu_dy);
+        std::cout << "CUDA static sensitivity and load Jacobian checks passed.\n";
 
         // Mix CPU and available GPUs in one task pool, then inspect each prepared tree.
         threaded_options.m_worker_devices = {torch::kCPU, torch::Device("cuda:0")};
@@ -271,12 +532,13 @@ int main()
     {
         TORCH_CHECK(snapshot.expired(), "CPU solve retained a preceding GPU runtime.");
     }
-    const auto grad = controller.get_sensitivity("close", E, set_modulus, displacement);
-    const auto parallel_results = parallel.solve(assembly);
+    const auto grad = analyzer.get_sensitivity({"close"}, E, set_modulus, displacement);
+    comparison_controller.set_solver(std::make_unique<StaticImplicitSolver>(std::move(parallel)));
+    const auto parallel_results = comparison_controller.get_solver().solve(assembly);
     TORCH_CHECK(parallel_results[1].m_converged);
-    const auto parallel_gradient = parallel.get_sensitivity(assembly, "close", E, set_modulus, displacement);
+    const auto parallel_gradient = comparison_analyzer.get_sensitivity({"close"}, E, set_modulus, displacement);
     check_close(grad, parallel_gradient);
-    const auto repeated = controller.get_sensitivity("close", E, set_modulus, displacement);
+    const auto repeated = analyzer.get_sensitivity({"close"}, E, set_modulus, displacement);
     check_close(grad, repeated);
     TORCH_CHECK(!grad.requires_grad() && !results[1].m_gc.requires_grad());
     const auto backend = controller.get_solver().get_linear_solver_backend();
@@ -297,22 +559,28 @@ int main()
     check_close(grad, (plus - minus) / (2 * design_step));
     comparison_material.set_parameters(LinearElasticParameters(scalar(10.), scalar(.25)));
     const auto scale = scalar(1.1);
-    const auto place = [&](const torch::Tensor &p_scale)
+    const auto place = [&](Assembly &p_model, const torch::Tensor &p_scale)
     {
-        part->set_parameters(PartParameters(X * torch::stack({p_scale, scalar(1.), scalar(1.)})));
+        p_model.get_part("part").set_parameters(PartParameters(X * torch::stack({p_scale, scalar(1.), scalar(1.)})));
     };
     const auto reaction = [](const AssemblyRuntime &p_runtime, const torch::Tensor &p_gc)
     {
         return p_runtime.assemble_rgc_force(p_gc).reshape({-1, 3})[0][2];
     };
-    place(scale);
-    StaticImplicitSolver shape_solver(options);
+    place(assembly, scale);
+    comparison_controller.set_solver(std::make_unique<StaticImplicitSolver>(options));
+    auto &shape_solver = comparison_controller.get_solver();
     shape_solver.add_step(root);
     TORCH_CHECK(shape_solver.solve(assembly).front().m_converged);
-    const auto shape_grad = shape_solver.get_sensitivity(assembly, "preload", scale, place, reaction);
+    const auto shape_grad = comparison_analyzer.get_sensitivity(
+        {"preload"}, scale, place, [&](const auto &p_states)
+        {
+            const auto &state = p_states.at("preload");
+            return reaction(state.m_runtime, state.m_gc);
+        });
     const auto shape_value = [&](const double p_delta)
     {
-        place(scale.detach() + p_delta);
+        place(assembly, scale.detach() + p_delta);
         const auto result = shape_solver.solve(assembly).front();
         TORCH_CHECK(result.m_converged);
         return reaction(assembly.get_runtime(), result.m_gc);
@@ -339,9 +607,10 @@ int main()
     comparison_controller.get_definition().m_parts_def.at("part") = edited_part;
     auto solver = std::make_unique<StaticImplicitSolver>(options);
     solver->add_step(root);
+    const auto shape_gc = shape_solver.get_step("preload").m_gc;
     comparison_controller.set_solver(std::move(solver));
     const auto owned_result = comparison_controller.solve().front();
     TORCH_CHECK(owned_result.m_converged);
-    check_close(owned_result.m_gc, shape_solver.get_step("preload").m_gc);
+    check_close(owned_result.m_gc, shape_gc);
     std::cout << "Static equilibrium, force, tangent, branches and adjoint verified.\n";
 }

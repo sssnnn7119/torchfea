@@ -2,6 +2,10 @@
 
 #include "component.h"
 
+#include <cstdint>
+#include <utility>
+#include <vector>
+
 namespace torchfea
 {
     /// Unassembled force entries in full coordinates.
@@ -18,11 +22,14 @@ namespace torchfea
         torch::Tensor m_indices;    ///< Tangent COO coordinates [2,k].
         torch::Tensor m_values;     ///< Tangent coefficients [k].
 
-        /// Expands entity displacement indices into dense local COO tangent coordinates.
+        /// Builds one row-major 3x3 COO block for each distinct ordered node pair.
         ///
-        /// @param[in] p_dofs Full component indices [entity,local degree of freedom].
-        /// @return COO coordinates for consecutive dense local tangent blocks.
-        static torch::Tensor coo_indices(const torch::Tensor &p_dofs);
+        /// @param[in] p_connectivity Element or face groups [entity,node] in evaluation order.
+        /// @param[in] p_num_nodes Number of nodes in the prepared part, including midside nodes.
+        /// @param[in] p_offset First displacement coordinate of this part or instance.
+        /// @return Unique COO indices [2,9*pairs] and a block index per local [entity,a,b].
+        static std::pair<torch::Tensor, torch::Tensor>
+        coo_indices(const std::vector<torch::Tensor> &p_connectivity, int64_t p_num_nodes, int64_t p_offset);
     };
 
     /// Provides component contributions before boundary and constraint elimination.

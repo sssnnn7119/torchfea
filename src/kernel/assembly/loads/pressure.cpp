@@ -3,6 +3,7 @@
 #include "assembly/assembly.h"
 
 #include <cstdint>
+#include <tuple>
 #include <vector>
 
 namespace torchfea
@@ -51,10 +52,26 @@ namespace torchfea
     {
         const auto &instance = p_runtime.get_instance(p_definition.m_instance_name);
         const auto rotation = instance.get_rotation_matrix();
-        this->m_surfaces_runtime = instance.get_part_runtime()->m_surfaces_runtime.at(p_definition.m_surface_name);
+        const auto part = instance.get_part_runtime();
+        this->m_surfaces_runtime = part->m_surfaces_runtime.at(p_definition.m_surface_name);
         this->m_rotation_matrix = rotation;
         this->m_translation = instance.get_translation();
         this->m_offset = p_runtime.get_rgc_slice(p_definition.m_instance_name).first;
+
+        // A single pressure can span triangles and quadrilaterals sharing the same edges.
+        std::vector<torch::Tensor> connectivity;
+        std::vector<torch::Tensor> nodes;
+        for (const auto &surface : this->m_surfaces_runtime)
+        {
+            connectivity.push_back(surface->m_connectivity);
+            nodes.push_back(surface->m_connectivity.flatten());
+        }
+        std::tie(this->m_tangent_indices, this->m_index_matrix_coalesce) =
+            ForceAndTangent::coo_indices(connectivity, part->m_nodes.size(0), this->m_offset);
+        const auto [loaded, inverse, counts] = torch::_unique2(torch::cat(nodes), true, true, false);
+        this->m_force_indices =
+            (loaded.unsqueeze(1) * 3 + torch::arange(3, loaded.options()) + this->m_offset).flatten();
+        this->m_index_force_coalesce = inverse;
         if (p_parameters.m_pressure.defined())
         {
             this->m_pressure = copy_pressure(p_parameters.m_pressure, rotation);
@@ -76,10 +93,7 @@ namespace torchfea
 
     void PressureRuntime::set_required_DoFs(torch::Tensor &p_mask) const
     {
-        for (const auto &surface : this->m_surfaces_runtime)
-        {
-            p_mask.index_fill_(0, surface->m_indices.to(p_mask.device()).flatten() + this->m_offset, true);
-        }
+        p_mask.index_fill_(0, this->m_force_indices, true);
     }
 
     torch::Tensor PressureRuntime::get_potential_energy(const torch::Tensor &p_rgc) const
@@ -143,9 +157,7 @@ namespace torchfea
 
     ForceAndTangent PressureRuntime::_evaluate(const torch::Tensor &p_rgc, const bool p_tangent) const
     {
-        std::vector<torch::Tensor> indices;
         std::vector<torch::Tensor> forces;
-        std::vector<torch::Tensor> tangent_indices;
         std::vector<torch::Tensor> tangents;
         TORCH_CHECK(this->m_pressure.defined(), "Apply the pressure work condition before assembly.");
         const auto pressure = this->m_pressure.to(p_rgc);
@@ -156,9 +168,7 @@ namespace torchfea
             const auto weights = surface.m_weights.to(p_rgc);
             const auto frame = torch::einsum("qka,fai->qfki", {shape, this->_positions(surface, p_rgc)});
             const auto cofactors = torch::cross(frame.roll({-1}, {2}), frame.roll({-2}, {2}), 3);
-            indices.push_back(surface.m_indices.to(p_rgc.device()).flatten() + this->m_offset);
-            forces.push_back(-pressure / 3. *
-                             torch::einsum("qka,qfki,q->fai", {shape, cofactors, weights}).flatten());
+            forces.push_back(torch::einsum("qka,qfki,q->fai", {shape, cofactors, weights}).reshape({-1, 3}));
             if (p_tangent)
             {
                 const auto columns = frame.reshape({-1, 3, 3});
@@ -170,15 +180,21 @@ namespace torchfea
                                                  torch::cat({-b, a, zero}, 2)},
                                                 1)
                                          .reshape({frame.size(0), frame.size(1), 3, 3, 3, 3});
-                tangent_indices.push_back(surface.m_tangent_indices.to(p_rgc.device()) + this->m_offset);
                 tangents.push_back(
-                    -pressure / 3. *
-                    torch::einsum("qka,qfkilj,qlb,q->faibj", {shape, hessian, shape, weights}).flatten());
+                    torch::einsum("qka,qfkilj,qlb,q->fabij", {shape, hessian, shape, weights}).reshape({-1, 9}));
             }
         }
-        return {{torch::cat(indices), torch::cat(forces)},
-                p_tangent ? torch::cat(tangent_indices, 1) : torch::empty({2, 0}, indices.front().options()),
-                p_tangent ? torch::cat(tangents) : p_rgc.slice(0, 0, 0)};
+
+        const auto force = p_rgc.new_zeros({this->m_force_indices.numel() / 3, 3})
+                               .index_add_(0, this->m_index_force_coalesce, torch::cat(forces));
+        const ForceContribution response{this->m_force_indices, -pressure / 3. * force.flatten()};
+        if (!p_tangent)
+        {
+            return {response, {}, {}};
+        }
+        const auto values = p_rgc.new_zeros({this->m_tangent_indices.size(1) / 9, 9})
+                                .index_add_(0, this->m_index_matrix_coalesce, torch::cat(tangents));
+        return {response, this->m_tangent_indices, -pressure / 3. * values.flatten()};
     }
 
     PressureRuntime &Pressure::get_runtime(torch::Device p_device)

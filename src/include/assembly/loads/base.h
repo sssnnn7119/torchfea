@@ -46,6 +46,14 @@ namespace torchfea
         /// @param[in] p_parameters Current interpolated load inputs, copied with their input graphs.
         virtual void set_work_condition(const LoadParameters &p_parameters) = 0;
 
+        /// Enables differentiation of this worker's current load parameters.
+        ///
+        /// @return Flat leaf tensor backing this load's parameters in Jacobian column order.
+        virtual torch::Tensor enable_parameter_gradients()
+        {
+            TORCH_CHECK(false, "This load does not implement parameter gradients for its Jacobian.");
+        }
+
         /// Interpolates absolute load parameters from the parent to the target condition.
         ///
         /// @param[in] p_start Parent's parameters, null at the root.

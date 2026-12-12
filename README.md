@@ -82,8 +82,10 @@ Default outputs are under `build/example/output/pressure_test/`:
 The CPU run converges at full pressure with a head y rotation of approximately
 `1.67711225 rad`. The example obtains the rotation through the reference point's
 full-coordinate slice, keeping the objective independent of reduced-coordinate
-ordering. The static solve runs with gradient recording disabled. The subsequent adjoint
-call binds a differentiable coordinate copy through the Part parameter setter.
+ordering. The static solve runs with gradient recording disabled.
+`controller.get_sensitivity_analyzer()` applies differentiable design inputs
+to a separate assembly and builds its runtimes before evaluating the objective.
+See the [multi-step sensitivity example](docs/ARCHITECTURE.md#6-设计变量与伴随灵敏度).
 
 ## Implemented interfaces
 
@@ -94,7 +96,7 @@ call binds a differentiable coordinate copy through the Part parameter setter.
 | Materials | LinearElastic using Green–Lagrange strain; compressible isochoric NeoHookean |
 | Assembly | Shared-part instances, reference points, rigid coupling, zero node and reference-point boundaries |
 | Loads and solving | Follower pressure, named work-condition tree, Newton iteration, line search and load cutback |
-| Sensitivity | Adjoint gradient of a scalar objective with respect to original Tensor inputs |
+| Sensitivity | Load Jacobians and adjoint gradients of scalar objectives combining displacements and Jacobians across selected work conditions |
 | INP | Four document/model conversion entry points, part and assembly import, and static job export |
 
 Given a root work condition `root`, configure the worker devices and register the step before transferring the solver to the controller:
@@ -145,9 +147,10 @@ for the remaining work around the full example.
 CTest covers seven groups: static assembly and branched solving, solid rules,
 surface integration, rigid coupling, parameter/runtime isolation, NeoHookean
 constitutive derivatives, and INP round trips and model conversion. The imported
-small pressure model also verifies the reference-point rotation sensitivity
-against a coordinate finite difference. Generated test data stays under the
-build directory.
+small pressure model verifies the reference-point rotation and load Jacobian
+sensitivities against coordinate differences for linear and quadratic tetrahedra.
+The static tests also compare a two-step, two-load objective with independent
+perturbed solves. Generated test data stays under the build directory.
 
 ```text
 src/include/             # Native declarations

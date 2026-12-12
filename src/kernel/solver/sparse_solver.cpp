@@ -579,7 +579,9 @@ namespace torchfea
         {
             throw std::invalid_argument("Expected a sparse COO or CSR tensor");
         }
-        this->m_matrix = p_matrix.detach().to_sparse_csr().cpu();
+        // CG keeps the CSR matrix on the assembly device. Direct factors live on the CPU.
+        const auto matrix = p_matrix.detach().to_sparse_csr();
+        this->m_matrix = p_backend == "cg" ? matrix : matrix.cpu();
         if (p_backend == "cg")
         {
             this->m_backend = Backend::cg;

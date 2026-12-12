@@ -42,7 +42,8 @@ namespace torchfea
         SolidQuadrature m_quadrature;     ///< Natural-coordinate integration rule for this block.
         torch::Tensor m_jacobian;         ///< Reference maps [element,q,3,3].
         torch::Tensor m_indices;          ///< Global displacement indices [element,node,3].
-        torch::Tensor m_tangent_indices;  ///< Cached full COO tangent indices [2,nnz].
+        torch::Tensor m_tangent_indices;  ///< One 3x3 COO block per connected node pair.
+        torch::Tensor m_index_matrix_coalesce; ///< Local [element,a,b] to unique node-pair block.
         torch::Tensor m_gradients;        ///< Spatial shape gradients [element,q,node,3].
         torch::Tensor m_weights;          ///< Reference-volume weights [element,q].
         std::shared_ptr<const MaterialsBaseRuntime> m_material_runtime;  ///< Independent constitutive calculations.

@@ -130,24 +130,38 @@ namespace
         {
             return p_runtime.gc_to_rgc(p_gc)[p_runtime.get_rgc_slice("rp").first + 4];
         };
-        /// Assigns reference coordinates for the adjoint evaluation and subsequent numeric restoration.
+        /// @param[in,out] p_assembly Independent assembly used for the design graph.
         /// @param[in] p_nodes Original corner coordinates before runtime interpolation.
-        const auto set_nodes = [&controller](const torch::Tensor &p_nodes)
+        const auto set_nodes = [](torchfea::Assembly &p_assembly, const torch::Tensor &p_nodes)
         {
-            controller->get_part("P").set_parameters(PartParameters(p_nodes));
+            p_assembly.get_part("P").set_parameters(PartParameters(p_nodes));
         };
         TORCH_CHECK(!results.front().m_gc.requires_grad() && !design.requires_grad());
-        const auto gradient = controller->get_sensitivity("pressure", design, set_nodes, rotation);
+        const auto gradient = controller->get_sensitivity_analyzer().get_sensitivity(
+            {"pressure"}, design, set_nodes, [&](const auto &p_states)
+            {
+                const auto &state = p_states.at("pressure");
+                return rotation(state.m_runtime, state.m_gc);
+            });
         TORCH_CHECK(!gradient.requires_grad() && !controller->get_part("P").get_nodes().requires_grad());
         TORCH_CHECK(torch::equal(controller->get_part("P").get_parameters().m_nodes, design));
         TORCH_CHECK(!controller->get_assembly().get_runtime().get_instance("ins").get_nodes().requires_grad());
         TORCH_CHECK(gradient.sizes() == design.sizes() && gradient.isfinite().all().item<bool>());
         TORCH_CHECK(gradient.abs().max().item<double>() > 1e-5);
+        const auto load = controller->get_definition().m_loads_def.begin()->first;
+        const auto &analyzer = controller->get_sensitivity_analyzer();
+        const auto jacobian_gradient = analyzer.get_jacobian_sensitivity(
+            {"hold"}, {load}, design, set_nodes, [&](const auto &p_states)
+            {
+                return p_states.at("hold").m_jacobian.at(load).square().sum();
+            });
+        TORCH_CHECK(jacobian_gradient.sizes() == design.sizes());
+        TORCH_CHECK(jacobian_gradient.abs().max().item<double>() > 1e-5);
         const auto direction = torch::arange(12, torch::kDouble).cos().reshape({4, 3});
         /// Re-solves a perturbed geometry for an independent directional-difference reference.
         ///
         /// @param[in] p_delta Signed amplitude of the coordinate perturbation.
-        /// @return Reference-point y rotation at the perturbed equilibrium.
+        /// @return Reference rotation and squared load Jacobian norm after a fresh solve.
         const auto evaluate = [&](const double p_delta)
         {
             auto edited = std::make_shared<PartDefinition>(*part_def);
@@ -155,12 +169,20 @@ namespace
             part_def = std::move(edited);
             const auto states = controller->solve();
             TORCH_CHECK(states.front().m_converged);
-            return rotation(controller->get_assembly().get_runtime(), states.front().m_gc).item<double>();
+            const auto jacobian = analyzer.get_jacobian({"hold"}, {load}).at("hold").at(load);
+            TORCH_CHECK(jacobian.size(0) == states[1].m_gc.numel() && jacobian.size(1) == 1);
+            return std::pair{rotation(controller->get_assembly().get_runtime(), states.front().m_gc).item<double>(),
+                             jacobian.square().sum().item<double>()};
         };
         constexpr double difference_step = 1e-5;
-        const auto difference =
-            (evaluate(difference_step) - evaluate(-difference_step)) / (2 * difference_step);
+        const auto high = evaluate(difference_step);
+        const auto low = evaluate(-difference_step);
+        const auto difference = (high.first - low.first) / (2 * difference_step);
+        const auto jacobian_difference = (high.second - low.second) / (2 * difference_step);
         TORCH_CHECK(std::abs((gradient * direction).sum().item<double>() - difference) < 1e-7);
+        const auto predicted = (jacobian_gradient * direction).sum().item<double>();
+        TORCH_CHECK(std::abs(predicted - jacobian_difference) < 1e-6 * (1 + std::abs(jacobian_difference)),
+                    "Jacobian sensitivity ", predicted, " vs ", jacobian_difference);
         for (const auto &replacement :
              {std::string("*Cload\nrp,1,.1\n"), std::string("*Boundary\nins.base,1,1,.1\n")})
         {

@@ -61,27 +61,19 @@ namespace torchfea
         return *this->m_assembly;
     }
 
-    std::vector<StaticResult> FEAController::initialize(const torch::Tensor &p_gc0)
+    Assembly &FEAController::initialize()
     {
-        // The caller may pass a tensor member of the previous assembly.
-        const auto gc0 = p_gc0;
         auto &assembly = this->build_assembly();
         const torch::NoGradGuard numeric_phase;
         assembly.build_runtimes(this->m_solver->get_worker_devices());
-        return this->m_solver->solve_prepared(assembly, gc0);
+        return assembly;
     }
 
     std::vector<StaticResult> FEAController::solve(const torch::Tensor &p_gc0)
     {
-        return this->initialize(p_gc0);
-    }
-
-    torch::Tensor FEAController::get_sensitivity(
-        const std::string &p_name, const torch::Tensor &p_design,
-        const std::function<void(const torch::Tensor &)> &p_apply_design,
-            const std::function<torch::Tensor(const AssemblyRuntime &, const torch::Tensor &)> &p_objective)
-    {
-        return this->m_solver->get_sensitivity(this->get_assembly(), p_name, p_design, p_apply_design,
-                                               p_objective);
+        // The caller may pass a tensor member of the previous assembly.
+        const auto gc0 = p_gc0;
+        auto &assembly = this->initialize();
+        return this->m_solver->solve_prepared(assembly, gc0);
     }
 }  // namespace torchfea
