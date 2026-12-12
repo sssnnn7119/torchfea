@@ -43,6 +43,10 @@ namespace
     void check(const torch::Tensor &p_corners, const std::vector<std::pair<int, int>> &p_edges,
                const double p_volume)
     {
+        static_assert(std::is_base_of_v<torchfea::Element3D, T>);
+        static_assert(std::is_base_of_v<torchfea::Element3DDefinition, D>);
+        static_assert(std::is_base_of_v<torchfea::Element3DParameters, typename T::Parameters>);
+        static_assert(std::is_base_of_v<torchfea::Element3DRuntime, typename T::Runtime>);
         std::vector<torch::Tensor> nodes{p_corners};
         for (const auto &[a, b] : p_edges)
         {

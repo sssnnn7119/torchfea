@@ -237,7 +237,7 @@ namespace torchfea::inp
                 for (const auto &[name, inputs] : definition.m_elements_def)
                 {
                     const auto &element = p_part.get_element(name);
-                    const auto *solid = dynamic_cast<const SolidElement *>(&element);
+                    const auto *solid = dynamic_cast<const Element3D *>(&element);
                     TORCH_CHECK(solid, "Missing supported solid element: ", name);
                     std::vector<int64_t> connectivity;
                     for (const auto &row : inputs->m_elems)

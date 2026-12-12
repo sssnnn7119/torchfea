@@ -80,7 +80,7 @@
 
 - 目录按组件归属组织，并在 `src/include/` 与 `src/kernel/` 中保持对应。`part/` 保存 Part、单元、面单元和材料，`assembly/` 保存 Assembly、AssemblyRuntime、实例、参考点和装配条件。实体单元放在 `part/elements/dimension3/`，面单元在其 `surfaces/` 子目录，本构材料在 `part/elements/materials/`。载荷、约束和边界条件分别使用 `assembly/loads/`、`assembly/constraints/` 和 `assembly/boundarys/`。同一类别的公开基类放在该目录的 `base.h`，每个具体类型使用独立的同名头文件和源文件。
 - Part 与 Assembly 共用的 `Component` 和 `EnergyProvider` 协议分别位于 `src/include/component.h`、`src/include/energy_provider.h`，对应的非内联实现放在 `src/kernel/`。
-- 单元公共基类保留维度无关的抽象协议。运动学、几何映射、积分、本构调用及其 Runtime 按单元维度归属；三维实体的共享计算放在 `SolidElement` 和 `SolidElementRuntime` 中。
+- 单元公共基类保留维度无关的抽象协议。运动学、几何映射、积分、本构调用及其 Runtime 按单元维度归属；三维实体的共享计算放在 `Element3D` 和 `Element3DRuntime` 中。
 - 参考面单元沿用 `BaseSurface`、`T3`、`T6`、`Q4`、`Q8` 分层，由 Part 持有并通过 `shared_ptr<const SurfaceRuntime>` 只读共享。通用参考几何和积分缓存归入 `SurfaceRuntime`，实例放置、全局索引偏移及接触求解状态按各自上下文维护。内部共享缓存的只读借用与外部 Tensor 查询的副本隔离分别遵循各自接口契约。
 - 模型类与共享协议按类型组织头文件，Runtime 遵循与所属模型同文件的约定。例如，`src/include/part/part.h` 的非内联实现放在 `src/kernel/part/part.cpp`。只服务于一个类的辅助类型可放在该类的 `private` 区。
 - 每个实现文件首先包含自身对应的头文件。随后依次包含项目内头文件、LibTorch 等第三方头文件和标准库头文件，各组之间留一空行。私有头文件从 `src/include/` 根目录引用，如 `#include "part/part.h"`。

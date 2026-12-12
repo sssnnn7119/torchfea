@@ -89,8 +89,8 @@ int main()
     TORCH_CHECK(shared_material);
     shared_material->build_runtimes();
     const auto &elements = shared_material->get_runtime(torch::kCPU).m_elements_runtime;
-    const auto &first = dynamic_cast<const SolidElementRuntime &>(*elements.at("0"));
-    const auto &second = dynamic_cast<const SolidElementRuntime &>(*elements.at("1"));
+    const auto &first = dynamic_cast<const Element3DRuntime &>(*elements.at("0"));
+    const auto &second = dynamic_cast<const Element3DRuntime &>(*elements.at("1"));
     TORCH_CHECK(first.m_material_runtime != second.m_material_runtime);
     StaticOptions options;
     options.m_tolerance = 1e-12;

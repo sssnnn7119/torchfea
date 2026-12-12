@@ -12,7 +12,7 @@ namespace torchfea
     class C3D4;
 
     /// Continuous inputs of C3D4, currently empty.
-    struct C3D4Parameters final : SolidElementParameters
+    struct C3D4Parameters final : Element3DParameters
     {
         using Model = C3D4; ///< Model accepting these inputs.
 
@@ -24,29 +24,29 @@ namespace torchfea
     };
 
     /// Connectivity and material inputs for a C3D4 solid block.
-    struct C3D4Definition final : SolidElementDefinition, std::enable_shared_from_this<C3D4Definition>
+    struct C3D4Definition final : Element3DDefinition, std::enable_shared_from_this<C3D4Definition>
     {
         using Model = C3D4; ///< Model created by this definition.
 
         C3D4Parameters m_parameters; ///< Initial C3D4 inputs.
 
-        using SolidElementDefinition::SolidElementDefinition;
+        using Element3DDefinition::Element3DDefinition;
 
         /// @return Model retaining this definition or a copy of a standalone definition.
         std::shared_ptr<BaseElement> create_component() const override;
     };
 
     /// Prepared integration data for C3D4.
-    class C3D4Runtime final : public SolidElementRuntime
+    class C3D4Runtime final : public Element3DRuntime
     {
     public:
         using Model = C3D4; ///< Model preparing this snapshot.
 
-        using SolidElementRuntime::SolidElementRuntime;
+        using Element3DRuntime::Element3DRuntime;
     };
 
     /// Isoparametric 4-node solid with the TorchFEA reference quadrature.
-    class C3D4 final : public SolidElement
+    class C3D4 final : public Element3D
     {
     public:
         using Model = C3D4; ///< Concrete model.
@@ -103,7 +103,8 @@ namespace torchfea
         std::shared_ptr<const BaseElementRuntime> build_runtimes(const torch::Tensor &p_nodes, int64_t p_offset) override
         {
             auto material = this->get_material().build_runtimes(p_nodes.device());
-            const auto runtime = std::make_shared<Runtime>(*this, p_nodes, p_offset, std::move(material));
+            const auto runtime = std::make_shared<Runtime>(
+                this->get_definition(), this->quadrature(), p_nodes, p_offset, std::move(material));
             this->m_runtimes.insert_or_assign(runtime->get_device(), runtime);
             return runtime;
         }
@@ -120,7 +121,7 @@ namespace torchfea
 
         /// @param[in] p_definition Topology and initial inputs retained by this model.
         explicit C3D4(std::shared_ptr<const C3D4Definition> p_definition)
-            : SolidElement(*p_definition), m_definiition(std::move(p_definition)),
+            : Element3D(*p_definition), m_definiition(std::move(p_definition)),
               m_parameters(this->m_definiition->m_parameters.detached()) {}
 
         /// @param[in] p_parameters Inputs supplied through a component reference.

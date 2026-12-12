@@ -262,14 +262,14 @@ namespace
         const auto solid = std::dynamic_pointer_cast<C3D4>(element->create_component());
         TORCH_CHECK(solid);
         TORCH_CHECK(&solid->get_definition() == block_def.get());
-        Element3DDefinition generic(element->m_element_labels, element->m_elems, material);
-        generic.m_quadrature = {solid->quadrature().m_derivatives, 2. * solid->quadrature().m_weights};
-        const auto with_quadrature = std::dynamic_pointer_cast<Element3D>(generic.create_component());
-        TORCH_CHECK(with_quadrature);
-        TORCH_CHECK(torch::equal(with_quadrature->quadrature().m_weights, generic.m_quadrature.m_weights));
-        with_quadrature->build_runtimes(nodes, 0);
+        const Element3D &block = *solid;
         solid->build_runtimes(nodes, 0);
-        TORCH_CHECK(torch::allclose(with_quadrature->get_runtime().get_weights(), 2. * solid->get_runtime().get_weights()));
+        const auto &rule = block.quadrature();
+        const SolidQuadrature doubled{rule.m_derivatives, 2. * rule.m_weights};
+        const Element3DRuntime custom(block.get_definition(), doubled, nodes, 0,
+                                      block.get_runtime().m_material_runtime);
+        TORCH_CHECK(torch::equal(custom.m_quadrature.m_weights, doubled.m_weights));
+        TORCH_CHECK(torch::allclose(custom.get_weights(), 2. * block.get_runtime().get_weights()));
         static_assert(std::is_same_v<decltype(element->create_component()), std::shared_ptr<BaseElement>>);
         static_assert(std::is_same_v<decltype(block_def->create_component()), std::shared_ptr<BaseElement>>);
         const ElementDefinition &erased = *block_def;

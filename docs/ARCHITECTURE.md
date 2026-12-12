@@ -96,7 +96,7 @@ flowchart LR
 
 独立创建 Part 时，`part_def.create_component()` 返回 `std::shared_ptr<Part>`。独立使用时，需要向上查询父节点就调用一次 `part->bind_parents()`。Controller 管理的树由 Controller 在创建 Assembly 后统一绑定。共享定义沿用原节点，栈上的定义由本体保存一份副本。Part 在构造时解析命名曲面并创建面单元，非法面号或无匹配单元的选择在此时报告。本体保活自己的定义，根节点的父指针为空。
 
-每个内置实体单元在自己的头文件中声明具体定义，例如 `C3D4Definition`。自定义单元直接继承 `BaseElement`，并为定义、参数和运行时分别继承 `ElementDefinition`、`ElementParameters` 和 `BaseElementRuntime`。定义实现工厂，本体实现面拓扑查询和运行时构建。通用三维单元的积分点导数和权重由 `Element3DDefinition::m_quadrature` 提供。
+每个内置实体单元在自己的头文件中声明具体定义，例如 `C3D4Definition`。自定义三维实体单元继承 `Element3D`，通过 `quadrature()` 提供形函数的自然坐标导数和积分权重，通过 `get_surface_nodes()` 提供面节点顺序。自定义积分规则可以保存在具体单元的定义中。点弹簧等其他类型的单元可直接继承 `BaseElement`。
 
 下面用一个四节点单元构造模型。`nodes` 是形状为 `[4, 3]` 的参考坐标，`E`、`nu` 为标量 Tensor。
 
@@ -129,7 +129,16 @@ Part 的运行数据以 `std::shared_ptr<const PartRuntime>` 持有，其中 `m_
 
 `BaseElement` 是维度无关的模型接口，提供单元定义、边界拓扑和运行态准备入口；`BaseElementRuntime` 提供准备后的单元计算接口。各维度的单元类别分别持有自己的 Parameters 和 Runtime，对应 Runtime 实现该维度的运动学与积分计算。
 
-`SolidElement` 提供三维单元的公共本体接口，所属记录分别是 `SolidElementDefinition`、`SolidElementParameters` 和 `SolidElementRuntime`。六种内置实体及用户给定积分规则的 `Element3D` 分别派生自己的四个类型。三维等参映射、积分、本构调用及切线计算共用 `SolidElementRuntime` 的实现。曲面按节点数分组后分别创建 T3、T6、Q4、Q8 的具体 Definition、本体和 Runtime。
+`Element3D` 是六种内置实体单元的公共抽象基类，负责持有材料和绑定父子关系。以 C3D4 为例，四个类型的继承关系如下。
+
+| 类别 | 继承关系 |
+| --- | --- |
+| 参数 | `ElementParameters` → `Element3DParameters` → `C3D4Parameters` |
+| 定义 | `ElementDefinition` → `Element3DDefinition` → `C3D4Definition` |
+| 运行时 | `BaseElementRuntime` → `Element3DRuntime` → `C3D4Runtime` |
+| 本体 | `BaseElement` → `Element3D` → `C3D4` |
+
+`Element3DRuntime` 接收单元定义、积分规则、参考节点、坐标偏移和材料运行时，统一执行三维等参映射、积分、本构调用及切线计算。曲面按节点数分组后分别创建 T3、T6、Q4、Q8 的具体 Definition、本体和 Runtime。
 
 单元类型固定的节点数、面数、面节点顺序、形函数系数和积分表使用 `constexpr` 常量及 STL 数组，C3D20 的三维积分表生成循环在编译期完成。实体单元在积分点处的自然坐标导数，以及 T3 / T6 / Q4 / Q8 的形函数值与自然坐标导数，也由原有多项式在编译期求值并保存为固定表。面节点查询通过只读 `std::span` 借用静态数组；运行期将预计算表复制为共享的 Tensor 规则。Part 根据 PartParameters 将参考节点复制到运行设备，并调用各块的 `BaseElement::build_runtimes`。实体块向其材料模型请求同设备的材料 Runtime，再构造积分几何。`InstanceRuntime` 将位移转入 Part 坐标系，调用共享单元 Runtime，再将力与切线转回装配坐标系并添加编号偏移，沿用旧实现的坐标变换。依赖模型节点坐标的雅可比、物理坐标梯度及体积或面积积分数据在运行期计算并保留设计灵敏度关系，原有等参映射、数值积分和本构计算公式继续沿用。
 
