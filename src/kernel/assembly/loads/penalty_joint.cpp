@@ -129,13 +129,21 @@ namespace torchfea
         }
     } // namespace
 
-    PenaltyJointRuntime::PenaltyJointRuntime(const PenaltyJointDefinition &p_definition,
-                                             const AssemblyRuntime &p_runtime)
+    void PenaltyJointRuntime::set_required_DoFs(const AssemblyRuntime &p_runtime, torch::Tensor &p_mask) const
     {
-        const auto &first = p_definition.m_rp_name1;
-        const auto &second = p_definition.m_rp_name2;
+        const auto &def = *this->m_load_def;
+        for (const auto *name : {&def.m_rp_name1, &def.m_rp_name2})
+        {
+            const auto [start, end] = p_runtime.get_reference_point(*name).get_rgc_slice();
+            p_mask.slice(0, start, end).fill_(true);
+        }
+    }
+
+    void PenaltyJointRuntime::prepare_geometry(const AssemblyRuntime &p_runtime)
+    {
+        const auto &first = this->m_load_def->m_rp_name1;
+        const auto &second = this->m_load_def->m_rp_name2;
         TORCH_CHECK(first != second, "A joint requires two different reference points.");
-        this->m_device = p_runtime.get_device();
         this->m_node1 = p_runtime.get_reference_point(first).get_node();
         this->m_node2 = p_runtime.get_reference_point(second).get_node();
         const auto local = torch::arange(6, torch::TensorOptions().dtype(torch::kLong).device(this->m_device));
@@ -143,11 +151,6 @@ namespace torchfea
             {local + p_runtime.get_rgc_slice(first).first, local + p_runtime.get_rgc_slice(second).first});
         this->m_indices_tangent =
             torch::stack({this->m_indices_force.repeat_interleave(12), this->m_indices_force.repeat({12})});
-    }
-
-    void PenaltyJointRuntime::set_required_DoFs(torch::Tensor &p_mask) const
-    {
-        p_mask.index_fill_(0, this->m_indices_force, true);
     }
 
     torch::Tensor PenaltyJointRuntime::get_potential_energy(const torch::Tensor &p_rgc) const
@@ -167,25 +170,6 @@ namespace torchfea
         return this->_evaluate(p_rgc, true);
     }
 
-    ForceAndTangent PenaltyJointRuntime::_evaluate(const torch::Tensor &p_rgc, const bool p_tangent) const
-    {
-        const auto coordinates = p_rgc.index_select(0, this->m_indices_force);
-        const auto [motion, jacobian, hessian] = this->_motion_derivatives(coordinates);
-        const auto projector = this->_projector();
-        const auto constrained = projector.matmul(motion);
-        const auto j = projector.matmul(jacobian);
-        const auto k = this->m_parameter_values[0];
-        const ForceContribution force{this->m_indices_force, -k * j.t().matmul(constrained)};
-        if (!p_tangent)
-        {
-            return {force, {}, {}};
-        }
-        // Force derivative is the negative penalty-energy Hessian.
-        const auto tangent =
-            -k * (j.t().matmul(j) + torch::einsum("a,aij->ij", {projector.t().matmul(constrained), hessian}));
-        return {force, this->m_indices_tangent, tangent.flatten()};
-    }
-
     torch::Tensor PenaltyJointRuntime::_relative_motion(const torch::Tensor &p_q1, const torch::Tensor &p_q2) const
     {
         const auto point = this->m_parameter_values.slice(0, 1, 4).to(p_q1.options());
@@ -201,6 +185,7 @@ namespace torchfea
         const auto rotation = rotation1.inverse().compose(rotation2).as_rotvec();
         return torch::cat({translation, rotation});
     }
+
     std::tuple<torch::Tensor, torch::Tensor, torch::Tensor> PenaltyJointRuntime::_motion_derivatives(
         const torch::Tensor &p_coordinates) const
     {
@@ -246,5 +231,24 @@ namespace torchfea
             torch::einsum("ab,bij->aij", {dr_dq, ddq}) + torch::einsum("abc,bi,cj->aij", {ddr_dq, dq, dq});
         return {torch::cat({translation, rotation}), torch::cat({dtranslation, drotation}),
                 torch::cat({ddtranslation, ddrotation})};
+    }
+
+    ForceAndTangent PenaltyJointRuntime::_evaluate(const torch::Tensor &p_rgc, const bool p_tangent) const
+    {
+        const auto coordinates = p_rgc.index_select(0, this->m_indices_force);
+        const auto [motion, jacobian, hessian] = this->_motion_derivatives(coordinates);
+        const auto projector = this->_projector();
+        const auto constrained = projector.matmul(motion);
+        const auto j = projector.matmul(jacobian);
+        const auto k = this->m_parameter_values[0];
+        const ForceContribution force{this->m_indices_force, -k * j.t().matmul(constrained)};
+        if (!p_tangent)
+        {
+            return {force, {}, {}};
+        }
+        // Force derivative is the negative penalty-energy Hessian.
+        const auto tangent =
+            -k * (j.t().matmul(j) + torch::einsum("a,aij->ij", {projector.t().matmul(constrained), hessian}));
+        return {force, this->m_indices_tangent, tangent.flatten()};
     }
 } // namespace torchfea

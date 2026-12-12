@@ -188,15 +188,61 @@ namespace torchfea
         this->m_device = this->m_nodes.device();
     }
 
-    void Part::set_parameters(const Parameters &p_parameters)
+    void PartRuntime::set_surface_dofs(const std::string &p_name, torch::Tensor &p_mask) const
     {
+        for (const auto &surface : this->m_surfaces_runtime.at(p_name))
+        {
+            PartRuntime::set_node_dofs(surface->m_elems, p_mask);
+        }
+    }
+
+    void PartRuntime::set_node_dofs(const std::vector<std::vector<int64_t>> &p_rows, torch::Tensor &p_mask)
+    {
+        TORCH_CHECK(p_mask.is_cpu() && p_mask.is_contiguous(), "Expected a contiguous CPU coordinate mask.");
+        const auto count = p_mask.numel() / 3;
+        auto *const active = p_mask.data_ptr<bool>();
+        for (const auto &row : p_rows)
+        {
+            for (const auto node : row)
+            {
+                TORCH_CHECK(node >= 0 && node < count, "Invalid node in mesh connectivity: ", node);
+                std::fill_n(active + 3 * node, 3, true);
+            }
+        }
+    }
+
+    std::vector<std::shared_ptr<const SurfaceRuntime>> PartRuntime::get_surfaces(const std::string &p_name) const
+    {
+        const auto &surfaces = this->m_surfaces_runtime.at(p_name);
+        return {surfaces.begin(), surfaces.end()};
+    }
+
+    void PartRuntime::prepare_geometry()
+    {
+        for (const auto &[name, element] : this->m_elements_runtime)
+        {
+            element->prepare_geometry(this->m_nodes);
+        }
+        for (const auto &[name, group] : this->m_surfaces_runtime)
+        {
+            for (const auto &surface : group)
+            {
+                surface->prepare_geometry(this->m_nodes);
+            }
+        }
+    }
+
+    void Part::set_parameters(const ComponentParameters &p_parameters)
+    {
+        const auto *parameters = dynamic_cast<const Parameters *>(&p_parameters);
+        TORCH_CHECK(parameters, "Expected PartParameters.");
         if (this->m_midpoint_edges.defined())
         {
-            TORCH_CHECK(p_parameters.m_nodes.defined() &&
-                            p_parameters.m_nodes.sizes() == this->m_definiition->m_parameters.m_nodes.sizes(),
+            TORCH_CHECK(parameters->m_nodes.defined() &&
+                            parameters->m_nodes.sizes() == this->m_definiition->m_parameters.m_nodes.sizes(),
                         "Quadratic interpolation requires the original source node count.");
         }
-        this->m_parameters = p_parameters.clone();
+        this->m_parameters = parameters->clone();
     }
 
     PartRuntime &Part::get_runtime(torch::Device p_device)
@@ -231,6 +277,34 @@ namespace torchfea
         }
     }
 
+    Part::Part(std::shared_ptr<const PartDefinition> p_definition) : m_definiition(std::move(p_definition)),
+          m_parameters(this->m_definiition->m_parameters.detached())
+    {
+        if (this->m_definiition->m_order > 1)
+        {
+            this->_convert_linear_to_quadratic_elements();
+        }
+        for (const auto &[name, block] : this->m_definiition->m_elements_def)
+        {
+            TORCH_CHECK(block, "Missing element definition: ", name);
+            if (!this->m_elements.contains(name))
+            {
+                auto element = block->create_component();
+                TORCH_CHECK(element, "Missing element model: ", name);
+                this->m_elements.emplace(name, std::move(element));
+            }
+        }
+        for (const auto &[name, selection] : this->m_definiition->m_surfaces)
+        {
+            auto faces = surface_connectivity(*this, name, selection);
+            auto &group = this->m_surfaces[name];
+            for (auto &definition : create_surface_definitions(std::move(faces)))
+            {
+                group.push_back(definition->create_component());
+            }
+        }
+    }
+
     torch::Tensor Part::get_nodes() const
     {
         const auto &nodes = this->m_parameters.m_nodes;
@@ -239,34 +313,37 @@ namespace torchfea
         return this->get_parameters().m_nodes;
     }
 
-    std::vector<std::shared_ptr<const SurfaceRuntime>> Part::get_surfaces(const std::string &p_name, const torch::Device p_device) const
-    {
-        const auto &runtime = this->get_runtime(p_device);
-        return runtime.m_surfaces_runtime.at(p_name);
-    }
-
     std::vector<std::vector<int64_t>> Part::get_surface_connectivity(const std::string &p_name) const
     {
         const auto &definition = this->get_definition();
         return surface_connectivity(*this, p_name, definition.m_surfaces.at(p_name));
     }
 
-    std::shared_ptr<const PartRuntime> Part::build_runtimes(const torch::Device p_device)
+    std::shared_ptr<PartRuntime> Part::create_runtime(const torch::Device p_device)
     {
         const auto runtime = std::make_shared<Runtime>(*this, resolve_device(p_device));
-        for (auto &[name, element] : this->m_elements)
+        for (const auto &[name, element] : this->m_elements)
         {
-            runtime->m_elements_runtime.emplace(name, element->build_runtimes(runtime->m_nodes, 0));
+            auto block = element->create_runtime(runtime->m_nodes, 0);
+            TORCH_CHECK(block && block->get_device() == runtime->get_device(), "Invalid element runtime: ", name);
+            runtime->m_elements_runtime.emplace(name, std::move(block));
         }
-        for (auto &[name, group] : this->m_surfaces)
+        for (const auto &[name, group] : this->m_surfaces)
         {
             auto &surfaces = runtime->m_surfaces_runtime[name];
-            for (auto &surface : group)
+            for (const auto &surface : group)
             {
-                surfaces.push_back(surface->build_runtimes(runtime->m_nodes));
+                surfaces.push_back(surface->create_runtime(runtime->get_device()));
             }
         }
         this->m_runtimes.insert_or_assign(runtime->get_device(), runtime);
+        return runtime;
+    }
+
+    std::shared_ptr<const PartRuntime> Part::build_runtimes(const torch::Device p_device)
+    {
+        const auto runtime = this->create_runtime(p_device);
+        runtime->prepare_geometry();
         return runtime;
     }
 
@@ -284,39 +361,6 @@ namespace torchfea
                 surface->clear_runtimes();
             }
         }
-    }
-
-    Part::Part(std::shared_ptr<const PartDefinition> p_definition) : m_definiition(std::move(p_definition)),
-          m_parameters(this->m_definiition->m_parameters.detached())
-    {
-        if (this->m_definiition->m_order > 1)
-        {
-            this->_convert_linear_to_quadratic_elements();
-        }
-        for (const auto &[name, block] : this->m_definiition->m_elements_def)
-        {
-            TORCH_CHECK(block, "Missing element definition: ", name);
-            if (!this->m_elements.contains(name))
-            {
-                this->m_elements.emplace(name, block->create_component());
-            }
-        }
-        for (const auto &[name, selection] : this->m_definiition->m_surfaces)
-        {
-            auto faces = surface_connectivity(*this, name, selection);
-            auto &group = this->m_surfaces[name];
-            for (auto &definition : create_surface_definitions(std::move(faces)))
-            {
-                group.push_back(definition->create_component());
-            }
-        }
-    }
-
-    void Part::set_parameters(const ComponentParameters &p_parameters)
-    {
-        const auto *parameters = dynamic_cast<const Parameters *>(&p_parameters);
-        TORCH_CHECK(parameters, "Expected PartParameters.");
-        this->set_parameters(*parameters);
     }
 
     void Part::_convert_linear_to_quadratic_elements()

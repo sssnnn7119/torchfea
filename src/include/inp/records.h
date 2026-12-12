@@ -119,6 +119,8 @@ namespace torchfea::inp
             return this->select_records<const T>();
         }
 
+        /// Serializes records in document order, preserving original text for unchanged records.
+        ///
         /// @return Concatenated record text in source order.
         std::string to_text() const;
 
@@ -152,7 +154,7 @@ namespace torchfea::inp
         /// Original keyword and data lines including terminators.
         std::string m_text;
 
-        /// Constructs the record from its typed Abaqus fields.
+        /// Preserves the source text of an unparsed keyword or comment for a later write.
         ///
         /// @param[in] p_keyword_name Uppercase keyword name.
         /// @param[in] p_text Original keyword and data lines including terminators.
@@ -188,7 +190,7 @@ namespace torchfea::inp
         /// Node set for this record.
         std::optional<std::string> m_node_set;
 
-        /// Constructs the record from its typed Abaqus fields.
+        /// Pairs each Abaqus node label with its coordinate row and optional node set.
         ///
         /// @param[in] p_labels Original Abaqus labels in record order.
         /// @param[in] p_coordinates Cartesian node coordinates in record order.
@@ -249,7 +251,7 @@ namespace torchfea::inp
         /// Instance qualifier for a SPRING1 endpoint outside the assembly node table.
         std::optional<std::string> m_node_instance;
 
-        /// Constructs the record from its typed Abaqus fields.
+        /// Stores the element type, original labels and connectivity of one element block.
         ///
         /// @param[in] p_element_type Element type for this record.
         /// @param[in] p_labels Original Abaqus labels in record order.
@@ -309,7 +311,7 @@ namespace torchfea::inp
         /// Instance for this record.
         std::optional<std::string> m_instance;
 
-        /// Constructs the record from its typed Abaqus fields.
+        /// Records explicit labels, nested set references or generated ranges under one name.
         ///
         /// @param[in] p_name Name in the Abaqus keyword header.
         /// @param[in] p_members Set members as labels or nested set names.
@@ -367,7 +369,7 @@ namespace torchfea::inp
     class ElementSet : public LabelSet
     {
     public:
-        /// Constructs the record with the inherited data fields.
+        /// Collects element labels using the set syntax shared with node sets.
         using LabelSet::LabelSet;
 
         /// Returns the keyword used in this record header.
@@ -415,7 +417,7 @@ namespace torchfea::inp
         /// Surface targets in source order.
         std::vector<SurfaceEntry> m_entries;
 
-        /// Constructs the record from its typed Abaqus fields.
+        /// Groups face or node selections under a surface name for loads and interactions.
         ///
         /// @param[in] p_name Name in the Abaqus keyword header.
         /// @param[in] p_surface_type Surface type for this record.
@@ -469,7 +471,7 @@ namespace torchfea::inp
         /// Thickness for this record.
         std::optional<double> m_thickness;
 
-        /// Constructs the record from its typed Abaqus fields.
+        /// Assigns a material to a set of solid elements.
         ///
         /// @param[in] p_element_set Element set for this record.
         /// @param[in] p_material Material for this record.
@@ -517,7 +519,7 @@ namespace torchfea::inp
         /// Name in the Abaqus keyword header.
         std::string m_name;
 
-        /// Constructs the record from its typed Abaqus fields.
+        /// Stores the name used to reference this keyword from other records.
         ///
         /// @param[in] p_name Name in the Abaqus keyword header.
         explicit NamedRecord(std::string p_name = "") : m_name(std::move(p_name))
@@ -550,10 +552,14 @@ namespace torchfea::inp
         /// Original closing keyword including its trailing comments. Materials close implicitly.
         std::unique_ptr<InpRecord> m_end;
 
+        /// Groups a named keyword with its nested records and optional closing keyword.
+        ///
         /// @param[in] p_name Block name.
         /// @param[in] p_end_name Closing keyword suffix, or empty for an implicitly closed block.
         explicit NamedBlock(std::string p_name, std::string_view p_end_name = {});
 
+        /// Serializes the block header, child records and closing keyword when present.
+        ///
         /// @return Opening keyword, child records and original closing record when present.
         std::string to_text() const override;
     };
@@ -562,6 +568,8 @@ namespace torchfea::inp
     class Part : public NamedBlock
     {
     public:
+        /// Groups mesh, sets, surfaces and section assignments under a named Abaqus part.
+        ///
         /// @param[in] p_name Name in the opening keyword.
         explicit Part(std::string p_name = "") : NamedBlock(std::move(p_name), "Part")
         {
@@ -580,7 +588,7 @@ namespace torchfea::inp
     class Material : public NamedBlock
     {
     public:
-        /// Constructs the record with the inherited data fields.
+        /// Groups constitutive properties under a material name.
         using NamedBlock::NamedBlock;
 
         /// Returns the keyword used in this record header.
@@ -596,6 +604,8 @@ namespace torchfea::inp
     class Assembly : public NamedBlock
     {
     public:
+        /// Creates the named assembly block that groups placements, reference nodes and constraints.
+        ///
         /// @param[in] p_name Name in the opening keyword.
         explicit Assembly(std::string p_name = "") : NamedBlock(std::move(p_name), "Assembly")
         {
@@ -620,7 +630,7 @@ namespace torchfea::inp
         /// Maximum number of increments for the step.
         int64_t m_maximum_increments;
 
-        /// Constructs the record from its typed Abaqus fields.
+        /// Opens an analysis step with its geometric nonlinearity and increment controls.
         ///
         /// @param[in] p_name Name in the Abaqus keyword header.
         /// @param[in] p_nlgeom Enable geometric nonlinearity.
@@ -665,7 +675,7 @@ namespace torchfea::inp
         /// Poisson ratio for this record.
         double m_poisson_ratio;
 
-        /// Constructs the record from its typed Abaqus fields.
+        /// Records the constants of a linear elastic material.
         ///
         /// @param[in] p_young_modulus Young modulus for this record.
         /// @param[in] p_poisson_ratio Poisson ratio for this record.
@@ -701,7 +711,7 @@ namespace torchfea::inp
         /// Material constants in Abaqus order.
         std::vector<double> m_constants;
 
-        /// Constructs the record from its typed Abaqus fields.
+        /// Records a hyperelastic law and the coefficients used to define it.
         ///
         /// @param[in] p_model Model for this record.
         /// @param[in] p_order Order for this record.
@@ -750,7 +760,7 @@ namespace torchfea::inp
         /// Value for this record.
         double m_value;
 
-        /// Constructs the record from its typed Abaqus fields.
+        /// Records the mass density of the current material.
         ///
         /// @param[in] p_value Value for this record.
         explicit Density(double p_value = 0.0) : m_value(p_value)
@@ -784,7 +794,7 @@ namespace torchfea::inp
         /// Two points on the rotation axis followed by the angle in degrees.
         std::optional<std::array<double, 7>> m_rotation;
 
-        /// Constructs the record from its typed Abaqus fields.
+        /// Places a named copy of a part in the assembly using the supplied translation and rotation.
         ///
         /// @param[in] p_name Name in the Abaqus keyword header.
         /// @param[in] p_part_name Part name for this record.
@@ -826,7 +836,9 @@ namespace torchfea::inp
         /// @return One string per data line, without line terminators.
         std::vector<std::string> get_data_lines() const override;
 
-        /// Returns the homogeneous translation and rotation matrix.
+        /// Combines the instance translation and rotation into a homogeneous placement transform.
+        ///
+        /// @return Independent CPU float64 matrix [4,4] mapping part coordinates to assembly coordinates.
         torch::Tensor get_transform_matrix() const;
     };
 
@@ -846,7 +858,7 @@ namespace torchfea::inp
         /// Maximum increment for this record.
         std::optional<double> m_maximum_increment;
 
-        /// Constructs the record from its typed Abaqus fields.
+        /// Specifies the step duration and increment limits for a static analysis.
         ///
         /// @param[in] p_initial_increment Initial increment for this record.
         /// @param[in] p_time_period Time period for this record.
@@ -898,7 +910,7 @@ namespace torchfea::inp
         /// Data entries in source order.
         std::vector<BoundaryValue> m_values;
 
-        /// Constructs the record from its typed Abaqus fields.
+        /// Groups prescribed nodal components and their values into a boundary condition block.
         ///
         /// @param[in] p_values Data entries in source order.
         explicit Boundary(std::vector<BoundaryValue> p_values = {}) : m_values(std::move(p_values))
@@ -939,7 +951,7 @@ namespace torchfea::inp
         /// Data entries in source order.
         std::vector<NodalForce> m_values;
 
-        /// Constructs the record from its typed Abaqus fields.
+        /// Associates force or moment values with individual nodal components.
         ///
         /// @param[in] p_values Data entries in source order.
         explicit ConcentratedLoad(std::vector<NodalForce> p_values = {}) : m_values(std::move(p_values))
@@ -980,7 +992,7 @@ namespace torchfea::inp
         /// Data entries in source order.
         std::vector<DistributedForce> m_values;
 
-        /// Constructs the record from its typed Abaqus fields.
+        /// Groups distributed load entries by their element or set targets.
         ///
         /// @param[in] p_values Data entries in source order.
         explicit DistributedLoad(std::vector<DistributedForce> p_values = {}) : m_values(std::move(p_values))
@@ -1005,7 +1017,7 @@ namespace torchfea::inp
     class SurfaceLoad : public DistributedLoad
     {
     public:
-        /// Constructs the record with the inherited data fields.
+        /// Uses the distributed load fields to prescribe a load on a named surface.
         using DistributedLoad::DistributedLoad;
 
         /// Returns the keyword used in this record header.
@@ -1030,7 +1042,7 @@ namespace torchfea::inp
         /// Surface for this record.
         std::string m_surface;
 
-        /// Constructs the record from its typed Abaqus fields.
+        /// Associates a reference point with the surface controlled by the coupling.
         ///
         /// @param[in] p_name Name in the Abaqus keyword header.
         /// @param[in] p_reference_node Reference node for this record.
@@ -1076,7 +1088,7 @@ namespace torchfea::inp
         /// Last dof for this record.
         int64_t m_last_dof;
 
-        /// Constructs the record from its typed Abaqus fields.
+        /// Selects the components that follow the coupling reference point.
         ///
         /// @param[in] p_first_dof First dof for this record.
         /// @param[in] p_last_dof Last dof for this record.
@@ -1115,7 +1127,7 @@ namespace torchfea::inp
         /// Second dof for this record.
         std::optional<int64_t> m_second_dof;
 
-        /// Constructs the record from its typed Abaqus fields.
+        /// Assigns a linear stiffness and any selected endpoint components to a spring element set.
         ///
         /// @param[in] p_element_set Element set for this record.
         /// @param[in] p_stiffness Stiffness for this record.
@@ -1173,7 +1185,7 @@ namespace torchfea::inp
         /// Second orientation for this record.
         std::optional<std::string> m_second_orientation;
 
-        /// Constructs the record from its typed Abaqus fields.
+        /// Selects the connector motion and optional local axes for an element set.
         ///
         /// @param[in] p_element_set Element set for this record.
         /// @param[in] p_connection_type Connection type for this record.
@@ -1236,7 +1248,7 @@ namespace torchfea::inp
         /// Additional angle for this record.
         double m_additional_angle;
 
-        /// Constructs the record from its typed Abaqus fields.
+        /// Defines a local frame from two directions and an optional additional rotation.
         ///
         /// @param[in] p_name Name in the Abaqus keyword header.
         /// @param[in] p_first_axis First axis for this record.
@@ -1298,7 +1310,7 @@ namespace torchfea::inp
         /// Data entries in source order.
         std::vector<MpcValue> m_values;
 
-        /// Constructs the record from its typed Abaqus fields.
+        /// Groups dependent and driving nodes by their multipoint constraint type.
         ///
         /// @param[in] p_values Data entries in source order.
         explicit MultiPointConstraint(std::vector<MpcValue> p_values = {}) : m_values(std::move(p_values))
@@ -1329,7 +1341,7 @@ namespace torchfea::inp
         /// Frequency for this record.
         std::optional<int64_t> m_frequency;
 
-        /// Constructs the record from its typed Abaqus fields.
+        /// Selects the output mode for the following variable requests.
         ///
         /// @param[in] p_output_type Output type for this record.
         /// @param[in] p_frequency Frequency for this record.
@@ -1372,7 +1384,7 @@ namespace torchfea::inp
         /// Node set for this record.
         std::optional<std::string> m_node_set;
 
-        /// Constructs the record from its typed Abaqus fields.
+        /// Requests nodal variables, optionally restricted to a named node set.
         ///
         /// @param[in] p_variables Requested output variables in file order.
         /// @param[in] p_node_set Node set for this record.
@@ -1421,7 +1433,7 @@ namespace torchfea::inp
         /// Element set for this record.
         std::optional<std::string> m_element_set;
 
-        /// Constructs the record from its typed Abaqus fields.
+        /// Requests element variables, optionally restricted to a named element set.
         ///
         /// @param[in] p_variables Requested output variables in file order.
         /// @param[in] p_element_set Element set for this record.
@@ -1464,7 +1476,7 @@ namespace torchfea::inp
     class SurfaceInteraction : public NamedRecord
     {
     public:
-        /// Constructs the record with the inherited data fields.
+        /// Names a contact property that can be assigned to one or more surface pairs.
         using NamedRecord::NamedRecord;
 
         /// Returns the keyword used in this record header.
@@ -1483,7 +1495,7 @@ namespace torchfea::inp
         /// Pressure overclosure for this record.
         std::string m_pressure_overclosure;
 
-        /// Constructs the record from its typed Abaqus fields.
+        /// Specifies the normal pressure law for the active surface interaction.
         ///
         /// @param[in] p_pressure_overclosure Pressure overclosure for this record.
         explicit SurfaceBehavior(std::string p_pressure_overclosure = "HARD")
@@ -1545,7 +1557,7 @@ namespace torchfea::inp
         /// Included contact surface pairs.
         std::vector<ContactPair> m_pairs;
 
-        /// Constructs the record from its typed Abaqus fields.
+        /// Selects the surface pairs included in general contact.
         ///
         /// @param[in] p_pairs Included contact surface pairs.
         explicit ContactInclusions(std::vector<ContactPair> p_pairs = {}) : m_pairs(std::move(p_pairs))
@@ -1586,7 +1598,7 @@ namespace torchfea::inp
         /// Interaction property assignments in source order.
         std::vector<ContactProperty> m_assignments;
 
-        /// Constructs the record from its typed Abaqus fields.
+        /// Assigns named interaction properties to the selected contact pairs.
         ///
         /// @param[in] p_assignments Interaction property assignments in source order.
         explicit ContactPropertyAssignment(std::vector<ContactProperty> p_assignments = {})

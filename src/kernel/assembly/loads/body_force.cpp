@@ -15,15 +15,23 @@ namespace torchfea
         return std::shared_ptr<BodyForce>(new BodyForce(std::move(definition)));
     }
 
-    BodyForceRuntime::BodyForceRuntime(const BodyForceDefinition &p_definition,
-                                       const BodyForceParameters &p_parameters, const AssemblyRuntime &p_runtime)
+    void BodyForceRuntime::set_required_DoFs(const AssemblyRuntime &p_runtime, torch::Tensor &p_mask) const
     {
-        this->m_device = p_runtime.get_device();
-        const auto &instance = p_runtime.get_instance(p_definition.m_instance_name);
-        const auto &block = *instance.get_part_runtime()->m_elements_runtime.at(p_definition.m_element_name);
+        const auto &def = *this->m_load_def;
+        const auto &instance = p_runtime.get_instance(def.m_instance_name);
+        const auto [start, end] = instance.get_rgc_slice();
+        auto local = p_mask.slice(0, start, end);
+        instance.get_part_runtime()->m_elements_runtime.at(def.m_element_name)->set_required_DoFs(p_runtime, local);
+    }
+
+    void BodyForceRuntime::prepare_geometry(const AssemblyRuntime &p_runtime)
+    {
+        const auto parameters = std::move(this->m_parameters);
+        const auto &instance = p_runtime.get_instance(this->m_load_def->m_instance_name);
+        const auto &block = *instance.get_part_runtime()->m_elements_runtime.at(this->m_load_def->m_element_name);
         const auto &solid = dynamic_cast<const Element3DRuntime &>(block);
         TORCH_CHECK(solid.m_quadrature.m_shape.defined(), "Body force requires volume shape functions.");
-        const auto offset = p_runtime.get_rgc_slice(p_definition.m_instance_name).first;
+        const auto offset = p_runtime.get_rgc_slice(this->m_load_def->m_instance_name).first;
         // Integrate reference volumes once and combine shared nodes before Newton iterations.
         const auto local = solid.m_indices.select(2, 0).flatten();
         const auto [first, inverse, counts] = torch::_unique2(local, true, true, false);
@@ -32,9 +40,9 @@ namespace torchfea
         const auto indices = (first.unsqueeze(1) + torch::arange(3, first.options())).flatten();
         this->m_reference = instance.get_nodes().flatten().index_select(0, indices);
         this->m_indices = indices + offset;
-        if (p_parameters.m_force_density.defined())
+        if (parameters.m_force_density.defined())
         {
-            this->set_work_condition(p_parameters);
+            this->set_work_condition(parameters);
         }
     }
 
@@ -57,11 +65,6 @@ namespace torchfea
         return std::make_shared<BodyForceParameters>(current);
     }
 
-    void BodyForceRuntime::set_required_DoFs(torch::Tensor &p_mask) const
-    {
-        p_mask.index_fill_(0, this->m_indices, true);
-    }
-
     torch::Tensor BodyForceRuntime::get_potential_energy(const torch::Tensor &p_rgc) const
     {
         const auto force = this->get_force(p_rgc);
@@ -79,6 +82,13 @@ namespace torchfea
         return {this->get_force(p_rgc), this->m_indices.new_empty({2, 0}), p_rgc.new_empty({0})};
     }
 
+    void BodyForce::set_parameters(const ComponentParameters &p_parameters)
+    {
+        const auto *parameters = dynamic_cast<const Parameters *>(&p_parameters);
+        TORCH_CHECK(parameters, "Expected BodyForceParameters.");
+        this->m_parameters = parameters->clone();
+    }
+
     BodyForceRuntime &BodyForce::get_runtime(torch::Device p_device)
     {
         return *this->m_runtimes.at(resolve_device(p_device));
@@ -92,12 +102,5 @@ namespace torchfea
     std::shared_ptr<const BodyForceRuntime> BodyForce::get_shared_runtime(torch::Device p_device) const
     {
         return this->m_runtimes.at(resolve_device(p_device));
-    }
-
-    void BodyForce::set_parameters(const ComponentParameters &p_parameters)
-    {
-        const auto *parameters = dynamic_cast<const Parameters *>(&p_parameters);
-        TORCH_CHECK(parameters, "Expected BodyForceParameters.");
-        this->set_parameters(*parameters);
     }
 } // namespace torchfea

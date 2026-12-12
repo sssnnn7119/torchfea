@@ -2,13 +2,8 @@
 
 namespace torchfea
 {
-    torch::Tensor BoundaryRuntime::get_output_dofs() const
+    BoundaryRuntime::BoundaryRuntime(const torch::Device p_device)
     {
-        return this->m_indices.clone();
-    }
-
-    void BoundaryRuntime::set_required_DoFs(torch::Tensor &p_mask) const
-    {
-        p_mask.index_fill_(0, this->get_output_dofs(), false);
+        this->m_device = resolve_device(p_device);
     }
 }  // namespace torchfea

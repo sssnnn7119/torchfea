@@ -235,12 +235,12 @@ namespace
         TORCH_CHECK(second);
         first->build_runtimes(runtime);
         second->build_runtimes(runtime);
-        const auto shared = part->get_surfaces("closed");
+        const auto shared = part->get_runtime().get_surfaces("closed");
         TORCH_CHECK(shared.size() == 1 && shared.front()->m_shape.size(2) == 3);
         TORCH_CHECK(first->get_runtime().get_surfaces().front() == shared.front());
         TORCH_CHECK(second->get_runtime().get_surfaces().front() == shared.front());
         part->build_runtimes();
-        TORCH_CHECK(part->get_surfaces("closed").front() != shared.front());
+        TORCH_CHECK(part->get_runtime().get_surfaces("closed").front() != shared.front());
 
         const auto &cache = *shared.front();
         TORCH_CHECK(cache.m_connectivity.size(0) == 4);
@@ -255,7 +255,7 @@ namespace
         const auto independent = independent_definition.create_component();
         TORCH_CHECK(independent);
         independent->build_runtimes();
-        TORCH_CHECK(independent->get_surfaces("closed").front() != shared.front());
+        TORCH_CHECK(independent->get_runtime().get_surfaces("closed").front() != shared.front());
 
         const auto zero = runtime.get_initial_gc();
         TORCH_CHECK(zero.numel() == 24);
@@ -303,7 +303,7 @@ namespace
         TORCH_CHECK(torch::allclose(runtime.get_instance("second").get_rotation_matrix(), matrix));
         part->set_parameters(PartParameters(nodes * 1.1));
         controller.get_assembly().build_runtimes();
-        const auto refreshed = part->get_surfaces("closed");
+        const auto refreshed = part->get_runtime().get_surfaces("closed");
         TORCH_CHECK(refreshed.front() != shared.front());
         TORCH_CHECK(
             torch::allclose(cache.m_nodes, nodes.index_select(0, triangles.flatten()).reshape({4, 3, 3})));
@@ -325,8 +325,8 @@ namespace
         const auto changed_part = changed_definition.create_component();
         TORCH_CHECK(changed_part);
         changed_part->build_runtimes();
-        TORCH_CHECK(changed_part->get_surfaces("closed").front() != refreshed.front());
-        TORCH_CHECK(changed_part->get_surfaces("closed").front()->m_nodes.size(0) == 1);
+        TORCH_CHECK(changed_part->get_runtime().get_surfaces("closed").front() != refreshed.front());
+        TORCH_CHECK(changed_part->get_runtime().get_surfaces("closed").front()->m_nodes.size(0) == 1);
         TORCH_CHECK(refreshed.front()->m_nodes.size(0) == 4);
     }
 }  // namespace

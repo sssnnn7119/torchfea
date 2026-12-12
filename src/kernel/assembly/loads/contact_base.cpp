@@ -457,31 +457,14 @@ namespace torchfea
         }
     } // namespace
 
-    ContactBaseRuntime::ContactBaseRuntime(const ContactBaseDefinition &p_definition,
-                                           const AssemblyRuntime &p_runtime)
-        : m_mesh_size(p_definition.m_mesh_size), m_pair_batch_size(p_definition.m_pair_batch_size)
+    ContactBaseRuntime::ContactBaseRuntime(const torch::Device p_device,
+                                           const std::shared_ptr<const ContactBaseDefinition> &p_definition)
+        : BaseLoadRuntime(p_device)
     {
-        this->m_device = p_runtime.get_device();
+        TORCH_CHECK(p_definition, "Missing contact definition.");
+        this->m_mesh_size = p_definition->m_mesh_size;
+        this->m_pair_batch_size = p_definition->m_pair_batch_size;
         TORCH_CHECK(this->m_pair_batch_size > 0 && this->m_mesh_size >= 0., "Invalid contact search controls.");
-    }
-
-    ContactBaseRuntime::Side ContactBaseRuntime::_side(const AssemblyRuntime &p_runtime,
-                                                       const std::string &p_instance, const std::string &p_surface)
-    {
-        const auto &instance = p_runtime.get_instance(p_instance);
-        return {instance.get_nodes(), p_runtime.get_rgc_slice(p_instance).first,
-                instance.get_part_runtime()->m_surfaces_runtime.at(p_surface)};
-    }
-
-    void ContactBaseRuntime::set_required_DoFs(torch::Tensor &p_mask) const
-    {
-        for (const auto *side : {&this->m_first, &this->m_second})
-        {
-            for (const auto &group : side->m_surfaces_runtime)
-            {
-                p_mask.index_fill_(0, group->m_indices.flatten() + side->m_offset, true);
-            }
-        }
     }
 
     torch::Tensor ContactBaseRuntime::get_potential_energy(const torch::Tensor &p_rgc) const
@@ -499,6 +482,14 @@ namespace torchfea
     ForceAndTangent ContactBaseRuntime::get_force_and_tangent(const torch::Tensor &p_rgc) const
     {
         return this->_evaluate(p_rgc, true, nullptr);
+    }
+
+    ContactBaseRuntime::Side ContactBaseRuntime::_side(const AssemblyRuntime &p_runtime,
+                                                       const std::string &p_instance, const std::string &p_surface)
+    {
+        const auto &instance = p_runtime.get_instance(p_instance);
+        return {instance.get_nodes(), p_runtime.get_rgc_slice(p_instance).first,
+                instance.get_part_runtime()->get_surfaces(p_surface)};
     }
 
     ForceAndTangent ContactBaseRuntime::_evaluate(const torch::Tensor &p_rgc, const bool p_tangent,

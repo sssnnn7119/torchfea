@@ -28,21 +28,33 @@ namespace torchfea
         {
         }
 
+        /// Copies the hyperelastic constants into independent storage while preserving the gradient history.
+        ///
         /// @param[in] p_source Parameter fields to copy into independent storage.
         NeoHookeanParameters(const NeoHookeanParameters &p_source)
             : NeoHookeanParameters(p_source.m_mu, p_source.m_kappa)
         {
         }
 
+        /// Takes ownership of the source tensor handles without copying their data.
         NeoHookeanParameters(NeoHookeanParameters &&) noexcept = default;
 
+        /// Transfers the source tensor handles into this parameter record.
+        ///
+        /// @return This updated parameter record.
         NeoHookeanParameters &operator=(NeoHookeanParameters &&) noexcept = default;
 
+        /// Replaces the parameter fields with independent copies that preserve their gradient history.
+        ///
+        /// @param[in] p_source Parameter values to copy with their gradient history.
+        /// @return This updated parameter record.
         NeoHookeanParameters &operator=(const NeoHookeanParameters &p_source)
         {
             return *this = p_source.clone();
         }
 
+        /// Copies the constitutive constants to CPU without retaining the source graph.
+        ///
         /// @return Independent initial values with no autograd history.
         NeoHookeanParameters detached() const
         {
@@ -65,9 +77,13 @@ namespace torchfea
 
         NeoHookeanParameters m_parameters; ///< Initial material constants.
 
+        /// Sets the initial shear and bulk moduli for a compressible Neo-Hookean material.
+        ///
         /// @param[in] p_parameters Initial constitutive inputs.
         explicit NeoHookeanDefinition(NeoHookeanParameters p_parameters) : m_parameters(std::move(p_parameters)) {}
 
+        /// Creates the Neo-Hookean material and initializes its working constants.
+        ///
         /// @return Model retaining this definition or a copy of a standalone definition.
         std::shared_ptr<MaterialsBase> create_component() const override;
     };
@@ -111,30 +127,48 @@ namespace torchfea
         using Parameters = NeoHookeanParameters; ///< Working inputs.
         using Runtime = NeoHookeanRuntime; ///< Prepared snapshot.
 
+        /// Reads the initial material constants before any working parameter updates.
+        ///
         /// @return Borrowed persistent inputs retained by the model.
         const Definition &get_definition() const override { return *this->m_definiition; }
 
+        /// Copies the current working inputs so changes to the returned tensors do not alter the model.
+        ///
         /// @return Independent working inputs retaining autograd history.
         Parameters get_parameters() const { return this->m_parameters.clone(); }
 
+        /// Copies the supplied parameters for the next runtime build. Existing runtimes keep their values.
+        ///
         /// @param[in] p_parameters Working inputs copied with their autograd history.
-        void set_parameters(const Parameters &p_parameters) { this->m_parameters = p_parameters.clone(); }
+        /// @throws c10::Error If the record does not match this model's Parameters type.
+        void set_parameters(const ComponentParameters &p_parameters) override;
 
+        /// Looks up the material constants already prepared on the requested device.
+        ///
         /// @param[in] p_device Prepared calculation device.
-        /// @return Mutable concrete snapshot.
+        /// @return Mutable runtime borrowed until the device slot is cleared or replaced.
+        /// @throws std::out_of_range If this device has no prepared runtime.
         Runtime &get_runtime(torch::Device p_device = torch::kCPU) override;
 
+        /// Looks up the material constants already prepared on the requested device.
+        ///
         /// @param[in] p_device Prepared calculation device.
-        /// @return Read-only concrete snapshot.
+        /// @return Read-only runtime borrowed until the device slot is cleared or replaced.
+        /// @throws std::out_of_range If this device has no prepared runtime.
         const Runtime &get_runtime(torch::Device p_device = torch::kCPU) const override;
 
+        /// Retains the prepared material constants across later runtime rebuilds.
+        ///
         /// @param[in] p_device Prepared calculation device.
         /// @return Shared snapshot retained across subsequent builds.
+        /// @throws std::out_of_range If this device has no prepared runtime.
         std::shared_ptr<const Runtime> get_shared_runtime(torch::Device p_device = torch::kCPU) const;
 
         /// Releases the prepared snapshots of this model.
         void clear_runtimes() override { this->m_runtimes.clear(); }
 
+        /// Prepares the hyperelastic constants on the requested device for constitutive evaluation.
+        ///
         /// @param[in] p_device Calculation device for the material inputs.
         /// @return Prepared constitutive runtime shared with the owning element.
         std::shared_ptr<const MaterialsBaseRuntime> build_runtimes(torch::Device p_device = torch::kCPU) override
@@ -149,13 +183,12 @@ namespace torchfea
         NeoHookeanParameters m_parameters; ///< Independent working inputs.
         std::unordered_map<torch::Device, std::shared_ptr<NeoHookeanRuntime>> m_runtimes; ///< Snapshots by device.
 
+        /// Retains the definition and initializes the hyperelastic constants from detached parameter copies.
+        ///
         /// @param[in] p_definition Immutable inputs retained by the factory.
         explicit NeoHookean(std::shared_ptr<const NeoHookeanDefinition> p_definition)
             : m_definiition(std::move(p_definition)),
               m_parameters(this->m_definiition->m_parameters.detached()) {}
-
-        /// @param[in] p_parameters Inputs supplied through a component reference.
-        void set_parameters(const ComponentParameters &p_parameters) override;
 
         friend struct NeoHookeanDefinition;
     };

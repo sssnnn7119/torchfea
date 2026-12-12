@@ -21,12 +21,14 @@ namespace torchfea
         using Model = MaterialsBase; ///< Model interface created by this definition.
         using Parent = BaseElement; ///< Direct model owner.
 
+        /// Creates the concrete material selected by the dynamic type of this definition.
+        ///
         /// @return Model selected by this definition in a heterogeneous collection.
         virtual std::shared_ptr<MaterialsBase> create_component() const = 0;
     };
 
     /// Constitutive calculations independent of material definitions and input records.
-    class MaterialsBaseRuntime : public ComponentRuntime
+    class MaterialsBaseRuntime : public Runtime
     {
     public:
         using Model = MaterialsBase; ///< Model interface preparing this runtime.
@@ -55,19 +57,38 @@ namespace torchfea
         using Parameters = MaterialParameters; ///< Family inputs.
         using Runtime = MaterialsBaseRuntime; ///< Family runtime.
 
+        /// Allows destruction through the MaterialsBase interface.
         virtual ~MaterialsBase() = default;
 
+        /// Reads the persistent definition independently of the model's working parameters.
+        ///
         /// @return Definition of this material model.
         virtual const MaterialDefinition &get_definition() const override = 0;
 
-        /// @return Direct owner of this model.
+        /// Locates the owning element block without extending its lifetime.
+        ///
+        /// @return Weak parent reference, empty before binding or expired after the owner is released.
         std::weak_ptr<const BaseElement> get_parent() const noexcept { return this->m_parent; }
 
+        /// Records a weak link to the owning element block after the model tree is complete.
+        ///
         /// @param[in] p_parent Direct owner in the completed model tree.
         virtual void bind_parent(std::weak_ptr<const BaseElement> p_parent)
         {
             this->m_parent = std::move(p_parent);
         }
+
+        /// Accesses constitutive data through the material family interface.
+        ///
+        /// @param[in] p_device Prepared calculation device.
+        /// @return Mutable material snapshot borrowed until the device slot is cleared or replaced.
+        virtual MaterialsBaseRuntime &get_runtime(torch::Device p_device = torch::kCPU) override = 0;
+
+        /// Reads constitutive data without modifying the prepared material.
+        ///
+        /// @param[in] p_device Prepared calculation device.
+        /// @return Read-only material snapshot borrowed until the device slot is cleared or replaced.
+        virtual const MaterialsBaseRuntime &get_runtime(torch::Device p_device = torch::kCPU) const override = 0;
 
         /// Prepares constitutive calculations for one device.
         ///

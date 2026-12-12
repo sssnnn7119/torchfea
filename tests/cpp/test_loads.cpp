@@ -351,6 +351,12 @@ namespace
         const auto loaded = FEAController::load_model(p_dir / "loads.tfea", {p_device});
         const auto restored = StaticResult::load(p_dir / "loads.tres");
         auto &runtime = loaded->initialize().get_runtime(p_device);
+        // Exercise self-contact alone so solid activation cannot hide a missing surface mask.
+        auto active = torch::zeros({static_cast<int64_t>(runtime.get_num_rgc_dofs())}, torch::kBool);
+        runtime.get_load("self").set_required_DoFs(runtime, active);
+        TORCH_CHECK(active.sum().item<int64_t>() == (p_order == 1 ? 18 : 36));
+        TORCH_CHECK(active.slice(0, 0, 9).all().item<bool>() && !active.slice(0, 9, 12).any().item<bool>());
+        TORCH_CHECK(!active.slice(0, runtime.get_rgc_slice("b").first).any().item<bool>());
         const auto zero = runtime.gc_to_rgc(runtime.get_initial_gc());
         TORCH_CHECK(p_order != 1 || zero.numel() == 60);
         const auto rgc = .008 * torch::arange(zero.numel(), zero.options()).sin();

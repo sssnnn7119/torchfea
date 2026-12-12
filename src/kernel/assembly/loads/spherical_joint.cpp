@@ -14,14 +14,13 @@ namespace torchfea
         return std::shared_ptr<SphericalJoint>(new SphericalJoint(std::move(definition)));
     }
 
-    SphericalJointRuntime::SphericalJointRuntime(const SphericalJointDefinition &p_definition,
-                                                 const SphericalJointParameters &p_parameters,
-                                                 const AssemblyRuntime &p_runtime)
-        : PenaltyJointRuntime(p_definition, p_runtime)
+    void SphericalJointRuntime::prepare_geometry(const AssemblyRuntime &p_runtime)
     {
-        if (p_parameters.m_k.defined())
+        const auto parameters = std::move(this->m_parameters);
+        this->PenaltyJointRuntime::prepare_geometry(p_runtime);
+        if (parameters.m_k.defined())
         {
-            this->set_work_condition(p_parameters);
+            this->set_work_condition(parameters);
         }
     }
 
@@ -48,6 +47,13 @@ namespace torchfea
         return torch::eye(3, 6, this->m_parameter_values.options());
     }
 
+    void SphericalJoint::set_parameters(const ComponentParameters &p_parameters)
+    {
+        const auto *parameters = dynamic_cast<const Parameters *>(&p_parameters);
+        TORCH_CHECK(parameters, "Expected SphericalJointParameters.");
+        this->m_parameters = parameters->clone();
+    }
+
     SphericalJointRuntime &SphericalJoint::get_runtime(torch::Device p_device)
     {
         return *this->m_runtimes.at(resolve_device(p_device));
@@ -61,12 +67,5 @@ namespace torchfea
     std::shared_ptr<const SphericalJointRuntime> SphericalJoint::get_shared_runtime(torch::Device p_device) const
     {
         return this->m_runtimes.at(resolve_device(p_device));
-    }
-
-    void SphericalJoint::set_parameters(const ComponentParameters &p_parameters)
-    {
-        const auto *parameters = dynamic_cast<const Parameters *>(&p_parameters);
-        TORCH_CHECK(parameters, "Expected SphericalJointParameters.");
-        this->set_parameters(*parameters);
     }
 } // namespace torchfea

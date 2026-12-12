@@ -14,15 +14,21 @@ namespace torchfea
         return std::shared_ptr<Contact>(new Contact(std::move(definition)));
     }
 
-    ContactRuntime::ContactRuntime(const ContactDefinition &p_definition, const ContactParameters &p_parameters,
-                                   const AssemblyRuntime &p_runtime)
-        : ContactBaseRuntime(p_definition, p_runtime)
+    void ContactRuntime::set_required_DoFs(const AssemblyRuntime &p_runtime, torch::Tensor &p_mask) const
     {
-        this->m_first = _side(p_runtime, p_definition.m_instance_name1, p_definition.m_surface_name1);
-        this->m_second = _side(p_runtime, p_definition.m_instance_name2, p_definition.m_surface_name2);
-        if (p_parameters.m_penalty_distance_f.defined())
+        const auto &def = *this->m_load_def;
+        p_runtime.get_instance(def.m_instance_name1).set_surface_dofs(def.m_surface_name1, p_mask);
+        p_runtime.get_instance(def.m_instance_name2).set_surface_dofs(def.m_surface_name2, p_mask);
+    }
+
+    void ContactRuntime::prepare_geometry(const AssemblyRuntime &p_runtime)
+    {
+        const auto parameters = std::move(this->m_parameters);
+        this->m_first = _side(p_runtime, this->m_load_def->m_instance_name1, this->m_load_def->m_surface_name1);
+        this->m_second = _side(p_runtime, this->m_load_def->m_instance_name2, this->m_load_def->m_surface_name2);
+        if (parameters.m_penalty_distance_f.defined())
         {
-            this->set_work_condition(p_parameters);
+            this->set_work_condition(parameters);
         }
     }
 
@@ -47,6 +53,13 @@ namespace torchfea
         return std::make_shared<ContactParameters>(target);
     }
 
+    void Contact::set_parameters(const ComponentParameters &p_parameters)
+    {
+        const auto *parameters = dynamic_cast<const Parameters *>(&p_parameters);
+        TORCH_CHECK(parameters, "Expected ContactParameters.");
+        this->m_parameters = parameters->clone();
+    }
+
     ContactRuntime &Contact::get_runtime(torch::Device p_device)
     {
         return *this->m_runtimes.at(resolve_device(p_device));
@@ -60,12 +73,5 @@ namespace torchfea
     std::shared_ptr<const ContactRuntime> Contact::get_shared_runtime(torch::Device p_device) const
     {
         return this->m_runtimes.at(resolve_device(p_device));
-    }
-
-    void Contact::set_parameters(const ComponentParameters &p_parameters)
-    {
-        const auto *parameters = dynamic_cast<const Parameters *>(&p_parameters);
-        TORCH_CHECK(parameters, "Expected ContactParameters.");
-        this->set_parameters(*parameters);
     }
 } // namespace torchfea

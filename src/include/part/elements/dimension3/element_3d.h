@@ -49,16 +49,27 @@ namespace torchfea
         torch::Tensor m_weights;          ///< Reference-volume weights [element,q].
         std::shared_ptr<const MaterialsBaseRuntime> m_material_runtime;  ///< Independent constitutive calculations.
 
-        /// Prepares geometry using the constitutive runtime supplied by the element.
+        /// Retains the immutable connectivity used for both activation and integration.
         ///
-        /// @param[in] p_definition Connectivity and element labels of this solid block.
+        /// @param[in] p_definition Solid topology including any promoted midside nodes.
+        /// @param[in] p_device Calculation device.
+        /// @param[in] p_offset First coordinate of the owner.
         /// @param[in] p_rule Natural-coordinate derivatives and weights for this element type.
-        /// @param[in] p_nodes Reference coordinates [node,3] on the calculation device.
-        /// @param[in] p_offset First coordinate of this block's owner.
         /// @param[in] p_material Constitutive snapshot shared on this device.
-        Element3DRuntime(const Element3DDefinition &p_definition, const SolidQuadrature &p_rule,
-                         const torch::Tensor &p_nodes, int64_t p_offset,
+        Element3DRuntime(std::shared_ptr<const Element3DDefinition> p_definition, torch::Device p_device,
+                         int64_t p_offset, const SolidQuadrature &p_rule,
                          std::shared_ptr<const MaterialsBaseRuntime> p_material);
+
+        /// Activates all three translations of each node in the solid connectivity, including midside nodes.
+        ///
+        /// @param[in] p_runtime Numbered assembly containing the placement.
+        /// @param[in,out] p_mask Instance-local CPU mask in node-major XYZ order.
+        void set_required_DoFs(const AssemblyRuntime &p_runtime, torch::Tensor &p_mask) const override;
+
+        /// Evaluates integration geometry and scatter indices after numbering.
+        ///
+        /// @param[in] p_nodes Reference coordinates [node,3] on the calculation device.
+        void prepare_geometry(const torch::Tensor &p_nodes) override;
 
         /// Counts the prepared elements in this block.
         ///
@@ -85,30 +96,28 @@ namespace torchfea
         /// @return Independent graph-connected reference-volume weights [element,q].
         torch::Tensor get_weights() const;
 
-        /// Updates the independent-coordinate requirements of this component.
-        ///
-        /// @param[in,out] p_mask Independent full-coordinate mask.
-        void set_required_DoFs(torch::Tensor &p_mask) const override;
-
-        /// Evaluates the potential energy of this component.
+        /// Integrates the material strain energy over the reference volume at the block's quadrature points.
         ///
         /// @param[in] p_rgc Full displacement vector.
         /// @return Integrated strain energy of this element block.
         torch::Tensor get_potential_energy(const torch::Tensor &p_rgc) const override;
 
-        /// Evaluates this component's force entries in full coordinates.
+        /// Integrates material stress to obtain the internal nodal forces for this solid block.
         ///
         /// @param[in] p_rgc Full displacement vector.
         /// @return Internal force contributions in full coordinates.
         ForceContribution get_force(const torch::Tensor &p_rgc) const override;
 
-        /// Evaluates force and its consistent full-coordinate tangent together.
+        /// Integrates internal force and stiffness and merges repeated node pairs within the block.
         ///
         /// @param[in] p_rgc Full displacement vector.
         /// @return Internal force and consistent tangent.
         ForceAndTangent get_force_and_tangent(const torch::Tensor &p_rgc) const override;
 
     private:
+        std::shared_ptr<const Element3DDefinition> m_element_def; ///< Shared topology for this snapshot.
+        int64_t m_offset; ///< Coordinate offset for standalone block assembly.
+
         /// Evaluates deformation gradients using the current full displacements.
         ///
         /// @param[in] p_rgc Full displacement vector.
@@ -132,23 +141,35 @@ namespace torchfea
         using Parameters = Element3DParameters; ///< Family inputs.
         using Runtime = Element3DRuntime; ///< Family runtime.
 
+        /// Exposes the solid block's connectivity and material assignment.
+        ///
         /// @return Connectivity and material selection of this solid block.
         const Element3DDefinition &get_definition() const override = 0;
 
+        /// Accesses the existing component runtime for updates on the requested device.
+        ///
         /// @param[in] p_device Prepared calculation device.
         /// @return Mutable integration data for this block.
+        /// @throws std::out_of_range If this device has no prepared runtime.
         Element3DRuntime &get_runtime(torch::Device p_device = torch::kCPU) override = 0;
 
+        /// Accesses the existing component runtime for updates on the requested device.
+        ///
         /// @param[in] p_device Prepared calculation device.
         /// @return Read-only integration data for this block.
+        /// @throws std::out_of_range If this device has no prepared runtime.
         const Element3DRuntime &get_runtime(torch::Device p_device = torch::kCPU) const override = 0;
 
+        /// Accesses the constitutive model assigned to this solid element block.
+        ///
         /// @return Material owned by this solid block.
         MaterialsBase &get_material()
         {
             return *this->m_material;
         }
 
+        /// Accesses the constitutive model assigned to this solid element block.
+        ///
         /// @return Read-only material owned by this solid block.
         const MaterialsBase &get_material() const
         {
@@ -166,10 +187,12 @@ namespace torchfea
         void bind_parent(std::weak_ptr<const Part> p_parent) override;
 
     protected:
+        /// Creates the material model associated with this solid element block.
+        ///
         /// @param[in] p_definition Element topology and initial material definition.
         explicit Element3D(const Element3DDefinition &p_definition);
 
-        /// Evaluates the original shape functions and shape at fixed natural integration points.
+        /// Evaluates shape functions and their natural derivatives at each fixed integration point.
         ///
         /// @tparam p_node_count Fixed nodes per element.
         /// @tparam p_coefficient_count Number of row-major polynomial coefficients.

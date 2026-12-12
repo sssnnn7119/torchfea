@@ -59,42 +59,6 @@ namespace torchfea::inp::text
             }
         };
 
-        /// Recognizes characters allowed in the original NaN payload syntax.
-        ///
-        /// @param[in] p_char Lowercase input character.
-        /// @return True for ASCII letters, digits and underscores.
-        constexpr bool is_nan_character(const char p_char)
-        {
-            return (p_char >= 'a' && p_char <= 'z') || (p_char >= '0' && p_char <= '9') || p_char == '_';
-        }
-
-        /// Recognizes a nonzero decimal digit in a floating-point mantissa.
-        ///
-        /// @param[in] p_char Input character.
-        /// @return True for digits one through nine.
-        constexpr bool is_nonzero_digit(const char p_char)
-        {
-            return p_char >= '1' && p_char <= '9';
-        }
-
-        /// Recognizes populated comma-separated fields.
-        ///
-        /// @param[in] p_field Trimmed input field.
-        /// @return True when the field contains text.
-        bool is_nonempty_field(const std::string &p_field)
-        {
-            return !p_field.empty();
-        }
-
-        /// Identifies the valueless model flag in a hyperelastic keyword header.
-        ///
-        /// @param[in] p_token Keyword option text.
-        /// @return True when the option is nonempty and has no equals sign.
-        bool is_hyperelastic_model(const std::string &p_token)
-        {
-            return !p_token.empty() && p_token.find('=') == p_token.npos;
-        }
-
         /// Parses an Abaqus floating-point field with locale-independent exponent handling.
         ///
         /// @param[in] p_text Complete numeric field, including Fortran D exponents or special values.
@@ -122,7 +86,10 @@ namespace torchfea::inp::text
             }
             const bool nan_payload =
                 magnitude.starts_with("nan(") && magnitude.ends_with(')') &&
-                std::all_of(magnitude.begin() + 4, magnitude.end() - 1, is_nan_character);
+                std::all_of(magnitude.begin() + 4, magnitude.end() - 1, [](const char p_char)
+                {
+                    return (p_char >= 'a' && p_char <= 'z') || (p_char >= '0' && p_char <= '9') || p_char == '_';
+                });
             if (magnitude == "nan" || nan_payload)
             {
                 return std::copysign(std::numeric_limits<double>::quiet_NaN(), negative ? -1. : 1.);
@@ -138,7 +105,7 @@ namespace torchfea::inp::text
                 throw std::invalid_argument("Invalid floating-point field: " + p_text);
             }
             const auto mantissa = magnitude.substr(0, magnitude.find('e'));
-            if (value == 0. && std::any_of(mantissa.begin(), mantissa.end(), is_nonzero_digit))
+            if (value == 0. && mantissa.find_first_of("123456789") != mantissa.npos)
             {
                 throw std::invalid_argument("Invalid floating-point field: " + p_text);
             }
@@ -223,7 +190,10 @@ namespace torchfea::inp::text
             coordinates.reserve(3 * p_data.m_rows.size());
             for (const auto &row : p_data.m_rows)
             {
-                const auto label = std::find_if(row.begin(), row.end(), is_nonempty_field);
+                const auto label = std::find_if(row.begin(), row.end(), [](const auto &p_field)
+                {
+                    return !p_field.empty();
+                });
                 if (label == row.end())
                 {
                     return nullptr;
@@ -432,7 +402,10 @@ namespace torchfea::inp::text
         {
             const auto &rows = p_data.m_rows;
             const auto &fields = p_data.m_fields;
-            const auto model = std::find_if(fields.begin() + 1, fields.end(), is_hyperelastic_model);
+            const auto model = std::find_if(fields.begin() + 1, fields.end(), [](const auto &p_token)
+            {
+                return !p_token.empty() && p_token.find('=') == p_token.npos;
+            });
             if (model == fields.end())
             {
                 return nullptr;

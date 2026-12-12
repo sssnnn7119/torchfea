@@ -14,17 +14,23 @@ namespace torchfea
         return std::shared_ptr<Moment>(new Moment(std::move(definition)));
     }
 
-    MomentRuntime::MomentRuntime(const MomentDefinition &p_definition, const MomentParameters &p_parameters,
-                                 const AssemblyRuntime &p_runtime)
+    void MomentRuntime::set_required_DoFs(const AssemblyRuntime &p_runtime, torch::Tensor &p_mask) const
     {
-        this->m_device = p_runtime.get_device();
-        p_runtime.get_reference_point(p_definition.m_rp_name);
-        const auto start = p_runtime.get_rgc_slice(p_definition.m_rp_name).first + 3;
+        const auto &def = *this->m_load_def;
+        const auto [start, end] = p_runtime.get_reference_point(def.m_rp_name).get_rgc_slice();
+        p_mask.slice(0, start + 3, end).fill_(true);
+    }
+
+    void MomentRuntime::prepare_geometry(const AssemblyRuntime &p_runtime)
+    {
+        const auto parameters = std::move(this->m_parameters);
+        p_runtime.get_reference_point(this->m_load_def->m_rp_name);
+        const auto start = p_runtime.get_rgc_slice(this->m_load_def->m_rp_name).first + 3;
         this->m_indices =
             torch::arange(start, start + 3, torch::TensorOptions().device(this->m_device).dtype(torch::kLong));
-        if (p_parameters.m_moment.defined())
+        if (parameters.m_moment.defined())
         {
-            this->set_work_condition(p_parameters);
+            this->set_work_condition(parameters);
         }
     }
 
@@ -47,11 +53,6 @@ namespace torchfea
         return std::make_shared<MomentParameters>(current);
     }
 
-    void MomentRuntime::set_required_DoFs(torch::Tensor &p_mask) const
-    {
-        p_mask.index_fill_(0, this->m_indices, true);
-    }
-
     torch::Tensor MomentRuntime::get_potential_energy(const torch::Tensor &p_rgc) const
     {
         const auto force = this->get_force(p_rgc);
@@ -69,6 +70,13 @@ namespace torchfea
         return {this->get_force(p_rgc), this->m_indices.new_empty({2, 0}), p_rgc.new_empty({0})};
     }
 
+    void Moment::set_parameters(const ComponentParameters &p_parameters)
+    {
+        const auto *parameters = dynamic_cast<const Parameters *>(&p_parameters);
+        TORCH_CHECK(parameters, "Expected MomentParameters.");
+        this->m_parameters = parameters->clone();
+    }
+
     MomentRuntime &Moment::get_runtime(torch::Device p_device)
     {
         return *this->m_runtimes.at(resolve_device(p_device));
@@ -82,12 +90,5 @@ namespace torchfea
     std::shared_ptr<const MomentRuntime> Moment::get_shared_runtime(torch::Device p_device) const
     {
         return this->m_runtimes.at(resolve_device(p_device));
-    }
-
-    void Moment::set_parameters(const ComponentParameters &p_parameters)
-    {
-        const auto *parameters = dynamic_cast<const Parameters *>(&p_parameters);
-        TORCH_CHECK(parameters, "Expected MomentParameters.");
-        this->set_parameters(*parameters);
     }
 } // namespace torchfea

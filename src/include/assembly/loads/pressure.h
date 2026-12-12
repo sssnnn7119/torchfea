@@ -31,6 +31,8 @@ namespace torchfea
         {
         }
 
+        /// Freezes the follower pressure targets for a saved work condition without retaining the analysis graph.
+        ///
         /// @return Independent pressure target without a computation graph.
         std::shared_ptr<const LoadParameters> detached_copy() const override
         {
@@ -65,6 +67,8 @@ namespace torchfea
 
         using LoadDefinition::create_component;
 
+        /// Creates the follower pressure model for this selection. Work conditions supply the load values.
+        ///
         /// @return Model retaining this definition or a copy of a standalone definition.
         std::shared_ptr<BaseLoad> create_component() const override;
     };
@@ -86,13 +90,29 @@ namespace torchfea
         torch::Tensor m_index_matrix_coalesce;  ///< Local [face,a,b] to unique node-pair block.
         torch::Tensor m_pressure;  ///< Independent float64 scalar pressure on the runtime device, with graph.
 
+        /// Retains the load targets for coordinate activation before geometry preparation.
+        ///
+        /// @param[in] p_device Calculation device.
+        /// @param[in] p_definition Immutable selection shared with the model.
+        /// @param[in] p_parameters Initial inputs copied with their design graph.
+        PressureRuntime(torch::Device p_device, std::shared_ptr<const PressureDefinition> p_definition,
+                        const PressureParameters &p_parameters)
+            : BaseLoadRuntime(p_device), m_load_def(std::move(p_definition)),
+              m_parameters(p_parameters.clone())
+        {
+            TORCH_CHECK(this->m_load_def, "Missing Pressure definition.");
+        }
+
+        /// Activates the three translations of every node on the loaded instance surface.
+        ///
+        /// @param[in] p_runtime Assembly snapshot with assigned full-coordinate ranges.
+        /// @param[in,out] p_mask CPU mask of independent coordinates.
+        void set_required_DoFs(const AssemblyRuntime &p_runtime, torch::Tensor &p_mask) const override;
+
         /// Prepares standalone pressure geometry and optional initial pressure inputs.
         ///
-        /// @param[in] p_definition Instance and part-surface selection read during preparation.
-        /// @param[in] p_parameters Initial pressure input, optionally undefined until a work condition.
         /// @param[in] p_runtime Assembly providing independent placement and surface snapshots.
-        PressureRuntime(const PressureDefinition &p_definition, const PressureParameters &p_parameters,
-                    const AssemblyRuntime &p_runtime);
+        void prepare_geometry(const AssemblyRuntime &p_runtime) override;
 
         /// Retains the shared part surface blocks selected by this pressure component.
         ///
@@ -112,6 +132,8 @@ namespace torchfea
         /// @param[in] p_parameters Scalar floating pressure inputs; prepare geometry before applying them.
         void set_work_condition(const LoadParameters &p_parameters) override;
 
+        /// Makes the current pressure a differentiation input for the load Jacobian.
+        ///
         /// @return One independent pressure variable for this work condition's Jacobian.
         torch::Tensor enable_parameter_gradients() override
         {
@@ -120,24 +142,19 @@ namespace torchfea
             return pressure;
         }
 
-        /// Updates the independent-coordinate requirements of this component.
-        ///
-        /// @param[in,out] p_mask Boolean independent-coordinate mask, modified at component-owned indices.
-        void set_required_DoFs(torch::Tensor &p_mask) const override;
-
-        /// Evaluates the potential energy of this component.
+        /// Multiplies the oriented volume integral of the deformed surface by negative pressure.
         ///
         /// @param[in] p_rgc Flat full displacement vector on the runtime device, float64.
         /// @return Scalar component potential energy retaining its design-input graph.
         torch::Tensor get_potential_energy(const torch::Tensor &p_rgc) const override;
 
-        /// Evaluates this component's force entries in full coordinates.
+        /// Integrates follower pressure on the current surface and sums contributions at shared nodes.
         ///
         /// @param[in] p_rgc Flat full displacement vector on the runtime device, float64.
         /// @return Unassembled force indices and values in full coordinates.
         ForceContribution get_force(const torch::Tensor &p_rgc) const override;
 
-        /// Evaluates force and its consistent full-coordinate tangent together.
+        /// Differentiates the pressure forces with respect to the current surface coordinates.
         ///
         /// @param[in] p_rgc Flat full displacement vector on the runtime device, float64.
         /// @return Force entries and COO tangent coefficients from the same configuration.
@@ -154,6 +171,8 @@ namespace torchfea
                                                                      double p_alpha) const override;
 
     private:
+        std::shared_ptr<const PressureDefinition> m_load_def; ///< Target selection shared by numbering and geometry.
+        PressureParameters m_parameters; ///< Initial inputs consumed during geometry preparation.
         /// Reconstructs the current nodal positions of one pressure surface group.
         ///
         /// @param[in] p_surface Part-reference face geometry and part-local displacement indices.
@@ -178,37 +197,53 @@ namespace torchfea
         using Parameters = PressureParameters; ///< Working inputs.
         using Runtime = PressureRuntime; ///< Prepared snapshot.
 
+        /// Reads the follower pressure target selection independently of the active work condition.
+        ///
         /// @return Borrowed persistent inputs retained by the model.
         const Definition &get_definition() const override { return *this->m_definiition; }
 
+        /// Copies the current working inputs so changes to the returned tensors do not alter the model.
+        ///
         /// @return Independent working inputs retaining autograd history.
         Parameters get_parameters() const { return this->m_parameters.clone(); }
 
+        /// Copies the supplied parameters for the next runtime build. Existing runtimes keep their values.
+        ///
         /// @param[in] p_parameters Working inputs copied with their autograd history.
-        void set_parameters(const Parameters &p_parameters) { this->m_parameters = p_parameters.clone(); }
+        /// @throws c10::Error If the record does not match this model's Parameters type.
+        void set_parameters(const ComponentParameters &p_parameters) override;
 
+        /// Accesses the existing follower pressure runtime for updates on the requested device.
+        ///
         /// @param[in] p_device Prepared calculation device.
-        /// @return Mutable concrete snapshot.
+        /// @return Mutable runtime borrowed until the device slot is cleared or replaced.
+        /// @throws std::out_of_range If this device has no prepared runtime.
         Runtime &get_runtime(torch::Device p_device = torch::kCPU) override;
 
+        /// Reads the prepared follower pressure for the requested device without rebuilding it.
+        ///
         /// @param[in] p_device Prepared calculation device.
-        /// @return Read-only concrete snapshot.
+        /// @return Read-only runtime borrowed until the device slot is cleared or replaced.
+        /// @throws std::out_of_range If this device has no prepared runtime.
         const Runtime &get_runtime(torch::Device p_device = torch::kCPU) const override;
 
+        /// Keeps this device's follower pressure runtime alive across later rebuilds.
+        ///
         /// @param[in] p_device Prepared calculation device.
         /// @return Shared snapshot retained across subsequent builds.
+        /// @throws std::out_of_range If this device has no prepared runtime.
         std::shared_ptr<const Runtime> get_shared_runtime(torch::Device p_device = torch::kCPU) const;
 
         /// Releases the prepared snapshots of this model.
         void clear_runtimes() override { this->m_runtimes.clear(); }
 
-        /// Builds and registers this component on the assembly device.
-        /// @param[in] p_runtime Assembly snapshot resolving the component's targets.
-        /// @return Snapshot shared with the assembly.
-        std::shared_ptr<BaseLoadRuntime> build_runtimes(const AssemblyRuntime &p_runtime) override
+        /// Registers the load on this device before any global coordinates are assigned.
+        ///
+        /// @param[in] p_device Calculation device.
+        /// @return Lightweight load runtime.
+        std::shared_ptr<BaseLoadRuntime> create_runtime(torch::Device p_device) override
         {
-            const auto runtime = std::make_shared<Runtime>(
-                this->get_definition(), this->m_parameters, p_runtime);
+            const auto runtime = std::make_shared<Runtime>(p_device, this->m_definiition, this->m_parameters);
             this->m_runtimes.insert_or_assign(runtime->get_device(), runtime);
             return runtime;
         }
@@ -218,12 +253,11 @@ namespace torchfea
         PressureParameters m_parameters; ///< Independent working inputs.
         std::unordered_map<torch::Device, std::shared_ptr<PressureRuntime>> m_runtimes; ///< Snapshots by device.
 
+        /// Retains the follower pressure selection until work conditions provide the numerical targets.
+        ///
         /// @param[in] p_definition Immutable inputs retained by the factory.
         explicit Pressure(std::shared_ptr<const PressureDefinition> p_definition)
             : m_definiition(std::move(p_definition)) {}
-
-        /// @param[in] p_parameters Inputs supplied through a component reference.
-        void set_parameters(const ComponentParameters &p_parameters) override;
 
         friend struct PressureDefinition;
     };

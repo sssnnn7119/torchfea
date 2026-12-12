@@ -30,18 +30,30 @@ namespace torchfea
         {
         }
 
+        /// Copies the reference mesh into independent storage while preserving the gradient history.
+        ///
         /// @param[in] p_source Parameter fields to copy into independent storage.
         PartParameters(const PartParameters &p_source) : PartParameters(p_source.m_nodes) {}
 
+        /// Takes ownership of the source tensor handles without copying their data.
         PartParameters(PartParameters &&) noexcept = default;
 
+        /// Transfers the source tensor handles into this parameter record.
+        ///
+        /// @return This updated parameter record.
         PartParameters &operator=(PartParameters &&) noexcept = default;
 
+        /// Replaces the parameter fields with independent copies that preserve their gradient history.
+        ///
+        /// @param[in] p_source Parameter values to copy with their gradient history.
+        /// @return This updated parameter record.
         PartParameters &operator=(const PartParameters &p_source)
         {
             return *this = p_source.clone();
         }
 
+        /// Copies the reference mesh fields for initialization without linking the model to the source graph.
+        ///
         /// @return Independent initial values with no autograd history.
         PartParameters detached() const
         {
@@ -73,11 +85,15 @@ namespace torchfea
         std::map<std::string, std::vector<std::pair<std::vector<int64_t>, int64_t>>>
             m_surfaces; ///< Element-label groups paired with zero-based Abaqus face numbers; S1 is 0.
 
+        /// Stores the input coordinates and the requested order for later mesh construction.
+        ///
         /// @param[in] p_parameters Initial reference coordinates.
         /// @param[in] p_order Requested solid interpolation order, one by default.
         explicit PartDefinition(PartParameters p_parameters, uint8_t p_order = 1)
             : m_parameters(std::move(p_parameters)), m_order(p_order) {}
 
+        /// Creates the part, expands its connectivity if requested and resolves its named surfaces.
+        ///
         /// @return Model retaining this definition or a copy of a standalone definition.
         std::shared_ptr<Part> create_component() const;
     };
@@ -90,16 +106,37 @@ namespace torchfea
 
         std::map<std::string, std::vector<int64_t>> m_node_sets; ///< Resolved local selections.
         torch::Tensor m_nodes; ///< Float64 coordinates [node,3] including differentiable midside nodes.
-        std::map<std::string, std::shared_ptr<const BaseElementRuntime>>
-            m_elements_runtime; ///< One read-only runtime per source element block on this device.
-        std::map<std::string, std::vector<std::shared_ptr<const SurfaceRuntime>>>
+        std::map<std::string, std::shared_ptr<BaseElementRuntime>>
+            m_elements_runtime; ///< One runtime per source element block on this device.
+        std::map<std::string, std::vector<std::shared_ptr<SurfaceRuntime>>>
             m_surfaces_runtime; ///< Named T3, T6, Q4 and Q8 reference calculations.
 
-        /// Prepares coordinates and node sets before building element and surface runtimes.
+        /// Creates the node table, including shared edge midpoints, before numbering any instances.
         ///
         /// @param[in] p_part Source geometry and shared edge numbering, read only during construction.
         /// @param[in] p_device Calculation device; omission uses CPU.
         explicit PartRuntime(const Part &p_part, torch::Device p_device = torch::kCPU);
+
+        /// Activates translations for every face group in the named surface using the part's local numbering.
+        ///
+        /// @param[in] p_name Surface selection from this part.
+        /// @param[in,out] p_mask Local independent-coordinate mask.
+        void set_surface_dofs(const std::string &p_name, torch::Tensor &p_mask) const;
+
+        /// Activates all three translations for each local node referenced by an element or face.
+        ///
+        /// @param[in] p_rows Local element or face connectivity.
+        /// @param[in,out] p_mask Local independent-coordinate mask.
+        static void set_node_dofs(const std::vector<std::vector<int64_t>> &p_rows, torch::Tensor &p_mask);
+
+        /// Selects all face blocks of a named surface on this snapshot.
+        ///
+        /// @param[in] p_name Surface name in this part.
+        /// @return Read-only face blocks shared with the load runtimes.
+        std::vector<std::shared_ptr<const SurfaceRuntime>> get_surfaces(const std::string &p_name) const;
+
+        /// Evaluates reference element and face geometry once per shared part after numbering.
+        void prepare_geometry();
     };
 
     /// Shared reference mesh with element-owned materials.
@@ -111,28 +148,46 @@ namespace torchfea
         using Parameters = PartParameters; ///< Working inputs.
         using Runtime = PartRuntime; ///< Prepared snapshot.
 
+        /// Reads the source mesh definition before any runtime node interpolation.
+        ///
         /// @return Borrowed persistent inputs retained by the model.
         const Definition &get_definition() const override { return *this->m_definiition; }
 
+        /// Copies the current working inputs so changes to the returned tensors do not alter the model.
+        ///
         /// @return Independent source coordinates before midpoint interpolation, retaining autograd history.
         Parameters get_parameters() const { return this->m_parameters.clone(); }
 
+        /// Copies the supplied parameters for the next runtime build. Existing runtimes keep their values.
+        ///
         /// @param[in] p_parameters Source coordinates in the original node numbering, retaining autograd history.
-        void set_parameters(const Parameters &p_parameters);
+        /// @throws c10::Error If the record does not match this model's Parameters type.
+        void set_parameters(const ComponentParameters &p_parameters) override;
 
+        /// Accesses the existing reference mesh runtime for updates on the requested device.
+        ///
         /// @param[in] p_device Prepared calculation device.
-        /// @return Mutable concrete snapshot.
+        /// @return Mutable runtime borrowed until the device slot is cleared or replaced.
+        /// @throws std::out_of_range If this device has no prepared runtime.
         Runtime &get_runtime(torch::Device p_device = torch::kCPU) override;
 
+        /// Reads the prepared reference mesh for the requested device without rebuilding it.
+        ///
         /// @param[in] p_device Prepared calculation device.
-        /// @return Read-only concrete snapshot.
+        /// @return Read-only runtime borrowed until the device slot is cleared or replaced.
+        /// @throws std::out_of_range If this device has no prepared runtime.
         const Runtime &get_runtime(torch::Device p_device = torch::kCPU) const override;
 
+        /// Keeps this device's reference mesh runtime alive across later rebuilds.
+        ///
         /// @param[in] p_device Prepared calculation device.
         /// @return Shared snapshot retained across subsequent builds.
+        /// @throws std::out_of_range If this device has no prepared runtime.
         std::shared_ptr<const Runtime> get_shared_runtime(torch::Device p_device = torch::kCPU) const;
 
-        /// @return Direct owner of this model.
+        /// Locates the owning assembly without extending its lifetime.
+        ///
+        /// @return Weak parent reference, empty before binding or expired after the owner is released.
         std::weak_ptr<const Assembly> get_parent() const noexcept { return this->m_parent; }
 
         /// Binds this part and its elements, materials and surfaces.
@@ -140,10 +195,14 @@ namespace torchfea
         /// @param[in] p_parent Owning assembly, empty for a standalone part.
         void bind_parent(std::weak_ptr<const Assembly> p_parent = {});
 
+        /// Keeps the model identity stable by disabling copy construction.
         Part(const Part &) = delete;
 
+        /// Disallows assignment so references to the existing model remain valid.
         Part &operator=(const Part &) = delete;
 
+        /// Looks up a solid or custom element block by its part-local name.
+        ///
         /// @param[in] p_name Registered element block.
         /// @return Live element model, including its working material.
         BaseElement &get_element(const std::string &p_name)
@@ -151,6 +210,8 @@ namespace torchfea
             return *this->m_elements.at(p_name);
         }
 
+        /// Looks up a solid or custom element block by its part-local name.
+        ///
         /// @param[in] p_name Registered element block.
         /// @return Read-only element model.
         const BaseElement &get_element(const std::string &p_name) const
@@ -163,18 +224,17 @@ namespace torchfea
         /// @return Independent graph-connected CPU coordinates [node,3] in the original numbering.
         torch::Tensor get_nodes() const;
 
-        /// Retains the shared reference surface blocks for one named Abaqus selection.
-        ///
-        /// @param[in] p_name Surface key in this part definition; update must have resolved the selection.
-        /// @param[in] p_device Calculation device of the requested surface blocks.
-        /// @return Part-owned read-only blocks, retained independently of subsequent part cache replacement.
-        std::vector<std::shared_ptr<const SurfaceRuntime>> get_surfaces(const std::string &p_name, torch::Device p_device = torch::kCPU) const;
-
         /// Extracts the nodes of each selected element face in the original Abaqus winding order.
         ///
         /// @param[in] p_name Registered surface containing element-label groups and zero-based face numbers.
         /// @return Independent local node rows, retaining triangular, quadrilateral and midside nodes.
         std::vector<std::vector<int64_t>> get_surface_connectivity(const std::string &p_name) const;
+
+        /// Registers the mesh nodes and node sets needed to number instances, deferring integration data.
+        ///
+        /// @param[in] p_device Device on which to create the node table.
+        /// @return Unnumbered part runtime shared by all placements on this device.
+        std::shared_ptr<PartRuntime> create_runtime(torch::Device p_device);
 
         /// Refreshes the shared part-reference element and surface calculation snapshot.
         ///
@@ -197,11 +257,10 @@ namespace torchfea
         std::map<std::string, std::vector<std::shared_ptr<BaseSurface>>>
             m_surfaces; ///< Interpolation groups of each Abaqus selection.
 
+        /// Constructs the part topology, including any promoted elements and named surface groups.
+        ///
         /// @param[in] p_definition Mesh topology, initial geometry and element definitions.
         explicit Part(std::shared_ptr<const PartDefinition> p_definition);
-
-        /// @param[in] p_parameters Inputs supplied through a component reference.
-        void set_parameters(const ComponentParameters &p_parameters) override;
 
         /// Builds quadratic connectivity and records shared edges before extracting surfaces.
         void _convert_linear_to_quadratic_elements();

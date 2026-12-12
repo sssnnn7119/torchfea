@@ -30,6 +30,13 @@ namespace torchfea
         triangular_faces[0], triangular_faces[1], quadrilateral_faces[0],
         quadrilateral_faces[1], quadrilateral_faces[2]};
 
+    void C3D15::set_parameters(const ComponentParameters &p_parameters)
+    {
+        const auto *parameters = dynamic_cast<const Parameters *>(&p_parameters);
+        TORCH_CHECK(parameters, "Expected C3D15Parameters.");
+        this->m_parameters = parameters->clone();
+    }
+
     C3D15Runtime &C3D15::get_runtime(torch::Device p_device)
     {
         return *this->m_runtimes.at(resolve_device(p_device));
@@ -91,12 +98,5 @@ namespace torchfea
         static constexpr auto shape = make_shape<m_num_nodes_per_elem>(coefficients, points);
         static const SolidQuadrature rule = make_rule(shape, m_num_nodes_per_elem, weights);
         return rule;
-    }
-
-    void C3D15::set_parameters(const ComponentParameters &p_parameters)
-    {
-        const auto *parameters = dynamic_cast<const Parameters *>(&p_parameters);
-        TORCH_CHECK(parameters, "Expected C3D15Parameters.");
-        this->set_parameters(*parameters);
     }
 }  // namespace torchfea

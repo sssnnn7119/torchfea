@@ -76,7 +76,7 @@ int main(int argc, char **argv)
     controller.save_model(model_path);
     TORCH_CHECK(!controller.has_assembly());
     const auto original = FEAController::load_model(model_path);
-    TORCH_CHECK(original->get_solver().get_worker_devices() == options.m_worker_devices);
+    TORCH_CHECK(original->get_solver().get_options().m_worker_devices == options.m_worker_devices);
     const auto loaded = FEAController::load_model(model_path, {torch::kCPU});
     const auto &restored = loaded->get_solver();
     TORCH_CHECK(restored.get_step_names() == solver.get_step_names());

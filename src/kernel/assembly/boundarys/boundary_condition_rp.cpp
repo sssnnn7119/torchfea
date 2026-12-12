@@ -15,20 +15,22 @@ namespace torchfea
         return std::shared_ptr<BoundaryConditionRp>(new BoundaryConditionRp(std::move(definition)));
     }
 
-    BoundaryConditionRpRuntime::BoundaryConditionRpRuntime(const BoundaryConditionRpDefinition &p_definition, const BoundaryConditionRpParameters &,
-                                 const AssemblyRuntime &p_runtime)
+    void BoundaryConditionRpRuntime::build_dofs(const AssemblyRuntime &p_runtime)
     {
-        const auto &def = p_definition;
+        const auto &def = *this->m_boundary_def;
         const auto &rp = p_runtime.get_reference_point(def.m_rp);
         for (const auto dof : def.m_components)
         {
-            TORCH_CHECK(dof >= 0 && dof < rp.get_num_rgc_dofs(), "Invalid reference component.");
+            TORCH_CHECK(dof >= 0 && static_cast<uint64_t>(dof) < rp.get_num_rgc_dofs(), "Invalid reference component.");
         }
-        this->m_indices =
-            torch::tensor(def.m_components,
-                          torch::TensorOptions().device(p_runtime.get_device()).dtype(torch::kLong)) +
-            p_runtime.get_rgc_slice(def.m_rp).first;
-        this->m_device = this->m_indices.device();
+        this->m_output_dofs = torch::tensor(def.m_components, torch::kLong) + rp.get_rgc_slice().first;
+    }
+
+    void BoundaryConditionRp::set_parameters(const ComponentParameters &p_parameters)
+    {
+        const auto *parameters = dynamic_cast<const Parameters *>(&p_parameters);
+        TORCH_CHECK(parameters, "Expected BoundaryConditionRpParameters.");
+        this->m_parameters = parameters->clone();
     }
 
     BoundaryConditionRpRuntime &BoundaryConditionRp::get_runtime(torch::Device p_device)
@@ -44,12 +46,5 @@ namespace torchfea
     std::shared_ptr<const BoundaryConditionRpRuntime> BoundaryConditionRp::get_shared_runtime(torch::Device p_device) const
     {
         return this->m_runtimes.at(resolve_device(p_device));
-    }
-
-    void BoundaryConditionRp::set_parameters(const ComponentParameters &p_parameters)
-    {
-        const auto *parameters = dynamic_cast<const Parameters *>(&p_parameters);
-        TORCH_CHECK(parameters, "Expected BoundaryConditionRpParameters.");
-        this->set_parameters(*parameters);
     }
 }  // namespace torchfea

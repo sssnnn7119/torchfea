@@ -14,22 +14,26 @@ namespace torchfea
         return std::shared_ptr<ContactSelf>(new ContactSelf(std::move(definition)));
     }
 
-    ContactSelfRuntime::ContactSelfRuntime(const ContactSelfDefinition &p_definition,
-                                           const ContactSelfParameters &p_parameters,
-                                           const AssemblyRuntime &p_runtime)
-        : ContactBaseRuntime(p_definition, p_runtime)
+    void ContactSelfRuntime::set_required_DoFs(const AssemblyRuntime &p_runtime, torch::Tensor &p_mask) const
     {
-        this->m_first = _side(p_runtime, p_definition.m_instance_name, p_definition.m_surface_name);
+        const auto &def = *this->m_load_def;
+        p_runtime.get_instance(def.m_instance_name).set_surface_dofs(def.m_surface_name, p_mask);
+    }
+
+    void ContactSelfRuntime::prepare_geometry(const AssemblyRuntime &p_runtime)
+    {
+        const auto parameters = std::move(this->m_parameters);
+        this->m_first = _side(p_runtime, this->m_load_def->m_instance_name, this->m_load_def->m_surface_name);
         this->m_second = this->m_first;
         this->m_self = true;
-        this->m_min_normal = p_definition.m_ignore_min_normal;
-        this->m_max_normal = p_definition.m_ignore_max_normal;
-        this->m_ratio = p_definition.m_initial_detact_ratio;
+        this->m_min_normal = this->m_load_def->m_ignore_min_normal;
+        this->m_max_normal = this->m_load_def->m_ignore_max_normal;
+        this->m_ratio = this->m_load_def->m_initial_detact_ratio;
         TORCH_CHECK(this->m_min_normal < this->m_max_normal && this->m_ratio > 0.,
                     "Invalid self-contact search parameters.");
-        if (p_parameters.m_penalty_distance_f.defined())
+        if (parameters.m_penalty_distance_f.defined())
         {
-            this->set_work_condition(p_parameters);
+            this->set_work_condition(parameters);
         }
     }
 
@@ -53,6 +57,13 @@ namespace torchfea
         return std::make_shared<ContactSelfParameters>(target);
     }
 
+    void ContactSelf::set_parameters(const ComponentParameters &p_parameters)
+    {
+        const auto *parameters = dynamic_cast<const Parameters *>(&p_parameters);
+        TORCH_CHECK(parameters, "Expected ContactSelfParameters.");
+        this->m_parameters = parameters->clone();
+    }
+
     ContactSelfRuntime &ContactSelf::get_runtime(torch::Device p_device)
     {
         return *this->m_runtimes.at(resolve_device(p_device));
@@ -66,12 +77,5 @@ namespace torchfea
     std::shared_ptr<const ContactSelfRuntime> ContactSelf::get_shared_runtime(torch::Device p_device) const
     {
         return this->m_runtimes.at(resolve_device(p_device));
-    }
-
-    void ContactSelf::set_parameters(const ComponentParameters &p_parameters)
-    {
-        const auto *parameters = dynamic_cast<const Parameters *>(&p_parameters);
-        TORCH_CHECK(parameters, "Expected ContactSelfParameters.");
-        this->set_parameters(*parameters);
     }
 } // namespace torchfea

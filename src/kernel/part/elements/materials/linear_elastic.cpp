@@ -80,6 +80,13 @@ namespace torchfea
                                                torch::einsum("...ik,jl->...ijkl", {b, identity}))};
     }
 
+    void LinearElastic::set_parameters(const ComponentParameters &p_parameters)
+    {
+        const auto *parameters = dynamic_cast<const Parameters *>(&p_parameters);
+        TORCH_CHECK(parameters, "Expected LinearElasticParameters.");
+        this->m_parameters = parameters->clone();
+    }
+
     LinearElasticRuntime &LinearElastic::get_runtime(torch::Device p_device)
     {
         return *this->m_runtimes.at(resolve_device(p_device));
@@ -93,12 +100,5 @@ namespace torchfea
     std::shared_ptr<const LinearElasticRuntime> LinearElastic::get_shared_runtime(torch::Device p_device) const
     {
         return this->m_runtimes.at(resolve_device(p_device));
-    }
-
-    void LinearElastic::set_parameters(const ComponentParameters &p_parameters)
-    {
-        const auto *parameters = dynamic_cast<const Parameters *>(&p_parameters);
-        TORCH_CHECK(parameters, "Expected LinearElasticParameters.");
-        this->set_parameters(*parameters);
     }
 }  // namespace torchfea

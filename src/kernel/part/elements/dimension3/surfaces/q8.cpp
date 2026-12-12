@@ -15,6 +15,13 @@ namespace torchfea
         return std::shared_ptr<Q8>(new Q8(std::move(definition)));
     }
 
+    void Q8::set_parameters(const ComponentParameters &p_parameters)
+    {
+        const auto *parameters = dynamic_cast<const Parameters *>(&p_parameters);
+        TORCH_CHECK(parameters, "Expected Q8Parameters.");
+        this->m_parameters = parameters->clone();
+    }
+
     Q8Runtime &Q8::get_runtime(torch::Device p_device)
     {
         return *this->m_runtimes.at(resolve_device(p_device));
@@ -60,12 +67,5 @@ namespace torchfea
         static constexpr auto shape = make_shape<m_num_nodes_per_elem>(coefficients, points);
         static const SurfaceQuadrature rule = make_rule(shape, m_num_nodes_per_elem, weights);
         return rule;
-    }
-
-    void Q8::set_parameters(const ComponentParameters &p_parameters)
-    {
-        const auto *parameters = dynamic_cast<const Parameters *>(&p_parameters);
-        TORCH_CHECK(parameters, "Expected Q8Parameters.");
-        this->set_parameters(*parameters);
     }
 }  // namespace torchfea

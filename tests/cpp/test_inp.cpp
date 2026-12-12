@@ -349,11 +349,12 @@ int main(const int p_argc, char **p_argv)
                 std::vector<int64_t>({3, 1, 2, 0}));
     const auto unplaced = file_deck.to_controller(false);
     auto &assembly = unplaced->build_assembly();
-    const auto &source_assembly = assembly.get_runtime().get_assembly();
+    const auto &unplaced_runtime = assembly.get_runtime();
+    const auto &source_assembly = unplaced->get_assembly();
     TORCH_CHECK(&source_assembly == &assembly && source_assembly.get_definition().m_instances_def.empty());
     TORCH_CHECK(&source_assembly.get_part("Block") == &unplaced->get_part("Block"));
     TORCH_CHECK(source_assembly.get_part("Block").get_nodes().size(0) == 4);
-    TORCH_CHECK(&assembly.get_runtime().get_part("Block") == &source_assembly.get_part("Block").get_runtime());
+    TORCH_CHECK(&unplaced_runtime.get_part("Block") == &source_assembly.get_part("Block").get_runtime());
     const auto unplaced_path = directory / "unplaced-part.inp";
     FeaInp::from_controller(*unplaced).to_inp(unplaced_path);
     const auto restored_unplaced = FeaInp::from_inp(unplaced_path).to_controller(false);

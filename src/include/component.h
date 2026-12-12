@@ -4,6 +4,7 @@
 #include <c10/core/impl/VirtualGuardImpl.h>
 #include <torch/types.h>
 
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -40,6 +41,8 @@ namespace torchfea
         virtual ~ComponentParameters() = default;
 
     protected:
+        /// Copies an optional tensor to CPU and severs its connection to the source computation graph.
+        ///
         /// @param[in] p_value Optional input tensor.
         /// @return A detached view, or an undefined tensor if the input is absent.
         static torch::Tensor _detach_tensor(const torch::Tensor &p_value)
@@ -61,12 +64,16 @@ namespace torchfea
     /// Parameter record of a component with no continuous inputs.
     struct EmptyParameters : ComponentParameters
     {
+        /// Creates an empty record for model initialization.
+        ///
         /// @return Empty independent initial parameter record.
         EmptyParameters detached() const
         {
             return {};
         }
 
+        /// Creates an empty record for a working parameter copy.
+        ///
         /// @return Empty independent parameter record.
         EmptyParameters clone() const
         {
@@ -100,30 +107,36 @@ namespace torchfea
         /// Releases a calculation runtime through its shared protocol.
         ~ComponentRuntime() override = default;
 
-        /// Counts the full-coordinate degrees of freedom owned by this runtime.
+        /// Declares the size of this runtime's full-coordinate block before AssemblyRuntime assigns offsets.
         ///
-        /// @return Number of owned full coordinates, zero for contribution-only runtimes.
-        virtual int get_num_rgc_dofs() const
+        /// @return Number of owned coordinates, zero for components that only act on other blocks.
+        virtual uint64_t get_num_rgc_dofs() const { return 0; }
+
+        /// Updates the assembly's selection of independent coordinates after RGC ranges have been assigned. The
+        /// default leaves the mask unchanged.
+        ///
+        /// @param[in] p_runtime Device snapshot with assigned coordinate ranges.
+        /// @param[in,out] p_mask CPU boolean mask. True keeps a coordinate in GC, false eliminates it.
+        virtual void set_required_DoFs(const AssemblyRuntime &p_runtime, torch::Tensor &p_mask) const {}
+
+        /// Locates the component's own block when slicing a full displacement vector.
+        ///
+        /// @return Zero-based [start, end) offsets. Equal endpoints denote an empty block.
+        std::pair<int64_t, int64_t> get_rgc_slice() const noexcept
         {
-            return 0;
+            return this->m_rgc_slice;
         }
 
-        /// Updates the independent-coordinate requirements of this runtime.
-        ///
-        /// @param[in,out] p_mask Boolean full-coordinate mask updated at runtime-owned indices.
-        virtual void set_required_DoFs(torch::Tensor &p_mask) const
-        {
-        }
-    };
+    private:
+        std::pair<int64_t, int64_t> m_rgc_slice{0, 0}; ///< Assigned offsets in the assembly RGC tensor.
 
-    /// Runtime of a component with no cached calculations.
-    struct EmptyRuntime final : ComponentRuntime
-    {
+        friend class AssemblyRuntime;
     };
 
     /// Common base for persistent model definitions.
     struct ComponentDefinition
     {
+        /// Allows destruction through the ComponentDefinition interface.
         virtual ~ComponentDefinition() = default;
     };
 
@@ -131,20 +144,33 @@ namespace torchfea
     class Component
     {
     public:
+        /// Keeps the model identity stable by disabling copy construction.
         Component(const Component &) = delete;
+
+        /// Disallows assignment so references to the existing model remain valid.
         Component &operator=(const Component &) = delete;
+
+        /// Allows destruction through the Component interface.
         virtual ~Component() = default;
 
+        /// Provides the persistent model inputs separately from the editable parameter copies.
+        ///
         /// @return Persistent inputs retained by this model.
         virtual const ComponentDefinition &get_definition() const = 0;
 
+        /// Updates the model inputs used to prepare future runtimes. Existing runtimes keep their data.
+        ///
         /// @param[in] p_parameters Independent working inputs of the concrete type.
         virtual void set_parameters(const ComponentParameters &p_parameters) = 0;
 
+        /// Accesses the model's device-specific calculation data.
+        ///
         /// @param[in] p_device Device on which the snapshot was prepared.
         /// @return Mutable snapshot borrowed until the next build on this device.
         virtual Runtime &get_runtime(torch::Device p_device = torch::kCPU) = 0;
 
+        /// Accesses the model's device-specific calculation data.
+        ///
         /// @param[in] p_device Device on which the snapshot was prepared.
         /// @return Read-only snapshot borrowed until the next build on this device.
         virtual const Runtime &get_runtime(torch::Device p_device = torch::kCPU) const = 0;
@@ -153,6 +179,7 @@ namespace torchfea
         virtual void clear_runtimes() = 0;
 
     protected:
+        /// Initializes a model without any device-specific state.
         Component() = default;
     };
 } // namespace torchfea

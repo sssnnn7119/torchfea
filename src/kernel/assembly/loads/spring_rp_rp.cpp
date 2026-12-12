@@ -14,24 +14,32 @@ namespace torchfea
         return std::shared_ptr<SpringRpRp>(new SpringRpRp(std::move(definition)));
     }
 
-    SpringRpRpRuntime::SpringRpRpRuntime(const SpringRpRpDefinition &p_definition,
-                                         const SpringRpRpParameters &p_parameters,
-                                         const AssemblyRuntime &p_runtime)
+    void SpringRpRpRuntime::set_required_DoFs(const AssemblyRuntime &p_runtime, torch::Tensor &p_mask) const
     {
-        this->m_device = p_runtime.get_device();
-        const auto &name = p_definition.m_rp_name1;
+        const auto &def = *this->m_load_def;
+        for (const auto *name : {&def.m_rp_name1, &def.m_rp_name2})
+        {
+            const auto [start, end] = p_runtime.get_reference_point(*name).get_rgc_slice();
+            p_mask.slice(0, start, end - 3).fill_(true);
+        }
+    }
+
+    void SpringRpRpRuntime::prepare_geometry(const AssemblyRuntime &p_runtime)
+    {
+        const auto parameters = std::move(this->m_parameters);
+        const auto &name = this->m_load_def->m_rp_name1;
         this->m_reference = p_runtime.get_reference_point(name).get_node();
         const auto xyz = torch::arange(3, torch::TensorOptions().device(this->m_device).dtype(torch::kLong));
         this->m_indices = xyz + p_runtime.get_rgc_slice(name).first;
-        const auto &second = p_definition.m_rp_name2;
+        const auto &second = this->m_load_def->m_rp_name2;
         this->m_reference = p_runtime.get_reference_point(second).get_node() - this->m_reference;
         this->m_indices = torch::cat({this->m_indices, xyz + p_runtime.get_rgc_slice(second).first});
         const auto size = this->m_indices.numel();
         this->m_tangent_indices =
             torch::stack({this->m_indices.repeat_interleave(size), this->m_indices.repeat({size})});
-        if (p_parameters.m_k.defined())
+        if (parameters.m_k.defined())
         {
-            this->set_work_condition(p_parameters);
+            this->set_work_condition(parameters);
         }
     }
 
@@ -57,17 +65,6 @@ namespace torchfea
         return std::make_shared<SpringRpRpParameters>(target);
     }
 
-    void SpringRpRpRuntime::set_required_DoFs(torch::Tensor &p_mask) const
-    {
-        p_mask.index_fill_(0, this->m_indices, true);
-    }
-
-    torch::Tensor SpringRpRpRuntime::_separation(const torch::Tensor &p_rgc) const
-    {
-        const auto u = p_rgc.index_select(0, this->m_indices);
-        return this->m_reference + u.slice(0, 3) - u.slice(0, 0, 3);
-    }
-
     torch::Tensor SpringRpRpRuntime::get_potential_energy(const torch::Tensor &p_rgc) const
     {
         const auto &values = this->m_parameter_values;
@@ -82,6 +79,12 @@ namespace torchfea
     ForceAndTangent SpringRpRpRuntime::get_force_and_tangent(const torch::Tensor &p_rgc) const
     {
         return this->_evaluate(p_rgc, true);
+    }
+
+    torch::Tensor SpringRpRpRuntime::_separation(const torch::Tensor &p_rgc) const
+    {
+        const auto u = p_rgc.index_select(0, this->m_indices);
+        return this->m_reference + u.slice(0, 3) - u.slice(0, 0, 3);
     }
 
     ForceAndTangent SpringRpRpRuntime::_evaluate(const torch::Tensor &p_rgc, const bool p_tangent) const
@@ -109,6 +112,13 @@ namespace torchfea
                 torch::cat({torch::cat({-k, k}, 1), torch::cat({k, -k}, 1)}).flatten()};
     }
 
+    void SpringRpRp::set_parameters(const ComponentParameters &p_parameters)
+    {
+        const auto *parameters = dynamic_cast<const Parameters *>(&p_parameters);
+        TORCH_CHECK(parameters, "Expected SpringRpRpParameters.");
+        this->m_parameters = parameters->clone();
+    }
+
     SpringRpRpRuntime &SpringRpRp::get_runtime(torch::Device p_device)
     {
         return *this->m_runtimes.at(resolve_device(p_device));
@@ -122,12 +132,5 @@ namespace torchfea
     std::shared_ptr<const SpringRpRpRuntime> SpringRpRp::get_shared_runtime(torch::Device p_device) const
     {
         return this->m_runtimes.at(resolve_device(p_device));
-    }
-
-    void SpringRpRp::set_parameters(const ComponentParameters &p_parameters)
-    {
-        const auto *parameters = dynamic_cast<const Parameters *>(&p_parameters);
-        TORCH_CHECK(parameters, "Expected SpringRpRpParameters.");
-        this->set_parameters(*parameters);
     }
 } // namespace torchfea

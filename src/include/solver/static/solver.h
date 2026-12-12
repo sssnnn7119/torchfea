@@ -38,16 +38,12 @@ namespace torchfea
         /// @return Actual sparse solver backend, or not_run before a linear solve in the latest analysis.
         std::string get_linear_solver_backend() const;
 
-        /// @return One device per worker in scheduling order, including repeated devices.
-        const std::vector<torch::Device> &get_worker_devices() const noexcept
-        {
-            return this->m_options.m_worker_devices;
-        }
-
+        /// Exposes the continuation, convergence and worker settings of this solver.
+        ///
         /// @return Solver controls used to prepare this analysis.
         const StaticOptions &get_options() const noexcept { return this->m_options; }
 
-        /// Lists registered work conditions in their solve order.
+        /// Lists steps in registration order, which may differ from worker completion order.
         ///
         /// @return Independent sequence of step names.
         std::vector<std::string> get_step_names() const;
@@ -58,37 +54,37 @@ namespace torchfea
         /// @return Parent name, or no value for a root condition.
         std::optional<std::string> get_parent(const std::string &p_name) const;
 
-        /// Looks up a named load target.
+        /// Retrieves the registered target parameters for one work condition independently of its solve status.
         ///
         /// @param[in] p_name Name of an existing step.
         /// @return Registered work condition, independent of solve state.
         const WorkCondition &get_step(const std::string &p_name) const;
 
+        /// Reads all outcomes from the latest solve, including failed and skipped steps.
+        ///
         /// @return Latest results in registration order, empty before the first solve.
         const std::vector<StaticResult> &get_results() const noexcept { return this->m_results; }
 
+        /// Looks up a step in the latest solve, including partial or skipped outcomes.
+        ///
         /// @param[in] p_name Step included in the latest solve.
         /// @return Last accepted state, including partial or skipped steps.
+        /// @throws std::out_of_range If the step name is unknown.
+        /// @throws c10::Error If the step has no result yet.
         const StaticResult &get_result(const std::string &p_name) const;
 
-        /// Registers an absolute load target and its earlier parent step.
+        /// Adds a named work condition. An explicit parent creates a branch from an earlier equilibrium.
         ///
         /// @param[in] p_step Named target for this step.
         /// @param[in] p_parent Earlier step name. Defaults to the previous step.
         void add_step(WorkCondition p_step, std::optional<std::string> p_parent = {});
 
-        /// Schedules ready steps on the configured workers and returns results in registration order.
+        /// Builds and numbers each device runtime once and schedules steps as their parents converge.
         ///
         /// @param[in,out] p_assembly Model supplying component definitions and parameters for each worker device.
         /// @param[in] p_gc0 Optional root initial guess.
         /// @return Results in insertion order. A skipped descendant has undefined coordinates.
-        std::vector<StaticResult> solve(Assembly &p_assembly, const torch::Tensor &p_gc0 = {});
-
-        /// Runs the step tree on the prepared worker runtimes.
-        /// @param[in,out] p_assembly Model just prepared for this solver.
-        /// @param[in] p_gc0 Optional root initial displacement.
-        /// @return Static results in registered step order.
-        std::vector<StaticResult> solve_prepared(Assembly &p_assembly, const torch::Tensor &p_gc0);
+        std::vector<StaticResult> solve(Assembly &p_assembly, torch::Tensor p_gc0 = {});
 
     private:
         /// Newton progress and backend policy local to one work condition.
@@ -109,22 +105,24 @@ namespace torchfea
         std::unordered_map<torch::Device, uint64_t> m_revisions;  ///< Geometry versions at equilibrium.
         std::string m_linear_solver_backend = "not_run";          ///< Last solved step in registration order.
 
-        /// Retries failed load increments from the last accepted equilibrium.
+        /// Advances one work condition, retrying failed increments from the last accepted equilibrium at a smaller
+        /// step.
         ///
         /// @param[in,out] p_runtime Worker context sharing prepared device geometry.
         /// @param[in] p_index Registered work condition.
         /// @param[in] p_GC Root guess or accepted parent coordinates.
-        /// @return Accepted CPU equilibrium state and its execution device.
+        /// @return Last accepted CPU state, reached load fraction, convergence flag and execution device.
         StaticResult _solve_with_cutback(AssemblyRuntime &p_runtime, size_t p_index,
                                          const torch::Tensor &p_GC) const;
 
         /// Backtracks the Newton direction against the energy decrease and displacement bounds.
+        ///
         /// @param[in] p_runtime Prepared equilibrium model.
         /// @param[in] p_GC0 Current displacements.
         /// @param[in] p_dGC Trial displacement correction.
         /// @param[in] p_R Equilibrium residual.
         /// @param[in] p_energy0 Current potential energy.
-        /// @return Accepted multiplier, displacement and energy.
+        /// @return Step multiplier, trial GC and energy. A zero multiplier keeps the starting state.
         std::tuple<double, torch::Tensor, torch::Tensor>
         _line_search(const AssemblyRuntime &p_runtime, const torch::Tensor &p_GC0, torch::Tensor p_dGC,
                      const torch::Tensor &p_R, const torch::Tensor &p_energy0) const;
@@ -138,7 +136,8 @@ namespace torchfea
         bool _solve_iteration(const AssemblyRuntime &p_runtime, torch::Tensor &p_GC,
                               IterationState &p_state) const;
 
-        /// Solves the diagonally scaled Newton system.
+        /// Solves the diagonally scaled Newton system and records which linear backend supplied the correction.
+        ///
         /// @param[in,out] p_state Current step iteration and backend history.
         /// @param[in] p_K_indices Reduced COO row and column indices.
         /// @param[in] p_K_values Reduced tangent entries.

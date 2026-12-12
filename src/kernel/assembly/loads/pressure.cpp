@@ -47,16 +47,22 @@ namespace torchfea
         return std::shared_ptr<Pressure>(new Pressure(std::move(definition)));
     }
 
-    PressureRuntime::PressureRuntime(const PressureDefinition &p_definition,
-                                 const PressureParameters &p_parameters, const AssemblyRuntime &p_runtime)
+    void PressureRuntime::set_required_DoFs(const AssemblyRuntime &p_runtime, torch::Tensor &p_mask) const
     {
-        const auto &instance = p_runtime.get_instance(p_definition.m_instance_name);
+        const auto &def = *this->m_load_def;
+        p_runtime.get_instance(def.m_instance_name).set_surface_dofs(def.m_surface_name, p_mask);
+    }
+
+    void PressureRuntime::prepare_geometry(const AssemblyRuntime &p_runtime)
+    {
+        const auto parameters = std::move(this->m_parameters);
+        const auto &instance = p_runtime.get_instance(this->m_load_def->m_instance_name);
         const auto rotation = instance.get_rotation_matrix();
         const auto part = instance.get_part_runtime();
-        this->m_surfaces_runtime = part->m_surfaces_runtime.at(p_definition.m_surface_name);
+        this->m_surfaces_runtime = part->get_surfaces(this->m_load_def->m_surface_name);
         this->m_rotation_matrix = rotation;
         this->m_translation = instance.get_translation();
-        this->m_offset = p_runtime.get_rgc_slice(p_definition.m_instance_name).first;
+        this->m_offset = p_runtime.get_rgc_slice(this->m_load_def->m_instance_name).first;
 
         // A single pressure can span triangles and quadrilaterals sharing the same edges.
         std::vector<torch::Tensor> connectivity;
@@ -72,11 +78,10 @@ namespace torchfea
         this->m_force_indices =
             (loaded.unsqueeze(1) * 3 + torch::arange(3, loaded.options()) + this->m_offset).flatten();
         this->m_index_force_coalesce = inverse;
-        if (p_parameters.m_pressure.defined())
+        if (parameters.m_pressure.defined())
         {
-            this->m_pressure = copy_pressure(p_parameters.m_pressure, rotation);
+            this->m_pressure = copy_pressure(parameters.m_pressure, rotation);
         }
-        this->m_device = p_runtime.get_device();
     }
 
     std::vector<std::shared_ptr<const SurfaceRuntime>> PressureRuntime::get_surfaces() const
@@ -89,11 +94,6 @@ namespace torchfea
         const auto *parameters = dynamic_cast<const PressureParameters *>(&p_parameters);
         TORCH_CHECK(parameters, "Pressure requires PressureParameters.");
         this->m_pressure = copy_pressure(parameters->m_pressure, this->m_rotation_matrix);
-    }
-
-    void PressureRuntime::set_required_DoFs(torch::Tensor &p_mask) const
-    {
-        p_mask.index_fill_(0, this->m_force_indices, true);
     }
 
     torch::Tensor PressureRuntime::get_potential_energy(const torch::Tensor &p_rgc) const
@@ -197,6 +197,13 @@ namespace torchfea
         return {response, this->m_tangent_indices, -pressure / 3. * values.flatten()};
     }
 
+    void Pressure::set_parameters(const ComponentParameters &p_parameters)
+    {
+        const auto *parameters = dynamic_cast<const Parameters *>(&p_parameters);
+        TORCH_CHECK(parameters, "Expected PressureParameters.");
+        this->m_parameters = parameters->clone();
+    }
+
     PressureRuntime &Pressure::get_runtime(torch::Device p_device)
     {
         return *this->m_runtimes.at(resolve_device(p_device));
@@ -212,10 +219,4 @@ namespace torchfea
         return this->m_runtimes.at(resolve_device(p_device));
     }
 
-    void Pressure::set_parameters(const ComponentParameters &p_parameters)
-    {
-        const auto *parameters = dynamic_cast<const Parameters *>(&p_parameters);
-        TORCH_CHECK(parameters, "Expected PressureParameters.");
-        this->set_parameters(*parameters);
-    }
 }  // namespace torchfea

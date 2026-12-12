@@ -2,8 +2,6 @@
 
 #include "assembly/assembly.h"
 
-#include <limits>
-
 namespace torchfea
 {
     std::shared_ptr<Instance> InstanceDefinition::create_component() const
@@ -16,19 +14,23 @@ namespace torchfea
         return std::shared_ptr<Instance>(new Instance(std::move(definition)));
     }
 
-    InstanceRuntime::InstanceRuntime(const InstanceParameters &p_parameters, const int64_t p_offset,
-                                     const AssemblyRuntime &p_runtime, std::shared_ptr<const PartRuntime> p_part_runtime)
-        : m_part_runtime(std::move(p_part_runtime)), m_offset(p_offset)
+    InstanceRuntime::InstanceRuntime(std::shared_ptr<const PartRuntime> p_part_runtime,
+                                     const InstanceParameters &p_parameters)
+        : m_part_runtime(std::move(p_part_runtime)), m_parameters(p_parameters.clone())
     {
-        TORCH_CHECK(this->m_part_runtime && this->m_part_runtime->get_device() == p_runtime.get_device(),
-                    "Instance and part geometry must use the same device.");
-        const auto &placement = p_parameters;
+        TORCH_CHECK(this->m_part_runtime, "Instance requires a part runtime.");
+        this->m_device = this->m_part_runtime->get_device();
+    }
+
+    void InstanceRuntime::prepare_geometry()
+    {
+        const auto placement = std::move(this->m_parameters);
         const auto &nodes = this->m_part_runtime->m_nodes;
         auto rotation = torch::eye(3, nodes.options());
         auto translation = torch::zeros({3}, nodes.options());
         if (placement.m_rotation.defined())
         {
-            const auto vector = placement.m_rotation.clone();
+            const auto &vector = placement.m_rotation;
             const auto v = vector.to(nodes);
             TORCH_CHECK(v.numel() == 3 && v.dim() == 1 && vector.is_floating_point(),
                         "Expected a floating rotation vector [3].");
@@ -42,20 +44,32 @@ namespace torchfea
             TORCH_CHECK(placement.m_translation.sizes() == at::IntArrayRef{3} &&
                             placement.m_translation.is_floating_point(),
                         "Expected floating translation [3].");
-            translation = placement.m_translation.to(nodes).clone();
+            translation = placement.m_translation.to(nodes);
         }
         this->m_rotation_matrix = rotation;
         this->m_translation = translation;
-        this->m_device = p_runtime.get_device();
     }
 
-    int InstanceRuntime::get_num_rgc_dofs() const
+    uint64_t InstanceRuntime::get_num_rgc_dofs() const
     {
-        const auto &part = this->m_part_runtime;
-        TORCH_CHECK(part, "The instance has no prepared part.");
-        const auto count = part->m_nodes.numel();
-        TORCH_CHECK(count <= std::numeric_limits<int>::max(), "Instance coordinate count exceeds int.");
-        return static_cast<int>(count);
+        return static_cast<uint64_t>(this->m_part_runtime->m_nodes.numel());
+    }
+
+    void InstanceRuntime::set_required_DoFs(const AssemblyRuntime &p_runtime, torch::Tensor &p_mask) const
+    {
+        const auto [start, end] = this->get_rgc_slice();
+        auto local = p_mask.slice(0, start, end);
+        for (const auto &[name, element] : this->m_part_runtime->m_elements_runtime)
+        {
+            element->set_required_DoFs(p_runtime, local);
+        }
+    }
+
+    void InstanceRuntime::set_surface_dofs(const std::string &p_name, torch::Tensor &p_mask) const
+    {
+        const auto [start, end] = this->get_rgc_slice();
+        auto local = p_mask.slice(0, start, end);
+        this->m_part_runtime->set_surface_dofs(p_name, local);
     }
 
     std::shared_ptr<const PartRuntime> InstanceRuntime::get_part_runtime() const
@@ -84,16 +98,6 @@ namespace torchfea
         return this->m_translation.clone();
     }
 
-    void InstanceRuntime::set_required_DoFs(torch::Tensor &p_mask) const
-    {
-        const auto &runtime = *this;
-        auto local_mask = p_mask.slice(0, runtime.m_offset, runtime.m_offset + this->get_num_rgc_dofs());
-        for (const auto &[name, block] : runtime.m_part_runtime->m_elements_runtime)
-        {
-            block->set_required_DoFs(local_mask);
-        }
-    }
-
     torch::Tensor InstanceRuntime::get_potential_energy(const torch::Tensor &p_rgc) const
     {
         const auto local = this->_local_coordinates(p_rgc);
@@ -118,7 +122,8 @@ namespace torchfea
     torch::Tensor InstanceRuntime::_local_coordinates(const torch::Tensor &p_rgc) const
     {
         const auto &runtime = *this;
-        return p_rgc.slice(0, runtime.m_offset, runtime.m_offset + this->get_num_rgc_dofs())
+        const auto [start, end] = this->get_rgc_slice();
+        return p_rgc.slice(0, start, end)
             .reshape({-1, 3})
             .matmul(runtime.m_rotation_matrix)
             .flatten();
@@ -136,7 +141,7 @@ namespace torchfea
         {
             const auto response = p_tangent ? block->get_force_and_tangent(local)
                                             : ForceAndTangent{block->get_force(local), {}, {}};
-            indices.push_back(response.m_force.m_indices + runtime.m_offset);
+            indices.push_back(response.m_force.m_indices + runtime.get_rgc_slice().first);
             forces.push_back(
                 response.m_force.m_values.reshape({-1, 3}).matmul(runtime.m_rotation_matrix.t()).flatten());
             if (p_tangent)
@@ -149,7 +154,7 @@ namespace torchfea
                                              runtime.m_rotation_matrix})
                                   .flatten();
                 }
-                rows.push_back(response.m_indices + runtime.m_offset);
+                rows.push_back(response.m_indices + runtime.get_rgc_slice().first);
                 values.push_back(tangent);
             }
         }
@@ -159,6 +164,13 @@ namespace torchfea
                 rows.empty() ? torch::empty({2, 0}, p_rgc.options().dtype(torch::kLong))
                              : torch::cat(rows, 1),
                 values.empty() ? empty : torch::cat(values)};
+    }
+
+    void Instance::set_parameters(const ComponentParameters &p_parameters)
+    {
+        const auto *parameters = dynamic_cast<const Parameters *>(&p_parameters);
+        TORCH_CHECK(parameters, "Expected InstanceParameters.");
+        this->m_parameters = parameters->clone();
     }
 
     InstanceRuntime &Instance::get_runtime(torch::Device p_device)
@@ -183,11 +195,9 @@ namespace torchfea
         return assembly->get_part(this->get_definition().m_part_name);
     }
 
-    std::shared_ptr<InstanceRuntime> Instance::build_runtimes(const AssemblyRuntime &p_runtime, const int64_t p_offset)
+    std::shared_ptr<InstanceRuntime> Instance::create_runtime(std::shared_ptr<const PartRuntime> p_part_runtime)
     {
-        const auto runtime = std::make_shared<Runtime>(
-            this->m_parameters, p_offset, p_runtime,
-            p_runtime.get_part_runtime(this->get_definition().m_part_name));
+        const auto runtime = std::make_shared<Runtime>(std::move(p_part_runtime), this->m_parameters);
         this->m_runtimes.insert_or_assign(runtime->get_device(), runtime);
         return runtime;
     }
@@ -196,12 +206,5 @@ namespace torchfea
         : m_definiition(std::move(p_definition)),
           m_parameters(this->m_definiition->m_parameters.detached())
     {
-    }
-
-    void Instance::set_parameters(const ComponentParameters &p_parameters)
-    {
-        const auto *parameters = dynamic_cast<const Parameters *>(&p_parameters);
-        TORCH_CHECK(parameters, "Expected InstanceParameters.");
-        this->set_parameters(*parameters);
     }
 } // namespace torchfea

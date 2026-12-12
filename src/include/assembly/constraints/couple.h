@@ -16,9 +16,13 @@ namespace torchfea
     {
         using Model = Couple; ///< Model accepting these inputs.
 
+        /// Creates an empty record for a working parameter copy.
+        ///
         /// @return Independent working parameters.
         CoupleParameters clone() const { return *this; }
 
+        /// Creates an empty record for model initialization.
+        ///
         /// @return Independent initial parameters.
         CoupleParameters detached() const { return *this; }
     };
@@ -43,6 +47,8 @@ namespace torchfea
         {
         }
 
+        /// Creates a rigid coupling whose node and reference point indices are resolved during numbering.
+        ///
         /// @return Model retaining this definition or a copy of a standalone definition.
         std::shared_ptr<BaseConstraint> create_component() const override;
     };
@@ -57,33 +63,26 @@ namespace torchfea
         torch::Tensor m_nodes;    ///< Full dependent coordinate indices [node,3].
         torch::Tensor m_rp;       ///< Master indices [6].
 
-        /// Prepares independent rigid offsets and coordinate indices.
+        /// Creates the kinematic runtime on the same device as the prepared geometry.
         ///
-        /// @param[in] p_definition Instance node selection and driving reference point.
-        /// @param[in] p_runtime Assembly providing placed nodes, reference position and coordinate ranges.
-        /// @param[in] p_parameters Empty input record for this definition.
-        CoupleRuntime(const CoupleDefinition &p_definition, const CoupleParameters &p_parameters, const AssemblyRuntime &p_runtime);
+        /// @param[in] p_device Calculation device for the unnumbered snapshot.
+        /// @param[in] p_definition Driving point and dependent node selection.
+        CoupleRuntime(torch::Device p_device, std::shared_ptr<const CoupleDefinition> p_definition);
 
-        /// Provides the full-coordinate indices read by the kinematic relation.
+        /// Maps the selected nodes and their driving reference point into full coordinates.
         ///
-        /// @return Full-coordinate indices of the driving reference point, int64.
-        torch::Tensor get_input_dofs() const override;
+        /// @param[in] p_runtime Numbered mesh with resolved node sets.
+        void build_dofs(const AssemblyRuntime &p_runtime) override;
 
-        /// Provides the full-coordinate indices prescribed by this component.
+        /// Computes the reference lever arms for the numbered rigid coupling.
         ///
-        /// @return Flattened full-coordinate indices of dependent or fixed components, int64.
-        torch::Tensor get_output_dofs() const override;
-
-        /// Updates the independent-coordinate requirements of this component.
-        ///
-        /// @param[in,out] p_mask Boolean independent-coordinate mask, modified at component-owned indices.
-        void set_required_DoFs(torch::Tensor &p_mask) const override;
+        /// @param[in] p_runtime Assembly with placed nodes and reference points.
+        void prepare_geometry(const AssemblyRuntime &p_runtime) override;
 
         /// Reconstructs dependent displacements from the driving coordinates.
         ///
-        /// @param[in] p_rgc Flat full displacement vector on the runtime device, float64.
-        /// @return Full displacements with the rigid-coupling dependent values reconstructed.
-        torch::Tensor modify_RGC(const torch::Tensor &p_rgc) const override;
+        /// @param[in,out] p_rgc Full coordinates with upstream relations applied, updated at dependent rows.
+        void modify_RGC(torch::Tensor &p_rgc) const override;
 
         /// Pulls residual and tangent contributions back to the driving coordinates.
         ///
@@ -93,6 +92,9 @@ namespace torchfea
         /// @param[in,out] p_values COO tangent entries [nnz], modified by the kinematic pullback.
         void modify_R_K(const torch::Tensor &p_rgc, torch::Tensor &p_force, torch::Tensor &p_indices,
                         torch::Tensor &p_values) const override;
+
+    private:
+        std::shared_ptr<const CoupleDefinition> m_constraint_def; ///< Immutable targets for numbering.
     };
 
     /// Rigid-coupling model inputs preparing standalone kinematic calculations.
@@ -104,37 +106,53 @@ namespace torchfea
         using Parameters = CoupleParameters; ///< Working inputs.
         using Runtime = CoupleRuntime; ///< Prepared snapshot.
 
+        /// Borrows the persistent definition of this rigid coupling without copying working parameters.
+        ///
         /// @return Borrowed persistent inputs retained by the model.
         const Definition &get_definition() const override { return *this->m_definiition; }
 
-        /// @return Independent working inputs retaining autograd history.
+        /// Returns the empty parameter record used by this rigid coupling.
+        ///
+        /// @return A separate parameter record with no continuous fields.
         Parameters get_parameters() const { return this->m_parameters.clone(); }
 
-        /// @param[in] p_parameters Working inputs copied with their autograd history.
-        void set_parameters(const Parameters &p_parameters) { this->m_parameters = p_parameters.clone(); }
+        /// Accepts the empty input record for this rigid coupling without changing its topology.
+        ///
+        /// @param[in] p_parameters Empty parameter record for this component type.
+        /// @throws c10::Error If the record does not match this model's Parameters type.
+        void set_parameters(const ComponentParameters &p_parameters) override;
 
+        /// Accesses the existing rigid coupling runtime for updates on the requested device.
+        ///
         /// @param[in] p_device Prepared calculation device.
-        /// @return Mutable concrete snapshot.
+        /// @return Mutable runtime borrowed until the device slot is cleared or replaced.
+        /// @throws std::out_of_range If this device has no prepared runtime.
         Runtime &get_runtime(torch::Device p_device = torch::kCPU) override;
 
+        /// Reads the prepared rigid coupling for the requested device without rebuilding it.
+        ///
         /// @param[in] p_device Prepared calculation device.
-        /// @return Read-only concrete snapshot.
+        /// @return Read-only runtime borrowed until the device slot is cleared or replaced.
+        /// @throws std::out_of_range If this device has no prepared runtime.
         const Runtime &get_runtime(torch::Device p_device = torch::kCPU) const override;
 
+        /// Keeps this device's rigid coupling runtime alive across later rebuilds.
+        ///
         /// @param[in] p_device Prepared calculation device.
         /// @return Shared snapshot retained across subsequent builds.
+        /// @throws std::out_of_range If this device has no prepared runtime.
         std::shared_ptr<const Runtime> get_shared_runtime(torch::Device p_device = torch::kCPU) const;
 
         /// Releases the prepared snapshots of this model.
         void clear_runtimes() override { this->m_runtimes.clear(); }
 
-        /// Builds and registers this component on the assembly device.
-        /// @param[in] p_runtime Assembly snapshot resolving the component's targets.
+        /// Registers the coupling runtime before resolving the driver and dependent coordinates.
+        ///
+        /// @param[in] p_device Calculation device for the unnumbered snapshot.
         /// @return Snapshot shared with the assembly.
-        std::shared_ptr<BaseConstraintRuntime> build_runtimes(const AssemblyRuntime &p_runtime) override
+        std::shared_ptr<BaseConstraintRuntime> create_runtime(torch::Device p_device) override
         {
-            const auto runtime = std::make_shared<Runtime>(
-                this->get_definition(), this->m_parameters, p_runtime);
+            const auto runtime = std::make_shared<Runtime>(p_device, this->m_definiition);
             this->m_runtimes.insert_or_assign(runtime->get_device(), runtime);
             return runtime;
         }
@@ -144,13 +162,12 @@ namespace torchfea
         CoupleParameters m_parameters; ///< Independent working inputs.
         std::unordered_map<torch::Device, std::shared_ptr<CoupleRuntime>> m_runtimes; ///< Snapshots by device.
 
+        /// Retains the rigid coupling definition and initializes its working inputs.
+        ///
         /// @param[in] p_definition Immutable inputs retained by the factory.
         explicit Couple(std::shared_ptr<const CoupleDefinition> p_definition)
             : m_definiition(std::move(p_definition)),
               m_parameters(this->m_definiition->m_parameters.detached()) {}
-
-        /// @param[in] p_parameters Inputs supplied through a component reference.
-        void set_parameters(const ComponentParameters &p_parameters) override;
 
         friend struct CoupleDefinition;
     };

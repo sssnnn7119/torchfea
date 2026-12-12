@@ -151,15 +151,14 @@ namespace torchfea
     {
         auto &assembly = this->build_assembly();
         const torch::NoGradGuard numeric_phase;
-        assembly.build_runtimes(this->m_solver->get_worker_devices());
+        assembly.build_runtimes(this->m_solver->get_options().m_worker_devices);
         return assembly;
     }
 
-    std::vector<StaticResult> FEAController::solve(const torch::Tensor &p_gc0)
+    std::vector<StaticResult> FEAController::solve(torch::Tensor p_gc0)
     {
-        // The caller may pass a tensor member of the previous assembly.
-        const auto gc0 = p_gc0;
-        auto &assembly = this->initialize();
-        return this->m_solver->solve_prepared(assembly, gc0);
+        // Take the handle by value before replacing the assembly that may own the initial guess.
+        auto &assembly = this->build_assembly();
+        return this->m_solver->solve(assembly, std::move(p_gc0));
     }
 }  // namespace torchfea

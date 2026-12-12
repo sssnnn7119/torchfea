@@ -42,6 +42,8 @@ namespace torchfea
         {
         }
 
+        /// Creates the concrete element selected by the dynamic type of this definition.
+        ///
         /// @return Model selected by this definition in a heterogeneous collection.
         virtual std::shared_ptr<BaseElement> create_component() const = 0;
     };
@@ -51,6 +53,11 @@ namespace torchfea
     {
     public:
         using Model = BaseElement; ///< Model interface preparing this runtime.
+
+        /// Prepares geometry-dependent data after numbering. Blocks without geometry need no work here.
+        ///
+        /// @param[in] p_nodes Complete reference nodes on the calculation device.
+        virtual void prepare_geometry(const torch::Tensor &p_nodes) {}
 
         /// Counts the elements represented by this runtime.
         ///
@@ -75,9 +82,13 @@ namespace torchfea
         /// Releases an element through its polymorphic interface.
         virtual ~BaseElement();
 
-        /// @return Direct owner of this model.
+        /// Locates the owning part without extending its lifetime.
+        ///
+        /// @return Weak parent reference, empty before binding or expired after the owner is released.
         std::weak_ptr<const Part> get_parent() const noexcept { return this->m_parent; }
 
+        /// Records a weak link to the owning part after the model tree is complete.
+        ///
         /// @param[in] p_parent Direct owner in the completed model tree.
         virtual void bind_parent(std::weak_ptr<const Part> p_parent)
         {
@@ -106,13 +117,20 @@ namespace torchfea
         /// @return Read-only boundary node rows in Abaqus order, borrowed from static type data.
         virtual std::span<const std::span<const int64_t>> get_surface_nodes() const = 0;
 
-        /// Builds the element and its dependencies for a parent part.
+        /// Registers the block topology needed to activate coordinates before integration.
+        ///
+        /// @param[in] p_nodes Complete reference nodes on the calculation device.
+        /// @param[in] p_offset First coordinate of the owner.
+        /// @return Shared block runtime awaiting geometry preparation.
+        virtual std::shared_ptr<BaseElementRuntime> create_runtime(const torch::Tensor &p_nodes,
+                                                                  int64_t p_offset) = 0;
+
+        /// Builds a complete standalone element snapshot, including its integration data.
         ///
         /// @param[in] p_nodes Device-local reference coordinates.
         /// @param[in] p_offset First coordinate of this block's owner.
         /// @return Shared element calculation.
-        virtual std::shared_ptr<const BaseElementRuntime> build_runtimes(const torch::Tensor &p_nodes,
-                                                                         int64_t p_offset) = 0;
+        std::shared_ptr<const BaseElementRuntime> build_runtimes(const torch::Tensor &p_nodes, int64_t p_offset);
 
     private:
         std::weak_ptr<const Part> m_parent; ///< Direct model owner.

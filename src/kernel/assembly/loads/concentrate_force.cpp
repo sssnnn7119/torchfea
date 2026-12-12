@@ -14,18 +14,23 @@ namespace torchfea
         return std::shared_ptr<ConcentrateForce>(new ConcentrateForce(std::move(definition)));
     }
 
-    ConcentrateForceRuntime::ConcentrateForceRuntime(const ConcentrateForceDefinition &p_definition,
-                                                     const ConcentrateForceParameters &p_parameters,
-                                                     const AssemblyRuntime &p_runtime)
+    void ConcentrateForceRuntime::set_required_DoFs(const AssemblyRuntime &p_runtime, torch::Tensor &p_mask) const
     {
-        this->m_device = p_runtime.get_device();
-        p_runtime.get_reference_point(p_definition.m_rp_name);
-        const auto start = p_runtime.get_rgc_slice(p_definition.m_rp_name).first;
+        const auto &def = *this->m_load_def;
+        const auto [start, end] = p_runtime.get_reference_point(def.m_rp_name).get_rgc_slice();
+        p_mask.slice(0, start, end - 3).fill_(true);
+    }
+
+    void ConcentrateForceRuntime::prepare_geometry(const AssemblyRuntime &p_runtime)
+    {
+        const auto parameters = std::move(this->m_parameters);
+        p_runtime.get_reference_point(this->m_load_def->m_rp_name);
+        const auto start = p_runtime.get_rgc_slice(this->m_load_def->m_rp_name).first;
         this->m_indices =
             torch::arange(start, start + 3, torch::TensorOptions().device(this->m_device).dtype(torch::kLong));
-        if (p_parameters.m_force.defined())
+        if (parameters.m_force.defined())
         {
-            this->set_work_condition(p_parameters);
+            this->set_work_condition(parameters);
         }
     }
 
@@ -47,11 +52,6 @@ namespace torchfea
         return std::make_shared<ConcentrateForceParameters>(current);
     }
 
-    void ConcentrateForceRuntime::set_required_DoFs(torch::Tensor &p_mask) const
-    {
-        p_mask.index_fill_(0, this->m_indices, true);
-    }
-
     torch::Tensor ConcentrateForceRuntime::get_potential_energy(const torch::Tensor &p_rgc) const
     {
         const auto force = this->get_force(p_rgc);
@@ -69,6 +69,13 @@ namespace torchfea
         return {this->get_force(p_rgc), this->m_indices.new_empty({2, 0}), p_rgc.new_empty({0})};
     }
 
+    void ConcentrateForce::set_parameters(const ComponentParameters &p_parameters)
+    {
+        const auto *parameters = dynamic_cast<const Parameters *>(&p_parameters);
+        TORCH_CHECK(parameters, "Expected ConcentrateForceParameters.");
+        this->m_parameters = parameters->clone();
+    }
+
     ConcentrateForceRuntime &ConcentrateForce::get_runtime(torch::Device p_device)
     {
         return *this->m_runtimes.at(resolve_device(p_device));
@@ -83,12 +90,5 @@ namespace torchfea
         torch::Device p_device) const
     {
         return this->m_runtimes.at(resolve_device(p_device));
-    }
-
-    void ConcentrateForce::set_parameters(const ComponentParameters &p_parameters)
-    {
-        const auto *parameters = dynamic_cast<const Parameters *>(&p_parameters);
-        TORCH_CHECK(parameters, "Expected ConcentrateForceParameters.");
-        this->set_parameters(*parameters);
     }
 } // namespace torchfea

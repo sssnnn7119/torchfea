@@ -24,10 +24,13 @@ namespace torchfea
     class StaticSensitivityAnalyzer final
     {
     public:
+        /// Borrows the controller to access its latest converged states. The controller must outlive the analyzer.
+        ///
         /// @param[in] p_controller Owner supplying the current solved assembly and solver.
         explicit StaticSensitivityAnalyzer(const FEAController &p_controller) : m_controller(p_controller) {}
 
-        /// Computes the equilibrium displacement derivatives with respect to load parameters.
+        /// Solves the linearized equilibrium equations for displacement derivatives with respect to load
+        /// parameters.
         ///
         /// @param[in] p_steps Unique converged work-condition names.
         /// @param[in] p_loads Unique load names, empty to include all loads.
@@ -35,7 +38,7 @@ namespace torchfea
         std::map<std::string, std::map<std::string, torch::Tensor>> get_jacobian(
             const std::vector<std::string> &p_steps, const std::vector<std::string> &p_loads = {}) const;
 
-        /// Evaluates a scalar objective of one or more equilibrium states.
+        /// Computes the design gradient of a scalar objective across the selected equilibria by adjoint solves.
         ///
         /// @param[in] p_steps Unique converged work-condition names.
         /// @param[in] p_design Floating design tensor at the solved point.
@@ -47,7 +50,7 @@ namespace torchfea
             const std::function<void(Assembly &, const torch::Tensor &)> &p_apply_design,
             const std::function<torch::Tensor(const std::map<std::string, StaticSensitivityState> &)> &p_objective) const;
 
-        /// Evaluates an objective that may also depend on the load Jacobians.
+        /// Differentiates a scalar objective through both equilibrium and the requested load Jacobians.
         ///
         /// @param[in] p_steps Unique converged work-condition names.
         /// @param[in] p_loads Load Jacobians to expose to the objective, empty for displacement only.
@@ -64,6 +67,9 @@ namespace torchfea
     private:
         const FEAController &m_controller; ///< Resolves the latest solver and assembly on each call.
 
+        /// Checks that the selected steps converged on the current assembly revision and that the requested loads
+        /// exist.
+        ///
         /// @param[in] p_steps Requested work conditions.
         /// @param[in] p_loads Requested load names.
         /// @return Validated steps in request order, borrowed from the current solver.

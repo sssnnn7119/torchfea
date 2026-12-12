@@ -36,8 +36,7 @@ namespace torchfea::inp
 
         /// Imports model geometry, placements, constraints, boundaries and load definitions.
         ///
-        /// @param[in] p_create_instance Import the assembly and its conditions; false imports only registered
-        /// parts.
+        /// @param[in] p_create_instance Import the assembly and its conditions if true. False imports only parts.
         /// @return Controller owning the imported model and a default solver without work conditions.
         std::unique_ptr<FEAController> to_controller(bool p_create_instance = true) const;
 

@@ -35,18 +35,27 @@ namespace torchfea
     public:
         using Model = ContactBase; ///< Model interface for this family.
 
-        /// @param[in,out] p_mask Activation mask for all selected face nodes.
-        void set_required_DoFs(torch::Tensor &p_mask) const override;
+        /// Captures the search controls used by both contact types before surface preparation.
+        ///
+        /// @param[in] p_device Device of the assembly snapshot.
+        /// @param[in] p_definition Contact search radius and pair batching controls.
+        ContactBaseRuntime(torch::Device p_device, const std::shared_ptr<const ContactBaseDefinition> &p_definition);
 
-        /// @param[in] p_rgc Full displacement vector.
+        /// Sums the contact work of active pairs without assembling a force or tangent.
+        ///
+        /// @param[in] p_rgc Flat float64 displacements in assembly RGC order on the runtime device.
         /// @return Negative integrated contact penalty.
         torch::Tensor get_potential_energy(const torch::Tensor &p_rgc) const override;
 
-        /// @param[in] p_rgc Full displacement vector.
+        /// Accumulates pair reactions on the contacting surface nodes without forming second derivatives.
+        ///
+        /// @param[in] p_rgc Flat float64 displacements in assembly RGC order on the runtime device.
         /// @return Equal and opposite face contributions.
         ForceContribution get_force(const torch::Tensor &p_rgc) const override;
 
-        /// @param[in] p_rgc Full displacement vector.
+        /// Evaluates nodal reactions and their COO derivatives for the same active contact pairs.
+        ///
+        /// @param[in] p_rgc Flat float64 displacements in assembly RGC order on the runtime device.
         /// @return Contact forces and all four tangent blocks per pair.
         ForceAndTangent get_force_and_tangent(const torch::Tensor &p_rgc) const override;
 
@@ -55,7 +64,7 @@ namespace torchfea
         struct Side
         {
             torch::Tensor m_nodes; ///< Reference coordinates [node,3].
-            int64_t m_offset; ///< First global displacement index.
+            int64_t m_offset = 0; ///< First global displacement index.
             std::vector<std::shared_ptr<const SurfaceRuntime>> m_surfaces_runtime; ///< Face groups.
         };
 
@@ -66,10 +75,8 @@ namespace torchfea
         double m_min_normal = .5; ///< Lower normal threshold for self-contact.
         double m_max_normal = 1.5; ///< Upper normal threshold for self-contact.
 
-        /// @param[in] p_definition Shared search parameters.
-        /// @param[in] p_runtime Assembly providing placement and coordinate numbering.
-        ContactBaseRuntime(const ContactBaseDefinition &p_definition, const AssemblyRuntime &p_runtime);
-
+        /// Collects the placed nodes, global displacement offset and face groups for one contact surface.
+        ///
         /// @param[in] p_runtime Assembly providing the named instance.
         /// @param[in] p_instance Target instance.
         /// @param[in] p_surface Target surface on this instance.
@@ -78,10 +85,13 @@ namespace torchfea
                           const std::string &p_surface);
 
     private:
-        double m_mesh_size; ///< Search radius padding.
-        int64_t m_pair_batch_size; ///< Requested active pair batch size.
+        double m_mesh_size = 0.; ///< Search radius padding.
+        int64_t m_pair_batch_size = 0; ///< Requested active pair batch size.
 
-        /// @param[in] p_rgc Full displacement vector.
+        /// Finds active face pairs and evaluates their penalty in batches. A non-null energy output selects the
+        /// energy-only path.
+        ///
+        /// @param[in] p_rgc Flat float64 displacements in assembly RGC order on the runtime device.
         /// @param[in] p_tangent Include second derivatives.
         /// @param[out] p_energy Accumulate energy only if non-null.
         /// @return Force and optional tangent, empty for an energy query.

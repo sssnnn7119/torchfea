@@ -195,7 +195,7 @@ namespace
             {
                 const auto &a = p_states.at("a");
                 const auto &b = p_states.at("b");
-                TORCH_CHECK(a.m_runtime.get_part_runtime("part") == b.m_runtime.get_part_runtime("part"));
+                TORCH_CHECK(&a.m_runtime.get_part("part") == &b.m_runtime.get_part("part"));
                 check_close(dynamic_cast<const PressureRuntime &>(a.m_runtime.get_load("p")).m_pressure, scalar(.02));
                 check_close(dynamic_cast<const PressureRuntime &>(b.m_runtime.get_load("p")).m_pressure, scalar(.05));
                 return (a.m_jacobian.at("p") * b.m_jacobian.at("q")).sum() + a.m_gc.sum() - b.m_gc.sum();
@@ -416,6 +416,7 @@ int main()
     const auto cold_def = make_definition(mesh);
     const auto cold = cold_def.create_component();
     TORCH_CHECK(cold);
+    cold->bind_parents();
     StaticImplicitSolver cold_solver(threaded_options);
     cold_solver.add_step(root);
     check_close(cold_solver.solve(*cold).front().m_gc, results.front().m_gc);
@@ -519,7 +520,7 @@ int main()
                 gpu_snapshots.emplace_back(part->get_shared_runtime(device));
                 gpu_snapshots.emplace_back(tree.get_part("part").m_elements_runtime.at("block"));
                 gpu_snapshots.emplace_back(comparison_material.get_shared_runtime(device));
-                gpu_snapshots.emplace_back(part->get_surfaces("face", device).front());
+                gpu_snapshots.emplace_back(part->get_runtime(device).get_surfaces("face").front());
                 gpu_snapshots.emplace_back(assembly.get_instance("ins").get_shared_runtime(device));
             }
         }

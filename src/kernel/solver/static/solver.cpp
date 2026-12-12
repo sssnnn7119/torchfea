@@ -151,22 +151,13 @@ namespace torchfea
         this->m_parents.push_back(parent);
     }
 
-    std::vector<StaticResult> StaticImplicitSolver::solve(Assembly &p_assembly,
-                                                          const torch::Tensor &p_gc0)
+    std::vector<StaticResult> StaticImplicitSolver::solve(Assembly &p_assembly, const torch::Tensor p_gc0)
     {
         TORCH_CHECK(!this->m_steps.empty(), "Define a root work condition first.");
         const torch::NoGradGuard numeric_phase;
-        p_assembly.build_runtimes(this->get_worker_devices());
-        return this->solve_prepared(p_assembly, p_gc0);
-    }
-
-    std::vector<StaticResult> StaticImplicitSolver::solve_prepared(Assembly &p_assembly,
-                                                                   const torch::Tensor &p_gc0)
-    {
-        TORCH_CHECK(!this->m_steps.empty(), "Define a root work condition first.");
+        p_assembly.build_runtimes(this->m_options.m_worker_devices);
         this->m_assembly.reset();
         this->m_results.clear();
-        const torch::NoGradGuard numeric_phase;
         std::unordered_map<torch::Device, AssemblyRuntime *> prepared;
         std::vector<c10::Stream> streams;
         std::vector<AssemblyRuntime *> contexts;
@@ -177,7 +168,7 @@ namespace torchfea
             const auto existing = prepared.find(device);
             if (existing == prepared.end())
             {
-                auto &slot = p_assembly._get_prepared_runtime(device);
+                auto &slot = p_assembly.get_runtime(device);
                 prepared.emplace(device, &slot);
                 contexts.push_back(&slot);
                 if (!device.is_cpu())
@@ -193,7 +184,7 @@ namespace torchfea
         }
         const auto initial = p_gc0.defined() ? p_gc0 : contexts.front()->get_initial_gc();
         TORCH_CHECK(initial.dim() == 1 && initial.scalar_type() == torch::kDouble &&
-                        initial.numel() == contexts.front()->m_state.m_free.numel(),
+                        static_cast<uint64_t>(initial.numel()) == contexts.front()->get_num_gc_dofs(),
                     "Invalid root displacement vector.");
         if (!initial.is_cpu() && !prepared.contains(initial.device()))
         {

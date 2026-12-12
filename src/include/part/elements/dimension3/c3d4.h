@@ -16,9 +16,13 @@ namespace torchfea
     {
         using Model = C3D4; ///< Model accepting these inputs.
 
+        /// Creates an empty record for a working parameter copy.
+        ///
         /// @return Independent working parameters.
         C3D4Parameters clone() const { return *this; }
 
+        /// Creates an empty record for model initialization.
+        ///
         /// @return Independent initial parameters.
         C3D4Parameters detached() const { return *this; }
     };
@@ -32,6 +36,8 @@ namespace torchfea
 
         using Element3DDefinition::Element3DDefinition;
 
+        /// Creates the C3D4 solid block model and initializes its working parameters from the definition.
+        ///
         /// @return Model retaining this definition or a copy of a standalone definition.
         std::shared_ptr<BaseElement> create_component() const override;
     };
@@ -61,25 +67,41 @@ namespace torchfea
         /// Element-local node indices on each face in Abaqus order.
         static const std::array<std::span<const int64_t>, m_num_surfaces> m_surface_nodes;
 
+        /// Reads this block's element labels, connectivity and assigned material definition.
+        ///
         /// @return Borrowed persistent inputs retained by the model.
         const Definition &get_definition() const override { return *this->m_definiition; }
 
-        /// @return Independent working inputs retaining autograd history.
+        /// Returns the empty parameter record used by this C3D4 solid block.
+        ///
+        /// @return A separate parameter record with no continuous fields.
         Parameters get_parameters() const { return this->m_parameters.clone(); }
 
-        /// @param[in] p_parameters Working inputs copied with their autograd history.
-        void set_parameters(const Parameters &p_parameters) { this->m_parameters = p_parameters.clone(); }
+        /// Accepts the empty input record for this C3D4 solid block without changing its topology.
+        ///
+        /// @param[in] p_parameters Empty parameter record for this component type.
+        /// @throws c10::Error If the record does not match this model's Parameters type.
+        void set_parameters(const ComponentParameters &p_parameters) override;
 
+        /// Accesses the existing C3D4 solid block runtime for updates on the requested device.
+        ///
         /// @param[in] p_device Prepared calculation device.
-        /// @return Mutable concrete snapshot.
+        /// @return Mutable runtime borrowed until the device slot is cleared or replaced.
+        /// @throws std::out_of_range If this device has no prepared runtime.
         Runtime &get_runtime(torch::Device p_device = torch::kCPU) override;
 
+        /// Reads the prepared C3D4 solid block for the requested device without rebuilding it.
+        ///
         /// @param[in] p_device Prepared calculation device.
-        /// @return Read-only concrete snapshot.
+        /// @return Read-only runtime borrowed until the device slot is cleared or replaced.
+        /// @throws std::out_of_range If this device has no prepared runtime.
         const Runtime &get_runtime(torch::Device p_device = torch::kCPU) const override;
 
+        /// Keeps this device's C3D4 solid block runtime alive across later rebuilds.
+        ///
         /// @param[in] p_device Prepared calculation device.
         /// @return Shared snapshot retained across subsequent builds.
+        /// @throws std::out_of_range If this device has no prepared runtime.
         std::shared_ptr<const Runtime> get_shared_runtime(torch::Device p_device = torch::kCPU) const;
 
         /// Releases the solid and its material snapshots.
@@ -97,14 +119,17 @@ namespace torchfea
             return m_surface_nodes;
         }
 
-        /// @param[in] p_nodes Reference coordinates on the calculation device.
+        /// Registers the solid connectivity before computing material and integration data.
+        ///
+        /// @param[in] p_nodes Reference coordinates selecting the device.
         /// @param[in] p_offset First coordinate of the owner.
-        /// @return Prepared integration snapshot shared with the parent.
-        std::shared_ptr<const BaseElementRuntime> build_runtimes(const torch::Tensor &p_nodes, int64_t p_offset) override
+        /// @return Lightweight block shared with the part runtime.
+        std::shared_ptr<BaseElementRuntime> create_runtime(const torch::Tensor &p_nodes,
+                                                           int64_t p_offset) override
         {
-            auto material = this->get_material().build_runtimes(p_nodes.device());
             const auto runtime = std::make_shared<Runtime>(
-                this->get_definition(), this->quadrature(), p_nodes, p_offset, std::move(material));
+                this->m_definiition, p_nodes.device(), p_offset, this->quadrature(),
+                this->get_material().build_runtimes(p_nodes.device()));
             this->m_runtimes.insert_or_assign(runtime->get_device(), runtime);
             return runtime;
         }
@@ -119,13 +144,12 @@ namespace torchfea
         C3D4Parameters m_parameters; ///< Independent working inputs.
         std::unordered_map<torch::Device, std::shared_ptr<C3D4Runtime>> m_runtimes; ///< Snapshots by device.
 
+        /// Retains the C3D4 solid block definition and initializes its working inputs.
+        ///
         /// @param[in] p_definition Topology and initial inputs retained by this model.
         explicit C3D4(std::shared_ptr<const C3D4Definition> p_definition)
             : Element3D(*p_definition), m_definiition(std::move(p_definition)),
               m_parameters(this->m_definiition->m_parameters.detached()) {}
-
-        /// @param[in] p_parameters Inputs supplied through a component reference.
-        void set_parameters(const ComponentParameters &p_parameters) override;
 
         friend struct C3D4Definition;
     };

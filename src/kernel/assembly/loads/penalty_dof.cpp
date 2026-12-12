@@ -4,6 +4,25 @@
 
 namespace torchfea
 {
+    int64_t PenaltyDofDefinition::get_index(const AssemblyRuntime &p_runtime) const
+    {
+        if (this->m_obj_type == "rp")
+        {
+            p_runtime.get_reference_point(this->m_obj_name);
+        }
+        else if (this->m_obj_type == "instance")
+        {
+            p_runtime.get_instance(this->m_obj_name);
+        }
+        else
+        {
+            TORCH_CHECK(this->m_obj_type == "auto", "Expected an instance or reference point.");
+        }
+        const auto [start, end] = p_runtime.get_rgc_slice(this->m_obj_name);
+        TORCH_CHECK(this->m_s >= 0 && this->m_s < end - start, "Penalty coordinate out of range.");
+        return start + this->m_s;
+    }
+
     std::shared_ptr<BaseLoad> PenaltyDofDefinition::create_component() const
     {
         auto definition = this->weak_from_this().lock();
@@ -14,30 +33,20 @@ namespace torchfea
         return std::shared_ptr<PenaltyDof>(new PenaltyDof(std::move(definition)));
     }
 
-    PenaltyDofRuntime::PenaltyDofRuntime(const PenaltyDofDefinition &p_definition,
-                                         const PenaltyDofParameters &p_parameters,
-                                         const AssemblyRuntime &p_runtime)
+    void PenaltyDofRuntime::set_required_DoFs(const AssemblyRuntime &p_runtime, torch::Tensor &p_mask) const
     {
-        this->m_device = p_runtime.get_device();
-        if (p_definition.m_obj_type == "rp")
-        {
-            p_runtime.get_reference_point(p_definition.m_obj_name);
-        }
-        else if (p_definition.m_obj_type == "instance")
-        {
-            p_runtime.get_instance(p_definition.m_obj_name);
-        }
-        else
-        {
-            TORCH_CHECK(p_definition.m_obj_type == "auto", "Expected an instance or reference point.");
-        }
-        const auto [start, end] = p_runtime.get_rgc_slice(p_definition.m_obj_name);
-        TORCH_CHECK(p_definition.m_s >= 0 && p_definition.m_s < end - start, "Penalty coordinate out of range.");
-        this->m_indices = torch::tensor({start + p_definition.m_s},
+        const auto &def = *this->m_load_def;
+        p_mask[def.get_index(p_runtime)].fill_(true);
+    }
+
+    void PenaltyDofRuntime::prepare_geometry(const AssemblyRuntime &p_runtime)
+    {
+        const auto parameters = std::move(this->m_parameters);
+        this->m_indices = torch::tensor({this->m_load_def->get_index(p_runtime)},
                                         torch::TensorOptions().device(this->m_device).dtype(torch::kLong));
-        if (p_parameters.m_k.defined())
+        if (parameters.m_k.defined())
         {
-            this->set_work_condition(p_parameters);
+            this->set_work_condition(parameters);
         }
     }
 
@@ -65,11 +74,6 @@ namespace torchfea
         return std::make_shared<PenaltyDofParameters>(current.reshape({}), value);
     }
 
-    void PenaltyDofRuntime::set_required_DoFs(torch::Tensor &p_mask) const
-    {
-        p_mask.index_fill_(0, this->m_indices, true);
-    }
-
     torch::Tensor PenaltyDofRuntime::get_potential_energy(const torch::Tensor &p_rgc) const
     {
         const auto &values = this->m_parameter_values;
@@ -88,6 +92,13 @@ namespace torchfea
                 -this->m_parameter_values.slice(0, 0, 1)};
     }
 
+    void PenaltyDof::set_parameters(const ComponentParameters &p_parameters)
+    {
+        const auto *parameters = dynamic_cast<const Parameters *>(&p_parameters);
+        TORCH_CHECK(parameters, "Expected PenaltyDofParameters.");
+        this->m_parameters = parameters->clone();
+    }
+
     PenaltyDofRuntime &PenaltyDof::get_runtime(torch::Device p_device)
     {
         return *this->m_runtimes.at(resolve_device(p_device));
@@ -101,12 +112,5 @@ namespace torchfea
     std::shared_ptr<const PenaltyDofRuntime> PenaltyDof::get_shared_runtime(torch::Device p_device) const
     {
         return this->m_runtimes.at(resolve_device(p_device));
-    }
-
-    void PenaltyDof::set_parameters(const ComponentParameters &p_parameters)
-    {
-        const auto *parameters = dynamic_cast<const Parameters *>(&p_parameters);
-        TORCH_CHECK(parameters, "Expected PenaltyDofParameters.");
-        this->set_parameters(*parameters);
     }
 } // namespace torchfea

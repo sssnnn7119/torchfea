@@ -31,21 +31,33 @@ namespace torchfea
         {
         }
 
+        /// Copies the part placement into independent storage while preserving the gradient history.
+        ///
         /// @param[in] p_source Parameter fields to copy into independent storage.
         InstanceParameters(const InstanceParameters &p_source)
             : InstanceParameters(p_source.m_translation, p_source.m_rotation)
         {
         }
 
+        /// Takes ownership of the source tensor handles without copying their data.
         InstanceParameters(InstanceParameters &&) noexcept = default;
 
+        /// Transfers the source tensor handles into this parameter record.
+        ///
+        /// @return This updated parameter record.
         InstanceParameters &operator=(InstanceParameters &&) noexcept = default;
 
+        /// Replaces the parameter fields with independent copies that preserve their gradient history.
+        ///
+        /// @param[in] p_source Parameter values to copy with their gradient history.
+        /// @return This updated parameter record.
         InstanceParameters &operator=(const InstanceParameters &p_source)
         {
             return *this = p_source.clone();
         }
 
+        /// Copies the part placement fields for initialization without linking the model to the source graph.
+        ///
         /// @return Independent initial values with no autograd history.
         InstanceParameters detached() const
         {
@@ -71,11 +83,15 @@ namespace torchfea
         std::string m_part_name;         ///< Registered part name.
         InstanceParameters m_parameters; ///< Initial parameters detached into the model.
 
+        /// Names the part to place and records its initial translation and rotation.
+        ///
         /// @param[in] p_part Name of a part in the enclosing assembly.
         /// @param[in] p_parameters Initial rigid placement.
         explicit InstanceDefinition(std::string p_part, InstanceParameters p_parameters = InstanceParameters{})
             : m_part_name(std::move(p_part)), m_parameters(std::move(p_parameters)) {}
 
+        /// Creates a placement from its definition. The assembly resolves the named part during runtime construction.
+        ///
         /// @return Model retaining this definition or a copy of a standalone definition.
         std::shared_ptr<Instance> create_component() const;
     };
@@ -89,22 +105,32 @@ namespace torchfea
         torch::Tensor m_rotation_matrix;                   ///< Reference placement rotation [3,3].
         torch::Tensor m_translation;                       ///< Reference placement translation [3].
         std::shared_ptr<const PartRuntime> m_part_runtime; ///< Shared immutable part calculation snapshot.
-        int64_t m_offset = 0;                              ///< First full coordinate.
 
-        /// Prepares an independent placement using the selected part calculation snapshot.
+        /// Shares the complete node table used to size this placement before integration data exists.
         ///
-        /// @param[in] p_parameters Translation and rotation inputs copied before preparing the placement.
-        /// @param[in] p_offset First full coordinate assigned by the assembly.
-        /// @param[in] p_runtime Assembly providing the calculation device.
-        /// @param[in] p_part_runtime Part geometry shared by placements on this device.
-        InstanceRuntime(const InstanceParameters &p_parameters, int64_t p_offset,
-                        const AssemblyRuntime &p_runtime,
-                        std::shared_ptr<const PartRuntime> p_part_runtime);
+        /// @param[in] p_part_runtime Source mesh on the selected device, including generated midside nodes.
+        /// @param[in] p_parameters Initial placement copied with its design graph.
+        InstanceRuntime(std::shared_ptr<const PartRuntime> p_part_runtime, const InstanceParameters &p_parameters);
 
-        /// Counts the full-coordinate degrees of freedom owned by this component.
+        /// Computes the rotation and translation from the captured inputs after numbering.
+        void prepare_geometry();
+
+        /// Counts the translations of all prepared nodes, including midside nodes added by promotion.
         ///
-        /// @return Number of full-coordinate degrees of freedom owned by this component.
-        int get_num_rgc_dofs() const override;
+        /// @return Three full coordinates per node in the shared part runtime.
+        uint64_t get_num_rgc_dofs() const override;
+
+        /// Lets each element activate its node components within this instance's slice of the assembly mask.
+        ///
+        /// @param[in] p_runtime Assembly snapshot with assigned coordinate ranges.
+        /// @param[in,out] p_mask CPU mask of independent coordinates.
+        void set_required_DoFs(const AssemblyRuntime &p_runtime, torch::Tensor &p_mask) const override;
+
+        /// Restricts the global mask to this placement before activating the selected part surface.
+        ///
+        /// @param[in] p_name Part surface selected by a load.
+        /// @param[in,out] p_mask Assembly coordinate mask.
+        void set_surface_dofs(const std::string &p_name, torch::Tensor &p_mask) const;
 
         /// Retains the part calculation snapshot used by this instance.
         ///
@@ -126,30 +152,27 @@ namespace torchfea
         /// @return Independent translation [3], retaining the placement input graph.
         torch::Tensor get_translation() const;
 
-        /// Updates the independent-coordinate requirements of this component.
-        ///
-        /// @param[in,out] p_mask Boolean independent-coordinate mask, modified at component-owned indices.
-        void set_required_DoFs(torch::Tensor &p_mask) const override;
-
-        /// Evaluates the potential energy of this component.
+        /// Transforms displacements to the part frame and sums strain energy over all element blocks.
         ///
         /// @param[in] p_rgc Flat full displacement vector on the runtime device, float64.
         /// @return Scalar component potential energy retaining its design-input graph.
         torch::Tensor get_potential_energy(const torch::Tensor &p_rgc) const override;
 
-        /// Evaluates this component's force entries in full coordinates.
+        /// Rotates part-local internal forces into the assembly frame and offsets the rows for this placement.
         ///
         /// @param[in] p_rgc Flat full displacement vector on the runtime device, float64.
         /// @return Unassembled force indices and values in full coordinates.
         ForceContribution get_force(const torch::Tensor &p_rgc) const override;
 
-        /// Evaluates force and its consistent full-coordinate tangent together.
+        /// Transforms each block's forces and tangent to global axes and applies this instance's RGC offset.
         ///
         /// @param[in] p_rgc Flat full displacement vector on the runtime device, float64.
         /// @return Force entries and COO tangent coefficients from the same configuration.
         ForceAndTangent get_force_and_tangent(const torch::Tensor &p_rgc) const override;
 
     private:
+        InstanceParameters m_parameters; ///< Initial placement retained until geometry preparation.
+
         /// Maps this instance's full displacements into the shared part reference frame.
         ///
         /// @param[in] p_rgc Full displacement vector on the runtime device, float64.
@@ -173,33 +196,53 @@ namespace torchfea
         using Parameters = InstanceParameters; ///< Working inputs.
         using Runtime = InstanceRuntime;       ///< Prepared snapshot.
 
+        /// Reads the source part name and initial placement recorded for this instance.
+        ///
         /// @return Borrowed persistent inputs retained by the model.
         const Definition &get_definition() const override { return *this->m_definiition; }
 
+        /// Copies the current working inputs so changes to the returned tensors do not alter the model.
+        ///
         /// @return Independent working inputs retaining autograd history.
         Parameters get_parameters() const { return this->m_parameters.clone(); }
 
+        /// Copies the supplied parameters for the next runtime build. Existing runtimes keep their values.
+        ///
         /// @param[in] p_parameters Working inputs copied with their autograd history.
-        void set_parameters(const Parameters &p_parameters) { this->m_parameters = p_parameters.clone(); }
+        /// @throws c10::Error If the record does not match this model's Parameters type.
+        void set_parameters(const ComponentParameters &p_parameters) override;
 
+        /// Accesses the existing part placement runtime for updates on the requested device.
+        ///
         /// @param[in] p_device Prepared calculation device.
-        /// @return Mutable concrete snapshot.
+        /// @return Mutable runtime borrowed until the device slot is cleared or replaced.
+        /// @throws std::out_of_range If this device has no prepared runtime.
         Runtime &get_runtime(torch::Device p_device = torch::kCPU) override;
 
+        /// Reads the prepared part placement for the requested device without rebuilding it.
+        ///
         /// @param[in] p_device Prepared calculation device.
-        /// @return Read-only concrete snapshot.
+        /// @return Read-only runtime borrowed until the device slot is cleared or replaced.
+        /// @throws std::out_of_range If this device has no prepared runtime.
         const Runtime &get_runtime(torch::Device p_device = torch::kCPU) const override;
 
+        /// Keeps this device's part placement runtime alive across later rebuilds.
+        ///
         /// @param[in] p_device Prepared calculation device.
         /// @return Shared snapshot retained across subsequent builds.
+        /// @throws std::out_of_range If this device has no prepared runtime.
         std::shared_ptr<const Runtime> get_shared_runtime(torch::Device p_device = torch::kCPU) const;
 
         /// Releases the prepared snapshots of this model.
         void clear_runtimes() override { this->m_runtimes.clear(); }
 
-        /// @return Direct owner of this model.
+        /// Locates the owning assembly without extending its lifetime.
+        ///
+        /// @return Weak parent reference, empty before binding or expired after the owner is released.
         std::weak_ptr<const Assembly> get_parent() const noexcept { return this->m_parent; }
 
+        /// Records a weak link to the owning assembly after the model tree is complete.
+        ///
         /// @param[in] p_parent Direct owner in the completed model tree.
         void bind_parent(std::weak_ptr<const Assembly> p_parent)
         {
@@ -212,12 +255,11 @@ namespace torchfea
         /// @throws c10::Error If the assembly has expired or this instance is standalone.
         const Part &get_part() const;
 
-        /// Refreshes geometry, named references and caches for this component.
+        /// Shares the part node table before Assembly assigns this placement an RGC range.
         ///
-        /// @param[in] p_runtime Assembly snapshot providing the source part geometry.
-        /// @param[in] p_offset First full coordinate assigned by the assembly.
+        /// @param[in] p_part_runtime Source part snapshot including any midside nodes.
         /// @return Shared placement runtime on the parent device.
-        std::shared_ptr<InstanceRuntime> build_runtimes(const AssemblyRuntime &p_runtime, int64_t p_offset);
+        std::shared_ptr<InstanceRuntime> create_runtime(std::shared_ptr<const PartRuntime> p_part_runtime);
 
     private:
         std::shared_ptr<const InstanceDefinition> m_definiition;                        ///< Retained topology.
@@ -225,13 +267,10 @@ namespace torchfea
         std::unordered_map<torch::Device, std::shared_ptr<InstanceRuntime>> m_runtimes; ///< Snapshots by device.
         std::weak_ptr<const Assembly> m_parent;                                         ///< Direct model owner.
 
-        /// Constructs a calculation instance of a shared part.
+        /// Copies the initial placement. Assembly resolves the part name during runtime construction.
         ///
         /// @param[in] p_definition Registered part name and initial placement.
         explicit Instance(std::shared_ptr<const InstanceDefinition> p_definition);
-
-        /// @param[in] p_parameters Inputs supplied through a component reference.
-        void set_parameters(const ComponentParameters &p_parameters) override;
 
         friend struct InstanceDefinition;
     };

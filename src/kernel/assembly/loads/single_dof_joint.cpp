@@ -14,14 +14,13 @@ namespace torchfea
         return std::shared_ptr<SingleDoFJoint>(new SingleDoFJoint(std::move(definition)));
     }
 
-    SingleDoFJointRuntime::SingleDoFJointRuntime(const SingleDoFJointDefinition &p_definition,
-                                                 const SingleDoFJointParameters &p_parameters,
-                                                 const AssemblyRuntime &p_runtime)
-        : PenaltyJointRuntime(p_definition, p_runtime)
+    void SingleDoFJointRuntime::prepare_geometry(const AssemblyRuntime &p_runtime)
     {
-        if (p_parameters.m_k.defined())
+        const auto parameters = std::move(this->m_parameters);
+        this->PenaltyJointRuntime::prepare_geometry(p_runtime);
+        if (parameters.m_k.defined())
         {
-            this->set_work_condition(p_parameters);
+            this->set_work_condition(parameters);
         }
     }
 
@@ -53,6 +52,13 @@ namespace torchfea
         return torch::eye(6, direction.options()) - torch::outer(direction, direction) / direction.dot(direction);
     }
 
+    void SingleDoFJoint::set_parameters(const ComponentParameters &p_parameters)
+    {
+        const auto *parameters = dynamic_cast<const Parameters *>(&p_parameters);
+        TORCH_CHECK(parameters, "Expected SingleDoFJointParameters.");
+        this->m_parameters = parameters->clone();
+    }
+
     SingleDoFJointRuntime &SingleDoFJoint::get_runtime(torch::Device p_device)
     {
         return *this->m_runtimes.at(resolve_device(p_device));
@@ -66,12 +72,5 @@ namespace torchfea
     std::shared_ptr<const SingleDoFJointRuntime> SingleDoFJoint::get_shared_runtime(torch::Device p_device) const
     {
         return this->m_runtimes.at(resolve_device(p_device));
-    }
-
-    void SingleDoFJoint::set_parameters(const ComponentParameters &p_parameters)
-    {
-        const auto *parameters = dynamic_cast<const Parameters *>(&p_parameters);
-        TORCH_CHECK(parameters, "Expected SingleDoFJointParameters.");
-        this->set_parameters(*parameters);
     }
 } // namespace torchfea

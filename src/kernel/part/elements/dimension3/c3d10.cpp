@@ -27,6 +27,13 @@ namespace torchfea
         face_nodes[0], face_nodes[1], face_nodes[2],
         face_nodes[3]};
 
+    void C3D10::set_parameters(const ComponentParameters &p_parameters)
+    {
+        const auto *parameters = dynamic_cast<const Parameters *>(&p_parameters);
+        TORCH_CHECK(parameters, "Expected C3D10Parameters.");
+        this->m_parameters = parameters->clone();
+    }
+
     C3D10Runtime &C3D10::get_runtime(torch::Device p_device)
     {
         return *this->m_runtimes.at(resolve_device(p_device));
@@ -66,12 +73,5 @@ namespace torchfea
         static constexpr auto shape = make_shape<m_num_nodes_per_elem>(coefficients, points);
         static const SolidQuadrature rule = make_rule(shape, m_num_nodes_per_elem, weights);
         return rule;
-    }
-
-    void C3D10::set_parameters(const ComponentParameters &p_parameters)
-    {
-        const auto *parameters = dynamic_cast<const Parameters *>(&p_parameters);
-        TORCH_CHECK(parameters, "Expected C3D10Parameters.");
-        this->set_parameters(*parameters);
     }
 }  // namespace torchfea

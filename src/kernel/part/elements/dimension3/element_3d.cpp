@@ -1,6 +1,7 @@
 #include "part/elements/dimension3/element_3d.h"
 
 #include "part/elements/materials/base.h"
+#include "part/part.h"
 
 #include <c10/util/ArrayRef.h>
 
@@ -13,19 +14,34 @@
 
 namespace torchfea
 {
-    Element3DRuntime::Element3DRuntime(const Element3DDefinition &p_definition, const SolidQuadrature &p_rule,
-                                       const torch::Tensor &p_nodes, const int64_t p_offset,
+    Element3DRuntime::Element3DRuntime(std::shared_ptr<const Element3DDefinition> p_definition,
+                                       const torch::Device p_device, const int64_t p_offset,
+                                       const SolidQuadrature &p_rule,
                                        std::shared_ptr<const MaterialsBaseRuntime> p_material)
-        : m_material_runtime(std::move(p_material))
+        : m_quadrature(p_rule), m_material_runtime(std::move(p_material)),
+          m_element_def(std::move(p_definition)), m_offset(p_offset)
     {
-        TORCH_CHECK(this->m_material_runtime, "Invalid solid element material.");
-        TORCH_CHECK(p_definition.m_element_labels.size() == p_definition.m_elems.size(),
+        TORCH_CHECK(this->m_element_def, "Missing solid topology.");
+        this->m_device = resolve_device(p_device);
+        TORCH_CHECK(this->m_material_runtime && this->m_material_runtime->get_device() == this->m_device,
+                    "Invalid solid element material runtime.");
+    }
+
+    void Element3DRuntime::set_required_DoFs(const AssemblyRuntime &, torch::Tensor &p_mask) const
+    {
+        PartRuntime::set_node_dofs(this->m_element_def->m_elems, p_mask);
+    }
+
+    void Element3DRuntime::prepare_geometry(const torch::Tensor &p_nodes)
+    {
+        const auto &rule = this->m_quadrature;
+        TORCH_CHECK(this->m_element_def->m_element_labels.size() == this->m_element_def->m_elems.size(),
                     "Each solid connectivity row requires one element label.");
-        const auto node_count = p_rule.m_derivatives.size(1);
-        const auto element_count = static_cast<int64_t>(p_definition.m_elems.size());
+        const auto node_count = rule.m_derivatives.size(1);
+        const auto element_count = static_cast<int64_t>(this->m_element_def->m_elems.size());
         std::vector<int64_t> connectivity;
-        connectivity.reserve(p_definition.m_elems.size() * static_cast<std::size_t>(node_count));
-        for (const auto &element : p_definition.m_elems)
+        connectivity.reserve(this->m_element_def->m_elems.size() * static_cast<std::size_t>(node_count));
+        for (const auto &element : this->m_element_def->m_elems)
         {
             TORCH_CHECK(element.size() == static_cast<std::size_t>(node_count),
                         "Solid connectivity row width must match the element type.");
@@ -36,21 +52,20 @@ namespace torchfea
                 .reshape({element_count, node_count});
         const auto element_nodes =
             p_nodes.index_select(0, nodes.flatten()).view({nodes.size(0), nodes.size(1), 3});
-        const auto derivatives = p_rule.m_derivatives.to(p_nodes);
-        const auto weights = p_rule.m_weights.to(p_nodes);
+        const auto derivatives = rule.m_derivatives.to(p_nodes);
+        const auto weights = rule.m_weights.to(p_nodes);
         const auto jacobian = torch::einsum("eai,qaj->eqij", {element_nodes, derivatives});
         const auto det = torch::linalg_det(jacobian);
         TORCH_CHECK(det.gt(0).all().item<bool>(), "Nonpositive reference volume in solid element.");
-        const auto indices = nodes.unsqueeze(-1) * 3 + torch::arange(3, nodes.options()) + p_offset;
+        const auto indices = nodes.unsqueeze(-1) * 3 + torch::arange(3, nodes.options()) + this->m_offset;
         this->m_quadrature = {derivatives, weights,
-                              p_rule.m_shape.defined() ? p_rule.m_shape.to(p_nodes) : torch::Tensor{}};
+                              rule.m_shape.defined() ? rule.m_shape.to(p_nodes) : torch::Tensor{}};
         this->m_jacobian = jacobian;
         this->m_indices = indices;
         std::tie(this->m_tangent_indices, this->m_index_matrix_coalesce) =
-            ForceAndTangent::coo_indices({nodes}, p_nodes.size(0), p_offset);
+            ForceAndTangent::coo_indices({nodes}, p_nodes.size(0), this->m_offset);
         this->m_gradients = torch::einsum("qaj,eqji->eqai", {derivatives, torch::linalg_inv(jacobian)});
         this->m_weights = det * weights;
-        this->m_device = p_nodes.device();
     }
 
     int64_t Element3DRuntime::get_num_elements() const
@@ -79,11 +94,6 @@ namespace torchfea
     {
         const at::AutoGradMode guard(true);
         return this->m_weights.clone();
-    }
-
-    void Element3DRuntime::set_required_DoFs(torch::Tensor &p_mask) const
-    {
-        p_mask.index_fill_(0, this->m_indices.flatten(), true);
     }
 
     torch::Tensor Element3DRuntime::get_potential_energy(const torch::Tensor &p_rgc) const
@@ -141,6 +151,7 @@ namespace torchfea
     {
         TORCH_CHECK(p_definition.m_material_def, "A solid element requires a material definition.");
         this->m_material = p_definition.m_material_def->create_component();
+        TORCH_CHECK(this->m_material, "Missing solid element material model.");
     }
 
     SolidQuadrature Element3D::make_rule(const std::span<const double> p_shape,

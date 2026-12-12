@@ -40,9 +40,13 @@ namespace torchfea
     {
         using Model = Assembly; ///< Model accepting these inputs.
 
+        /// Creates an empty record for a working parameter copy.
+        ///
         /// @return Independent working parameters.
         AssemblyParameters clone() const { return *this; }
 
+        /// Creates an empty record for model initialization.
+        ///
         /// @return Independent initial parameters.
         AssemblyParameters detached() const { return *this; }
     };
@@ -63,48 +67,47 @@ namespace torchfea
         std::map<std::string, std::shared_ptr<const ConstraintDefinition>> m_constraints_def; ///< Kinematic relations.
         std::map<std::string, std::shared_ptr<const BoundaryDefinition>> m_boundaries_def;    ///< Prescribed coordinates.
 
-        /// @return Model retaining this definition or a copy of a standalone definition.
+        /// Creates the assembly and all its child models. Call bind_parents() before preparing runtimes.
+        ///
+        /// @return An unnumbered model retaining the definition or a copy of a standalone definition.
         std::shared_ptr<Assembly> create_component() const;
     };
 
-    /// Holds resolved components and performs global assembly for its owning model.
+    /// Owns the resolved device tree and performs global assembly independently of the source model.
+    /// Coordinate reconstruction, force, tangent and energy queries overwrite this worker's RGC buffer.
+    /// Use separate worker runtimes for concurrent evaluations.
     class AssemblyRuntime final : public Runtime
     {
-        /// Allows Assembly to construct a device slot before linking child runtimes.
-        class BuildKey
-        {
-            /// Grants construction access to the owning model.
-            explicit BuildKey() = default;
-
-            friend class Assembly;
-        };
-
     public:
         using Model = Assembly; ///< Model preparing this snapshot.
 
-        /// Constructs the calculation runtime borrowing its owning assembly.
-        ///
-        /// @param[in] p_key Construction access held by Assembly.
-        /// @param[in] p_assembly Owning model, valid for this runtime's entire lifetime.
-        /// @param[in] p_device Requested device; an unspecified accelerator index resolves to the current one.
-        AssemblyRuntime(BuildKey p_key, Assembly &p_assembly, torch::Device p_device);
-
-        /// Shares prepared geometry and constructs independent load state for a worker.
+        /// Shares geometry and index maps with the source but gives the worker its own load state and RGC buffer.
         ///
         /// @param[in] p_source Prepared device runtime.
         AssemblyRuntime(const AssemblyRuntime &p_source);
 
-        /// Provides the source model shared by this assembly's device runtimes.
+        /// Prevents memberwise assignment from aliasing another worker's RGC buffer and load state.
+        AssemblyRuntime &operator=(const AssemblyRuntime &) = delete;
+
+        /// Reports the length of this worker's full displacement buffer.
         ///
-        /// @return Owning assembly with its current definition and named parts.
-        const Assembly &get_assembly() const
+        /// @return Number of full coordinates allocated for all assembly components.
+        uint64_t get_num_rgc_dofs() const
         {
-            return this->m_assembly;
+            return static_cast<uint64_t>(this->m_rgc.numel());
         }
 
-        /// Looks up the full-coordinate range of an instance or reference point.
+        /// Reports the length required for a reduced displacement vector passed to this worker.
         ///
-        /// @param[in] p_name Registered instance name.
+        /// @return Number of independent coordinates after constraints and boundaries.
+        uint64_t get_num_gc_dofs() const
+        {
+            return static_cast<uint64_t>(this->m_state.m_free.numel());
+        }
+
+        /// Locates an instance or reference point in the full vector, before constraint and boundary elimination.
+        ///
+        /// @param[in] p_name Registered instance or reference point name.
         /// @return Half-open offsets in full coordinates.
         std::pair<int64_t, int64_t> get_rgc_slice(const std::string &p_name) const;
 
@@ -113,11 +116,6 @@ namespace torchfea
         /// @param[in] p_name Registered source part name.
         /// @return Device-local part snapshot.
         const PartRuntime &get_part(const std::string &p_name) const;
-
-        /// Shares the prepared mesh with an instance in this device tree.
-        /// @param[in] p_name Registered source part name.
-        /// @return Shared part snapshot from this assembly runtime.
-        std::shared_ptr<const PartRuntime> get_part_runtime(const std::string &p_name) const;
 
         /// Looks up an instance in this calculation runtime.
         ///
@@ -131,6 +129,8 @@ namespace torchfea
         /// @return Resolved six-coordinate reference point.
         const ReferencePointRuntime &get_reference_point(const std::string &p_name) const;
 
+        /// Accesses this worker's load state to update its inputs or enable differentiation.
+        ///
         /// @param[in] p_name Registered load in this worker's private load state.
         /// @return Mutable load runtime for work-condition differentiation.
         BaseLoadRuntime &get_load(const std::string &p_name) { return *this->m_loads_runtime.at(p_name); }
@@ -161,97 +161,119 @@ namespace torchfea
             return this->m_revision;
         }
 
-        /// Creates a zero initial guess for the independent displacements.
+        /// Creates a zero root guess in the independent coordinate order of this worker.
         ///
         /// @return Zero initial reduced coordinates.
         torch::Tensor get_initial_gc() const;
 
-        /// Applies an absolute parent-to-target load continuation fraction.
+        /// Updates the worker load parameters for one trial fraction. Each load controls how its target is
+        /// applied.
         ///
         /// @param[in] p_start Parent condition, null for the root.
         /// @param[in] p_target Target condition with a value for each load; only load runtimes are changed.
-        /// @param[in] p_alpha Absolute continuation fraction.
+        /// @param[in] p_alpha Trial fraction in [0,1] measured from the parent state.
         void apply(const WorkCondition *p_start, const WorkCondition &p_target, double p_alpha);
 
-        /// Reconstructs full displacements from independent coordinates.
+        /// Copies the last evaluated RGC, which may be a trial state. Use gc_to_rgc(result.m_gc) for a solved
+        /// step.
         ///
-        /// @param[in] p_gc Reduced displacements.
-        /// @return All displacements with prescribed zeros inserted.
+        /// @return Detached copy of the last evaluated full displacements, initially zero.
+        torch::Tensor get_rgc() const
+        {
+            return this->m_rgc.clone();
+        }
+
+        /// Updates the worker buffer from GC, reconstructs dependent coordinates in order and zeros fixed entries.
+        ///
+        /// @param[in] p_gc Flat float64 vector [num_gc] on this worker's device.
+        /// @return Independent, differentiable snapshot of all displacements with prescribed zeros inserted.
         torch::Tensor gc_to_rgc(const torch::Tensor &p_gc) const;
 
-        /// Assembles the full residual including prescribed-coordinate reactions.
+        /// Evaluates internal minus external forces before constraint elimination, retaining reaction forces.
         ///
-        /// @param[in] p_gc Reduced displacements.
+        /// @param[in] p_gc Flat float64 vector [num_gc] on this worker's device.
         /// @return Full internal minus external force, including reactions.
         torch::Tensor assemble_rgc_force(const torch::Tensor &p_gc) const;
 
-        /// Assembles the equilibrium residual on independent coordinates.
+        /// Transfers dependent forces to their drivers and selects the residual rows solved by Newton iteration.
         ///
-        /// @param[in] p_gc Reduced displacements.
+        /// @param[in] p_gc Flat float64 vector [num_gc] on this worker's device.
         /// @return Residual on independent components.
         torch::Tensor assemble_gc_force(const torch::Tensor &p_gc) const;
 
-        /// Assembles the full residual and its COO tangent.
+        /// Assembles the full residual and tangent before removing prescribed rows or applying constraint
+        /// mappings.
         ///
-        /// @param[in] p_gc Reduced displacements.
-        /// @return Full residual and tangent.
+        /// @param[in] p_gc Flat float64 vector [num_gc] on this worker's device.
+        /// @return Residual [num_rgc], zero-based COO indices [2,nnz] and tangent values [nnz].
         System assemble_rgc_system(const torch::Tensor &p_gc) const;
 
-        /// Assembles the reduced residual and its consistent COO tangent.
+        /// Applies constraint and boundary mappings to both the residual and tangent for the Newton solve.
         ///
-        /// @param[in] p_gc Reduced displacements.
-        /// @return Reduced residual and tangent.
+        /// @param[in] p_gc Flat float64 vector [num_gc] on this worker's device.
+        /// @return Residual [num_gc], zero-based COO indices [2,nnz] and tangent values [nnz].
         System assemble_gc_system(const torch::Tensor &p_gc) const;
 
-        /// Evaluates total internal energy minus external load potential.
+        /// Evaluates the scalar potential used to accept or reject a trial displacement during line search.
         ///
-        /// @param[in] p_gc Reduced displacements.
-        /// @return Internal energy minus external load potential.
+        /// @param[in] p_gc Flat float64 vector [num_gc] on this worker's device.
+        /// @return Scalar internal energy minus the sum of load potentials.
         torch::Tensor total_potential_energy(const torch::Tensor &p_gc) const;
 
     private:
         /// Resolved components, cached masks and equation layout for one analysis.
         struct State
         {
-            std::map<std::string, std::shared_ptr<const PartRuntime>>
+            std::map<std::string, std::shared_ptr<PartRuntime>>
                 m_parts_runtime; ///< Registered reference meshes.
-            std::map<std::string, std::shared_ptr<const InstanceRuntime>>
+            std::map<std::string, std::shared_ptr<InstanceRuntime>>
                 m_instances_runtime; ///< Owned resolved placements.
-            std::map<std::string, std::shared_ptr<const ReferencePointRuntime>>
+            std::map<std::string, std::shared_ptr<ReferencePointRuntime>>
                 m_reference_points_runtime; ///< Owned reference points.
-            std::map<std::string, std::shared_ptr<const BaseConstraintRuntime>>
+            std::map<std::string, std::shared_ptr<BaseConstraintRuntime>>
                 m_constraints_runtime; ///< Named constraint calculations.
             std::vector<std::reference_wrapper<const BaseConstraintRuntime>>
                 m_ordered_constraints_runtime; ///< Dependency order.
-            std::map<std::string, std::shared_ptr<const BoundaryRuntime>>
+            std::map<std::string, std::shared_ptr<BoundaryRuntime>>
                 m_boundaries_runtime;                                    ///< Resolved boundary masks.
-            std::map<std::string, std::pair<int64_t, int64_t>> m_slices; ///< Full coordinate ranges.
             torch::Tensor m_fixed;                                       ///< Explicitly prescribed full coordinates.
             torch::Tensor m_free;                                        ///< Free full-coordinate indices.
             torch::Tensor m_inverse;                                     ///< Full-to-reduced index, -1 for fixed components.
         };
 
-        Assembly &m_assembly;    ///< Borrowed owner, valid for this runtime's entire lifetime.
         uint64_t m_revision = 0; ///< Generation of this device tree.
         std::map<std::string, std::shared_ptr<BaseLoadRuntime>>
             m_loads_runtime; ///< Private continuation state.
         State m_state;       ///< Prepared components and equation layout replaced after a successful update.
+        torch::Tensor m_rgc; ///< Worker-local float64 full coordinates, allocated once during numbering.
 
-        /// Computes the independent coordinate numbering from linked runtime contributions.
+        /// Creates an empty device snapshot before Assembly links the component runtimes.
         ///
-        /// @param[in] p_count Total full coordinates owned by instances and reference points.
-        void _number_dofs(int64_t p_count);
+        /// @param[in] p_device Resolved device for this assembly.
+        explicit AssemblyRuntime(torch::Device p_device);
+
+        /// Reconstructs full coordinates in this worker's buffer and isolates live autograd graphs.
+        ///
+        /// @param[in] p_gc Independent displacements on the runtime device.
+        /// @return Full displacements for the current evaluation, borrowed during numeric solves.
+        torch::Tensor _update_rgc(const torch::Tensor &p_gc) const;
 
         /// Accumulates full-coordinate force entries and the optional COO tangent.
         ///
-        /// @param[in] p_gc Flat independent displacement vector on the runtime device, float64.
+        /// @param[in] p_rgc Reconstructed full displacements on the runtime device, float64.
         /// @param[in] p_tangent Whether to evaluate the consistent tangent along with the force.
         /// @return Full residual and optional tangent COO indices and values.
-        System _assemble(const torch::Tensor &p_gc, bool p_tangent) const;
+        System _assemble(const torch::Tensor &p_rgc, bool p_tangent) const;
+
+        /// Assigns RGC ranges and builds the independent coordinate map before evaluating geometry.
+        ///
+        /// @param[in] p_previous Existing device snapshot for range consistency checks, null on the first device.
+        void _build_dofs(const AssemblyRuntime *p_previous);
+
+        /// Prepares shared integration data, placements and all geometry-dependent component caches.
+        void _prepare_geometry();
 
         friend class Assembly;
-
-        friend class StaticImplicitSolver;
     };
 
     /// Owns the problem inputs and their device-indexed calculation runtimes.
@@ -263,45 +285,55 @@ namespace torchfea
         using Parameters = AssemblyParameters; ///< Working inputs.
         using Runtime = AssemblyRuntime;       ///< Prepared snapshot.
 
+        /// Reads the topology used to construct the current assembly and its child models.
+        ///
         /// @return Borrowed persistent inputs retained by the model.
         const Definition &get_definition() const override { return *this->m_definiition; }
 
-        /// @return Independent working inputs retaining autograd history.
+        /// Returns the empty parameter record used by this assembly topology.
+        ///
+        /// @return A separate parameter record with no continuous fields.
         Parameters get_parameters() const { return this->m_parameters.clone(); }
 
-        /// @param[in] p_parameters Working inputs copied with their autograd history.
-        void set_parameters(const Parameters &p_parameters) { this->m_parameters = p_parameters.clone(); }
+        /// Accepts the empty input record for this assembly topology without changing its topology.
+        ///
+        /// @param[in] p_parameters Empty parameter record for this component type.
+        /// @throws c10::Error If the record does not match this model's Parameters type.
+        void set_parameters(const ComponentParameters &p_parameters) override;
 
+        /// Retains the current device runtime independently of later assembly rebuilds.
+        ///
         /// @param[in] p_device Prepared calculation device.
         /// @return Shared snapshot retained across subsequent builds.
+        /// @throws std::out_of_range If this device has no prepared runtime.
         std::shared_ptr<const Runtime> get_shared_runtime(torch::Device p_device = torch::kCPU) const;
 
+        /// Identifies this assembly as the root of the model tree.
+        ///
         /// @return Empty parent of the assembly root.
         std::weak_ptr<const void> get_parent() const noexcept { return {}; }
 
-        /// Keeps the model identity stable for child and runtime references.
+        /// Keeps the parent identity stable for child models.
         ///
         /// @param[in] p_assembly Source model whose owned inputs and runtime cannot be copied.
         Assembly(const Assembly &p_assembly) = delete;
 
-        /// Keeps the model address stable for its runtime's borrowed reference.
+        /// Keeps child parent links valid for the lifetime of this assembly.
         ///
-        /// @param[in,out] p_assembly Source model whose runtime retains its original address.
+        /// @param[in,out] p_assembly Source model referenced by its child models.
         Assembly(Assembly &&p_assembly) = delete;
 
-        /// Keeps the model identity stable for child and runtime references.
+        /// Disables copy assignment to keep child references tied to this assembly.
         ///
         /// @param[in] p_assembly Source model whose owned inputs and runtime cannot be copied.
-        /// @return This model; copy assignment is disabled.
         Assembly &operator=(const Assembly &p_assembly) = delete;
 
-        /// Keeps the model address stable for its runtime's borrowed reference.
+        /// Disables move assignment to preserve child parent links.
         ///
-        /// @param[in,out] p_assembly Source model whose runtime retains its original address.
-        /// @return This model; move assignment is disabled.
+        /// @param[in,out] p_assembly Source model referenced by its child models.
         Assembly &operator=(Assembly &&p_assembly) = delete;
 
-        /// Releases the runtime before its source definition.
+        /// Releases the model tree and its shares of the device snapshots.
         ~Assembly();
 
         /// Looks up a named part model.
@@ -310,6 +342,11 @@ namespace torchfea
         /// @return Model borrowed from the assembly.
         Part &get_part(const std::string &p_name);
 
+        /// Inspects a named part in the current assembly without creating a model.
+        ///
+        /// @param[in] p_name Registered part name.
+        /// @return Read-only model borrowed from the current assembly.
+        /// @throws std::out_of_range If the name is unknown.
         const Part &get_part(const std::string &p_name) const;
 
         /// Looks up a named instance model.
@@ -318,6 +355,11 @@ namespace torchfea
         /// @return Model borrowed from the assembly.
         Instance &get_instance(const std::string &p_name);
 
+        /// Inspects a named instance in the current assembly without creating a model.
+        ///
+        /// @param[in] p_name Registered instance name.
+        /// @return Read-only model borrowed from the current assembly.
+        /// @throws std::out_of_range If the name is unknown.
         const Instance &get_instance(const std::string &p_name) const;
 
         /// Looks up a named reference point model.
@@ -326,6 +368,11 @@ namespace torchfea
         /// @return Model borrowed from the assembly.
         ReferencePoint &get_reference_point(const std::string &p_name);
 
+        /// Inspects a named reference point in the current assembly without creating a model.
+        ///
+        /// @param[in] p_name Registered reference point name.
+        /// @return Read-only model borrowed from the current assembly.
+        /// @throws std::out_of_range If the name is unknown.
         const ReferencePoint &get_reference_point(const std::string &p_name) const;
 
         /// Looks up a named load model.
@@ -334,6 +381,11 @@ namespace torchfea
         /// @return Model borrowed from the assembly.
         BaseLoad &get_load(const std::string &p_name);
 
+        /// Inspects a named load in the current assembly without creating a model.
+        ///
+        /// @param[in] p_name Registered load name.
+        /// @return Read-only model borrowed from the current assembly.
+        /// @throws std::out_of_range If the name is unknown.
         const BaseLoad &get_load(const std::string &p_name) const;
 
         /// Looks up a named constraint model.
@@ -342,6 +394,11 @@ namespace torchfea
         /// @return Model borrowed from the assembly.
         BaseConstraint &get_constraint(const std::string &p_name);
 
+        /// Inspects a named constraint in the current assembly without creating a model.
+        ///
+        /// @param[in] p_name Registered constraint name.
+        /// @return Read-only model borrowed from the current assembly.
+        /// @throws std::out_of_range If the name is unknown.
         const BaseConstraint &get_constraint(const std::string &p_name) const;
 
         /// Looks up a named boundary model.
@@ -350,6 +407,11 @@ namespace torchfea
         /// @return Model borrowed from the assembly.
         BaseBoundary &get_boundary(const std::string &p_name);
 
+        /// Inspects a named boundary in the current assembly without creating a model.
+        ///
+        /// @param[in] p_name Registered boundary name.
+        /// @return Read-only model borrowed from the current assembly.
+        /// @throws std::out_of_range If the name is unknown.
         const BaseBoundary &get_boundary(const std::string &p_name) const;
 
         /// Obtains the runtime for a device, creating its slot on first access.
@@ -364,12 +426,12 @@ namespace torchfea
         /// @return Borrowed runtime, valid until its next rebuild or assembly destruction.
         const AssemblyRuntime &get_runtime(torch::Device p_device = torch::kCPU) const override;
 
-        /// Clears every device tree and builds fresh runtimes for the requested job.
+        /// Creates each device tree, assigns its coordinate ranges, then prepares geometry.
         ///
         /// @param[in] p_devices Requested devices, defaulting to CPU. Aliases and repeated entries share one tree.
         void build_runtimes(const std::vector<torch::Device> &p_devices = {torch::kCPU});
 
-        /// Binds direct owners throughout the completed assembly tree.
+        /// Binds each child to its direct owner before preparing runtimes, including elements, materials and surfaces.
         void bind_parents();
 
         /// Releases the snapshots of this model and its children.
@@ -399,16 +461,7 @@ namespace torchfea
         /// @return Newly registered runtime.
         AssemblyRuntime &_prepare_device(torch::Device p_device);
 
-        /// @param[in] p_device Resolved calculation device.
-        /// @return Existing mutable snapshot for a prepared solve.
-        AssemblyRuntime &_get_prepared_runtime(torch::Device p_device) { return *this->m_runtimes.at(p_device); }
-
-        /// @param[in] p_parameters Inputs supplied through a component reference.
-        void set_parameters(const ComponentParameters &p_parameters) override;
-
         friend class inp::FeaInp;
-
-        friend class StaticImplicitSolver;
 
         friend struct AssemblyDefinition;
     };
