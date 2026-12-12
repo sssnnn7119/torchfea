@@ -9,9 +9,9 @@ namespace torchfea::inp::text
     std::string trim(const std::string_view p_text)
     {
         const auto first = p_text.find_first_not_of(" \t\r\n\v\f");
-        return first == p_text.npos ? ""
-                                    : std::string(p_text.substr(
-                                          first, p_text.find_last_not_of(" \t\r\n\v\f") - first + 1));
+        return first == p_text.npos
+                   ? ""
+                   : std::string(p_text.substr(first, p_text.find_last_not_of(" \t\r\n\v\f") - first + 1));
     }
 
     std::string upper(std::string p_text)
@@ -94,4 +94,4 @@ namespace torchfea::inp::text
         result.push_back(trim(p_text.substr(start)));
         return result;
     }
-} // namespace torchfea::inp::text
+}  // namespace torchfea::inp::text

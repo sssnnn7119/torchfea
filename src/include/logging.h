@@ -9,10 +9,10 @@ namespace torchfea
     /// Minimum severity accepted by a TorchFEA log destination.
     enum class LogLevel
     {
-        debug,   ///< Detailed solver diagnostics.
-        info,    ///< Progress and results.
-        warning, ///< Recoverable problems.
-        error    ///< Failed operations.
+        debug,    ///< Detailed solver diagnostics.
+        info,     ///< Progress and results.
+        warning,  ///< Recoverable problems.
+        error     ///< Failed operations.
     };
 
     /// Configures console output and an optional append-only log file.
@@ -30,4 +30,4 @@ namespace torchfea
     /// @param[in] p_level Severity of the message.
     /// @param[in] p_message Message text without a trailing newline.
     void log_message(LogLevel p_level, std::string_view p_message);
-}
+}  // namespace torchfea

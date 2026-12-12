@@ -1,197 +1,219 @@
 #include "torchfea.h"
+#include "output.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 
-#ifdef _WIN32
-#include <direct.h>
-#else
-#include <sys/stat.h>
-#endif
-
-/// Assigns the differentiable [node, xyz] design Tensor to final_model.
-///
-/// @param[in] p_assembly Assembly containing the final_model part.
-/// @param[in] p_design_vars Reference node coordinates [node, 3].
-/// @param[in,out] p_user_data Unused callback context.
-/// @return Status of storing the live coordinate Tensor.
-static torchfea_status apply_node_coordinates(torchfea_handle_assembly *p_assembly,
-                                              const torchfea_handle_tensor *p_design_vars,
-                                              void *p_user_data)
+static torchfea_status set_nodes(torchfea_handle_assembly *p_assembly,
+                                 const torchfea_handle_tensor *p_nodes, void *p_context)
 {
-    torchfea_handle_part *part = NULL;
-    (void)p_user_data;
-    torchfea_function_Assembly_get_part(p_assembly, "final_model", &part);
-    const torchfea_status status = torchfea_function_Part_set_nodes(part, p_design_vars);
-    torchfea_destroy_part(part);
-    return status;
-}
-
-/// Returns GC[-2], the head reference point's y rotation in this single-part model.
-///
-/// @param[in] p_results Single equilibrium result supplied by the sensitivity solver.
-/// @param[in] p_result_count Unused result count; this example uses one state.
-/// @param[in] p_assembly Unused assembly argument.
-/// @param[in,out] p_user_data Unused callback context.
-/// @param[out] p_out_objective Owned scalar rotation Tensor transferred to the solver.
-/// @return Status of selecting the rotation while retaining its displacement graph.
-static torchfea_status reference_rotation(torchfea_handle_static_result *const *p_results,
-                                          size_t p_result_count,
-                                          torchfea_handle_assembly *p_assembly,
-                                          void *p_user_data,
-                                          torchfea_handle_tensor **p_out_objective)
-{
-    torchfea_handle_tensor *gc = NULL;
-    (void)p_result_count;
-    (void)p_assembly;
-    (void)p_user_data;
-    torchfea_function_StaticResult_get_gc(p_results[0], &gc);
-    const torchfea_status status = torchfea_function_Tensor_select(gc, 0, -2, p_out_objective);
-    torchfea_destroy_tensor(gc);
-    return status;
-}
-
-int main(int p_argc, char **p_argv)
-{
-    const char *input = p_argc > 1 ? p_argv[1] : "example/models/C3D4.inp";
-    const char *sensitivity_path = p_argc > 3 ? p_argv[3] : "build/pressure_sensitivity.csv";
-    if (p_argc <= 3)
-    {
-#ifdef _WIN32
-        (void)_mkdir("build");
-#else
-        (void)mkdir("build", 0777);
-#endif
-    }
-    const char *device = p_argc > 4 ? p_argv[4] : "cpu";
-    const int64_t fixed_dofs[] = {0, 1, 2};
-    const double zero_position[] = {0., 0., 0.};
-    const double reference_position[] = {0., 0., 80.};
-    const int64_t reference_shape[] = {3};
-    torchfea_handle_fea_inp *deck = NULL;
-    torchfea_handle_fea_controller *controller = NULL;
-    torchfea_handle_assembly *assembly = NULL;
-    torchfea_handle_instance *instance = NULL;
-    torchfea_handle_static_implicit_solver *solver = NULL;
-    torchfea_handle_pressure *pressure = NULL;
-    torchfea_handle_boundary_condition *boundary = NULL;
-    torchfea_handle_reference_point *reference_point = NULL;
-    torchfea_handle_couple *couple = NULL;
-    torchfea_handle_part *part = NULL;
-    torchfea_handle_static_result *result = NULL;
-    torchfea_handle_tensor *reference_node = NULL;
-    torchfea_handle_tensor *zero_placement = NULL;
-    torchfea_handle_tensor *design_vars = NULL;
-    torchfea_handle_tensor *gradient = NULL;
-    torchfea_handle_tensor *rotation = NULL;
-    torchfea_options_static options;
-    int converged = 0;
-
-    torchfea_function_Runtime_set_default_dtype(TORCHFEA_FLOAT64);
-    torchfea_function_FeaInp_from_inp(input, &deck);
-    torchfea_function_FeaInp_to_controller(deck, 0, &controller);
-    torchfea_function_FEAController_get_assembly(controller, &assembly);
-    torchfea_create_tensor(
-        zero_position, sizeof(zero_position), reference_shape, 1, TORCHFEA_FLOAT64, NULL, 0, &zero_placement);
-    torchfea_create_instance("final_model", zero_placement, zero_placement, &instance);
-    torchfea_function_Assembly_add_instance(assembly, instance, "final_model");
-    torchfea_options_static_default(&options);
-    options.m_tol_error = 1e-8;
-    torchfea_create_static_implicit_solver(&options, &solver);
-    torchfea_function_FEAController_set_solver(controller, solver);
-    torchfea_create_pressure("final_model", "surface_1_All", .06, &pressure);
-    torchfea_function_Assembly_add_load(assembly, pressure, "pressure-1");
-    torchfea_create_boundary_condition("final_model", "surface_0_Bottom", fixed_dofs, 3, &boundary);
-    torchfea_function_Assembly_add_boundary(assembly, boundary, "fixed-bottom");
-    torchfea_create_tensor(reference_position,
-                           sizeof(reference_position),
-                           reference_shape,
-                           1,
-                           TORCHFEA_FLOAT64,
-                           NULL,
-                           0,
-                           &reference_node);
-    torchfea_create_reference_point(reference_node, &reference_point);
-    torchfea_function_Assembly_add_reference_point(assembly, reference_point, "head-rp");
-    torchfea_create_couple("final_model", "surface_0_Head", "head-rp", &couple);
-    torchfea_function_Assembly_add_constraint(assembly, couple, "head-couple");
-
-    torchfea_function_FEAController_initialize(controller);
-    torchfea_function_FEAController_change_device(controller, device);
-    torchfea_function_FEAController_solve(controller, NULL, 0, 0, &result);
-    torchfea_function_StaticResult_get_converged(result, &converged);
-    printf("Converged: %s\n", converged ? "yes" : "no");
-    if (!converged)
-    {
-        return EXIT_FAILURE;
-    }
-    if (p_argc > 2)
-    {
-        torchfea_function_StaticResult_save(result, p_argv[2]);
-    }
-    reference_rotation(&result, 1, assembly, NULL, &rotation);
-    double rotation_y = 0.;
-    torchfea_function_Tensor_copy_data(rotation, &rotation_y, sizeof(rotation_y));
-    printf("Head reference-point rotation about y: %.12g rad\n", rotation_y);
-
-    // As in the Python example: design = part.nodes, objective = result.GC[-2].
-    torchfea_function_Assembly_get_part(assembly, "final_model", &part);
-    torchfea_function_Part_get_nodes(part, &design_vars);
-    const torchfea_status status = torchfea_function_StaticImplicitSolver_get_sensitivity(
-        solver, result, design_vars, apply_node_coordinates, reference_rotation, NULL, &gradient);
+    (void)p_context;
+    torchfea_handle_part *part;
+    const torchfea_status status = torchfea_function_Assembly_get_part(p_assembly, "final_model", &part);
     if (status != TORCHFEA_OK)
     {
-        fprintf(stderr, "%s\n", torchfea_function_Runtime_get_last_error());
+        return status;
+    }
+    return torchfea_function_Part_set_parameters(part, p_nodes);
+}
+
+/* RP1 has three translations followed by three rotations. Ry is component 4. */
+static torchfea_status reference_rotation(const torchfea_handle_assembly_runtime *p_runtime,
+                                          const torchfea_handle_tensor *p_gc,
+                                          torchfea_handle_tensor **p_rotation)
+{
+    int64_t begin, end;
+    torchfea_handle_tensor *rgc;
+    torchfea_status status = torchfea_function_AssemblyRuntime_get_rgc_slice(p_runtime, "RP1", &begin, &end);
+    if (status != TORCHFEA_OK)
+    {
+        return status;
+    }
+    status = torchfea_function_AssemblyRuntime_gc_to_rgc(p_runtime, p_gc, &rgc);
+    if (status != TORCHFEA_OK)
+    {
+        return status;
+    }
+    status = torchfea_function_Tensor_select(rgc, 0, begin + 4, p_rotation);
+    torchfea_destroy_Tensor(rgc);
+    return status;
+}
+
+static torchfea_status objective(const torchfea_handle_static_sensitivity_state *const *p_states,
+                                 size_t p_count, void *p_context, torchfea_handle_tensor **p_rotation)
+{
+    (void)p_count;
+    (void)p_context;
+    const torchfea_handle_assembly_runtime *runtime;
+    torchfea_handle_tensor *gc;
+    torchfea_function_StaticSensitivityState_get_runtime(p_states[0], &runtime);
+    torchfea_function_StaticSensitivityState_get_gc(p_states[0], &gc);
+    const torchfea_status status = reference_rotation(runtime, gc, p_rotation);
+    torchfea_destroy_Tensor(gc);
+    return status;
+}
+
+static void add_pressure_step(torchfea_handle_static_implicit_solver *p_solver,
+                              const char *p_step, double p_pressure, const char *p_parent)
+{
+    torchfea_handle_tensor *value;
+    torchfea_handle_load_parameters *parameters;
+    torchfea_handle_work_condition *step;
+    run(torchfea_create_Tensor(&p_pressure, 1, NULL, 0, &value));
+    run(torchfea_create_PressureParameters(value, &parameters));
+    run(torchfea_create_WorkCondition(p_step, &step));
+    run(torchfea_function_WorkCondition_set_load_parameters(step, "pressure", parameters));
+    run(torchfea_function_StaticImplicitSolver_add_step(p_solver, step, p_parent));
+
+    torchfea_destroy_WorkCondition(step);
+    torchfea_destroy_LoadParameters(parameters);
+    torchfea_destroy_Tensor(value);
+}
+
+static void write_displacements(const char *p_output, const torchfea_handle_assembly_runtime *p_runtime,
+                                const torchfea_handle_tensor *p_gc)
+{
+    const torchfea_handle_instance_runtime *instance;
+    torchfea_handle_tensor *nodes, *rgc, *displacements;
+    int64_t begin, end;
+    run(torchfea_function_AssemblyRuntime_get_instance(p_runtime, "final_model-1", &instance));
+    torchfea_function_InstanceRuntime_get_nodes(instance, &nodes);
+    torchfea_function_AssemblyRuntime_get_rgc_slice(p_runtime, "final_model-1", &begin, &end);
+    torchfea_function_AssemblyRuntime_gc_to_rgc(p_runtime, p_gc, &rgc);
+    torchfea_function_Tensor_slice(rgc, 0, begin, end, &displacements);
+    write_csv(p_output, "pressure_displacements.csv", "ux,uy,uz", nodes, displacements);
+    torchfea_destroy_Tensor(displacements);
+    torchfea_destroy_Tensor(rgc);
+    torchfea_destroy_Tensor(nodes);
+}
+
+int main(int argc, char **argv)
+{
+    const char *input = argc > 1 ? argv[1] : "example/models/C3D4.inp";
+    const char *output = argc > 2 ? argv[2] : "build/example/output/pressure_test";
+    const char *device = argc > 3 ? argv[3] : "cuda";
+    const char *devices[] = {"cpu", "cpu", device, device};
+
+    char *log_path = output_path(output, "pressure_test.log");
+    run(torchfea_function_Logging_enable_logging(TORCHFEA_LOG_INFO, log_path, TORCHFEA_LOG_DEBUG));
+    free(log_path);
+    printf("Reading %s\n", input);
+
+    /* Import the part, then define the assembly explicitly. */
+    torchfea_handle_fea_inp *inp;
+    torchfea_handle_part_definition *part_def;
+    run(torchfea_function_FeaInp_from_inp(input, &inp));
+    run(torchfea_function_FeaInp_to_part(inp, "final_model", &part_def));
+    torchfea_destroy_FeaInp(inp);
+
+    torchfea_handle_assembly_definition *model;
+    run(torchfea_create_AssemblyDefinition(&model));
+    run(torchfea_function_AssemblyDefinition_set_part(model, "final_model", part_def));
+    torchfea_destroy_PartDefinition(part_def);
+
+    torchfea_handle_instance_definition *instance;
+    run(torchfea_create_InstanceDefinition("final_model", NULL, NULL, &instance));
+    run(torchfea_function_AssemblyDefinition_set_instance(model, "final_model-1", instance));
+    torchfea_destroy_InstanceDefinition(instance);
+
+    const double center[] = {0., 0., 80.};
+    const int64_t shape[] = {3};
+    torchfea_handle_tensor *node;
+    torchfea_handle_reference_point_definition *point;
+    run(torchfea_create_Tensor(center, 3, shape, 1, &node));
+    run(torchfea_create_ReferencePointDefinition(node, &point));
+    torchfea_destroy_Tensor(node);
+    run(torchfea_function_AssemblyDefinition_set_reference_point(model, "RP1", point));
+    torchfea_destroy_ReferencePointDefinition(point);
+
+    torchfea_handle_constraint_definition *couple;
+    run(torchfea_create_CoupleDefinition("final_model-1", "surface_0_Head", "RP1", &couple));
+    run(torchfea_function_AssemblyDefinition_set_constraint(model, "head", couple));
+    torchfea_destroy_ConstraintDefinition(couple);
+
+    const int64_t fixed[] = {0, 1, 2};
+    torchfea_handle_boundary_definition *boundary;
+    run(torchfea_create_BoundaryConditionDefinition("final_model-1", "surface_0_Bottom", fixed, 3, &boundary));
+    run(torchfea_function_AssemblyDefinition_set_boundary(model, "fixed", boundary));
+    torchfea_destroy_BoundaryDefinition(boundary);
+
+    torchfea_handle_load_definition *load;
+    run(torchfea_create_PressureDefinition("final_model-1", "surface_1_All", &load));
+    run(torchfea_function_AssemblyDefinition_set_load(model, "pressure", load));
+    torchfea_destroy_LoadDefinition(load);
+
+    /* Each route starts at zero and continues from 0.04 to 0.06 kPa. */
+    torchfea_static_options options;
+    run(torchfea_function_StaticOptions_get_defaults(&options));
+    options.m_tolerance = 1e-8;
+    options.m_worker_devices = devices;
+    options.m_worker_count = 4;
+    torchfea_handle_fea_controller *controller;
+    run(torchfea_create_FEAController(model, &options, &controller));
+    torchfea_destroy_AssemblyDefinition(model);
+    torchfea_handle_static_implicit_solver *solver;
+    run(torchfea_function_FEAController_get_solver(controller, &solver));
+    for (int route = 1; route <= 4; ++route)
+    {
+        char root[32], target[32];
+        snprintf(root, sizeof(root), "route_%d_0.04kPa", route);
+        snprintf(target, sizeof(target), "route_%d_0.06kPa", route);
+        add_pressure_step(solver, root, 0.04, NULL);
+        add_pressure_step(solver, target, 0.06, root);
+    }
+    char *model_path = output_path(output, "pressure.tfea");
+    run(torchfea_function_FEAController_save_model(controller, model_path));
+    free(model_path);
+
+    /* Solve all routes and export the final equilibrium of the first route. */
+    printf("Solving with workers cpu, cpu, %s, %s...\n", device, device);
+    run(torchfea_function_FEAController_solve(controller, NULL));
+    const char *step = "route_1_0.06kPa";
+    torchfea_handle_static_result *result;
+    torchfea_result_info info;
+    run(torchfea_function_StaticImplicitSolver_get_result(solver, step, &result));
+    char *result_path = output_path(output, "pressure.tres");
+    run(torchfea_function_StaticResult_save(result, result_path));
+    free(result_path);
+    torchfea_function_StaticResult_get_info(result, &info);
+    printf("Converged: %s; load factor: %.12g\n", info.m_converged ? "yes" : "no", info.m_factor);
+    if (!info.m_converged)
+    {
+        torchfea_destroy_StaticResult(result);
+        torchfea_destroy_FEAController(controller);
         return EXIT_FAILURE;
     }
 
-    // The gradient has the same [node, xyz] shape as the part coordinates.
-    int64_t shape[2];
-    torchfea_function_Tensor_copy_shape(gradient, shape, 2);
-    const size_t bytes = (size_t)shape[0] * 3 * sizeof(double);
-    double (*coordinates)[3] = malloc(bytes);
-    double (*derivatives)[3] = malloc(bytes);
-    torchfea_function_Tensor_copy_data(design_vars, coordinates, bytes);
-    torchfea_function_Tensor_copy_data(gradient, derivatives, bytes);
-    FILE *csv = fopen(sensitivity_path, "w");
-    if (!csv)
-    {
-        perror(sensitivity_path);
-        return EXIT_FAILURE;
-    }
-    fprintf(csv, "part,node_index,x,y,z,dRy_dx,dRy_dy,dRy_dz\n");
-    for (int64_t node_index = 0; node_index < shape[0]; ++node_index)
-    {
-        fprintf(csv,
-                "final_model,%lld,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g\n",
-                (long long)node_index,
-                coordinates[node_index][0],
-                coordinates[node_index][1],
-                coordinates[node_index][2],
-                derivatives[node_index][0],
-                derivatives[node_index][1],
-                derivatives[node_index][2]);
-    }
-    fclose(csv);
-    printf("Saved sensitivities for %lld nodes to %s\n", (long long)shape[0], sensitivity_path);
+    /* Reconstruct the full displacement field and read the physical rotation. */
+    torchfea_handle_assembly *assembly;
+    torchfea_handle_assembly_runtime *runtime;
+    torchfea_handle_tensor *gc, *rotation;
+    double angle;
+    torchfea_function_FEAController_get_assembly(controller, &assembly);
+    run(torchfea_function_Assembly_get_runtime(assembly, info.m_execution_device, &runtime));
+    torchfea_function_StaticResult_get_gc(result, &gc);
+    run(reference_rotation(runtime, gc, &rotation));
+    torchfea_function_Tensor_copy_to_cpu(rotation, &angle, 1);
+    printf("Head reference-point rotation about y: %.12g rad\n", angle);
+    write_displacements(output, runtime, gc);
+    torchfea_destroy_Tensor(rotation);
+    torchfea_destroy_Tensor(gc);
+    torchfea_destroy_StaticResult(result);
 
-    free(derivatives);
-    free(coordinates);
-    torchfea_destroy_tensor(rotation);
-    torchfea_destroy_tensor(gradient);
-    torchfea_destroy_tensor(design_vars);
-    torchfea_destroy_tensor(reference_node);
-    torchfea_destroy_tensor(zero_placement);
-    torchfea_destroy_static_result(result);
-    torchfea_destroy_part(part);
-    torchfea_destroy_couple(couple);
-    torchfea_destroy_reference_point(reference_point);
-    torchfea_destroy_boundary_condition(boundary);
-    torchfea_destroy_pressure(pressure);
-    torchfea_destroy_static_implicit_solver(solver);
-    torchfea_destroy_instance(instance);
-    torchfea_destroy_assembly(assembly);
-    torchfea_destroy_fea_controller(controller);
-    torchfea_destroy_fea_inp(deck);
+    /* Differentiate Ry with respect to every original node coordinate. */
+    torchfea_handle_part *part;
+    torchfea_handle_tensor *nodes, *gradient;
+    const torchfea_handle_static_sensitivity_analyzer *analyzer;
+    run(torchfea_function_Assembly_get_part(assembly, "final_model", &part));
+    torchfea_function_Part_get_nodes(part, &nodes);
+    torchfea_function_FEAController_get_sensitivity_analyzer(controller, &analyzer);
+    run(torchfea_function_StaticSensitivityAnalyzer_get_sensitivity(
+        analyzer, &step, 1, nodes, set_nodes, objective, NULL, &gradient));
+    write_csv(output, "pressure_sensitivity.csv", "dRy_dx,dRy_dy,dRy_dz", nodes, gradient);
+    printf("Saved displacements and sensitivities to %s\n", output);
+
+    torchfea_destroy_Tensor(gradient);
+    torchfea_destroy_Tensor(nodes);
+    torchfea_destroy_FEAController(controller);
     return EXIT_SUCCESS;
 }

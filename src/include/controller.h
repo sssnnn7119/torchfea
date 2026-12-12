@@ -1,101 +1,118 @@
 #pragma once
 
-#include "inp/inp.h"
-#include "model/assembly.h"
-#include "solver/base_solver.h"
+#include "assembly/assembly.h"
+#include "solver/static/sensitivity_analyzer.h"
+#include "solver/static/solver.h"
+
+#include <filesystem>
+#include <memory>
+#include <string>
+#include <vector>
 
 namespace torchfea
 {
-    /// Owns the model assembly and the solver that operates on it.
-    class FEAController : public Serializable
+    /// Owns the assembly model and its static solver.
+    class FEAController final
     {
-      public:
-        /// Stable Python-compatible name used by model archives.
-        static constexpr auto m_archive_name = archive_name(Serializable::m_archive_name, "FEAController");
+    public:
+        /// Retains the definition tree and configures the initial solver.
+        ///
+        /// @param[in] p_definition Complete definition tree owned by the controller.
+        /// @param[in] p_options Initial static solver options.
+        explicit FEAController(AssemblyDefinition p_definition, StaticOptions p_options = {});
 
-        /// Constructs an empty controller.
-        ///
-        /// @param[in] p_maximum_iteration Iteration argument retained from the Python constructor.
-        explicit FEAController(int64_t p_maximum_iteration = 10000);
-        /// Computes the model identity, excluding load parameters, enabled flags and the solver.
-        ///
-        /// @return Eight-digit hexadecimal checksum of the current model.
-        std::string get_model_hash() const;
+        /// Keeps the model identity stable by disabling copy construction.
+        FEAController(const FEAController &) = delete;
 
-        /// Initializes the assembly, then binds the same assembly to the solver.
-        void initialize();
-        /// Solves the model and pairs the returned equilibrium with its model identity.
+        /// Disallows assignment so references to the existing model remain valid.
+        FEAController &operator=(const FEAController &) = delete;
+
+        /// Destroys the solver before the assembly and its named parts.
+        ~FEAController();
+
+        /// Exposes the source tree used to build the next assembly. Changes take effect on a subsequent build.
         ///
-        /// @param[in] p_GC0 Optional starting reduced coordinates.
-        /// @param[in] p_if_initialize Initialize the model before solving, or reuse the existing layout.
-        /// @param[in] p_need_jacobian Compute displacement derivatives with respect to load parameters.
-        /// @return Result from the configured solver.
-        std::shared_ptr<BaseResult> solve(const torch::Tensor &p_GC0 = {}, bool p_if_initialize = true,
-                                          bool p_need_jacobian = false);
-        /// Recursively moves model tensors to a device, preserving their autograd history.
+        /// @return Source definition used to construct the next assembly.
+        AssemblyDefinition &get_definition() noexcept { return this->m_assembly_def; }
+
+        /// Inspects the inputs for the next build without creating an assembly.
         ///
-        /// @param[in] p_device Destination LibTorch device.
-        void change_device(const torch::Device &p_device);
-        /// Saves the model definition and its identity to a NumPy archive.
+        /// @return Read-only source definition, available before the first solve.
+        const AssemblyDefinition &get_definition() const noexcept { return this->m_assembly_def; }
+
+        /// Checks whether the controller has built a model without triggering a build.
         ///
-        /// @param[in] p_path Destination NPZ path.
+        /// @return Whether a model has been explicitly built or prepared for a solve.
+        bool has_assembly() const noexcept { return static_cast<bool>(this->m_assembly); }
+
+        /// Provides access to the current assembly for this analysis.
+        ///
+        /// @return Current assembly, borrowed until the next build or solve.
+        Assembly &get_assembly();
+
+        /// Provides read-only access to the current assembly.
+        ///
+        /// @return Current assembly, borrowed until the next build or solve.
+        const Assembly &get_assembly() const;
+
+        /// Provides access to the owned solver for named work-condition configuration.
+        ///
+        /// @return Solver borrowed until replacement or controller destruction.
+        StaticImplicitSolver &get_solver();
+
+        /// Provides read-only access to the owned solver and its latest work-condition states.
+        ///
+        /// @return Solver borrowed until replacement or controller destruction.
+        const StaticImplicitSolver &get_solver() const;
+
+        /// Replaces the owned static solver by transferring exclusive ownership.
+        ///
+        /// @param[in] p_solver Required solver whose ownership is transferred with std::move.
+        void set_solver(std::unique_ptr<StaticImplicitSolver> p_solver);
+
+        /// Saves the persistent definition, solver options and ordered work-condition tree.
+        ///
+        /// @param[in] p_path Destination model archive.
         void save_model(const std::filesystem::path &p_path) const;
-        /// Creates an editable Abaqus static job from the undeformed assembly.
-        ///
-        /// @param[in] p_nlgeom Enable geometric nonlinearity in the Abaqus step.
-        /// @param[in] p_initial_increment Initial load increment.
-        /// @param[in] p_minimum_increment Smallest permitted load increment.
-        /// @param[in] p_maximum_increment Largest permitted load increment.
-        /// @param[in] p_maximum_increments Maximum increments in the static step.
-        /// @param[in] p_native_interactions Allow ideal connector representations for penalty joints.
-        /// @return Abaqus deck with shared, editable keyword views.
-        inp::FeaInp to_inp(bool p_nlgeom = true, double p_initial_increment = .1,
-                            double p_minimum_increment = 1e-6, double p_maximum_increment = .1,
-                            int64_t p_maximum_increments = 1000, bool p_native_interactions = false) const;
-        /// Writes the complete undeformed static job after validating all model objects.
-        ///
-        /// @param[in] p_path Destination for the complete static job.
-        /// @param[in] p_nlgeom Enable geometric nonlinearity in the Abaqus step.
-        /// @param[in] p_initial_increment Initial load increment.
-        /// @param[in] p_minimum_increment Smallest permitted load increment.
-        /// @param[in] p_maximum_increment Largest permitted load increment.
-        /// @param[in] p_maximum_increments Maximum increments in the static step.
-        /// @param[in] p_native_interactions Allow ideal connector representations for penalty joints.
-        void export_inp(const std::filesystem::path &p_path, bool p_nlgeom = true,
-                        double p_initial_increment = .1, double p_minimum_increment = 1e-6,
-                        double p_maximum_increment = .1, int64_t p_maximum_increments = 1000,
-                        bool p_native_interactions = false) const;
-        /// Reconstructs the redundant coordinate blocks from the current reduced layout.
-        ///
-        /// @param[in] p_GC Reduced coordinates.
-        /// @return Per-object redundant coordinates.
-        std::vector<torch::Tensor> GC2RGC(const torch::Tensor &p_GC) const;
-        /// Collects reduced coordinates from the redundant blocks.
-        ///
-        /// @param[in] p_RGC Per-object redundant coordinates.
-        /// @return Reduced coordinates in the active degree-of-freedom order.
-        torch::Tensor RGC2GC(const std::vector<torch::Tensor> &p_RGC) const;
-        /// Restores load parameters and enabled flags in the assembly.
-        ///
-        /// @param[in] p_work_conditions Work condition to apply.
-        void set_work_conditions(const WorkCondition &p_work_conditions);
 
-        /// Assembly holding the parts, instances and analysis definitions.
-        std::shared_ptr<Assembly> m_assembly;
-        /// Solver selected by the caller.
-        std::shared_ptr<BaseSolver> m_solver;
+        /// Restores a model without building runtime tensors or solving.
+        ///
+        /// @param[in] p_path Source model archive.
+        /// @param[in] p_devices Optional replacement workers, for example CPU on a host without CUDA.
+        /// @return Controller ready for editing or solving.
+        static std::shared_ptr<FEAController> load_model(const std::filesystem::path &p_path,
+                                                         std::vector<torch::Device> p_devices = {});
 
-      private:
-        friend class Serializable;
-        /// Persistent CAD attributes retained verbatim when reading a Python model.
-        c10::IValue m_cad;
-        /// Identity captured at the last explicit model hash check.
-        mutable std::string m_model_hash;
+        /// Creates the component tree and binds weak parent links so callers can edit inputs.
+        /// Runtime construction and coordinate numbering are deferred until runtime access or a solve.
+        ///
+        /// @return New assembly, borrowed until the next build or solve.
+        Assembly &build_assembly();
+
+        /// Creates and binds the models, then numbers each device snapshot and prepares its geometry.
+        ///
+        /// @return Prepared assembly, borrowed until the next build, initialization or solve.
+        Assembly &initialize();
+
+        /// Rebuilds the assembly and device data, then solves the work-condition tree from the supplied root
+        /// guess.
+        ///
+        /// @param[in] p_gc0 Optional float64 root guess [num_gc] on CPU or a configured device. Defaults to zero.
+        /// @return Accepted static states in registered step order, as supplied by the solver.
+        std::vector<StaticResult> solve(torch::Tensor p_gc0 = {});
+
+        /// Provides the controller-owned entry point for load Jacobians and design sensitivities.
+        ///
+        /// @return Borrowed analyzer, valid for the lifetime of this controller.
+        const StaticSensitivityAnalyzer &get_sensitivity_analyzer() const noexcept
+        {
+            return this->m_sensitivity_analyzer;
+        }
+
+    private:
+        AssemblyDefinition m_assembly_def;                       ///< Persistent inputs for each new analysis.
+        std::shared_ptr<Assembly> m_assembly;                    ///< Current model, replaced on each build or solve.
+        std::unique_ptr<StaticImplicitSolver> m_solver;          ///< Solver destroyed before its model.
+        StaticSensitivityAnalyzer m_sensitivity_analyzer{*this}; ///< Static postprocessing of the latest solve.
     };
-
-    /// Loads a model, restores object links and rebuilds its coordinate layout.
-    ///
-    /// @param[in] p_path Input NPZ path.
-    /// @return Initialized native controller.
-    std::shared_ptr<FEAController> load_model(const std::filesystem::path &p_path);
 } // namespace torchfea

@@ -1,82 +1,171 @@
-"""Pure ctypes TorchFEA facade over the public C API, retaining live PyTorch Tensor graphs."""
+"""Finite element modelling and static analysis through the TorchFEA C API."""
 
-import os
-from pathlib import Path
-
-import torch
-
-from ._classes import *
-from ._library import (
-    ContactOptions,
-    Dtype,
-    Error,
-    Registry,
-    Runtime,
-    StaticOptions,
-    load_library,
-)
-from ._signatures import HANDLE_META as _HANDLE_META
-
-__all__ = list(_HANDLE_META) + [
-    "ContactOptions",
-    "Dtype",
-    "Error",
-    "Registry",
-    "Runtime",
-    "StaticOptions",
-    "from_inp",
-    "load_model",
-    "load_library",
-    "set_default_dtype",
-    "set_num_threads",
-]
-
-
-def set_default_dtype(p_dtype=torch.float64):
-    """Set the shared default dtype before creating models or tensors.
-
-    Args:
-        p_dtype: torch.float64, torch.float32, or the corresponding Dtype enum.
-    """
-    if p_dtype == torch.float64:
-        p_dtype = Dtype.float64
-    elif p_dtype == torch.float32:
-        p_dtype = Dtype.float32
-    Runtime.set_default_dtype(p_dtype)
-    torch.set_default_dtype(
-        torch.float64 if p_dtype == Dtype.float64 else torch.float32
-    )
-
-
-def set_num_threads(p_thread_count):
-    """Set the shared LibTorch CPU intra-operation thread count.
-
-    Args:
-        p_thread_count: Positive number of threads.
-    """
-    Runtime.set_num_threads(p_thread_count)
-
-
-def from_inp(p_deck, p_create_instances=True):
-    """Import a parsed INP deck through the public C API.
-
-    Args:
-        p_deck: FeaInp object containing the numeric solid model.
-        p_create_instances: Create one identity-transform instance for each part.
-
-    Returns:
-        FEAController owning the imported model.
-    """
-    return p_deck.to_controller(p_create_instances)
-
-
-def load_model(p_path):
-    """Load a model and rebuild its native links and coordinate layout.
-
-    Args:
-        p_path: Model NPZ path.
-
-    Returns:
-        Initialized FEAController.
-    """
-    return FEAController.load_model(os.fspath(p_path))
+from . import assembly as assembly
+from . import boundarys as boundarys
+from . import component as component
+from . import constraints as constraints
+from . import controller as controller
+from . import elements as elements
+from . import inp as inp
+from . import loads as loads
+from . import materials as materials
+from . import part as part
+from . import solver as solver
+from ._ffi import Error as Error
+from ._ffi import enable_logging as enable_logging
+from ._ffi import load_library as load_library
+from .assembly import Assembly as Assembly
+from .assembly import AssemblyDefinition as AssemblyDefinition
+from .assembly import AssemblyParameters as AssemblyParameters
+from .assembly import AssemblyRuntime as AssemblyRuntime
+from .assembly import Instance as Instance
+from .assembly import InstanceDefinition as InstanceDefinition
+from .assembly import InstanceParameters as InstanceParameters
+from .assembly import InstanceRuntime as InstanceRuntime
+from .assembly import ReferencePoint as ReferencePoint
+from .assembly import ReferencePointDefinition as ReferencePointDefinition
+from .assembly import ReferencePointParameters as ReferencePointParameters
+from .assembly import ReferencePointRuntime as ReferencePointRuntime
+from .assembly import System as System
+from .assembly import WorkCondition as WorkCondition
+from .boundarys import BaseBoundary as BaseBoundary
+from .boundarys import BoundaryCondition as BoundaryCondition
+from .boundarys import BoundaryConditionDefinition as BoundaryConditionDefinition
+from .boundarys import BoundaryConditionParameters as BoundaryConditionParameters
+from .boundarys import BoundaryConditionRp as BoundaryConditionRp
+from .boundarys import BoundaryConditionRpDefinition as BoundaryConditionRpDefinition
+from .boundarys import BoundaryConditionRpParameters as BoundaryConditionRpParameters
+from .boundarys import BoundaryConditionRpRuntime as BoundaryConditionRpRuntime
+from .boundarys import BoundaryConditionRuntime as BoundaryConditionRuntime
+from .boundarys import BoundaryDefinition as BoundaryDefinition
+from .boundarys import BoundaryParameters as BoundaryParameters
+from .boundarys import BoundaryRuntime as BoundaryRuntime
+from .component import Component as Component
+from .component import ComponentDefinition as ComponentDefinition
+from .component import ComponentParameters as ComponentParameters
+from .component import ComponentRuntime as ComponentRuntime
+from .component import EmptyParameters as EmptyParameters
+from .component import EnergyProvider as EnergyProvider
+from .component import Runtime as Runtime
+from .constraints import BaseConstraint as BaseConstraint
+from .constraints import BaseConstraintRuntime as BaseConstraintRuntime
+from .constraints import ConstraintDefinition as ConstraintDefinition
+from .constraints import ConstraintParameters as ConstraintParameters
+from .constraints import Couple as Couple
+from .constraints import CoupleDefinition as CoupleDefinition
+from .constraints import CoupleParameters as CoupleParameters
+from .constraints import CoupleRuntime as CoupleRuntime
+from .controller import FEAController as FEAController
+from .controller import load_model as load_model
+from .elements import C3D4 as C3D4
+from .elements import C3D6 as C3D6
+from .elements import C3D8 as C3D8
+from .elements import C3D10 as C3D10
+from .elements import C3D15 as C3D15
+from .elements import C3D20 as C3D20
+from .elements import BaseElement as BaseElement
+from .elements import BaseElementRuntime as BaseElementRuntime
+from .elements import C3D4Definition as C3D4Definition
+from .elements import C3D4Parameters as C3D4Parameters
+from .elements import C3D4Runtime as C3D4Runtime
+from .elements import C3D6Definition as C3D6Definition
+from .elements import C3D6Parameters as C3D6Parameters
+from .elements import C3D6Runtime as C3D6Runtime
+from .elements import C3D8Definition as C3D8Definition
+from .elements import C3D8Parameters as C3D8Parameters
+from .elements import C3D8Runtime as C3D8Runtime
+from .elements import C3D10Definition as C3D10Definition
+from .elements import C3D10Parameters as C3D10Parameters
+from .elements import C3D10Runtime as C3D10Runtime
+from .elements import C3D15Definition as C3D15Definition
+from .elements import C3D15Parameters as C3D15Parameters
+from .elements import C3D15Runtime as C3D15Runtime
+from .elements import C3D20Definition as C3D20Definition
+from .elements import C3D20Parameters as C3D20Parameters
+from .elements import C3D20Runtime as C3D20Runtime
+from .elements import Element3D as Element3D
+from .elements import Element3DDefinition as Element3DDefinition
+from .elements import Element3DParameters as Element3DParameters
+from .elements import Element3DRuntime as Element3DRuntime
+from .elements import ElementDefinition as ElementDefinition
+from .elements import ElementParameters as ElementParameters
+from .inp import FeaInp as FeaInp
+from .inp import from_inp as from_inp
+from .loads import BaseLoad as BaseLoad
+from .loads import BaseLoadRuntime as BaseLoadRuntime
+from .loads import BodyForce as BodyForce
+from .loads import BodyForceDefinition as BodyForceDefinition
+from .loads import BodyForceParameters as BodyForceParameters
+from .loads import BodyForceRuntime as BodyForceRuntime
+from .loads import ConcentrateForce as ConcentrateForce
+from .loads import ConcentrateForceDefinition as ConcentrateForceDefinition
+from .loads import ConcentrateForceParameters as ConcentrateForceParameters
+from .loads import ConcentrateForceRuntime as ConcentrateForceRuntime
+from .loads import Contact as Contact
+from .loads import ContactBase as ContactBase
+from .loads import ContactBaseDefinition as ContactBaseDefinition
+from .loads import ContactBaseParameters as ContactBaseParameters
+from .loads import ContactBaseRuntime as ContactBaseRuntime
+from .loads import ContactDefinition as ContactDefinition
+from .loads import ContactParameters as ContactParameters
+from .loads import ContactRuntime as ContactRuntime
+from .loads import ContactSelf as ContactSelf
+from .loads import ContactSelfDefinition as ContactSelfDefinition
+from .loads import ContactSelfParameters as ContactSelfParameters
+from .loads import ContactSelfRuntime as ContactSelfRuntime
+from .loads import LoadDefinition as LoadDefinition
+from .loads import LoadParameters as LoadParameters
+from .loads import Moment as Moment
+from .loads import MomentDefinition as MomentDefinition
+from .loads import MomentParameters as MomentParameters
+from .loads import MomentRuntime as MomentRuntime
+from .loads import PenaltyDof as PenaltyDof
+from .loads import PenaltyDofDefinition as PenaltyDofDefinition
+from .loads import PenaltyDofParameters as PenaltyDofParameters
+from .loads import PenaltyDofRuntime as PenaltyDofRuntime
+from .loads import PenaltyJoint as PenaltyJoint
+from .loads import PenaltyJointDefinition as PenaltyJointDefinition
+from .loads import PenaltyJointParameters as PenaltyJointParameters
+from .loads import PenaltyJointRuntime as PenaltyJointRuntime
+from .loads import Pressure as Pressure
+from .loads import PressureDefinition as PressureDefinition
+from .loads import PressureParameters as PressureParameters
+from .loads import PressureRuntime as PressureRuntime
+from .loads import SingleDoFJoint as SingleDoFJoint
+from .loads import SingleDoFJointDefinition as SingleDoFJointDefinition
+from .loads import SingleDoFJointParameters as SingleDoFJointParameters
+from .loads import SingleDoFJointRuntime as SingleDoFJointRuntime
+from .loads import SphericalJoint as SphericalJoint
+from .loads import SphericalJointDefinition as SphericalJointDefinition
+from .loads import SphericalJointParameters as SphericalJointParameters
+from .loads import SphericalJointRuntime as SphericalJointRuntime
+from .loads import SpringRpPoint as SpringRpPoint
+from .loads import SpringRpPointDefinition as SpringRpPointDefinition
+from .loads import SpringRpPointParameters as SpringRpPointParameters
+from .loads import SpringRpPointRuntime as SpringRpPointRuntime
+from .loads import SpringRpRp as SpringRpRp
+from .loads import SpringRpRpDefinition as SpringRpRpDefinition
+from .loads import SpringRpRpParameters as SpringRpRpParameters
+from .loads import SpringRpRpRuntime as SpringRpRpRuntime
+from .materials import LinearElastic as LinearElastic
+from .materials import LinearElasticDefinition as LinearElasticDefinition
+from .materials import LinearElasticParameters as LinearElasticParameters
+from .materials import LinearElasticRuntime as LinearElasticRuntime
+from .materials import MaterialDefinition as MaterialDefinition
+from .materials import MaterialParameters as MaterialParameters
+from .materials import MaterialsBase as MaterialsBase
+from .materials import MaterialsBaseRuntime as MaterialsBaseRuntime
+from .materials import NeoHookean as NeoHookean
+from .materials import NeoHookeanDefinition as NeoHookeanDefinition
+from .materials import NeoHookeanParameters as NeoHookeanParameters
+from .materials import NeoHookeanRuntime as NeoHookeanRuntime
+from .part import Part as Part
+from .part import PartDefinition as PartDefinition
+from .part import PartParameters as PartParameters
+from .part import PartRuntime as PartRuntime
+from .solver import SparseSolver as SparseSolver
+from .solver import StaticImplicitSolver as StaticImplicitSolver
+from .solver import StaticOptions as StaticOptions
+from .solver import StaticResult as StaticResult
+from .solver import StaticSensitivityAnalyzer as StaticSensitivityAnalyzer
+from .solver import StaticSensitivityState as StaticSensitivityState

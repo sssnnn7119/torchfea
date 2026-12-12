@@ -23,13 +23,14 @@ namespace torchfea
     }
 
     /// Evaluates an even-angle series and its first two derivatives in t.
-    std::tuple<torch::Tensor, torch::Tensor, torch::Tensor>
-    _series(const torch::Tensor &p_t, std::span<const double> p_coefficients)
+    std::tuple<torch::Tensor, torch::Tensor, torch::Tensor> _series(const torch::Tensor &p_t,
+                                                                    std::span<const double> p_coefficients)
     {
-        const auto coeff = torch::tensor(at::ArrayRef<double>(p_coefficients.data(), p_coefficients.size()), p_t.options());
+        const auto coeff =
+            torch::tensor(at::ArrayRef<double>(p_coefficients.data(), p_coefficients.size()), p_t.options());
         const auto n = torch::arange(coeff.numel(), p_t.options());
-        const auto powers = torch::cat({torch::ones_like(p_t).reshape({1}), p_t.reshape({1}),
-                                        torch::pow(p_t, n.slice(0, 2))});
+        const auto powers = torch::cat(
+            {torch::ones_like(p_t).reshape({1}), p_t.reshape({1}), torch::pow(p_t, n.slice(0, 2))});
         return {
             coeff.matmul(powers),
             (coeff.slice(0, 1) * n.slice(0, 1)).matmul(powers.slice(0, 0, -1)),
@@ -69,40 +70,6 @@ namespace torchfea
         const auto SIN_OVER_ANGLE = series_coefficients(1);
         const auto ONE_MINUS_COS = series_coefficients(2);
 
-        /// Returns a scalar-first unit quaternion for a rotation vector.
-        torch::Tensor _quaternion_value(const torch::Tensor &p_z)
-        {
-            const auto angle_squared = p_z.matmul(p_z);
-            if ((angle_squared < 1e-10).item<bool>())
-            {
-                const auto scalar = 1 - angle_squared / 8 + angle_squared.pow(2) / 384;
-                const auto scale = 0.5 - angle_squared / 48 + angle_squared.pow(2) / 3840;
-                return torch::cat({scalar.reshape({1}), scale * p_z});
-            }
-            const auto half_angle = 0.5 * torch::sqrt(angle_squared);
-            return torch::cat({torch::cos(half_angle).reshape({1}),
-                               0.5 * torch::sinc(half_angle / std::numbers::pi) * p_z});
-        }
-
-        /// Returns the principal rotation vector of a scalar-first unit quaternion.
-        torch::Tensor _quaternion_log_value(const torch::Tensor &p_q)
-        {
-            const auto w = p_q[0];
-            const auto v = p_q.slice(0, 1);
-            const auto s2 = v.matmul(v);
-            torch::Tensor factor;
-            if ((s2 < 1.0e-10).item<bool>())
-            {
-                factor = 2 / w - 2 * s2 / (3 * w.pow(3)) + 2 * s2.pow(2) / (5 * w.pow(5));
-            }
-            else
-            {
-                const auto s = torch::sqrt(s2);
-                factor = 2 * torch::atan2(s, w) / s;
-            }
-            return factor * v;
-        }
-
         /// Converts integer inputs to the default floating type and validates shape and finiteness.
         torch::Tensor _vector(const torch::Tensor &p_value, int64_t p_length, const std::string &p_name)
         {
@@ -113,22 +80,26 @@ namespace torchfea
             }
             if (tensor.sizes() != at::IntArrayRef{p_length} || !torch::isfinite(tensor).all().item<bool>())
             {
-                throw std::invalid_argument(p_name + " must contain " + std::to_string(p_length) + " finite numbers.");
+                throw std::invalid_argument(p_name + " must contain " + std::to_string(p_length) +
+                                            " finite numbers.");
             }
             return tensor;
         }
-    } // namespace
+    }  // namespace
 
     /// Returns the Hamilton product, broadcasting over leading dimensions.
     torch::Tensor _quaternion_product(const torch::Tensor &p_left, const torch::Tensor &p_right)
     {
-        const auto [left_vector, right_vector] = unpack<2>(
-            torch::broadcast_tensors({p_left.slice(-1, 1), p_right.slice(-1, 1)}));
-        return torch::cat({
-            p_left.slice(-1, 0, 1) * p_right.slice(-1, 0, 1) - (left_vector * right_vector).sum(-1, true),
-            p_left.slice(-1, 0, 1) * p_right.slice(-1, 1) + p_right.slice(-1, 0, 1) * p_left.slice(-1, 1)
-                + torch::cross(left_vector, right_vector, -1),
-        }, -1);
+        const auto [left_vector, right_vector] =
+            unpack<2>(torch::broadcast_tensors({p_left.slice(-1, 1), p_right.slice(-1, 1)}));
+        return torch::cat(
+            {
+                p_left.slice(-1, 0, 1) * p_right.slice(-1, 0, 1) - (left_vector * right_vector).sum(-1, true),
+                p_left.slice(-1, 0, 1) * p_right.slice(-1, 1) +
+                    p_right.slice(-1, 0, 1) * p_left.slice(-1, 1) +
+                    torch::cross(left_vector, right_vector, -1),
+            },
+            -1);
     }
 
     Rotation::Rotation(const torch::Tensor &p_quaternion)
@@ -154,7 +125,16 @@ namespace torchfea
     Rotation Rotation::from_rotvec(const torch::Tensor &p_rotation_vector)
     {
         const auto z = _vector(p_rotation_vector, 3, "rotation_vector");
-        return Rotation(_quaternion_value(z));
+        const auto angle_squared = z.matmul(z);
+        if ((angle_squared < 1e-10).item<bool>())
+        {
+            const auto scalar = 1 - angle_squared / 8 + angle_squared.pow(2) / 384;
+            const auto scale = 0.5 - angle_squared / 48 + angle_squared.pow(2) / 3840;
+            return Rotation(torch::cat({scalar.reshape({1}), scale * z}));
+        }
+        const auto half_angle = 0.5 * torch::sqrt(angle_squared);
+        return Rotation(torch::cat({torch::cos(half_angle).reshape({1}),
+                                    0.5 * torch::sinc(half_angle / std::numbers::pi) * z}));
     }
 
     Rotation Rotation::from_matrix(const torch::Tensor &p_matrix)
@@ -169,8 +149,8 @@ namespace torchfea
             throw std::invalid_argument("matrix must be a finite 3x3 rotation matrix.");
         }
         const auto eye = torch::eye(3, r.options());
-        if (!torch::allclose(r.t().matmul(r), eye, 1e-6, 1e-6)
-            || !torch::allclose(torch::linalg_det(r), torch::tensor(1.0, r.options()), 1e-6, 1e-6))
+        if (!torch::allclose(r.t().matmul(r), eye, 1e-6, 1e-6) ||
+            !torch::allclose(torch::linalg_det(r), torch::tensor(1.0, r.options()), 1e-6, 1e-6))
         {
             throw std::invalid_argument("matrix must be orthogonal with determinant +1.");
         }
@@ -180,26 +160,34 @@ namespace torchfea
         if ((trace > 0).item<bool>())
         {
             const auto scale = 2 * torch::sqrt(1 + trace);
-            q = torch::stack({scale / 4, (r[2][1] - r[1][2]) / scale,
-                              (r[0][2] - r[2][0]) / scale, (r[1][0] - r[0][1]) / scale});
+            q = torch::stack({scale / 4,
+                              (r[2][1] - r[1][2]) / scale,
+                              (r[0][2] - r[2][0]) / scale,
+                              (r[1][0] - r[0][1]) / scale});
         }
         else if ((r[0][0] >= r[1][1]).item<bool>() && (r[0][0] >= r[2][2]).item<bool>())
         {
             const auto scale = 2 * torch::sqrt(1 + r[0][0] - r[1][1] - r[2][2]);
-            q = torch::stack({(r[2][1] - r[1][2]) / scale, scale / 4,
-                              (r[0][1] + r[1][0]) / scale, (r[0][2] + r[2][0]) / scale});
+            q = torch::stack({(r[2][1] - r[1][2]) / scale,
+                              scale / 4,
+                              (r[0][1] + r[1][0]) / scale,
+                              (r[0][2] + r[2][0]) / scale});
         }
         else if ((r[1][1] >= r[2][2]).item<bool>())
         {
             const auto scale = 2 * torch::sqrt(1 - r[0][0] + r[1][1] - r[2][2]);
-            q = torch::stack({(r[0][2] - r[2][0]) / scale, (r[0][1] + r[1][0]) / scale,
-                              scale / 4, (r[1][2] + r[2][1]) / scale});
+            q = torch::stack({(r[0][2] - r[2][0]) / scale,
+                              (r[0][1] + r[1][0]) / scale,
+                              scale / 4,
+                              (r[1][2] + r[2][1]) / scale});
         }
         else
         {
             const auto scale = 2 * torch::sqrt(1 - r[0][0] - r[1][1] + r[2][2]);
-            q = torch::stack({(r[1][0] - r[0][1]) / scale, (r[0][2] + r[2][0]) / scale,
-                              (r[1][2] + r[2][1]) / scale, scale / 4});
+            q = torch::stack({(r[1][0] - r[0][1]) / scale,
+                              (r[0][2] + r[2][0]) / scale,
+                              (r[1][2] + r[2][1]) / scale,
+                              scale / 4});
         }
         return Rotation(q);
     }
@@ -214,8 +202,10 @@ namespace torchfea
         const auto half = xyz / 2;
         const auto [sx, sy, sz] = unpack<3>(torch::sin(half).unbind());
         const auto [cx, cy, cz] = unpack<3>(torch::cos(half).unbind());
-        return Rotation(torch::stack({cx * cy * cz + sx * sy * sz, sx * cy * cz - cx * sy * sz,
-                                      cx * sy * cz + sx * cy * sz, cx * cy * sz - sx * sy * cz}));
+        return Rotation(torch::stack({cx * cy * cz + sx * sy * sz,
+                                      sx * cy * cz - cx * sy * sz,
+                                      cx * sy * cz + sx * cy * sz,
+                                      cx * cy * sz - sx * sy * cz}));
     }
 
     torch::Tensor Rotation::as_quaternion() const
@@ -231,43 +221,22 @@ namespace torchfea
         return (w * w - v.matmul(v)) * eye + 2 * torch::outer(v, v) + 2 * w * skew_symmetric(v);
     }
 
-    std::tuple<torch::Tensor, torch::Tensor, torch::Tensor>
-    Rotation::matrix_derivatives(const torch::Tensor &p_rotation_vector)
-    {
-        const auto z = p_rotation_vector;
-        const auto t = z.matmul(z);
-        const auto [a, a_t, a_tt] = _series(t, SIN_OVER_ANGLE);
-        const auto [b, b_t, b_tt] = _series(t, ONE_MINUS_COS);
-        const auto s = skew_symmetric(z);
-        const auto s2 = s.matmul(s);
-        const auto eye = torch::eye(3, z.options());
-        auto basis = torch::zeros({3, 3, 3}, z.options());
-        basis.index_put_({0, 1, 2}, -1);
-        basis.index_put_({0, 2, 1}, 1);
-        basis.index_put_({1, 0, 2}, 1);
-        basis.index_put_({1, 2, 0}, -1);
-        basis.index_put_({2, 0, 1}, -1);
-        basis.index_put_({2, 1, 0}, 1);
-        const auto ds2 = basis.matmul(s) + s.matmul(basis);
-        const auto rotation = eye + a * s + b * s2;
-        const auto first = (2 * a_t * z.index({Slice(), None, None}) * s + a * basis
-                          + 2 * b_t * z.index({Slice(), None, None}) * s2 + b * ds2).permute({1, 2, 0});
-        const auto second = (
-            (2 * a_t * eye + 4 * a_tt * torch::outer(z, z)).index({Slice(), Slice(), None, None}) * s
-            + 2 * a_t * (z.index({Slice(), None, None, None}) * basis.index({None})
-                         + z.index({None, Slice(), None, None}) * basis.index({Slice(), None}))
-            + (2 * b_t * eye + 4 * b_tt * torch::outer(z, z)).index({Slice(), Slice(), None, None}) * s2
-            + 2 * b_t * (z.index({Slice(), None, None, None}) * ds2.index({None})
-                         + z.index({None, Slice(), None, None}) * ds2.index({Slice(), None}))
-            + b * (basis.index({Slice(), None}).matmul(basis.index({None}))
-                   + basis.index({None}).matmul(basis.index({Slice(), None})))
-        ).permute({2, 3, 0, 1});
-        return {rotation, first, second};
-    }
-
     torch::Tensor Rotation::as_rotvec() const
     {
-        return _quaternion_log_value(this->m_quaternion);
+        const auto w = this->m_quaternion[0];
+        const auto v = this->m_quaternion.slice(0, 1);
+        const auto s2 = v.matmul(v);
+        torch::Tensor factor;
+        if ((s2 < 1.0e-10).item<bool>())
+        {
+            factor = 2 / w - 2 * s2 / (3 * w.pow(3)) + 2 * s2.pow(2) / (5 * w.pow(5));
+        }
+        else
+        {
+            const auto s = torch::sqrt(s2);
+            factor = 2 * torch::atan2(s, w) / s;
+        }
+        return factor * v;
     }
 
     torch::Tensor Rotation::as_euler(bool p_degrees) const
@@ -291,6 +260,43 @@ namespace torchfea
         return p_degrees ? torch::rad2deg(angles) : angles;
     }
 
+    std::tuple<torch::Tensor, torch::Tensor, torch::Tensor> Rotation::matrix_derivatives(
+        const torch::Tensor &p_rotation_vector)
+    {
+        const auto z = p_rotation_vector;
+        const auto t = z.matmul(z);
+        const auto [a, a_t, a_tt] = _series(t, SIN_OVER_ANGLE);
+        const auto [b, b_t, b_tt] = _series(t, ONE_MINUS_COS);
+        const auto s = skew_symmetric(z);
+        const auto s2 = s.matmul(s);
+        const auto eye = torch::eye(3, z.options());
+        auto basis = torch::zeros({3, 3, 3}, z.options());
+        basis.index_put_({0, 1, 2}, -1);
+        basis.index_put_({0, 2, 1}, 1);
+        basis.index_put_({1, 0, 2}, 1);
+        basis.index_put_({1, 2, 0}, -1);
+        basis.index_put_({2, 0, 1}, -1);
+        basis.index_put_({2, 1, 0}, 1);
+        const auto ds2 = basis.matmul(s) + s.matmul(basis);
+        const auto rotation = eye + a * s + b * s2;
+        const auto first = (2 * a_t * z.index({Slice(), None, None}) * s + a * basis +
+                            2 * b_t * z.index({Slice(), None, None}) * s2 + b * ds2)
+                               .permute({1, 2, 0});
+        const auto second =
+            ((2 * a_t * eye + 4 * a_tt * torch::outer(z, z)).index({Slice(), Slice(), None, None}) * s +
+             2 * a_t *
+                 (z.index({Slice(), None, None, None}) * basis.index({None}) +
+                  z.index({None, Slice(), None, None}) * basis.index({Slice(), None})) +
+             (2 * b_t * eye + 4 * b_tt * torch::outer(z, z)).index({Slice(), Slice(), None, None}) * s2 +
+             2 * b_t *
+                 (z.index({Slice(), None, None, None}) * ds2.index({None}) +
+                  z.index({None, Slice(), None, None}) * ds2.index({Slice(), None})) +
+             b * (basis.index({Slice(), None}).matmul(basis.index({None})) +
+                  basis.index({None}).matmul(basis.index({Slice(), None}))))
+                .permute({2, 3, 0, 1});
+        return {rotation, first, second};
+    }
+
     Rotation Rotation::inverse() const
     {
         return Rotation(this->m_quaternion * torch::tensor({1, -1, -1, -1}, this->m_quaternion.options()));
@@ -310,4 +316,4 @@ namespace torchfea
         }
         return value.matmul(this->as_matrix().t());
     }
-} // namespace torchfea
+}  // namespace torchfea

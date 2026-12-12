@@ -1,12 +1,13 @@
 #include "solver/sparse_solver.h"
+
 #include "logging.h"
 
 #include <Eigen/SparseLU>
 
 #include <algorithm>
 #include <array>
-#include <cstdlib>
 #include <complex>
+#include <cstdlib>
 #include <filesystem>
 #include <limits>
 #include <memory>
@@ -37,7 +38,8 @@ namespace torchfea
     {
         /// Builds canonical CSR for validated real CPU entries, retaining explicit zeros.
         template <typename Scalar>
-        torch::Tensor cpu_csr_from_coo(const torch::Tensor &p_indices, const torch::Tensor &p_values,
+        torch::Tensor cpu_csr_from_coo(const torch::Tensor &p_indices,
+                                       const torch::Tensor &p_values,
                                        const int64_t p_size)
         {
             const auto indices = p_indices.resolve_neg().contiguous();
@@ -96,8 +98,11 @@ namespace torchfea
                 }
                 row_ptr[row + 1] = count;
             }
-            return torch::sparse_csr_tensor(crow, col.narrow(0, 0, count), coefficients.narrow(0, 0, count),
-                                            {p_size, p_size}, values.options().layout(at::kSparseCsr));
+            return torch::sparse_csr_tensor(crow,
+                                            col.narrow(0, 0, count),
+                                            coefficients.narrow(0, 0, count),
+                                            {p_size, p_size},
+                                            values.options().layout(at::kSparseCsr));
         }
 
         /// Selects the factorization precision using the Python backend's dtype promotion rules.
@@ -110,13 +115,17 @@ namespace torchfea
                 case at::kChar:
                 case at::kShort:
                 case at::kHalf:
-                case at::kFloat: return at::kFloat;
+                case at::kFloat:
+                    return at::kFloat;
                 case at::kInt:
                 case at::kLong:
-                case at::kDouble: return at::kDouble;
+                case at::kDouble:
+                    return at::kDouble;
                 case at::kComplexFloat:
-                case at::kComplexDouble: return p_dtype;
-                default: throw std::invalid_argument("Unsupported SparseLU matrix dtype");
+                case at::kComplexDouble:
+                    return p_dtype;
+                default:
+                    throw std::invalid_argument("Unsupported SparseLU matrix dtype");
             }
         }
 
@@ -132,9 +141,22 @@ namespace torchfea
 
 #ifdef TORCHFEA_X86_PARDISO
         // PyPardiso calls MKL's LP64 ABI with 32-bit indices and 64 pointer slots.
-        using PardisoCall = void (*)(void *, const int *, const int *, const int *, const int *,
-                                     const int *, const void *, const int *, const int *, int *,
-                                     const int *, int *, const int *, void *, void *, int *);
+        using PardisoCall = void (*)(void *,
+                                     const int *,
+                                     const int *,
+                                     const int *,
+                                     const int *,
+                                     const int *,
+                                     const void *,
+                                     const int *,
+                                     const int *,
+                                     int *,
+                                     const int *,
+                                     int *,
+                                     const int *,
+                                     void *,
+                                     void *,
+                                     int *);
 
         /// Reads native environment paths without narrowing Windows Unicode names.
         std::optional<std::filesystem::path> environment_path(const char *p_name)
@@ -157,6 +179,10 @@ namespace torchfea
         class PardisoRuntime
         {
         public:
+            PardisoCall m_call = nullptr;   ///< MKL's LP64 PARDISO entry point.
+            std::string m_error;            ///< Loader or missing-symbol diagnostic.
+            std::string m_threading_layer;  ///< Selected SDL threading layer.
+
             explicit PardisoRuntime(const std::filesystem::path &p_path)
             {
 #ifdef _WIN32
@@ -192,6 +218,10 @@ namespace torchfea
                     this->configure_threading();
                 }
             }
+
+            PardisoRuntime(const PardisoRuntime &) = delete;
+            PardisoRuntime &operator=(const PardisoRuntime &) = delete;
+
             ~PardisoRuntime()
             {
                 if (this->m_library)
@@ -209,17 +239,12 @@ namespace torchfea
                 }
 #endif
             }
-            PardisoRuntime(const PardisoRuntime &) = delete;
-            PardisoRuntime &operator=(const PardisoRuntime &) = delete;
-
-            PardisoCall m_call = nullptr;   ///< MKL's LP64 PARDISO entry point.
-            std::string m_error;            ///< Loader or missing-symbol diagnostic.
-            std::string m_threading_layer;  ///< Selected SDL threading layer.
 
         private:
 #ifdef _WIN32
-            HMODULE m_library = nullptr;                 ///< Owned native module reference.
-            DLL_DIRECTORY_COOKIE m_directory = nullptr;  ///< Dependency path retained for the module lifetime.
+            HMODULE m_library = nullptr;  ///< Owned native module reference.
+            DLL_DIRECTORY_COOKIE m_directory =
+                nullptr;  ///< Dependency path retained for the module lifetime.
 #else
             void *m_library = nullptr;  ///< Owned native module reference.
 #endif
@@ -239,8 +264,8 @@ namespace torchfea
                 const auto set_layer = reinterpret_cast<SetThreadingLayer>(
                     GetProcAddress(this->m_library, "MKL_Set_Threading_Layer"));
 #else
-                const auto set_layer = reinterpret_cast<SetThreadingLayer>(
-                    dlsym(this->m_library, "MKL_Set_Threading_Layer"));
+                const auto set_layer =
+                    reinterpret_cast<SetThreadingLayer>(dlsym(this->m_library, "MKL_Set_Threading_Layer"));
 #endif
                 if (!set_layer)
                 {
@@ -252,8 +277,9 @@ namespace torchfea
                 if (selected != tbb_threading)
                 {
                     this->m_call = nullptr;
-                    this->m_error = "MKL cannot select TBB threading (current layer: " +
-                        std::to_string(selected) + "). Set MKL_THREADING_LAYER before starting the process.";
+                    this->m_error =
+                        "MKL cannot select TBB threading (current layer: " + std::to_string(selected) +
+                        "). Set MKL_THREADING_LAYER before starting the process.";
                     return;
                 }
                 this->m_threading_layer = "TBB";
@@ -276,7 +302,8 @@ namespace torchfea
 #elif defined(__APPLE__)
                 constexpr std::array names{"libmkl_rt.dylib"};
 #else
-                constexpr std::array names{"libmkl_rt.so", "libmkl_rt.so.3", "libmkl_rt.so.2", "libmkl_rt.so.1"};
+                constexpr std::array names{
+                    "libmkl_rt.so", "libmkl_rt.so.3", "libmkl_rt.so.2", "libmkl_rt.so.1"};
 #endif
                 std::vector<std::filesystem::path> candidates;
                 if (const auto explicit_path = environment_path("PYPARDISO_MKL_RT"))
@@ -349,27 +376,30 @@ namespace torchfea
                     {
                         result.m_runtime = std::move(library);
                         result.m_diagnostic = "Loaded MKL PARDISO: " + name +
-                            " (threading=" + result.m_runtime->m_threading_layer + ")";
+                                              " (threading=" + result.m_runtime->m_threading_layer + ")";
                         return result;
                     }
                     result.m_diagnostic += "\n  " + name + ": " + library->m_error;
                 }
                 result.m_diagnostic =
                     "MKL PARDISO runtime unavailable. Install mkl in the active environment "
-                    "or set PYPARDISO_MKL_RT to the full runtime library path before loading TorchFEA. Tried:" +
+                    "or set PYPARDISO_MKL_RT to the full runtime library path before loading TorchFEA. "
+                    "Tried:" +
                     result.m_diagnostic;
                 return result;
             }();
             return lookup;
         }
 #endif
-    }
+    }  // namespace
 
     class SparseSolver::DirectFactors
     {
     public:
         virtual ~DirectFactors() = default;
+
         virtual void factorize(const torch::Tensor &p_matrix) = 0;
+
         virtual torch::Tensor solve(const torch::Tensor &p_rhs) = 0;
     };
 
@@ -384,8 +414,12 @@ namespace torchfea
             const auto cols = p_matrix.col_indices().to(at::kInt).contiguous();
             const auto values = p_matrix.values().to(sparse_lu_dtype(p_matrix.scalar_type())).contiguous();
             using RowMatrix = Eigen::SparseMatrix<Scalar, Eigen::RowMajor>;
-            const Eigen::Map<const RowMatrix> csr(p_matrix.size(0), p_matrix.size(1), values.numel(),
-                rows.data_ptr<int>(), cols.data_ptr<int>(), static_cast<const Scalar *>(values.const_data_ptr()));
+            const Eigen::Map<const RowMatrix> csr(p_matrix.size(0),
+                                                  p_matrix.size(1),
+                                                  values.numel(),
+                                                  rows.data_ptr<int>(),
+                                                  cols.data_ptr<int>(),
+                                                  static_cast<const Scalar *>(values.const_data_ptr()));
             if (csr.rows() == 0)
             {
                 return;
@@ -397,28 +431,35 @@ namespace torchfea
             this->m_factors.compute(Eigen::SparseMatrix<Scalar>(csr));
             if (this->m_factors.info() != Eigen::Success)
             {
-                throw std::runtime_error("SparseLU factorization failed: " + this->m_factors.lastErrorMessage());
+                throw std::runtime_error("SparseLU factorization failed: " +
+                                         this->m_factors.lastErrorMessage());
             }
         }
 
         torch::Tensor solve(const torch::Tensor &p_rhs) override
         {
-            using TorchScalar = std::conditional_t<std::is_same_v<Scalar, std::complex<float>>, c10::complex<float>,
-                std::conditional_t<std::is_same_v<Scalar, std::complex<double>>, c10::complex<double>, Scalar>>;
+            using TorchScalar =
+                std::conditional_t<std::is_same_v<Scalar, std::complex<float>>,
+                                   c10::complex<float>,
+                                   std::conditional_t<std::is_same_v<Scalar, std::complex<double>>,
+                                                      c10::complex<double>,
+                                                      Scalar>>;
             constexpr auto dtype = c10::CppTypeToScalarType<TorchScalar>::value;
-            if (!c10::canCast(p_rhs.scalar_type(), dtype)
-                || ((dtype == at::kFloat || dtype == at::kComplexFloat)
-                    && (p_rhs.scalar_type() == at::kDouble || p_rhs.scalar_type() == at::kComplexDouble
-                        || p_rhs.scalar_type() == at::kLong || p_rhs.scalar_type() == at::kInt)))
+            if (!c10::canCast(p_rhs.scalar_type(), dtype) ||
+                ((dtype == at::kFloat || dtype == at::kComplexFloat) &&
+                 (p_rhs.scalar_type() == at::kDouble || p_rhs.scalar_type() == at::kComplexDouble ||
+                  p_rhs.scalar_type() == at::kLong || p_rhs.scalar_type() == at::kInt)))
             {
-                throw std::invalid_argument("Right-hand side cannot be represented in the factorization dtype");
+                throw std::invalid_argument(
+                    "Right-hand side cannot be represented in the factorization dtype");
             }
             const auto array = p_rhs.reshape({p_rhs.size(0), -1}).to(dtype).t().contiguous();
             auto solution = torch::empty_like(array);
             using Dense = Eigen::Matrix<Scalar, Eigen::Dynamic, Eigen::Dynamic>;
-            const Eigen::Map<const Dense> rhs(static_cast<const Scalar *>(array.const_data_ptr()),
-                                               array.size(1), array.size(0));
-            Eigen::Map<Dense> result(static_cast<Scalar *>(solution.mutable_data_ptr()), array.size(1), array.size(0));
+            const Eigen::Map<const Dense> rhs(
+                static_cast<const Scalar *>(array.const_data_ptr()), array.size(1), array.size(0));
+            Eigen::Map<Dense> result(
+                static_cast<Scalar *>(solution.mutable_data_ptr()), array.size(1), array.size(0));
             result = this->m_factors.solve(rhs);
             if (this->m_factors.info() != Eigen::Success)
             {
@@ -435,7 +476,9 @@ namespace torchfea
     class SparseSolver::Pardiso final : public DirectFactors
     {
     public:
-        explicit Pardiso(std::shared_ptr<const PardisoRuntime> p_runtime) : m_runtime(std::move(p_runtime)) {}
+        explicit Pardiso(std::shared_ptr<const PardisoRuntime> p_runtime) : m_runtime(std::move(p_runtime))
+        {
+        }
 
         ~Pardiso() override
         {
@@ -501,9 +544,22 @@ namespace torchfea
             const int msglvl = 0;
             int perm = 0;
             int error = 0;
-            this->m_runtime->m_call(this->m_pt.data(), &one, &one, &mtype, &p_phase, &this->m_n,
-                this->m_a.data_ptr(), this->m_ia.data_ptr<int>(), this->m_ja.data_ptr<int>(), &perm,
-                &p_nrhs, this->m_iparm.data(), &msglvl, p_b, p_x, &error);
+            this->m_runtime->m_call(this->m_pt.data(),
+                                    &one,
+                                    &one,
+                                    &mtype,
+                                    &p_phase,
+                                    &this->m_n,
+                                    this->m_a.data_ptr(),
+                                    this->m_ia.data_ptr<int>(),
+                                    this->m_ja.data_ptr<int>(),
+                                    &perm,
+                                    &p_nrhs,
+                                    this->m_iparm.data(),
+                                    &msglvl,
+                                    p_b,
+                                    p_x,
+                                    &error);
             return error;
         }
     };
@@ -523,13 +579,9 @@ namespace torchfea
         {
             throw std::invalid_argument("Expected a sparse COO or CSR tensor");
         }
-        p_matrix = p_matrix.detach().to_sparse_csr();
-        if (p_backend != "cg")
-        {
-            const auto csr = p_matrix.cpu();
-            p_matrix = csr;
-        }
-        this->m_matrix = p_matrix;
+        // CG keeps the CSR matrix on the assembly device. Direct factors live on the CPU.
+        const auto matrix = p_matrix.detach().to_sparse_csr();
+        this->m_matrix = p_backend == "cg" ? matrix : matrix.cpu();
         if (p_backend == "cg")
         {
             this->m_backend = Backend::cg;
@@ -549,44 +601,6 @@ namespace torchfea
     }
 
     SparseSolver::~SparseSolver() = default;
-
-    SparseSolver SparseSolver::from_coo(const torch::Tensor &p_indices, const torch::Tensor &p_values,
-                                        int64_t p_size, const std::string &p_backend)
-    {
-        torch::Tensor matrix;
-        if (p_backend == "cg")
-        {
-            at::_validate_sparse_coo_tensor_args(p_indices, p_values, {p_size, p_size});
-            matrix = torch::sparse_coo_tensor(p_indices, p_values.detach(), {p_size, p_size}, p_values.options().layout(at::kSparse));
-        }
-        else
-        {
-            if (p_indices.dim() != 2 || p_indices.size(0) != 2)
-            {
-                throw std::invalid_argument("Expected two rows of COO indices");
-            }
-            const auto indices = p_indices.detach().cpu();
-            const auto values = p_values.detach().cpu();
-            TORCH_CHECK(p_size >= 0, "Sparse matrix size must be nonnegative");
-            TORCH_CHECK(values.dim() != 1 || indices.size(1) == values.numel(),
-                        "Expected one coefficient per COO coordinate");
-            at::_validate_sparse_coo_tensor_args(indices, values, {p_size, p_size});
-            constexpr auto max_index = std::numeric_limits<int>::max();
-            if (indices.scalar_type() == at::kLong && values.dim() == 1 && values.numel() > 0 &&
-                values.numel() < max_index && p_size < max_index &&
-                (values.scalar_type() == at::kFloat || values.scalar_type() == at::kDouble))
-            {
-                matrix = values.scalar_type() == at::kDouble ? cpu_csr_from_coo<double>(indices, values, p_size)
-                                                             : cpu_csr_from_coo<float>(indices, values, p_size);
-            }
-            else
-            {
-                matrix = torch::sparse_coo_tensor(indices, values, {p_size, p_size},
-                                                  values.options().layout(at::kSparse)).to_sparse_csr();
-            }
-        }
-        return SparseSolver(matrix, p_backend);
-    }
 
     std::string SparseSolver::get_backend() const
     {
@@ -613,6 +627,49 @@ namespace torchfea
         throw std::logic_error("Invalid sparse solver backend.");
     }
 
+    SparseSolver SparseSolver::from_coo(const torch::Tensor &p_indices,
+                                        const torch::Tensor &p_values,
+                                        int64_t p_size,
+                                        const std::string &p_backend)
+    {
+        torch::Tensor matrix;
+        if (p_backend == "cg")
+        {
+            at::_validate_sparse_coo_tensor_args(p_indices, p_values, {p_size, p_size});
+            matrix = torch::sparse_coo_tensor(
+                p_indices, p_values.detach(), {p_size, p_size}, p_values.options().layout(at::kSparse));
+        }
+        else
+        {
+            if (p_indices.dim() != 2 || p_indices.size(0) != 2)
+            {
+                throw std::invalid_argument("Expected two rows of COO indices");
+            }
+            const auto indices = p_indices.detach().cpu();
+            const auto values = p_values.detach().cpu();
+            TORCH_CHECK(p_size >= 0, "Sparse matrix size must be nonnegative");
+            TORCH_CHECK(values.dim() != 1 || indices.size(1) == values.numel(),
+                        "Expected one coefficient per COO coordinate");
+            at::_validate_sparse_coo_tensor_args(indices, values, {p_size, p_size});
+            constexpr auto max_index = std::numeric_limits<int>::max();
+            if (indices.scalar_type() == at::kLong && values.dim() == 1 && values.numel() > 0 &&
+                values.numel() < max_index && p_size < max_index &&
+                (values.scalar_type() == at::kFloat || values.scalar_type() == at::kDouble))
+            {
+                matrix = values.scalar_type() == at::kDouble
+                             ? cpu_csr_from_coo<double>(indices, values, p_size)
+                             : cpu_csr_from_coo<float>(indices, values, p_size);
+            }
+            else
+            {
+                matrix = torch::sparse_coo_tensor(
+                             indices, values, {p_size, p_size}, values.options().layout(at::kSparse))
+                             .to_sparse_csr();
+            }
+        }
+        return SparseSolver(matrix, p_backend);
+    }
+
     std::string SparseSolver::pardiso_diagnostic()
     {
 #ifdef TORCHFEA_X86_PARDISO
@@ -631,73 +688,10 @@ namespace torchfea
         }
     }
 
-    void SparseSolver::_factorize()
-    {
-        if (this->m_pardiso || this->m_sparse_lu)
-        {
-            return;
-        }
-        if (this->m_backend != Backend::scipy)
-        {
-#ifdef TORCHFEA_X86_PARDISO
-            const auto factory = this->m_matrix.scalar_type() == at::kDouble ? pardiso_runtime().m_runtime : nullptr;
-            if (factory)
-            {
-                try
-                {
-                    this->m_pardiso = std::make_unique<Pardiso>(factory);
-                    this->m_pardiso->factorize(this->m_matrix);
-                    return;
-                }
-                catch (const std::exception &error)
-                {
-                    this->_handle_pardiso_failure(error);
-                }
-            }
-            else
-#endif
-            if (this->m_backend == Backend::pardiso)
-            {
-                throw std::runtime_error(
-                    "PARDISO requires a working runtime and a float64 matrix (matrix dtype: " +
-                    std::string(c10::toString(this->m_matrix.scalar_type())) + "). " +
-                    SparseSolver::pardiso_diagnostic());
-            }
-#ifdef TORCHFEA_X86_PARDISO
-            else if (this->m_matrix.scalar_type() == at::kDouble && !pardiso_runtime().m_runtime)
-            {
-                TORCH_WARN_ONCE("Using Eigen SparseLU instead of PARDISO. ", SparseSolver::pardiso_diagnostic());
-            }
-#endif
-        }
-        std::unique_ptr<DirectFactors> factors;
-        switch (sparse_lu_dtype(this->m_matrix.scalar_type()))
-        {
-            case at::kFloat: factors = std::make_unique<SparseLU<float>>(); break;
-            case at::kDouble: factors = std::make_unique<SparseLU<double>>(); break;
-            case at::kComplexFloat: factors = std::make_unique<SparseLU<std::complex<float>>>(); break;
-            case at::kComplexDouble: factors = std::make_unique<SparseLU<std::complex<double>>>(); break;
-            default: throw std::invalid_argument("Unsupported SparseLU matrix dtype");
-        }
-        factors->factorize(this->m_matrix);
-        this->m_sparse_lu = std::move(factors);
-    }
-
-    void SparseSolver::_handle_pardiso_failure(const std::exception &p_error)
-    {
-        this->m_pardiso.reset();
-        if (this->m_backend == Backend::pardiso)
-        {
-            throw;
-        }
-        log_message(LogLevel::warning, c10::str("PARDISO failed, retrying this matrix with Eigen::SparseLU: ",
-                                              p_error.what()));
-        TORCH_WARN_ONCE("PARDISO failed, retrying this matrix with Eigen::SparseLU: ", p_error.what());
-        this->m_backend = Backend::scipy;
-    }
-
-    torch::Tensor SparseSolver::solve(const torch::Tensor &p_rhs, const torch::Tensor &p_x0,
-                                      double p_tol, int64_t p_max_iter)
+    torch::Tensor SparseSolver::solve(const torch::Tensor &p_rhs,
+                                      const torch::Tensor &p_x0,
+                                      double p_tol,
+                                      int64_t p_max_iter)
     {
         if ((p_rhs.dim() != 1 && p_rhs.dim() != 2) || p_rhs.size(0) != this->m_matrix.size(0))
         {
@@ -726,8 +720,109 @@ namespace torchfea
         return result;
     }
 
-    torch::Tensor SparseSolver::_solve_cg(const torch::Tensor &p_rhs, const torch::Tensor &p_x0,
-                                          double p_tol, int64_t p_max_iter) const
+    void SparseSolver::_factorize()
+    {
+        if (this->m_pardiso || this->m_sparse_lu)
+        {
+            return;
+        }
+        if (this->m_backend != Backend::scipy)
+        {
+#ifdef TORCHFEA_X86_PARDISO
+            const auto factory =
+                this->m_matrix.scalar_type() == at::kDouble ? pardiso_runtime().m_runtime : nullptr;
+            if (factory)
+            {
+                try
+                {
+                    this->m_pardiso = std::make_unique<Pardiso>(factory);
+                    this->m_pardiso->factorize(this->m_matrix);
+                    return;
+                }
+                catch (const std::exception &error)
+                {
+                    this->_handle_pardiso_failure(error);
+                }
+            }
+            else
+#endif
+                if (this->m_backend == Backend::pardiso)
+            {
+                throw std::runtime_error(
+                    "PARDISO requires a working runtime and a float64 matrix (matrix dtype: " +
+                    std::string(c10::toString(this->m_matrix.scalar_type())) + "). " +
+                    SparseSolver::pardiso_diagnostic());
+            }
+#ifdef TORCHFEA_X86_PARDISO
+            else if (this->m_matrix.scalar_type() == at::kDouble && !pardiso_runtime().m_runtime)
+            {
+                TORCH_WARN_ONCE("Using Eigen SparseLU instead of PARDISO. ",
+                                SparseSolver::pardiso_diagnostic());
+            }
+#endif
+        }
+        std::unique_ptr<DirectFactors> factors;
+        switch (sparse_lu_dtype(this->m_matrix.scalar_type()))
+        {
+            case at::kFloat:
+                factors = std::make_unique<SparseLU<float>>();
+                break;
+            case at::kDouble:
+                factors = std::make_unique<SparseLU<double>>();
+                break;
+            case at::kComplexFloat:
+                factors = std::make_unique<SparseLU<std::complex<float>>>();
+                break;
+            case at::kComplexDouble:
+                factors = std::make_unique<SparseLU<std::complex<double>>>();
+                break;
+            default:
+                throw std::invalid_argument("Unsupported SparseLU matrix dtype");
+        }
+        factors->factorize(this->m_matrix);
+        this->m_sparse_lu = std::move(factors);
+    }
+
+    void SparseSolver::_handle_pardiso_failure(const std::exception &p_error)
+    {
+        this->m_pardiso.reset();
+        if (this->m_backend == Backend::pardiso)
+        {
+            throw;
+        }
+        log_message(LogLevel::warning,
+                    c10::str("PARDISO failed, retrying this matrix with Eigen::SparseLU: ", p_error.what()));
+        TORCH_WARN_ONCE("PARDISO failed, retrying this matrix with Eigen::SparseLU: ", p_error.what());
+        this->m_backend = Backend::scipy;
+    }
+
+    torch::Tensor SparseSolver::_solve_array(const torch::Tensor &p_rhs)
+    {
+        this->_factorize();
+        if (this->m_pardiso)
+        {
+            try
+            {
+                const auto result = this->m_pardiso->solve(p_rhs);
+                if (!torch::isfinite(result).all().item<bool>())
+                {
+                    throw std::runtime_error("non-finite solution");
+                }
+                return result;
+            }
+            catch (const std::exception &error)
+            {
+                this->_handle_pardiso_failure(error);
+                this->_factorize();
+            }
+        }
+        return this->m_sparse_lu->solve(p_rhs);
+    }
+
+    torch::Tensor SparseSolver::_solve_cg(const torch::Tensor &p_rhs,
+                                          const torch::Tensor &p_x0,
+                                          double p_tol,
+                                          int64_t p_max_iter) const
     {
         const at::NoGradGuard guard;
         if (p_x0.defined() && p_x0.sizes() != p_rhs.sizes())
@@ -756,15 +851,18 @@ namespace torchfea
         {
             for (int64_t col = 0; col < b.size(1); ++col)
             {
-                x.select(1, col).copy_(SparseSolver::_cg_vector(matrix, b.select(1, col), x.select(1, col),
-                                                                p_tol, p_max_iter));
+                x.select(1, col).copy_(
+                    SparseSolver::_cg_vector(matrix, b.select(1, col), x.select(1, col), p_tol, p_max_iter));
             }
         }
         return p_rhs.is_floating_point() && x.is_floating_point() ? x.to(p_rhs.scalar_type()) : x;
     }
 
-    torch::Tensor SparseSolver::_cg_vector(const torch::Tensor &p_matrix, const torch::Tensor &p_b,
-                                           torch::Tensor p_x, double p_tol, int64_t p_max_iter)
+    torch::Tensor SparseSolver::_cg_vector(const torch::Tensor &p_matrix,
+                                           const torch::Tensor &p_b,
+                                           torch::Tensor p_x,
+                                           double p_tol,
+                                           int64_t p_max_iter)
     {
         const auto norm_b_sq = torch::real(torch::vdot(p_b, p_b));
         if ((norm_b_sq == 0).item<bool>())
@@ -795,27 +893,4 @@ namespace torchfea
         }
         return p_x;
     }
-
-    torch::Tensor SparseSolver::_solve_array(const torch::Tensor &p_rhs)
-    {
-        this->_factorize();
-        if (this->m_pardiso)
-        {
-            try
-            {
-                const auto result = this->m_pardiso->solve(p_rhs);
-                if (!torch::isfinite(result).all().item<bool>())
-                {
-                    throw std::runtime_error("non-finite solution");
-                }
-                return result;
-            }
-            catch (const std::exception &error)
-            {
-                this->_handle_pardiso_failure(error);
-                this->_factorize();
-            }
-        }
-        return this->m_sparse_lu->solve(p_rhs);
-    }
-} // namespace torchfea
+}  // namespace torchfea

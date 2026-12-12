@@ -5,3497 +5,3323 @@
 #include <stdint.h>
 
 #if defined(_WIN32)
-#if defined(TORCHFEA_BUILD_SHARED)
-#define TORCHFEA_API __declspec(dllexport)
+#  if defined(TORCHFEA_BUILDING_CAPI)
+#    define TORCHFEA_API __declspec(dllexport)
+#  else
+#    define TORCHFEA_API __declspec(dllimport)
+#  endif
+#elif defined(__GNUC__)
+#  define TORCHFEA_API __attribute__((visibility("default")))
 #else
-#define TORCHFEA_API __declspec(dllimport)
-#endif
-#else
-#define TORCHFEA_API __attribute__((visibility("default")))
+#  define TORCHFEA_API
 #endif
 
 #ifdef __cplusplus
-extern "C"
+extern "C" {
+#endif
+
+/// C99 ABI. Strings are NUL-terminated UTF-8. Inputs are borrowed for the call.
+/// Owned handles must be destroyed once. Destroy accepts NULL. Borrowed views
+/// must never be destroyed. Serialize operations on the same controller.
+typedef enum torchfea_status
 {
-#endif
-
-    /// Status returned by every fallible C entry point; exceptions never cross the ABI.
-    typedef enum torchfea_status
-    {
-        TORCHFEA_OK = 0,                ///< The operation succeeded.
-        TORCHFEA_INVALID_ARGUMENT = 1,  ///< A required pointer, value or handle type is invalid.
-        TORCHFEA_NOT_FOUND = 2,         ///< A named entry or index does not exist.
-        TORCHFEA_OUT_OF_MEMORY = 3,     ///< Allocation failed.
-        TORCHFEA_CALLBACK_ERROR = 4,    ///< A user callback reported failure.
-        TORCHFEA_RUNTIME_ERROR = 5,     ///< A kernel operation failed.
-        TORCHFEA_BUFFER_TOO_SMALL = 6,  ///< A caller-owned buffer needs more capacity.
-        TORCHFEA_UNSUPPORTED = 7        ///< The requested operation is unsupported.
-    } torchfea_status;
-
-    /// Element type of a contiguous host buffer used for Tensor exchange.
-    typedef enum torchfea_dtype
-    {
-        TORCHFEA_FLOAT64 = 0,  ///< IEEE double precision.
-        TORCHFEA_FLOAT32 = 1,  ///< IEEE single precision.
-        TORCHFEA_INT64 = 2,    ///< Signed 64-bit integer.
-        TORCHFEA_INT32 = 3,    ///< Signed 32-bit integer.
-        TORCHFEA_BOOL = 4      ///< One byte per Boolean value, zero or one.
-    } torchfea_dtype;
-
-    /// Registry used when enumerating assembly objects or editing a work condition.
-    typedef enum torchfea_registry
-    {
-        TORCHFEA_PARTS = 0,             ///< Shared parts.
-        TORCHFEA_INSTANCES = 1,         ///< Placed instances.
-        TORCHFEA_REFERENCE_POINTS = 2,  ///< Six-coordinate reference points.
-        TORCHFEA_LOADS = 3,             ///< External loads.
-        TORCHFEA_CONSTRAINTS = 4,       ///< Kinematic constraints.
-        TORCHFEA_BOUNDARIES = 5         ///< Displacement boundaries.
-    } torchfea_registry;
-
-    /// Retained opaque Serializable handle; registrations share native ownership.
-    typedef struct torchfea_handle_model torchfea_handle_serializable;
-    /// Retained opaque FEAController handle; registrations share native ownership.
-    typedef struct torchfea_handle_model torchfea_handle_fea_controller;
-    /// Retained opaque Assembly handle; registrations share native ownership.
-    typedef struct torchfea_handle_model torchfea_handle_assembly;
-    /// Retained opaque BaseSolver handle; registrations share native ownership.
-    typedef struct torchfea_handle_model torchfea_handle_base_solver;
-    /// Retained opaque StaticImplicitSolver handle; registrations share native ownership.
-    typedef struct torchfea_handle_model torchfea_handle_static_implicit_solver;
-    /// Retained opaque WorkCondition handle; registrations share native ownership.
-    typedef struct torchfea_handle_model torchfea_handle_work_condition;
-    /// Retained opaque BaseObj handle; registrations share native ownership.
-    typedef struct torchfea_handle_model torchfea_handle_base_obj;
-    /// Retained opaque Part handle; registrations share native ownership.
-    typedef struct torchfea_handle_model torchfea_handle_part;
-    /// Retained opaque Instance handle; registrations share native ownership.
-    typedef struct torchfea_handle_model torchfea_handle_instance;
-    /// Retained opaque ReferencePoint handle; registrations share native ownership.
-    typedef struct torchfea_handle_model torchfea_handle_reference_point;
-    /// Retained opaque BaseElement handle; registrations share native ownership.
-    typedef struct torchfea_handle_model torchfea_handle_base_element;
-    /// Retained opaque Element3D handle; registrations share native ownership.
-    typedef struct torchfea_handle_model torchfea_handle_element_3d;
-    /// Retained opaque MaterialsBase handle; registrations share native ownership.
-    typedef struct torchfea_handle_model torchfea_handle_materials_base;
-    /// Retained opaque BaseLoad handle; registrations share native ownership.
-    typedef struct torchfea_handle_model torchfea_handle_base_load;
-    /// Retained opaque ContinuousLoad handle; registrations share native ownership.
-    typedef struct torchfea_handle_model torchfea_handle_continuous_load;
-    /// Retained opaque BaseConstraint handle; registrations share native ownership.
-    typedef struct torchfea_handle_model torchfea_handle_base_constraint;
-    /// Retained opaque BaseBoundary handle; registrations share native ownership.
-    typedef struct torchfea_handle_model torchfea_handle_base_boundary;
-    /// Retained opaque BoundaryCondition handle; registrations share native ownership.
-    typedef struct torchfea_handle_model torchfea_handle_boundary_condition;
-    /// Retained opaque BoundaryConditionRp handle; registrations share native ownership.
-    typedef struct torchfea_handle_model torchfea_handle_boundary_condition_rp;
-    /// Retained opaque Couple handle; registrations share native ownership.
-    typedef struct torchfea_handle_model torchfea_handle_couple;
-    /// Retained opaque Pressure handle; registrations share native ownership.
-    typedef struct torchfea_handle_model torchfea_handle_pressure;
-    /// Retained opaque ConcentrateForce handle; registrations share native ownership.
-    typedef struct torchfea_handle_model torchfea_handle_concentrate_force;
-    /// Retained opaque Moment handle; registrations share native ownership.
-    typedef struct torchfea_handle_model torchfea_handle_moment;
-    /// Retained opaque BodyForce handle; registrations share native ownership.
-    typedef struct torchfea_handle_model torchfea_handle_body_force;
-    /// Retained opaque PenaltyDof handle; registrations share native ownership.
-    typedef struct torchfea_handle_model torchfea_handle_penalty_dof;
-    /// Retained opaque SpringRpRp handle; registrations share native ownership.
-    typedef struct torchfea_handle_model torchfea_handle_spring_rp_rp;
-    /// Retained opaque SpringRpPoint handle; registrations share native ownership.
-    typedef struct torchfea_handle_model torchfea_handle_spring_rp_point;
-    /// Retained opaque PenaltyJoint handle; registrations share native ownership.
-    typedef struct torchfea_handle_model torchfea_handle_penalty_joint;
-    /// Retained opaque SphericalJoint handle; registrations share native ownership.
-    typedef struct torchfea_handle_model torchfea_handle_spherical_joint;
-    /// Retained opaque SingleDoFJoint handle; registrations share native ownership.
-    typedef struct torchfea_handle_model torchfea_handle_single_dof_joint;
-    /// Retained opaque ContactBase handle; registrations share native ownership.
-    typedef struct torchfea_handle_model torchfea_handle_contact_base;
-    /// Retained opaque Contact handle; registrations share native ownership.
-    typedef struct torchfea_handle_model torchfea_handle_contact;
-    /// Retained opaque ContactSelf handle; registrations share native ownership.
-    typedef struct torchfea_handle_model torchfea_handle_contact_self;
-    /// Retained opaque LinearElastic handle; registrations share native ownership.
-    typedef struct torchfea_handle_model torchfea_handle_linear_elastic;
-    /// Retained opaque NeoHookean handle; registrations share native ownership.
-    typedef struct torchfea_handle_model torchfea_handle_neo_hookean;
-    /// Retained opaque NeoHookeanLnJ handle; registrations share native ownership.
-    typedef struct torchfea_handle_model torchfea_handle_neo_hookean_lnj;
-    /// Retained opaque MooneyRivlin handle; registrations share native ownership.
-    typedef struct torchfea_handle_model torchfea_handle_mooney_rivlin;
-    /// Retained opaque Yeoh handle; registrations share native ownership.
-    typedef struct torchfea_handle_model torchfea_handle_yeoh;
-    /// Retained opaque Gent handle; registrations share native ownership.
-    typedef struct torchfea_handle_model torchfea_handle_gent;
-    /// Retained opaque ArrudaBoyce handle; registrations share native ownership.
-    typedef struct torchfea_handle_model torchfea_handle_arruda_boyce;
-    /// Retained opaque Ogden handle; registrations share native ownership.
-    typedef struct torchfea_handle_model torchfea_handle_ogden;
-    /// Retained opaque C3D4 handle; registrations share native ownership.
-    typedef struct torchfea_handle_model torchfea_handle_c3d4;
-    /// Retained opaque C3D10 handle; registrations share native ownership.
-    typedef struct torchfea_handle_model torchfea_handle_c3d10;
-    /// Retained opaque C3D6 handle; registrations share native ownership.
-    typedef struct torchfea_handle_model torchfea_handle_c3d6;
-    /// Retained opaque C3D15 handle; registrations share native ownership.
-    typedef struct torchfea_handle_model torchfea_handle_c3d15;
-    /// Retained opaque C3D8 handle; registrations share native ownership.
-    typedef struct torchfea_handle_model torchfea_handle_c3d8;
-    /// Retained opaque C3D20 handle; registrations share native ownership.
-    typedef struct torchfea_handle_model torchfea_handle_c3d20;
-    /// Retained live LibTorch Tensor, including its storage aliases and autograd history.
-    typedef struct torchfea_handle_tensor torchfea_handle_tensor;
-    /// Retained static equilibrium result and optional sparse factors.
-    typedef struct torchfea_handle_static_result torchfea_handle_static_result;
-    /// Retained sparse linear solver and its reusable factorization.
-    typedef struct torchfea_handle_sparse_solver torchfea_handle_sparse_solver;
-    /// Retained, source-preserving INP format model.
-    typedef struct torchfea_handle_fea_inp torchfea_handle_fea_inp;
-    /// Retained surface interpolation block.
-    typedef struct torchfea_handle_base_surface torchfea_handle_base_surface;
-    /// Retained opaque T3 interpolation block.
-    typedef struct torchfea_handle_base_surface torchfea_handle_t3;
-    /// Retained opaque T6 interpolation block.
-    typedef struct torchfea_handle_base_surface torchfea_handle_t6;
-    /// Retained opaque Q4 interpolation block.
-    typedef struct torchfea_handle_base_surface torchfea_handle_q4;
-    /// Retained opaque Q8 interpolation block.
-    typedef struct torchfea_handle_base_surface torchfea_handle_q8;
-
-    /// Newton iteration and load continuation settings; initialize with torchfea_options_static_default().
-    typedef struct torchfea_options_static
-    {
-        int64_t m_maximum_iteration;  ///< Newton iterations per trial increment.
-        double m_tol_error;           ///< Absolute displacement and residual tolerance.
-        double m_initial_increment;   ///< First trial load increment in (0, 1].
-        double m_maximum_increment;   ///< Largest permitted load increment, at most one.
-        double m_minimum_increment;   ///< Smallest positive load increment.
-        double m_cutback_factor;      ///< Rejected increment multiplier in (0, 1).
-        double m_growth_factor;       ///< Accepted increment multiplier, at least one.
-        int64_t m_maximum_cutbacks;   ///< Maximum number of rejected increments.
-    } torchfea_options_static;
-
-    /// Contact search and penalty settings; initialize with a torchfea_options_contact*_default() function.
-    typedef struct torchfea_options_contact
-    {
-        double m_penalty_distance_f;    ///< Exponential penalty amplitude.
-        double m_penalty_factor_f;      ///< Exponential penalty rate.
-        double m_penalty_start_g;       ///< Start of the angular transition.
-        double m_penalty_end_g;         ///< End of the angular transition.
-        double m_penalty_threshold_h;   ///< Distance cutoff.
-        double m_penalty_ratio_h;       ///< Relative cutoff transition width.
-        double m_mesh_size;             ///< Search radius margin.
-        int64_t m_pair_batch_size;      ///< Maximum element pairs per derivative batch.
-        double m_ignore_min_normal;     ///< Self-contact lower normal exclusion bound.
-        double m_ignore_max_normal;     ///< Self-contact upper normal exclusion bound.
-        double m_initial_detact_ratio;  ///< Self-contact initial exclusion ratio.
-    } torchfea_options_contact;
-
-    /// Applies a local differentiation leaf to the assembly during a sensitivity call.
-    ///
-    /// @param[in] p_assembly Borrowed assembly, valid only during this call; do not destroy it.
-    /// @param[in] p_design_vars Borrowed local design leaf; retain it explicitly if needed.
-    /// @param[in,out] p_user_data Opaque user context, never freed by the library; may be NULL.
-    /// @return TORCHFEA_OK or an error status; failures abort the sensitivity call.
-    typedef torchfea_status (*torchfea_apply_callback)(torchfea_handle_assembly *p_assembly,
-                                                       const torchfea_handle_tensor *p_design_vars,
-                                                       void *p_user_data);
-
-    /// Computes a scalar objective from one or more equilibrium states.
-    ///
-    /// @param[in] p_results Borrowed result handles in caller order, valid during this call.
-    /// @param[in] p_result_count Number of handles in p_results.
-    /// @param[in] p_assembly Borrowed live assembly, valid only during this call.
-    /// @param[in,out] p_user_data Opaque user context, never freed by the library; may be NULL.
-    /// @param[out] p_out_objective Required output; transfer one owned scalar Tensor handle to
-    ///     the library, which destroys it even when the callback fails. Initialize it to NULL.
-    /// @return TORCHFEA_OK or an error status; failures abort the sensitivity call.
-    typedef torchfea_status (*torchfea_objective_callback)(torchfea_handle_static_result *const *p_results,
-                                                           size_t p_result_count,
-                                                           torchfea_handle_assembly *p_assembly,
-                                                           void *p_user_data,
-                                                           torchfea_handle_tensor **p_out_objective);
-
-    /* Contract for the functions below:
-     * - Handles returned through p_out_* are owned. Release them with their destroy function.
-     *   torchfea_destroy_serializable accepts every model subclass, as do its class-specific destroy aliases.
-     * - Inputs are borrowed during the call. Model registrations and setters retain shared objects
-     *   and Tensor handles, so input handles may be destroyed after a successful call.
-     * - Required pointer outputs are reset to NULL/zero on failure, except documented size-query
-     *   outputs. Output slots must not overlap input handles or each other.
-     * - Tensor getters retain shared storage and autograd history; they do not copy/detach data.
-     * - Strings and paths are NUL-terminated UTF-8; they are copied and never retained as pointers.
-     * - A handle must be live, have the documented type, and come from this library instance.
-     *   NULL destroy is allowed; destroying borrowed callback handles is rejected.
-     * - Calls mutating the same object or shared Tensor storage require caller synchronization.
-     * - Callbacks run synchronously on the calling thread and must not throw across the ABI.
-     */
-
-    /// Returns the last C API error on the calling thread.
-    ///
-    /// @return Borrowed UTF-8 diagnostic valid until the next C API call on this thread.
-    TORCHFEA_API const char *torchfea_function_Runtime_get_last_error();
-
-    /// Sets the process-wide floating Tensor default.
-    ///
-    /// @param[in] p_dtype FLOAT64 or FLOAT32; process-wide default, set before creating models.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Runtime_set_default_dtype(torchfea_dtype p_dtype);
-
-    /// Sets the LibTorch CPU thread count.
-    ///
-    /// @param[in] p_thread_count Positive number of CPU intra-operation threads.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Runtime_set_num_threads(int p_thread_count);
-
-    /// Releases an owned Serializable handle.
-    ///
-    /// @param[in] p_handle Owned handle; NULL is allowed.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_destroy_serializable(torchfea_handle_serializable *p_handle);
-
-    /// Retains another owned reference to the same Serializable payload.
-    ///
-    /// @param[in] p_handle Required live or borrowed callback handle.
-    /// @param[out] p_out_handle Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Serializable_retain(
-        const torchfea_handle_serializable *p_handle, torchfea_handle_serializable **p_out_handle);
-
-    /// Releases an owned Tensor handle.
-    ///
-    /// @param[in] p_handle Owned handle; NULL is allowed.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_destroy_tensor(torchfea_handle_tensor *p_handle);
-
-    /// Retains another owned reference to the same Tensor payload.
-    ///
-    /// @param[in] p_handle Required live or borrowed callback handle.
-    /// @param[out] p_out_handle Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Tensor_retain(const torchfea_handle_tensor *p_handle,
-                                                                 torchfea_handle_tensor **p_out_handle);
-
-    /// Releases an owned StaticResult handle.
-    ///
-    /// @param[in] p_handle Owned handle; NULL is allowed.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_destroy_static_result(torchfea_handle_static_result *p_handle);
-
-    /// Retains another owned reference to the same StaticResult payload.
-    ///
-    /// @param[in] p_handle Required live or borrowed callback handle.
-    /// @param[out] p_out_handle Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_StaticResult_retain(
-        const torchfea_handle_static_result *p_handle, torchfea_handle_static_result **p_out_handle);
-
-    /// Releases an owned SparseSolver handle.
-    ///
-    /// @param[in] p_handle Owned handle; NULL is allowed.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_destroy_sparse_solver(torchfea_handle_sparse_solver *p_handle);
-
-    /// Retains another owned reference to the same SparseSolver payload.
-    ///
-    /// @param[in] p_handle Required live or borrowed callback handle.
-    /// @param[out] p_out_handle Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_SparseSolver_retain(
-        const torchfea_handle_sparse_solver *p_handle, torchfea_handle_sparse_solver **p_out_handle);
-
-    /// Releases an owned FeaInp handle.
-    ///
-    /// @param[in] p_handle Owned handle; NULL is allowed.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_destroy_fea_inp(torchfea_handle_fea_inp *p_handle);
-
-    /// Retains another owned reference to the same FeaInp payload.
-    ///
-    /// @param[in] p_handle Required live or borrowed callback handle.
-    /// @param[out] p_out_handle Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_FeaInp_retain(const torchfea_handle_fea_inp *p_handle,
-                                                                  torchfea_handle_fea_inp **p_out_handle);
-
-    /// Releases an owned BaseSurface handle.
-    ///
-    /// @param[in] p_handle Owned handle; NULL is allowed.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_destroy_base_surface(torchfea_handle_base_surface *p_handle);
-
-    /// Retains another owned reference to the same BaseSurface payload.
-    ///
-    /// @param[in] p_handle Required live or borrowed callback handle.
-    /// @param[out] p_out_handle Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_BaseSurface_retain(
-        const torchfea_handle_base_surface *p_handle, torchfea_handle_base_surface **p_out_handle);
-
-    /// Retains a caller Tensor without detaching its graph.
-    ///
-    /// The C++ adapter must share LibTorch and its C++ ABI with this library. The
-    /// caller may destroy its source Tensor after this call. Raw-buffer import cannot preserve
-    /// an upstream automatic differentiation graph.
-    ///
-    /// @param[in] p_tensor Address of a live C++ torch::Tensor in the same ABI/runtime; never a data pointer.
-    /// @param[out] p_out_tensor Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_function_Tensor_from_libtorch(const void *p_tensor, torchfea_handle_tensor **p_out_tensor);
-
-    /// Copies a live Tensor handle into caller-owned C++ storage.
-    ///
-    /// @param[in] p_tensor Required live Tensor; storage and autograd history are retained.
-    /// @param[in] p_destination Address of an already constructed C++ torch::Tensor in the same ABI/runtime.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Tensor_to_libtorch(const torchfea_handle_tensor *p_tensor,
-                                                                      void *p_destination);
-
-    /// Retains a live TensorImpl supplied by a shared-runtime PyTorch capsule.
-    ///
-    /// This is an opaque runtime bridge for ctypes. The pointer must come from PyTorch's
-    /// tensor-implementation capsule in the same LibTorch runtime, never from data_ptr().
-    /// Storage, view relationships and upstream autograd history are retained.
-    ///
-    /// @param[in] p_impl Borrowed live TensorImpl pointer; the source Tensor must outlive this call.
-    /// @param[out] p_out_tensor Owned retained Tensor wrapper, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise an error status.
-    TORCHFEA_API torchfea_status torchfea_function_Tensor_from_tensor_impl(
-        const void *p_impl, torchfea_handle_tensor **p_out_tensor);
-
-    /// Borrows a live TensorImpl for PyTorch's tensor-implementation capsule consumer.
-    ///
-    /// @param[in] p_tensor Live Tensor wrapper in the same LibTorch runtime as PyTorch.
-    /// @param[out] p_out_impl Borrowed pointer valid while p_tensor remains alive; do not free it.
-    /// @return TORCHFEA_OK on success; otherwise an error status.
-    TORCHFEA_API torchfea_status torchfea_function_Tensor_get_tensor_impl(
-        const torchfea_handle_tensor *p_tensor, void **p_out_impl);
-
-    /// Retains a compiled native extension object.
-    ///
-    /// @param[in] p_object Address of std::shared_ptr<torchfea::Serializable> with the same C++ ABI/runtime.
-    /// @param[out] p_out_object Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Serializable_from_native(
-        const void *p_object, torchfea_handle_serializable **p_out_object);
-
-    /// Retains the native object for a shared-runtime C++ adapter.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[in] p_destination Address of an already constructed std::shared_ptr<torchfea::Serializable>.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Serializable_to_native(
-        const torchfea_handle_serializable *p_object, void *p_destination);
-
-    /// Copies the concrete archive type name.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[out] p_buffer Caller buffer, or NULL with zero capacity to query size.
-    /// @param[in] p_capacity Buffer capacity in bytes.
-    /// @param[out] p_required Required capacity including NUL, also reported for small buffers.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Serializable_get_class_name(
-        const torchfea_handle_serializable *p_object, char *p_buffer, size_t p_capacity, size_t *p_required);
-
-    /// Copies a dense host buffer into a new independent Tensor.
-    ///
-    /// @param[in] p_data Contiguous host values, NULL only for zero elements; copied before return.
-    /// @param[in] p_byte_count Exact source byte count for the requested shape and dtype.
-    /// @param[in] p_shape Nonnegative dimensions; NULL when rank is zero.
-    /// @param[in] p_rank Number of dimensions; zero creates a scalar.
-    /// @param[in] p_dtype Host element type.
-    /// @param[in] p_device Destination device such as cpu or cuda:0; NULL selects CPU.
-    /// @param[in] p_requires_grad Zero or one; gradients require floating point.
-    /// @param[out] p_out_tensor Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_create_tensor(const void *p_data,
-                                                        size_t p_byte_count,
-                                                        const int64_t *p_shape,
-                                                        size_t p_rank,
-                                                        torchfea_dtype p_dtype,
-                                                        const char *p_device,
-                                                        int p_requires_grad,
-                                                        torchfea_handle_tensor **p_out_tensor);
-
-    /// Reports dense Tensor shape rank, scalar type and storage byte count.
-    ///
-    /// @param[in] p_tensor Required live Tensor; storage and autograd history are retained.
-    /// @param[out] p_out_dtype Required dtype output; zero on failure.
-    /// @param[out] p_out_rank Required rank output; zero on failure.
-    /// @param[out] p_out_byte_count Required byte count output; zero on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Tensor_get_metadata(const torchfea_handle_tensor *p_tensor,
-                                                                       torchfea_dtype *p_out_dtype,
-                                                                       size_t *p_out_rank,
-                                                                       size_t *p_out_byte_count);
-
-    /// Copies the Tensor shape into caller storage.
-    ///
-    /// @param[in] p_tensor Required live Tensor; storage and autograd history are retained.
-    /// @param[in] p_shape Destination dimension array; NULL is allowed for rank zero.
-    /// @param[in] p_capacity Number of int64_t slots in p_shape.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Tensor_copy_shape(const torchfea_handle_tensor *p_tensor,
-                                                                     int64_t *p_shape,
-                                                                     size_t p_capacity);
-
-    /// Copies dense contiguous values to host memory without modifying the source graph.
-    ///
-    /// @param[in] p_tensor Required live Tensor; storage and autograd history are retained.
-    /// @param[in] p_data Host destination; may be NULL for zero bytes.
-    /// @param[in] p_byte_count Destination byte capacity, at least the metadata byte_count.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Tensor_copy_data(const torchfea_handle_tensor *p_tensor,
-                                                                    void *p_data,
-                                                                    size_t p_byte_count);
-
-    /// Copies the Tensor device string.
-    ///
-    /// @param[in] p_tensor Required live Tensor; storage and autograd history are retained.
-    /// @param[out] p_buffer Caller buffer, or NULL with zero capacity to query size.
-    /// @param[in] p_capacity Buffer capacity in bytes.
-    /// @param[out] p_required Required capacity including NUL, also reported for small buffers.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Tensor_get_device(const torchfea_handle_tensor *p_tensor,
-                                                                     char *p_buffer,
-                                                                     size_t p_capacity,
-                                                                     size_t *p_required);
-
-    /// Copies Tensor storage while preserving its derivative relationship.
-    ///
-    /// @param[in] p_tensor Required live Tensor; storage and autograd history are retained.
-    /// @param[out] p_out_tensor Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Tensor_clone(const torchfea_handle_tensor *p_tensor,
-                                                                torchfea_handle_tensor **p_out_tensor);
-
-    /// Returns a graph-free Tensor sharing the input storage.
-    ///
-    /// @param[in] p_tensor Required live Tensor; storage and autograd history are retained.
-    /// @param[out] p_out_tensor Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Tensor_detach(const torchfea_handle_tensor *p_tensor,
-                                                                 torchfea_handle_tensor **p_out_tensor);
-
-    /// Sums all Tensor entries into a differentiable scalar.
-    ///
-    /// @param[in] p_tensor Required live Tensor; storage and autograd history are retained.
-    /// @param[out] p_out_tensor Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Tensor_sum(const torchfea_handle_tensor *p_tensor,
-                                                              torchfea_handle_tensor **p_out_tensor);
-
-    /// Converts Tensor dtype and device while retaining differentiable conversions.
-    ///
-    /// @param[in] p_tensor Required live Tensor; storage and autograd history are retained.
-    /// @param[in] p_device Destination device; NULL selects CPU.
-    /// @param[in] p_dtype Destination element type.
-    /// @param[out] p_out_tensor Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Tensor_to(const torchfea_handle_tensor *p_tensor,
-                                                             const char *p_device,
-                                                             torchfea_dtype p_dtype,
-                                                             torchfea_handle_tensor **p_out_tensor);
-
-    /// Changes the Tensor gradient-recording flag.
-    ///
-    /// @param[in] p_tensor Live Tensor wrapper, normally a floating leaf.
-    /// @param[in] p_requires_grad Zero or one.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Tensor_set_requires_grad(torchfea_handle_tensor *p_tensor,
-                                                                            int p_requires_grad);
-
-    /// Computes a differentiable elementwise add with LibTorch broadcasting.
-    ///
-    /// @param[in] p_left Required live Tensor; storage and autograd history are retained.
-    /// @param[in] p_right Required live Tensor; storage and autograd history are retained.
-    /// @param[out] p_out_tensor Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Tensor_add(const torchfea_handle_tensor *p_left,
-                                                              const torchfea_handle_tensor *p_right,
-                                                              torchfea_handle_tensor **p_out_tensor);
-
-    /// Computes a differentiable elementwise multiply with LibTorch broadcasting.
-    ///
-    /// @param[in] p_left Required live Tensor; storage and autograd history are retained.
-    /// @param[in] p_right Required live Tensor; storage and autograd history are retained.
-    /// @param[out] p_out_tensor Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Tensor_multiply(const torchfea_handle_tensor *p_left,
-                                                                   const torchfea_handle_tensor *p_right,
-                                                                   torchfea_handle_tensor **p_out_tensor);
-
-    /// Computes a differentiable elementwise subtract with LibTorch broadcasting.
-    ///
-    /// @param[in] p_left Required live Tensor; storage and autograd history are retained.
-    /// @param[in] p_right Required live Tensor; storage and autograd history are retained.
-    /// @param[out] p_out_tensor Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Tensor_subtract(const torchfea_handle_tensor *p_left,
-                                                                   const torchfea_handle_tensor *p_right,
-                                                                   torchfea_handle_tensor **p_out_tensor);
-
-    /// Raises each Tensor entry to a scalar power.
-    ///
-    /// @param[in] p_tensor Required live Tensor; storage and autograd history are retained.
-    /// @param[in] p_exponent Power exponent.
-    /// @param[out] p_out_tensor Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Tensor_pow(const torchfea_handle_tensor *p_tensor,
-                                                              double p_exponent,
-                                                              torchfea_handle_tensor **p_out_tensor);
-
-    /// Reshapes a Tensor while preserving its graph and view semantics.
-    ///
-    /// @param[in] p_tensor Required live Tensor; storage and autograd history are retained.
-    /// @param[in] p_shape Target shape, with at most one inferred -1 dimension; NULL for rank zero.
-    /// @param[in] p_rank Target number of dimensions.
-    /// @param[out] p_out_tensor Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Tensor_reshape(const torchfea_handle_tensor *p_tensor,
-                                                                  const int64_t *p_shape,
-                                                                  size_t p_rank,
-                                                                  torchfea_handle_tensor **p_out_tensor);
-
-    /// Selects an index along one Tensor axis and returns a differentiable view.
-    ///
-    /// @param[in] p_tensor Required live Tensor; storage and autograd history are retained.
-    /// @param[in] p_dimension Dimension to select, supporting negative dimensions.
-    /// @param[in] p_index Zero-based index, supporting negative indices.
-    /// @param[out] p_out_tensor Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Tensor_select(const torchfea_handle_tensor *p_tensor,
-                                                                 int64_t p_dimension,
-                                                                 int64_t p_index,
-                                                                 torchfea_handle_tensor **p_out_tensor);
-
-    /// Returns a differentiable contiguous-axis slice sharing storage.
-    ///
-    /// @param[in] p_tensor Required live Tensor; storage and autograd history are retained.
-    /// @param[in] p_dimension Axis to slice.
-    /// @param[in] p_start First selected entry.
-    /// @param[in] p_length Number of entries, nonnegative.
-    /// @param[out] p_out_tensor Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Tensor_narrow(const torchfea_handle_tensor *p_tensor,
-                                                                 int64_t p_dimension,
-                                                                 int64_t p_start,
-                                                                 int64_t p_length,
-                                                                 torchfea_handle_tensor **p_out_tensor);
-
-    /// Concatenates Tensor handles in caller order.
-    ///
-    /// @param[in] p_tensors Required array of Tensor handles.
-    /// @param[in] p_count Positive number of input handles.
-    /// @param[in] p_dimension Concatenation axis.
-    /// @param[out] p_out_tensor Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Tensor_cat(const torchfea_handle_tensor *const *p_tensors,
-                                                              size_t p_count,
-                                                              int64_t p_dimension,
-                                                              torchfea_handle_tensor **p_out_tensor);
-
-    /// Returns a vector-Jacobian product without accumulating leaf gradients.
-    ///
-    /// @param[in] p_output Required live Tensor; storage and autograd history are retained.
-    /// @param[in] p_input Required live Tensor; storage and autograd history are retained.
-    /// @param[in] p_seed Optional VJP seed with output shape; NULL requires scalar output.
-    /// @param[in] p_retain_graph Retain graph references for another derivative call.
-    /// @param[in] p_create_graph Record derivative operations for higher derivatives.
-    /// @param[out] p_out_tensor Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Tensor_grad(const torchfea_handle_tensor *p_output,
-                                                               const torchfea_handle_tensor *p_input,
-                                                               const torchfea_handle_tensor *p_seed,
-                                                               int p_retain_graph,
-                                                               int p_create_graph,
-                                                               torchfea_handle_tensor **p_out_tensor);
-
-    /// Creates a FEAController object.
-    ///
-    /// @param[out] p_out_object Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_create_fea_controller(torchfea_handle_fea_controller **p_out_object);
-
-    /// Releases a FEAController handle; model registrations retain their own references.
-    ///
-    /// @param[in] p_object Owned FEAController handle; NULL is allowed.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_destroy_fea_controller(torchfea_handle_fea_controller *p_object);
-
-    /// Creates a Assembly object.
-    ///
-    /// @param[in] p_device Assembly coordinate device; NULL selects CPU.
-    /// @param[out] p_out_object Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_create_assembly(const char *p_device,
-                                                          torchfea_handle_assembly **p_out_object);
-
-    /// Releases a Assembly handle; model registrations retain their own references.
-    ///
-    /// @param[in] p_object Owned Assembly handle; NULL is allowed.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_destroy_assembly(torchfea_handle_assembly *p_object);
-
-    /// Retains the assembly used by this controller.
-    ///
-    /// @param[in] p_controller Required live model handle of the documented class.
-    /// @param[in] p_assembly Required live model handle of the documented class.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_FEAController_set_assembly(
-        const torchfea_handle_fea_controller *p_controller, const torchfea_handle_assembly *p_assembly);
-
-    /// Retains the selected static solver.
-    ///
-    /// @param[in] p_controller Required live model handle of the documented class.
-    /// @param[in] p_solver Required live model handle of the documented class.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_FEAController_set_solver(
-        const torchfea_handle_fea_controller *p_controller, const torchfea_handle_base_solver *p_solver);
-
-    /// Retains the controller assembly.
-    ///
-    /// @param[in] p_controller Required live model handle of the documented class.
-    /// @param[out] p_out_object Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_FEAController_get_assembly(
-        const torchfea_handle_fea_controller *p_controller, torchfea_handle_assembly **p_out_object);
-
-    /// Retains the controller solver.
-    ///
-    /// @param[in] p_controller Required live model handle of the documented class.
-    /// @param[out] p_out_object Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_FEAController_get_solver(
-        const torchfea_handle_fea_controller *p_controller, torchfea_handle_base_solver **p_out_object);
-
-    /// Initializes the assembly and binds it to the selected solver.
-    ///
-    /// @param[in] p_controller Required live model handle of the documented class.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_function_FEAController_initialize(const torchfea_handle_fea_controller *p_controller);
-
-    /// Moves model tensors while preserving their graph.
-    ///
-    /// @param[in] p_controller Required live model handle of the documented class.
-    /// @param[in] p_device Target device; NULL selects CPU.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_FEAController_change_device(
-        const torchfea_handle_fea_controller *p_controller, const char *p_device);
-
-    /// Solves static equilibrium and returns the last accepted state.
-    ///
-    /// TORCHFEA_OK indicates a completed call, not convergence. Check StaticResult_get_converged().
-    ///
-    /// @param[in] p_controller Required live model handle of the documented class.
-    /// @param[in] p_gc0 Optional reduced coordinates [n_free]; NULL projects the solver's retained RGC.
-    /// @param[in] p_initialize Nonzero initializes the model before solving.
-    /// @param[in] p_need_jacobian Nonzero computes displacement/load Jacobians.
-    /// @param[out] p_out_result Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_function_FEAController_solve(const torchfea_handle_fea_controller *p_controller,
-                                          const torchfea_handle_tensor *p_gc0,
-                                          int p_initialize,
-                                          int p_need_jacobian,
-                                          torchfea_handle_static_result **p_out_result);
-
-    /// Saves a complete native model and its identity.
-    ///
-    /// @param[in] p_controller Required live model handle of the documented class.
-    /// @param[in] p_path Required UTF-8 NPZ output path.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_FEAController_save_model(
-        const torchfea_handle_fea_controller *p_controller, const char *p_path);
-
-    /// Loads a model and rebuilds its object links and coordinate layout.
-    ///
-    /// @param[in] p_path Required UTF-8 NPZ input path.
-    /// @param[out] p_out_object Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_FEAController_load_model(
-        const char *p_path, torchfea_handle_fea_controller **p_out_object);
-
-    /// Copies the model identity, excluding load parameters, enabled flags and the solver.
-    ///
-    /// @param[in] p_controller Required live model handle of the documented class.
-    /// @param[out] p_buffer Caller buffer, or NULL with zero capacity to query size.
-    /// @param[in] p_capacity Buffer capacity in bytes.
-    /// @param[out] p_required Required capacity including NUL, also reported for small buffers.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_function_FEAController_get_model_hash(const torchfea_handle_fea_controller *p_controller,
-                                                   char *p_buffer,
-                                                   size_t p_capacity,
-                                                   size_t *p_required);
-
-    /// Exports the undeformed static model using default increment settings.
-    ///
-    /// @param[in] p_controller Required live model handle of the documented class.
-    /// @param[in] p_path Required UTF-8 output path.
-    /// @param[in] p_native_interactions Allow ideal connector mappings for penalty joints.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_FEAController_export_inp(
-        const torchfea_handle_fea_controller *p_controller, const char *p_path, int p_native_interactions);
-
-    /// Registers a shared part.
-    ///
-    /// @param[in] p_assembly Required live model handle of the documented class.
-    /// @param[in] p_part Required live model handle of the documented class.
-    /// @param[in] p_name Required registry name; copied before return.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Assembly_add_part(
-        const torchfea_handle_assembly *p_assembly, const torchfea_handle_part *p_part, const char *p_name);
-
-    /// Retains a registered part.
-    ///
-    /// @param[in] p_assembly Required live model handle of the documented class.
-    /// @param[in] p_name Required registry name.
-    /// @param[out] p_out_object Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Assembly_get_part(
-        const torchfea_handle_assembly *p_assembly, const char *p_name, torchfea_handle_part **p_out_object);
-
-    /// Removes a registered part.
-    ///
-    /// @param[in] p_assembly Required live model handle of the documented class.
-    /// @param[in] p_name Required registry name.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_function_Assembly_delete_part(const torchfea_handle_assembly *p_assembly, const char *p_name);
-
-    /// Registers a shared instance.
-    ///
-    /// @param[in] p_assembly Required live model handle of the documented class.
-    /// @param[in] p_instance Required live model handle of the documented class.
-    /// @param[in] p_name Required registry name; copied before return.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_function_Assembly_add_instance(const torchfea_handle_assembly *p_assembly,
-                                            const torchfea_handle_instance *p_instance,
-                                            const char *p_name);
-
-    /// Retains a registered instance.
-    ///
-    /// @param[in] p_assembly Required live model handle of the documented class.
-    /// @param[in] p_name Required registry name.
-    /// @param[out] p_out_object Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_function_Assembly_get_instance(const torchfea_handle_assembly *p_assembly,
-                                            const char *p_name,
-                                            torchfea_handle_instance **p_out_object);
-
-    /// Removes a registered instance.
-    ///
-    /// @param[in] p_assembly Required live model handle of the documented class.
-    /// @param[in] p_name Required registry name.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Assembly_delete_instance(
-        const torchfea_handle_assembly *p_assembly, const char *p_name);
-
-    /// Registers a shared reference point.
-    ///
-    /// @param[in] p_assembly Required live model handle of the documented class.
-    /// @param[in] p_reference_point Required live model handle of the documented class.
-    /// @param[in] p_name Required registry name; copied before return.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_function_Assembly_add_reference_point(const torchfea_handle_assembly *p_assembly,
-                                                   const torchfea_handle_reference_point *p_reference_point,
-                                                   const char *p_name);
-
-    /// Retains a registered reference point.
-    ///
-    /// @param[in] p_assembly Required live model handle of the documented class.
-    /// @param[in] p_name Required registry name.
-    /// @param[out] p_out_object Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_function_Assembly_get_reference_point(const torchfea_handle_assembly *p_assembly,
-                                                   const char *p_name,
-                                                   torchfea_handle_reference_point **p_out_object);
-
-    /// Removes a registered reference point.
-    ///
-    /// @param[in] p_assembly Required live model handle of the documented class.
-    /// @param[in] p_name Required registry name.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Assembly_delete_reference_point(
-        const torchfea_handle_assembly *p_assembly, const char *p_name);
-
-    /// Registers a shared load.
-    ///
-    /// @param[in] p_assembly Required live model handle of the documented class.
-    /// @param[in] p_load Required live model handle of the documented class.
-    /// @param[in] p_name Required registry name; copied before return.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_function_Assembly_add_load(const torchfea_handle_assembly *p_assembly,
-                                        const torchfea_handle_base_load *p_load,
-                                        const char *p_name);
-
-    /// Retains a registered load.
-    ///
-    /// @param[in] p_assembly Required live model handle of the documented class.
-    /// @param[in] p_name Required registry name.
-    /// @param[out] p_out_object Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_function_Assembly_get_load(const torchfea_handle_assembly *p_assembly,
-                                        const char *p_name,
-                                        torchfea_handle_base_load **p_out_object);
-
-    /// Removes a registered load.
-    ///
-    /// @param[in] p_assembly Required live model handle of the documented class.
-    /// @param[in] p_name Required registry name.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_function_Assembly_delete_load(const torchfea_handle_assembly *p_assembly, const char *p_name);
-
-    /// Registers a shared constraint.
-    ///
-    /// @param[in] p_assembly Required live model handle of the documented class.
-    /// @param[in] p_constraint Required live model handle of the documented class.
-    /// @param[in] p_name Required registry name; copied before return.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_function_Assembly_add_constraint(const torchfea_handle_assembly *p_assembly,
-                                              const torchfea_handle_base_constraint *p_constraint,
-                                              const char *p_name);
-
-    /// Retains a registered constraint.
-    ///
-    /// @param[in] p_assembly Required live model handle of the documented class.
-    /// @param[in] p_name Required registry name.
-    /// @param[out] p_out_object Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_function_Assembly_get_constraint(const torchfea_handle_assembly *p_assembly,
-                                              const char *p_name,
-                                              torchfea_handle_base_constraint **p_out_object);
-
-    /// Removes a registered constraint.
-    ///
-    /// @param[in] p_assembly Required live model handle of the documented class.
-    /// @param[in] p_name Required registry name.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Assembly_delete_constraint(
-        const torchfea_handle_assembly *p_assembly, const char *p_name);
-
-    /// Registers a shared boundary.
-    ///
-    /// @param[in] p_assembly Required live model handle of the documented class.
-    /// @param[in] p_boundary Required live model handle of the documented class.
-    /// @param[in] p_name Required registry name; copied before return.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_function_Assembly_add_boundary(const torchfea_handle_assembly *p_assembly,
-                                            const torchfea_handle_base_boundary *p_boundary,
-                                            const char *p_name);
-
-    /// Retains a registered boundary.
-    ///
-    /// @param[in] p_assembly Required live model handle of the documented class.
-    /// @param[in] p_name Required registry name.
-    /// @param[out] p_out_object Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_function_Assembly_get_boundary(const torchfea_handle_assembly *p_assembly,
-                                            const char *p_name,
-                                            torchfea_handle_base_boundary **p_out_object);
-
-    /// Removes a registered boundary.
-    ///
-    /// @param[in] p_assembly Required live model handle of the documented class.
-    /// @param[in] p_name Required registry name.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Assembly_delete_boundary(
-        const torchfea_handle_assembly *p_assembly, const char *p_name);
-
-    /// Initializes geometry, object indices, constraints and the coordinate layout.
-    ///
-    /// @param[in] p_assembly Required live model handle of the documented class.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_function_Assembly_initialize(const torchfea_handle_assembly *p_assembly);
-
-    /// Rebuilds the enabled-object plans and free-coordinate layout.
-    ///
-    /// @param[in] p_assembly Required live model handle of the documented class.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_function_Assembly_define_required_dofs(const torchfea_handle_assembly *p_assembly);
-
-    /// Retains a solver's reduced coordinates at initialization or its last accepted equilibrium.
-    ///
-    /// @param[in] p_solver Initialized BaseSolver or derived solver; the assembly holds only the layout.
-    /// @param[out] p_out_tensor Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_BaseSolver_get_gc(
-        const torchfea_handle_base_solver *p_solver, torchfea_handle_tensor **p_out_tensor);
-
-    /// Counts the full-coordinate blocks retained by one solver.
-    ///
-    /// @param[in] p_solver Required BaseSolver or derived solver.
-    /// @param[out] p_out_count Required output; zero before initialization or on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_BaseSolver_get_rgc_count(
-        const torchfea_handle_base_solver *p_solver, size_t *p_out_count);
-
-    /// Retains one solver-owned full-coordinate block without reconstructing or copying it.
-    ///
-    /// @param[in] p_solver Initialized BaseSolver or derived solver.
-    /// @param[in] p_index Zero-based retained block index, smaller than BaseSolver_get_rgc_count().
-    /// @param[out] p_out_tensor Required output; owned Tensor sharing storage and graph, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_BaseSolver_get_rgc(
-        const torchfea_handle_base_solver *p_solver, size_t p_index, torchfea_handle_tensor **p_out_tensor);
-
-    /// Assembles internal minus external residual on reduced coordinates.
-    ///
-    /// @param[in] p_assembly Required live model handle of the documented class.
-    /// @param[in] p_gc Reduced coordinates [n_free] with assembly dtype/device.
-    /// @param[out] p_out_tensor Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_function_Assembly_assemble_force(const torchfea_handle_assembly *p_assembly,
-                                              const torchfea_handle_tensor *p_gc,
-                                              torchfea_handle_tensor **p_out_tensor);
-
-    /// Evaluates scalar total potential energy.
-    ///
-    /// @param[in] p_assembly Required live model handle of the documented class.
-    /// @param[in] p_gc Reduced coordinates [n_free] with assembly dtype/device.
-    /// @param[out] p_out_tensor Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_function_Assembly_total_potential_energy(const torchfea_handle_assembly *p_assembly,
-                                                      const torchfea_handle_tensor *p_gc,
-                                                      torchfea_handle_tensor **p_out_tensor);
-
-    /// Assembles residual [n_free], COO indices [2, nnz] and tangent values [nnz].
-    ///
-    /// @param[in] p_assembly Required live model handle of the documented class.
-    /// @param[in] p_gc Reduced coordinates [n_free].
-    /// @param[out] p_out_residual Required output; owned handle on success, NULL on failure.
-    /// @param[out] p_out_indices Required output; owned handle on success, NULL on failure.
-    /// @param[out] p_out_values Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_function_Assembly_assemble_stiffness_matrix(const torchfea_handle_assembly *p_assembly,
-                                                         const torchfea_handle_tensor *p_gc,
-                                                         torchfea_handle_tensor **p_out_residual,
-                                                         torchfea_handle_tensor **p_out_indices,
-                                                         torchfea_handle_tensor **p_out_values);
-
-    /// Counts entries in one assembly registry.
-    ///
-    /// @param[in] p_assembly Required live model handle of the documented class.
-    /// @param[in] p_registry Registry to enumerate in lexical name order.
-    /// @param[out] p_out_count Required number of entries; zero on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Assembly_get_object_count(
-        const torchfea_handle_assembly *p_assembly, torchfea_registry p_registry, size_t *p_out_count);
-
-    /// Copies a registry name at a lexical index.
-    ///
-    /// @param[in] p_assembly Required live model handle of the documented class.
-    /// @param[in] p_registry Registry to enumerate in lexical name order.
-    /// @param[in] p_index Zero-based lexical registry index.
-    /// @param[out] p_buffer Caller buffer, or NULL with zero capacity for a size query.
-    /// @param[in] p_capacity Buffer capacity in bytes.
-    /// @param[out] p_required Required bytes including NUL, also reported for small buffers.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_function_Assembly_get_object_name(const torchfea_handle_assembly *p_assembly,
-                                               torchfea_registry p_registry,
-                                               size_t p_index,
-                                               char *p_buffer,
-                                               size_t p_capacity,
-                                               size_t *p_required);
-
-    /// Creates a WorkCondition object.
-    ///
-    /// @param[out] p_out_object Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_create_work_condition(torchfea_handle_work_condition **p_out_object);
-
-    /// Releases a WorkCondition handle; model registrations retain their own references.
-    ///
-    /// @param[in] p_object Owned WorkCondition handle; NULL is allowed.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_destroy_work_condition(torchfea_handle_work_condition *p_object);
-
-    /// Captures shared load parameters and enabled flags.
-    ///
-    /// @param[in] p_assembly Required live model handle of the documented class.
-    /// @param[out] p_out_object Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Assembly_get_work_conditions(
-        const torchfea_handle_assembly *p_assembly, torchfea_handle_work_condition **p_out_object);
-
-    /// Restores load parameters and enabled flags from a WorkCondition.
-    ///
-    /// @param[in] p_assembly Required live model handle of the documented class.
-    /// @param[in] p_condition Required live model handle of the documented class.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Assembly_set_work_conditions(
-        const torchfea_handle_assembly *p_assembly, const torchfea_handle_work_condition *p_condition);
-
-    /// Stores live load parameters in a work condition.
-    ///
-    /// @param[in] p_condition Required live model handle of the documented class.
-    /// @param[in] p_name Load registry name.
-    /// @param[in] p_parameters Required live Tensor; storage and autograd history are retained.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_function_WorkCondition_set_load_parameters(const torchfea_handle_work_condition *p_condition,
-                                                        const char *p_name,
-                                                        const torchfea_handle_tensor *p_parameters);
-
-    /// Retains load parameters stored in a work condition.
-    ///
-    /// @param[in] p_condition Required live model handle of the documented class.
-    /// @param[in] p_name Load registry name.
-    /// @param[out] p_out_tensor Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_function_WorkCondition_get_load_parameters(const torchfea_handle_work_condition *p_condition,
-                                                        const char *p_name,
-                                                        torchfea_handle_tensor **p_out_tensor);
-
-    /// Updates one work-condition enabled flag.
-    ///
-    /// @param[in] p_condition Required live model handle of the documented class.
-    /// @param[in] p_registry Instances, loads, constraints or boundaries.
-    /// @param[in] p_name Registry name.
-    /// @param[in] p_enabled -1 for the native unset flag, 0 for disabled, 1 for enabled.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_function_WorkCondition_set_enabled(const torchfea_handle_work_condition *p_condition,
-                                                torchfea_registry p_registry,
-                                                const char *p_name,
-                                                int p_enabled);
-
-    /// Sets a model object activation flag.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[in] p_enabled -1 unset, 0 disabled, 1 enabled; rebuild assembly DoFs after changing.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_function_BaseObj_set_enabled(const torchfea_handle_base_obj *p_object, int p_enabled);
-
-    /// Creates a Part object.
-    ///
-    /// @param[in] p_nodes Reference coordinates [node, xyz], floating point.
-    /// @param[out] p_out_object Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_create_part(const torchfea_handle_tensor *p_nodes,
-                                                      torchfea_handle_part **p_out_object);
-
-    /// Releases a Part handle; model registrations retain their own references.
-    ///
-    /// @param[in] p_object Owned Part handle; NULL is allowed.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_destroy_part(torchfea_handle_part *p_object);
-
-    /// Creates a Instance object.
-    ///
-    /// @param[in] p_part_name Required registered part name.
-    /// @param[in] p_translation Optional translation [3]; NULL is zero.
-    /// @param[in] p_rotation Optional rotation vector [3] in radians; NULL is zero.
-    /// @param[out] p_out_object Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_create_instance(const char *p_part_name,
-                                                          const torchfea_handle_tensor *p_translation,
-                                                          const torchfea_handle_tensor *p_rotation,
-                                                          torchfea_handle_instance **p_out_object);
-
-    /// Releases a Instance handle; model registrations retain their own references.
-    ///
-    /// @param[in] p_object Owned Instance handle; NULL is allowed.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_destroy_instance(torchfea_handle_instance *p_object);
-
-    /// Creates a ReferencePoint object.
-    ///
-    /// @param[in] p_node Initial Cartesian position [3].
-    /// @param[out] p_out_object Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_create_reference_point(
-        const torchfea_handle_tensor *p_node, torchfea_handle_reference_point **p_out_object);
-
-    /// Releases a ReferencePoint handle; model registrations retain their own references.
-    ///
-    /// @param[in] p_object Owned ReferencePoint handle; NULL is allowed.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_destroy_reference_point(torchfea_handle_reference_point *p_object);
-
-    /// Retains the live nodes Tensor.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[out] p_out_tensor Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Part_get_nodes(const torchfea_handle_part *p_object,
-                                                                  torchfea_handle_tensor **p_out_tensor);
-
-    /// Retains a replacement nodes Tensor without detaching its graph.
-    ///
-    /// Reinitialize after geometry/layout changes. Parameters must match the native object layout.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[in] p_nodes Required live Tensor; storage and autograd history are retained.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Part_set_nodes(const torchfea_handle_part *p_object,
-                                                                  const torchfea_handle_tensor *p_nodes);
-
-    /// Retains the live node Tensor.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[out] p_out_tensor Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_ReferencePoint_get_node(
-        const torchfea_handle_reference_point *p_object, torchfea_handle_tensor **p_out_tensor);
-
-    /// Retains a replacement node Tensor without detaching its graph.
-    ///
-    /// Reinitialize after geometry/layout changes. Parameters must match the native object layout.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[in] p_node Required live Tensor; storage and autograd history are retained.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_ReferencePoint_set_node(
-        const torchfea_handle_reference_point *p_object, const torchfea_handle_tensor *p_node);
-
-    /// Retains the live parameters Tensor.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[out] p_out_tensor Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_BaseLoad_get_parameters(
-        const torchfea_handle_base_load *p_object, torchfea_handle_tensor **p_out_tensor);
-
-    /// Retains a replacement parameters Tensor without detaching its graph.
-    ///
-    /// Reinitialize after geometry/layout changes. Parameters must match the native object layout.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[in] p_parameters Required live Tensor; storage and autograd history are retained.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_BaseLoad_set_parameters(
-        const torchfea_handle_base_load *p_object, const torchfea_handle_tensor *p_parameters);
-
-    /// Evaluates transformed reference node positions [node, xyz].
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[out] p_out_tensor Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Instance_get_nodes(
-        const torchfea_handle_instance *p_object, torchfea_handle_tensor **p_out_tensor);
-
-    /// Registers a shared solid element block.
-    ///
-    /// @param[in] p_part Required live model handle of the documented class.
-    /// @param[in] p_element Required live model handle of the documented class.
-    /// @param[in] p_name Required element block name.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_function_Part_add_element(const torchfea_handle_part *p_part,
-                                       const torchfea_handle_base_element *p_element,
-                                       const char *p_name);
-
-    /// Retains a named element block.
-    ///
-    /// @param[in] p_part Required live model handle of the documented class.
-    /// @param[in] p_name Element block name.
-    /// @param[out] p_out_object Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Part_get_element(
-        const torchfea_handle_part *p_part, const char *p_name, torchfea_handle_base_element **p_out_object);
-
-    /// Adds or replaces a named node set.
-    ///
-    /// @param[in] p_part Required live model handle of the documented class.
-    /// @param[in] p_name Required set name.
-    /// @param[in] p_indices Int64 zero-based node rows for node sets; element labels for element sets.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Part_add_node_set(const torchfea_handle_part *p_part,
-                                                                     const char *p_name,
-                                                                     const torchfea_handle_tensor *p_indices);
-
-    /// Retains indices of a named node set.
-    ///
-    /// @param[in] p_part Required live model handle of the documented class.
-    /// @param[in] p_name Required set name.
-    /// @param[out] p_out_tensor Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Part_get_node_set(const torchfea_handle_part *p_part,
-                                                                     const char *p_name,
-                                                                     torchfea_handle_tensor **p_out_tensor);
-
-    /// Adds or replaces a named element set.
-    ///
-    /// @param[in] p_part Required live model handle of the documented class.
-    /// @param[in] p_name Required set name.
-    /// @param[in] p_indices Int64 zero-based node rows for node sets; element labels for element sets.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Part_add_element_set(
-        const torchfea_handle_part *p_part, const char *p_name, const torchfea_handle_tensor *p_indices);
-
-    /// Retains indices of a named element set.
-    ///
-    /// @param[in] p_part Required live model handle of the documented class.
-    /// @param[in] p_name Required set name.
-    /// @param[out] p_out_tensor Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Part_get_element_set(
-        const torchfea_handle_part *p_part, const char *p_name, torchfea_handle_tensor **p_out_tensor);
-
-    /// Deletes a part node set.
-    ///
-    /// @param[in] p_part Required live model handle of the documented class.
-    /// @param[in] p_name Required registry name.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Part_delete_node_set(const torchfea_handle_part *p_part,
-                                                                        const char *p_name);
-
-    /// Deletes a part element set.
-    ///
-    /// @param[in] p_part Required live model handle of the documented class.
-    /// @param[in] p_name Required registry name.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Part_delete_element_set(const torchfea_handle_part *p_part,
-                                                                           const char *p_name);
-
-    /// Deletes a part element.
-    ///
-    /// @param[in] p_part Required live model handle of the documented class.
-    /// @param[in] p_name Required registry name.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Part_delete_element(const torchfea_handle_part *p_part,
-                                                                       const char *p_name);
-
-    /// Deletes a part surface set.
-    ///
-    /// @param[in] p_part Required live model handle of the documented class.
-    /// @param[in] p_name Required registry name.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Part_delete_surface_set(const torchfea_handle_part *p_part,
-                                                                           const char *p_name);
-
-    /// Adds a surface selection from element labels and local face numbers.
-    ///
-    /// @param[in] p_part Required live model handle of the documented class.
-    /// @param[in] p_name Required surface set name.
-    /// @param[in] p_element_labels Element-label Tensor per face group; not local element rows.
-    /// @param[in] p_face_indices Zero-based local face number per group.
-    /// @param[in] p_group_count Number of face groups; both arrays may be NULL when zero.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_function_Part_add_surface_set(const torchfea_handle_part *p_part,
-                                           const char *p_name,
-                                           const torchfea_handle_tensor *const *p_element_labels,
-                                           const int64_t *p_face_indices,
-                                           size_t p_group_count);
-
-    /// Initializes element geometry and named surface blocks.
-    ///
-    /// @param[in] p_part Required live model handle of the documented class.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Part_initialize(const torchfea_handle_part *p_part);
-
-    /// Merges compatible element blocks in caller order.
-    ///
-    /// @param[in] p_part Required live model handle of the documented class.
-    /// @param[in] p_names Ordered names of blocks with the same concrete type.
-    /// @param[in] p_count Number of source blocks.
-    /// @param[in] p_new_name Destination block name.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Part_merge_elements(const torchfea_handle_part *p_part,
-                                                                       const char *const *p_names,
-                                                                       size_t p_count,
-                                                                       const char *p_new_name);
-
-    /// Converts linear solid blocks using shared edge midpoint nodes.
-    ///
-    /// @param[in] p_part Required live model handle of the documented class.
-    /// @param[in] p_names Ordered source linear block names.
-    /// @param[in] p_new_names Corresponding quadratic block names.
-    /// @param[in] p_count Number of source and destination names.
-    /// @param[in] p_update_node_sets Include midpoint nodes when both endpoints belong to a node set.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_function_Part_convert_linear_to_quadratic_elements(const torchfea_handle_part *p_part,
-                                                                const char *const *p_names,
-                                                                const char *const *p_new_names,
-                                                                size_t p_count,
-                                                                int p_update_node_sets);
-
-    /// Creates a C3D4 object.
-    ///
-    /// @param[in] p_labels Unique element labels [element], int64.
-    /// @param[in] p_connectivity Zero-based node rows [element, local_node], int64.
-    /// @param[out] p_out_object Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_create_c3d4(const torchfea_handle_tensor *p_labels,
-                                                      const torchfea_handle_tensor *p_connectivity,
-                                                      torchfea_handle_c3d4 **p_out_object);
-
-    /// Releases a C3D4 handle; model registrations retain their own references.
-    ///
-    /// @param[in] p_object Owned C3D4 handle; NULL is allowed.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_destroy_c3d4(torchfea_handle_c3d4 *p_object);
-
-    /// Creates a C3D10 object.
-    ///
-    /// @param[in] p_labels Unique element labels [element], int64.
-    /// @param[in] p_connectivity Zero-based node rows [element, local_node], int64.
-    /// @param[out] p_out_object Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_create_c3d10(const torchfea_handle_tensor *p_labels,
-                                                       const torchfea_handle_tensor *p_connectivity,
-                                                       torchfea_handle_c3d10 **p_out_object);
-
-    /// Releases a C3D10 handle; model registrations retain their own references.
-    ///
-    /// @param[in] p_object Owned C3D10 handle; NULL is allowed.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_destroy_c3d10(torchfea_handle_c3d10 *p_object);
-
-    /// Creates a C3D6 object.
-    ///
-    /// @param[in] p_labels Unique element labels [element], int64.
-    /// @param[in] p_connectivity Zero-based node rows [element, local_node], int64.
-    /// @param[out] p_out_object Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_create_c3d6(const torchfea_handle_tensor *p_labels,
-                                                      const torchfea_handle_tensor *p_connectivity,
-                                                      torchfea_handle_c3d6 **p_out_object);
-
-    /// Releases a C3D6 handle; model registrations retain their own references.
-    ///
-    /// @param[in] p_object Owned C3D6 handle; NULL is allowed.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_destroy_c3d6(torchfea_handle_c3d6 *p_object);
-
-    /// Creates a C3D15 object.
-    ///
-    /// @param[in] p_labels Unique element labels [element], int64.
-    /// @param[in] p_connectivity Zero-based node rows [element, local_node], int64.
-    /// @param[out] p_out_object Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_create_c3d15(const torchfea_handle_tensor *p_labels,
-                                                       const torchfea_handle_tensor *p_connectivity,
-                                                       torchfea_handle_c3d15 **p_out_object);
-
-    /// Releases a C3D15 handle; model registrations retain their own references.
-    ///
-    /// @param[in] p_object Owned C3D15 handle; NULL is allowed.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_destroy_c3d15(torchfea_handle_c3d15 *p_object);
-
-    /// Creates a C3D8 object.
-    ///
-    /// @param[in] p_labels Unique element labels [element], int64.
-    /// @param[in] p_connectivity Zero-based node rows [element, local_node], int64.
-    /// @param[out] p_out_object Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_create_c3d8(const torchfea_handle_tensor *p_labels,
-                                                      const torchfea_handle_tensor *p_connectivity,
-                                                      torchfea_handle_c3d8 **p_out_object);
-
-    /// Releases a C3D8 handle; model registrations retain their own references.
-    ///
-    /// @param[in] p_object Owned C3D8 handle; NULL is allowed.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_destroy_c3d8(torchfea_handle_c3d8 *p_object);
-
-    /// Creates a C3D20 object.
-    ///
-    /// @param[in] p_labels Unique element labels [element], int64.
-    /// @param[in] p_connectivity Zero-based node rows [element, local_node], int64.
-    /// @param[out] p_out_object Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_create_c3d20(const torchfea_handle_tensor *p_labels,
-                                                       const torchfea_handle_tensor *p_connectivity,
-                                                       torchfea_handle_c3d20 **p_out_object);
-
-    /// Releases a C3D20 handle; model registrations retain their own references.
-    ///
-    /// @param[in] p_object Owned C3D20 handle; NULL is allowed.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_destroy_c3d20(torchfea_handle_c3d20 *p_object);
-
-    /// Assigns a shared material to a solid block or subset.
-    ///
-    /// @param[in] p_element Required live model handle of the documented class.
-    /// @param[in] p_material Required live model handle of the documented class.
-    /// @param[in] p_name Material assignment name, or NULL for an automatic name.
-    /// @param[in] p_element_indices Optional zero-based local element rows for a subset; NULL selects the
-    /// entire block.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_function_BaseElement_set_materials(const torchfea_handle_base_element *p_element,
-                                                const torchfea_handle_materials_base *p_material,
-                                                const char *p_name,
-                                                const torchfea_handle_tensor *p_element_indices);
-
-    /// Retains an assigned material.
-    ///
-    /// @param[in] p_element Required live model handle of the documented class.
-    /// @param[in] p_name Required material assignment name.
-    /// @param[out] p_out_object Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_function_BaseElement_get_material(const torchfea_handle_base_element *p_element,
-                                               const char *p_name,
-                                               torchfea_handle_materials_base **p_out_object);
-
-    /// Deletes one or all material assignments.
-    ///
-    /// @param[in] p_element Required live model handle of the documented class.
-    /// @param[in] p_name Assignment name; NULL clears every assignment.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_BaseElement_delete_material(
-        const torchfea_handle_base_element *p_element, const char *p_name);
-
-    /// Stores a differentiable density Tensor.
-    ///
-    /// @param[in] p_element Required live model handle of the documented class.
-    /// @param[in] p_density Mass density scalar or per-element Tensor.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_BaseElement_set_density(
-        const torchfea_handle_base_element *p_element, const torchfea_handle_tensor *p_density);
-
-    /// Retains the assigned density Tensor.
-    ///
-    /// @param[in] p_element Required live model handle of the documented class.
-    /// @param[out] p_out_tensor Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_BaseElement_get_density(
-        const torchfea_handle_base_element *p_element, torchfea_handle_tensor **p_out_tensor);
-
-    /// Creates a LinearElastic object.
-    ///
-    /// @param[in] p_E Live E material parameter; scalar or native broadcast shape.
-    /// @param[in] p_nu Live nu material parameter; scalar or native broadcast shape.
-    /// @param[out] p_out_object Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_create_linear_elastic(const torchfea_handle_tensor *p_E,
-                                   const torchfea_handle_tensor *p_nu,
-                                   torchfea_handle_linear_elastic **p_out_object);
-
-    /// Releases a LinearElastic handle; model registrations retain their own references.
-    ///
-    /// @param[in] p_object Owned LinearElastic handle; NULL is allowed.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_destroy_linear_elastic(torchfea_handle_linear_elastic *p_object);
-
-    /// Retains the live E material parameter.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[out] p_out_tensor Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_LinearElastic_get_e(
-        const torchfea_handle_linear_elastic *p_object, torchfea_handle_tensor **p_out_tensor);
-
-    /// Stores a differentiable E material parameter.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[in] p_value Required live Tensor; storage and autograd history are retained.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_LinearElastic_set_e(
-        const torchfea_handle_linear_elastic *p_object, const torchfea_handle_tensor *p_value);
-
-    /// Retains the live nu material parameter.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[out] p_out_tensor Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_LinearElastic_get_nu(
-        const torchfea_handle_linear_elastic *p_object, torchfea_handle_tensor **p_out_tensor);
-
-    /// Stores a differentiable nu material parameter.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[in] p_value Required live Tensor; storage and autograd history are retained.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_LinearElastic_set_nu(
-        const torchfea_handle_linear_elastic *p_object, const torchfea_handle_tensor *p_value);
-
-    /// Creates a NeoHookean object.
-    ///
-    /// @param[in] p_mu Live mu material parameter; scalar or native broadcast shape.
-    /// @param[in] p_kappa Live kappa material parameter; scalar or native broadcast shape.
-    /// @param[out] p_out_object Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_create_neo_hookean(const torchfea_handle_tensor *p_mu,
-                                                             const torchfea_handle_tensor *p_kappa,
-                                                             torchfea_handle_neo_hookean **p_out_object);
-
-    /// Releases a NeoHookean handle; model registrations retain their own references.
-    ///
-    /// @param[in] p_object Owned NeoHookean handle; NULL is allowed.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_destroy_neo_hookean(torchfea_handle_neo_hookean *p_object);
-
-    /// Retains the live mu material parameter.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[out] p_out_tensor Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_NeoHookean_get_mu(
-        const torchfea_handle_neo_hookean *p_object, torchfea_handle_tensor **p_out_tensor);
-
-    /// Stores a differentiable mu material parameter.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[in] p_value Required live Tensor; storage and autograd history are retained.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_NeoHookean_set_mu(
-        const torchfea_handle_neo_hookean *p_object, const torchfea_handle_tensor *p_value);
-
-    /// Retains the live kappa material parameter.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[out] p_out_tensor Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_NeoHookean_get_kappa(
-        const torchfea_handle_neo_hookean *p_object, torchfea_handle_tensor **p_out_tensor);
-
-    /// Stores a differentiable kappa material parameter.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[in] p_value Required live Tensor; storage and autograd history are retained.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_NeoHookean_set_kappa(
-        const torchfea_handle_neo_hookean *p_object, const torchfea_handle_tensor *p_value);
-
-    /// Creates a NeoHookeanLnJ object.
-    ///
-    /// @param[in] p_mu Live mu material parameter; scalar or native broadcast shape.
-    /// @param[in] p_kappa Live kappa material parameter; scalar or native broadcast shape.
-    /// @param[out] p_out_object Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_create_neo_hookean_lnj(const torchfea_handle_tensor *p_mu,
-                                    const torchfea_handle_tensor *p_kappa,
-                                    torchfea_handle_neo_hookean_lnj **p_out_object);
-
-    /// Releases a NeoHookeanLnJ handle; model registrations retain their own references.
-    ///
-    /// @param[in] p_object Owned NeoHookeanLnJ handle; NULL is allowed.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_destroy_neo_hookean_lnj(torchfea_handle_neo_hookean_lnj *p_object);
-
-    /// Retains the live mu material parameter.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[out] p_out_tensor Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_NeoHookeanLnJ_get_mu(
-        const torchfea_handle_neo_hookean_lnj *p_object, torchfea_handle_tensor **p_out_tensor);
-
-    /// Stores a differentiable mu material parameter.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[in] p_value Required live Tensor; storage and autograd history are retained.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_NeoHookeanLnJ_set_mu(
-        const torchfea_handle_neo_hookean_lnj *p_object, const torchfea_handle_tensor *p_value);
-
-    /// Retains the live kappa material parameter.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[out] p_out_tensor Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_NeoHookeanLnJ_get_kappa(
-        const torchfea_handle_neo_hookean_lnj *p_object, torchfea_handle_tensor **p_out_tensor);
-
-    /// Stores a differentiable kappa material parameter.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[in] p_value Required live Tensor; storage and autograd history are retained.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_NeoHookeanLnJ_set_kappa(
-        const torchfea_handle_neo_hookean_lnj *p_object, const torchfea_handle_tensor *p_value);
-
-    /// Creates a MooneyRivlin object.
-    ///
-    /// @param[in] p_c10 Live c10 material parameter; scalar or native broadcast shape.
-    /// @param[in] p_c01 Live c01 material parameter; scalar or native broadcast shape.
-    /// @param[in] p_kappa Live kappa material parameter; scalar or native broadcast shape.
-    /// @param[out] p_out_object Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_create_mooney_rivlin(const torchfea_handle_tensor *p_c10,
-                                                               const torchfea_handle_tensor *p_c01,
-                                                               const torchfea_handle_tensor *p_kappa,
-                                                               torchfea_handle_mooney_rivlin **p_out_object);
-
-    /// Releases a MooneyRivlin handle; model registrations retain their own references.
-    ///
-    /// @param[in] p_object Owned MooneyRivlin handle; NULL is allowed.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_destroy_mooney_rivlin(torchfea_handle_mooney_rivlin *p_object);
-
-    /// Retains the live c10 material parameter.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[out] p_out_tensor Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_MooneyRivlin_get_c10(
-        const torchfea_handle_mooney_rivlin *p_object, torchfea_handle_tensor **p_out_tensor);
-
-    /// Stores a differentiable c10 material parameter.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[in] p_value Required live Tensor; storage and autograd history are retained.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_MooneyRivlin_set_c10(
-        const torchfea_handle_mooney_rivlin *p_object, const torchfea_handle_tensor *p_value);
-
-    /// Retains the live c01 material parameter.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[out] p_out_tensor Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_MooneyRivlin_get_c01(
-        const torchfea_handle_mooney_rivlin *p_object, torchfea_handle_tensor **p_out_tensor);
-
-    /// Stores a differentiable c01 material parameter.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[in] p_value Required live Tensor; storage and autograd history are retained.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_MooneyRivlin_set_c01(
-        const torchfea_handle_mooney_rivlin *p_object, const torchfea_handle_tensor *p_value);
-
-    /// Retains the live kappa material parameter.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[out] p_out_tensor Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_MooneyRivlin_get_kappa(
-        const torchfea_handle_mooney_rivlin *p_object, torchfea_handle_tensor **p_out_tensor);
-
-    /// Stores a differentiable kappa material parameter.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[in] p_value Required live Tensor; storage and autograd history are retained.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_MooneyRivlin_set_kappa(
-        const torchfea_handle_mooney_rivlin *p_object, const torchfea_handle_tensor *p_value);
-
-    /// Creates a Yeoh object.
-    ///
-    /// @param[in] p_c1 Live c1 material parameter; scalar or native broadcast shape.
-    /// @param[in] p_c2 Live c2 material parameter; scalar or native broadcast shape.
-    /// @param[in] p_c3 Live c3 material parameter; scalar or native broadcast shape.
-    /// @param[in] p_kappa Live kappa material parameter; scalar or native broadcast shape.
-    /// @param[out] p_out_object Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_create_yeoh(const torchfea_handle_tensor *p_c1,
-                                                      const torchfea_handle_tensor *p_c2,
-                                                      const torchfea_handle_tensor *p_c3,
-                                                      const torchfea_handle_tensor *p_kappa,
-                                                      torchfea_handle_yeoh **p_out_object);
-
-    /// Releases a Yeoh handle; model registrations retain their own references.
-    ///
-    /// @param[in] p_object Owned Yeoh handle; NULL is allowed.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_destroy_yeoh(torchfea_handle_yeoh *p_object);
-
-    /// Retains the live c1 material parameter.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[out] p_out_tensor Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Yeoh_get_c1(const torchfea_handle_yeoh *p_object,
-                                                               torchfea_handle_tensor **p_out_tensor);
-
-    /// Stores a differentiable c1 material parameter.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[in] p_value Required live Tensor; storage and autograd history are retained.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Yeoh_set_c1(const torchfea_handle_yeoh *p_object,
-                                                               const torchfea_handle_tensor *p_value);
-
-    /// Retains the live c2 material parameter.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[out] p_out_tensor Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Yeoh_get_c2(const torchfea_handle_yeoh *p_object,
-                                                               torchfea_handle_tensor **p_out_tensor);
-
-    /// Stores a differentiable c2 material parameter.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[in] p_value Required live Tensor; storage and autograd history are retained.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Yeoh_set_c2(const torchfea_handle_yeoh *p_object,
-                                                               const torchfea_handle_tensor *p_value);
-
-    /// Retains the live c3 material parameter.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[out] p_out_tensor Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Yeoh_get_c3(const torchfea_handle_yeoh *p_object,
-                                                               torchfea_handle_tensor **p_out_tensor);
-
-    /// Stores a differentiable c3 material parameter.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[in] p_value Required live Tensor; storage and autograd history are retained.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Yeoh_set_c3(const torchfea_handle_yeoh *p_object,
-                                                               const torchfea_handle_tensor *p_value);
-
-    /// Retains the live kappa material parameter.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[out] p_out_tensor Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Yeoh_get_kappa(const torchfea_handle_yeoh *p_object,
-                                                                  torchfea_handle_tensor **p_out_tensor);
-
-    /// Stores a differentiable kappa material parameter.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[in] p_value Required live Tensor; storage and autograd history are retained.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Yeoh_set_kappa(const torchfea_handle_yeoh *p_object,
-                                                                  const torchfea_handle_tensor *p_value);
-
-    /// Creates a Gent object.
-    ///
-    /// @param[in] p_mu Live mu material parameter; scalar or native broadcast shape.
-    /// @param[in] p_Jm Live Jm material parameter; scalar or native broadcast shape.
-    /// @param[in] p_kappa Live kappa material parameter; scalar or native broadcast shape.
-    /// @param[out] p_out_object Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_create_gent(const torchfea_handle_tensor *p_mu,
-                                                      const torchfea_handle_tensor *p_Jm,
-                                                      const torchfea_handle_tensor *p_kappa,
-                                                      torchfea_handle_gent **p_out_object);
-
-    /// Releases a Gent handle; model registrations retain their own references.
-    ///
-    /// @param[in] p_object Owned Gent handle; NULL is allowed.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_destroy_gent(torchfea_handle_gent *p_object);
-
-    /// Retains the live mu material parameter.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[out] p_out_tensor Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Gent_get_mu(const torchfea_handle_gent *p_object,
-                                                               torchfea_handle_tensor **p_out_tensor);
-
-    /// Stores a differentiable mu material parameter.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[in] p_value Required live Tensor; storage and autograd history are retained.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Gent_set_mu(const torchfea_handle_gent *p_object,
-                                                               const torchfea_handle_tensor *p_value);
-
-    /// Retains the live Jm material parameter.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[out] p_out_tensor Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Gent_get_jm(const torchfea_handle_gent *p_object,
-                                                               torchfea_handle_tensor **p_out_tensor);
-
-    /// Stores a differentiable Jm material parameter.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[in] p_value Required live Tensor; storage and autograd history are retained.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Gent_set_jm(const torchfea_handle_gent *p_object,
-                                                               const torchfea_handle_tensor *p_value);
-
-    /// Retains the live kappa material parameter.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[out] p_out_tensor Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Gent_get_kappa(const torchfea_handle_gent *p_object,
-                                                                  torchfea_handle_tensor **p_out_tensor);
-
-    /// Stores a differentiable kappa material parameter.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[in] p_value Required live Tensor; storage and autograd history are retained.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Gent_set_kappa(const torchfea_handle_gent *p_object,
-                                                                  const torchfea_handle_tensor *p_value);
-
-    /// Creates a ArrudaBoyce object.
-    ///
-    /// @param[in] p_mu Live mu material parameter; scalar or native broadcast shape.
-    /// @param[in] p_N Live N material parameter; scalar or native broadcast shape.
-    /// @param[in] p_kappa Live kappa material parameter; scalar or native broadcast shape.
-    /// @param[out] p_out_object Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_create_arruda_boyce(const torchfea_handle_tensor *p_mu,
-                                                              const torchfea_handle_tensor *p_N,
-                                                              const torchfea_handle_tensor *p_kappa,
-                                                              torchfea_handle_arruda_boyce **p_out_object);
-
-    /// Releases a ArrudaBoyce handle; model registrations retain their own references.
-    ///
-    /// @param[in] p_object Owned ArrudaBoyce handle; NULL is allowed.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_destroy_arruda_boyce(torchfea_handle_arruda_boyce *p_object);
-
-    /// Retains the live mu material parameter.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[out] p_out_tensor Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_ArrudaBoyce_get_mu(
-        const torchfea_handle_arruda_boyce *p_object, torchfea_handle_tensor **p_out_tensor);
-
-    /// Stores a differentiable mu material parameter.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[in] p_value Required live Tensor; storage and autograd history are retained.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_ArrudaBoyce_set_mu(
-        const torchfea_handle_arruda_boyce *p_object, const torchfea_handle_tensor *p_value);
-
-    /// Retains the live N material parameter.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[out] p_out_tensor Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_ArrudaBoyce_get_n(
-        const torchfea_handle_arruda_boyce *p_object, torchfea_handle_tensor **p_out_tensor);
-
-    /// Stores a differentiable N material parameter.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[in] p_value Required live Tensor; storage and autograd history are retained.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_ArrudaBoyce_set_n(
-        const torchfea_handle_arruda_boyce *p_object, const torchfea_handle_tensor *p_value);
-
-    /// Retains the live kappa material parameter.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[out] p_out_tensor Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_ArrudaBoyce_get_kappa(
-        const torchfea_handle_arruda_boyce *p_object, torchfea_handle_tensor **p_out_tensor);
-
-    /// Stores a differentiable kappa material parameter.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[in] p_value Required live Tensor; storage and autograd history are retained.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_ArrudaBoyce_set_kappa(
-        const torchfea_handle_arruda_boyce *p_object, const torchfea_handle_tensor *p_value);
-
-    /// Creates a Ogden object.
-    ///
-    /// @param[in] p_mu Live mu material parameter; scalar or native broadcast shape.
-    /// @param[in] p_alpha Live alpha material parameter; scalar or native broadcast shape.
-    /// @param[in] p_kappa Live kappa material parameter; scalar or native broadcast shape.
-    /// @param[out] p_out_object Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_create_ogden(const torchfea_handle_tensor *p_mu,
-                                                       const torchfea_handle_tensor *p_alpha,
-                                                       const torchfea_handle_tensor *p_kappa,
-                                                       torchfea_handle_ogden **p_out_object);
-
-    /// Releases a Ogden handle; model registrations retain their own references.
-    ///
-    /// @param[in] p_object Owned Ogden handle; NULL is allowed.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_destroy_ogden(torchfea_handle_ogden *p_object);
-
-    /// Retains the live mu material parameter.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[out] p_out_tensor Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Ogden_get_mu(const torchfea_handle_ogden *p_object,
-                                                                torchfea_handle_tensor **p_out_tensor);
-
-    /// Stores a differentiable mu material parameter.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[in] p_value Required live Tensor; storage and autograd history are retained.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Ogden_set_mu(const torchfea_handle_ogden *p_object,
-                                                                const torchfea_handle_tensor *p_value);
-
-    /// Retains the live alpha material parameter.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[out] p_out_tensor Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Ogden_get_alpha(const torchfea_handle_ogden *p_object,
-                                                                   torchfea_handle_tensor **p_out_tensor);
-
-    /// Stores a differentiable alpha material parameter.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[in] p_value Required live Tensor; storage and autograd history are retained.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Ogden_set_alpha(const torchfea_handle_ogden *p_object,
-                                                                   const torchfea_handle_tensor *p_value);
-
-    /// Retains the live kappa material parameter.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[out] p_out_tensor Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Ogden_get_kappa(const torchfea_handle_ogden *p_object,
-                                                                   torchfea_handle_tensor **p_out_tensor);
-
-    /// Stores a differentiable kappa material parameter.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[in] p_value Required live Tensor; storage and autograd history are retained.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Ogden_set_kappa(const torchfea_handle_ogden *p_object,
-                                                                   const torchfea_handle_tensor *p_value);
-
-    /// Evaluates reference-volume strain energy density [quadrature_point, element].
-    ///
-    /// @param[in] p_material Required live model handle of the documented class.
-    /// @param[in] p_f Deformation gradient [quadrature_point, element, 3, 3].
-    /// @param[out] p_out_tensor Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_MaterialsBase_strain_energy_density_c3(
-        const torchfea_handle_materials_base *p_material,
-        const torchfea_handle_tensor *p_f,
-        torchfea_handle_tensor **p_out_tensor);
-
-    /// Evaluates native stress and consistent material tangent with the kernel index order.
-    ///
-    /// @param[in] p_material Required live model handle of the documented class.
-    /// @param[in] p_f Deformation gradient [quadrature_point, element, 3, 3].
-    /// @param[out] p_out_stress Required output; owned handle on success, NULL on failure.
-    /// @param[out] p_out_tangent Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_MaterialsBase_material_constitutive_c3(
-        const torchfea_handle_materials_base *p_material,
-        const torchfea_handle_tensor *p_f,
-        torchfea_handle_tensor **p_out_stress,
-        torchfea_handle_tensor **p_out_tangent);
-
-    /// Creates a BoundaryCondition object.
-    ///
-    /// @param[in] p_instance_name Instance name.
-    /// @param[in] p_node_set Part node set name.
-    /// @param[in] p_dofs Zero-based Cartesian component indices.
-    /// @param[in] p_dof_count Number of constrained components.
-    /// @param[out] p_out_object Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_create_boundary_condition(const char *p_instance_name,
-                                       const char *p_node_set,
-                                       const int64_t *p_dofs,
-                                       size_t p_dof_count,
-                                       torchfea_handle_boundary_condition **p_out_object);
-
-    /// Releases a BoundaryCondition handle; model registrations retain their own references.
-    ///
-    /// @param[in] p_object Owned BoundaryCondition handle; NULL is allowed.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_destroy_boundary_condition(torchfea_handle_boundary_condition *p_object);
-
-    /// Creates a BoundaryConditionRp object.
-    ///
-    /// @param[in] p_rp_name Reference point name.
-    /// @param[in] p_dofs Zero-based translation/rotation component indices, 0 through 5.
-    /// @param[in] p_dof_count Number of constrained components.
-    /// @param[out] p_out_object Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_create_boundary_condition_rp(const char *p_rp_name,
-                                          const int64_t *p_dofs,
-                                          size_t p_dof_count,
-                                          torchfea_handle_boundary_condition_rp **p_out_object);
-
-    /// Releases a BoundaryConditionRp handle; model registrations retain their own references.
-    ///
-    /// @param[in] p_object Owned BoundaryConditionRp handle; NULL is allowed.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_destroy_boundary_condition_rp(torchfea_handle_boundary_condition_rp *p_object);
-
-    /// Creates a Couple object.
-    ///
-    /// @param[in] p_instance_name Instance name.
-    /// @param[in] p_node_set Part node set name.
-    /// @param[in] p_rp_name Reference point name.
-    /// @param[out] p_out_object Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_create_couple(const char *p_instance_name,
-                                                        const char *p_node_set,
-                                                        const char *p_rp_name,
-                                                        torchfea_handle_couple **p_out_object);
-
-    /// Releases a Couple handle; model registrations retain their own references.
-    ///
-    /// @param[in] p_object Owned Couple handle; NULL is allowed.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_destroy_couple(torchfea_handle_couple *p_object);
-
-    /// Creates a Pressure object.
-    ///
-    /// @param[in] p_instance_name Loaded instance name.
-    /// @param[in] p_surface_set Part surface set name.
-    /// @param[in] p_pressure Follower pressure in force per deformed area.
-    /// @param[out] p_out_object Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_create_pressure(const char *p_instance_name,
-                                                          const char *p_surface_set,
-                                                          double p_pressure,
-                                                          torchfea_handle_pressure **p_out_object);
-
-    /// Releases a Pressure handle; model registrations retain their own references.
-    ///
-    /// @param[in] p_object Owned Pressure handle; NULL is allowed.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_destroy_pressure(torchfea_handle_pressure *p_object);
-
-    /// Creates a ConcentrateForce object.
-    ///
-    /// @param[in] p_rp_name Reference point name.
-    /// @param[in] p_force Three Cartesian force components; copied before return.
-    /// @param[out] p_out_object Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_create_concentrate_force(
-        const char *p_rp_name, const double *p_force, torchfea_handle_concentrate_force **p_out_object);
-
-    /// Releases a ConcentrateForce handle; model registrations retain their own references.
-    ///
-    /// @param[in] p_object Owned ConcentrateForce handle; NULL is allowed.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_destroy_concentrate_force(torchfea_handle_concentrate_force *p_object);
-
-    /// Creates a Moment object.
-    ///
-    /// @param[in] p_rp_name Reference point name.
-    /// @param[in] p_moment Three Cartesian moment components; copied before return.
-    /// @param[out] p_out_object Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_create_moment(const char *p_rp_name,
-                                                        const double *p_moment,
-                                                        torchfea_handle_moment **p_out_object);
-
-    /// Releases a Moment handle; model registrations retain their own references.
-    ///
-    /// @param[in] p_object Owned Moment handle; NULL is allowed.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_destroy_moment(torchfea_handle_moment *p_object);
-
-    /// Creates a BodyForce object.
-    ///
-    /// @param[in] p_instance_name Instance name.
-    /// @param[in] p_element_name Element block name.
-    /// @param[in] p_force_density Three force components per unit reference volume.
-    /// @param[out] p_out_object Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_create_body_force(const char *p_instance_name,
-                                                            const char *p_element_name,
-                                                            const double *p_force_density,
-                                                            torchfea_handle_body_force **p_out_object);
-
-    /// Releases a BodyForce handle; model registrations retain their own references.
-    ///
-    /// @param[in] p_object Owned BodyForce handle; NULL is allowed.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_destroy_body_force(torchfea_handle_body_force *p_object);
-
-    /// Creates a PenaltyDof object.
-    ///
-    /// @param[in] p_object_name Instance or reference point name.
-    /// @param[in] p_dof Zero-based penalized coordinate.
-    /// @param[in] p_target Target coordinate.
-    /// @param[in] p_stiffness Penalty stiffness.
-    /// @param[in] p_object_type Registry selector, or NULL for auto.
-    /// @param[out] p_out_object Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_create_penalty_dof(const char *p_object_name,
-                                                             int64_t p_dof,
-                                                             double p_target,
-                                                             double p_stiffness,
-                                                             const char *p_object_type,
-                                                             torchfea_handle_penalty_dof **p_out_object);
-
-    /// Releases a PenaltyDof handle; model registrations retain their own references.
-    ///
-    /// @param[in] p_object Owned PenaltyDof handle; NULL is allowed.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_destroy_penalty_dof(torchfea_handle_penalty_dof *p_object);
-
-    /// Creates a SpringRpRp object.
-    ///
-    /// @param[in] p_rp_name1 First reference point name.
-    /// @param[in] p_rp_name2 Second reference point name.
-    /// @param[in] p_stiffness Axial stiffness.
-    /// @param[in] p_rest_length Optional unstretched length; NULL uses initial separation.
-    /// @param[out] p_out_object Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_create_spring_rp_rp(const char *p_rp_name1,
-                                                              const char *p_rp_name2,
-                                                              double p_stiffness,
-                                                              const double *p_rest_length,
-                                                              torchfea_handle_spring_rp_rp **p_out_object);
-
-    /// Releases a SpringRpRp handle; model registrations retain their own references.
-    ///
-    /// @param[in] p_object Owned SpringRpRp handle; NULL is allowed.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_destroy_spring_rp_rp(torchfea_handle_spring_rp_rp *p_object);
-
-    /// Creates a SpringRpPoint object.
-    ///
-    /// @param[in] p_rp_name Moving reference point name.
-    /// @param[in] p_point Fixed Cartesian point [3].
-    /// @param[in] p_stiffness Axial stiffness.
-    /// @param[in] p_rest_length Optional unstretched length; NULL uses initial separation.
-    /// @param[out] p_out_object Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_create_spring_rp_point(const char *p_rp_name,
-                                    const double *p_point,
-                                    double p_stiffness,
-                                    const double *p_rest_length,
-                                    torchfea_handle_spring_rp_point **p_out_object);
-
-    /// Releases a SpringRpPoint handle; model registrations retain their own references.
-    ///
-    /// @param[in] p_object Owned SpringRpPoint handle; NULL is allowed.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_destroy_spring_rp_point(torchfea_handle_spring_rp_point *p_object);
-
-    /// Creates a SphericalJoint object.
-    ///
-    /// @param[in] p_rp_name1 First reference point name.
-    /// @param[in] p_rp_name2 Second reference point name.
-    /// @param[in] p_connection_point Initial global anchor [3].
-    /// @param[in] p_stiffness Finite positive penalty stiffness.
-    /// @param[out] p_out_object Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_create_spherical_joint(const char *p_rp_name1,
-                                    const char *p_rp_name2,
-                                    const torchfea_handle_tensor *p_connection_point,
-                                    double p_stiffness,
-                                    torchfea_handle_spherical_joint **p_out_object);
-
-    /// Releases a SphericalJoint handle; model registrations retain their own references.
-    ///
-    /// @param[in] p_object Owned SphericalJoint handle; NULL is allowed.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_destroy_spherical_joint(torchfea_handle_spherical_joint *p_object);
-
-    /// Creates a SingleDoFJoint object.
-    ///
-    /// @param[in] p_rp_name1 First reference point name.
-    /// @param[in] p_rp_name2 Second reference point name.
-    /// @param[in] p_connection_point Initial global anchor [3].
-    /// @param[in] p_free_direction Allowed translation/rotation direction [6].
-    /// @param[in] p_stiffness Finite positive penalty stiffness.
-    /// @param[out] p_out_object Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_create_single_dof_joint(const char *p_rp_name1,
-                                     const char *p_rp_name2,
-                                     const torchfea_handle_tensor *p_connection_point,
-                                     const torchfea_handle_tensor *p_free_direction,
-                                     double p_stiffness,
-                                     torchfea_handle_single_dof_joint **p_out_object);
-
-    /// Releases a SingleDoFJoint handle; model registrations retain their own references.
-    ///
-    /// @param[in] p_object Owned SingleDoFJoint handle; NULL is allowed.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_destroy_single_dof_joint(torchfea_handle_single_dof_joint *p_object);
-
-    /// Initializes Contact settings.
-    ///
-    /// @param[out] p_out_options Required settings output, initialized to native defaults.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_options_contact_default(torchfea_options_contact *p_out_options);
-
-    /// Creates a Contact load.
-    ///
-    /// @param[in] p_instance_name1 First instance name.
-    /// @param[in] p_surface_name1 First surface set name.
-    /// @param[in] p_instance_name2 Second instance name.
-    /// @param[in] p_surface_name2 Second surface set name.
-    /// @param[in] p_options Optional initialized settings; NULL selects native defaults.
-    /// @param[out] p_out_object Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_create_contact(const char *p_instance_name1,
-                                                         const char *p_surface_name1,
-                                                         const char *p_instance_name2,
-                                                         const char *p_surface_name2,
-                                                         const torchfea_options_contact *p_options,
-                                                         torchfea_handle_contact **p_out_object);
-
-    /// Releases a Contact handle.
-    ///
-    /// @param[in] p_object Owned contact handle; NULL allowed.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_destroy_contact(torchfea_handle_contact *p_object);
-
-    /// Initializes ContactSelf settings.
-    ///
-    /// @param[out] p_out_options Required settings output, initialized to native defaults.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_options_contact_self_default(torchfea_options_contact *p_out_options);
-
-    /// Creates a ContactSelf load.
-    ///
-    /// @param[in] p_instance_name1 First instance name.
-    /// @param[in] p_surface_name1 First surface set name.
-    /// @param[in] p_options Optional initialized settings; NULL selects native defaults.
-    /// @param[out] p_out_object Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_create_contact_self(const char *p_instance_name1,
-                                                              const char *p_surface_name1,
-                                                              const torchfea_options_contact *p_options,
-                                                              torchfea_handle_contact_self **p_out_object);
-
-    /// Releases a ContactSelf handle.
-    ///
-    /// @param[in] p_object Owned contact handle; NULL allowed.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_destroy_contact_self(torchfea_handle_contact_self *p_object);
-
-    /// Retains the live penalty_distance_f contact parameter.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[out] p_out_tensor Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_ContactBase_get_penalty_distance_f(
-        const torchfea_handle_contact_base *p_object, torchfea_handle_tensor **p_out_tensor);
-
-    /// Updates the differentiable penalty_distance_f contact parameter.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[in] p_value Required live Tensor; storage and autograd history are retained.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_ContactBase_set_penalty_distance_f(
-        const torchfea_handle_contact_base *p_object, const torchfea_handle_tensor *p_value);
-
-    /// Retains the live penalty_factor_f contact parameter.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[out] p_out_tensor Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_ContactBase_get_penalty_factor_f(
-        const torchfea_handle_contact_base *p_object, torchfea_handle_tensor **p_out_tensor);
-
-    /// Updates the differentiable penalty_factor_f contact parameter.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[in] p_value Required live Tensor; storage and autograd history are retained.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_ContactBase_set_penalty_factor_f(
-        const torchfea_handle_contact_base *p_object, const torchfea_handle_tensor *p_value);
-
-    /// Retains the live penalty_start_g contact parameter.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[out] p_out_tensor Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_ContactBase_get_penalty_start_g(
-        const torchfea_handle_contact_base *p_object, torchfea_handle_tensor **p_out_tensor);
-
-    /// Updates the differentiable penalty_start_g contact parameter.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[in] p_value Required live Tensor; storage and autograd history are retained.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_ContactBase_set_penalty_start_g(
-        const torchfea_handle_contact_base *p_object, const torchfea_handle_tensor *p_value);
-
-    /// Retains the live penalty_end_g contact parameter.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[out] p_out_tensor Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_ContactBase_get_penalty_end_g(
-        const torchfea_handle_contact_base *p_object, torchfea_handle_tensor **p_out_tensor);
-
-    /// Updates the differentiable penalty_end_g contact parameter.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[in] p_value Required live Tensor; storage and autograd history are retained.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_ContactBase_set_penalty_end_g(
-        const torchfea_handle_contact_base *p_object, const torchfea_handle_tensor *p_value);
-
-    /// Retains the live penalty_threshold_h contact parameter.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[out] p_out_tensor Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_ContactBase_get_penalty_threshold_h(
-        const torchfea_handle_contact_base *p_object, torchfea_handle_tensor **p_out_tensor);
-
-    /// Updates the differentiable penalty_threshold_h contact parameter.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[in] p_value Required live Tensor; storage and autograd history are retained.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_ContactBase_set_penalty_threshold_h(
-        const torchfea_handle_contact_base *p_object, const torchfea_handle_tensor *p_value);
-
-    /// Retains the live penalty_ratio_h contact parameter.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[out] p_out_tensor Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_ContactBase_get_penalty_ratio_h(
-        const torchfea_handle_contact_base *p_object, torchfea_handle_tensor **p_out_tensor);
-
-    /// Updates the differentiable penalty_ratio_h contact parameter.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[in] p_value Required live Tensor; storage and autograd history are retained.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_ContactBase_set_penalty_ratio_h(
-        const torchfea_handle_contact_base *p_object, const torchfea_handle_tensor *p_value);
-
-    /// Sets the continuation factor of a continuous load.
-    ///
-    /// @param[in] p_object Required live model handle of the documented class.
-    /// @param[in] p_factor Load continuation multiplier.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_ContinuousLoad_set_continuation_factor(
-        const torchfea_handle_continuous_load *p_object, double p_factor);
-
-    /// Creates a T3 surface block.
-    ///
-    /// @param[in] p_connectivity Zero-based node rows [face, local_node], int64.
-    /// @param[out] p_out_surface Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_create_t3(const torchfea_handle_tensor *p_connectivity,
-                                                    torchfea_handle_t3 **p_out_surface);
-
-    /// Releases a T3 surface handle.
-    ///
-    /// @param[in] p_surface Owned surface handle; NULL allowed.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_destroy_t3(torchfea_handle_t3 *p_surface);
-
-    /// Creates a T6 surface block.
-    ///
-    /// @param[in] p_connectivity Zero-based node rows [face, local_node], int64.
-    /// @param[out] p_out_surface Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_create_t6(const torchfea_handle_tensor *p_connectivity,
-                                                    torchfea_handle_t6 **p_out_surface);
-
-    /// Releases a T6 surface handle.
-    ///
-    /// @param[in] p_surface Owned surface handle; NULL allowed.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_destroy_t6(torchfea_handle_t6 *p_surface);
-
-    /// Creates a Q4 surface block.
-    ///
-    /// @param[in] p_connectivity Zero-based node rows [face, local_node], int64.
-    /// @param[out] p_out_surface Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_create_q4(const torchfea_handle_tensor *p_connectivity,
-                                                    torchfea_handle_q4 **p_out_surface);
-
-    /// Releases a Q4 surface handle.
-    ///
-    /// @param[in] p_surface Owned surface handle; NULL allowed.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_destroy_q4(torchfea_handle_q4 *p_surface);
-
-    /// Creates a Q8 surface block.
-    ///
-    /// @param[in] p_connectivity Zero-based node rows [face, local_node], int64.
-    /// @param[out] p_out_surface Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_create_q8(const torchfea_handle_tensor *p_connectivity,
-                                                    torchfea_handle_q8 **p_out_surface);
-
-    /// Releases a Q8 surface handle.
-    ///
-    /// @param[in] p_surface Owned surface handle; NULL allowed.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_destroy_q8(torchfea_handle_q8 *p_surface);
-
-    /// Binds surface interpolation to the part node coordinates.
-    ///
-    /// @param[in] p_surface Live surface block.
-    /// @param[in] p_part Required live model handle of the documented class.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_BaseSurface_initialize(
-        const torchfea_handle_base_surface *p_surface, const torchfea_handle_part *p_part);
-
-    /// Evaluates gaussian points position at surface quadrature points.
-    ///
-    /// @param[in] p_surface Initialized surface block.
-    /// @param[in] p_nodes Reference or deformed nodal positions [node, xyz].
-    /// @param[out] p_out_tensor Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_function_BaseSurface_gaussian_points_position(const torchfea_handle_base_surface *p_surface,
-                                                           const torchfea_handle_tensor *p_nodes,
-                                                           torchfea_handle_tensor **p_out_tensor);
-
-    /// Evaluates get gaussian normal at surface quadrature points.
-    ///
-    /// @param[in] p_surface Initialized surface block.
-    /// @param[in] p_nodes Reference or deformed nodal positions [node, xyz].
-    /// @param[out] p_out_tensor Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_function_BaseSurface_get_gaussian_normal(const torchfea_handle_base_surface *p_surface,
-                                                      const torchfea_handle_tensor *p_nodes,
-                                                      torchfea_handle_tensor **p_out_tensor);
-
-    /// Returns trimesh node indices.
-    ///
-    /// @param[in] p_surface Live surface block.
-    /// @param[out] p_out_tensor Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_BaseSurface_trimesh(
-        const torchfea_handle_base_surface *p_surface, torchfea_handle_tensor **p_out_tensor);
-
-    /// Returns surf elems circ node indices.
-    ///
-    /// @param[in] p_surface Live surface block.
-    /// @param[out] p_out_tensor Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_BaseSurface_surf_elems_circ(
-        const torchfea_handle_base_surface *p_surface, torchfea_handle_tensor **p_out_tensor);
-
-    /// Evaluates shape values and first/second local-coordinate derivatives.
-    ///
-    /// @param[in] p_surface Initialized surface block.
-    /// @param[in] p_coordinates Local coordinates with last axis of length two.
-    /// @param[out] p_out_shape Required output; owned handle on success, NULL on failure.
-    /// @param[out] p_out_gradient Required output; owned handle on success, NULL on failure.
-    /// @param[out] p_out_hessian Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_function_BaseSurface_evaluate_shape_functions(const torchfea_handle_base_surface *p_surface,
-                                                           const torchfea_handle_tensor *p_coordinates,
-                                                           torchfea_handle_tensor **p_out_shape,
-                                                           torchfea_handle_tensor **p_out_gradient,
-                                                           torchfea_handle_tensor **p_out_hessian);
-
-    /// Reads an Abaqus input file into a new INP model.
-    ///
-    /// @param[in] p_path Required UTF-8 source file path.
-    /// @param[out] p_out_inp Owned INP handle on success, NULL on failure.
-    /// @return Status of the file read and parse.
-    TORCHFEA_API torchfea_status torchfea_function_FeaInp_from_inp(const char *p_path,
-                                                                   torchfea_handle_fea_inp **p_out_inp);
-
-    /// Writes the model to an Abaqus input file.
-    ///
-    /// @param[in] p_inp Live INP model.
-    /// @param[in] p_path Required UTF-8 destination file path.
-    /// @return Status of the file write.
-    TORCHFEA_API torchfea_status torchfea_function_FeaInp_to_inp(const torchfea_handle_fea_inp *p_inp,
-                                                                 const char *p_path);
-
-    /// Imports INP solid parts into a native controller.
-    ///
-    /// @param[in] p_inp Live parsed solid-mesh INP model.
-    /// @param[in] p_create_instances Create identity-transform instances for imported parts.
-    /// @param[out] p_out_object Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_function_FeaInp_to_controller(const torchfea_handle_fea_inp *p_inp,
-                                            int p_create_instances,
-                                            torchfea_handle_fea_controller **p_out_object);
-
-    /// Creates an editable static INP job from a native controller.
-    ///
-    /// @param[in] p_controller Required live model handle of the documented class.
-    /// @param[in] p_native_interactions Allow ideal connector mappings for penalty joints.
-    /// @param[out] p_out_inp Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_function_FeaInp_from_controller(const torchfea_handle_fea_controller *p_controller,
-                                              int p_native_interactions,
-                                              torchfea_handle_fea_inp **p_out_inp);
-
-    /// Initializes static solver options.
-    ///
-    /// @param[out] p_out_options Required native-default settings output.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_options_static_default(torchfea_options_static *p_out_options);
-
-    /// Creates a static Newton solver.
-    ///
-    /// @param[in] p_options Initialized settings, or NULL for native defaults.
-    /// @param[out] p_out_object Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_create_static_implicit_solver(
-        const torchfea_options_static *p_options, torchfea_handle_static_implicit_solver **p_out_object);
-
-    /// Releases a static solver handle.
-    ///
-    /// @param[in] p_solver Owned static solver; NULL allowed.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_destroy_static_implicit_solver(torchfea_handle_static_implicit_solver *p_solver);
-
-    /// Binds a previously initialized assembly and creates fresh initial solver coordinates.
-    ///
-    /// @param[in] p_solver Required live model handle of the documented class.
-    /// @param[in] p_assembly Required live model handle of the documented class.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_StaticImplicitSolver_initialize(
-        const torchfea_handle_static_implicit_solver *p_solver, const torchfea_handle_assembly *p_assembly);
-
-    /// Returns the actual backend used by the most recent Newton linear solve, or not_run.
-    ///
-    /// @param[in] p_solver Required live static solver.
-    /// @param[out] p_buffer UTF-8 buffer, or NULL for a length query.
-    /// @param[in] p_capacity Buffer capacity in bytes.
-    /// @param[out] p_required Required capacity including the terminator.
-    /// @return TORCHFEA_OK on success, otherwise a translated error status.
-    TORCHFEA_API torchfea_status torchfea_function_StaticImplicitSolver_get_linear_solver_backend(
-        const torchfea_handle_static_implicit_solver *p_solver, char *p_buffer,
-        size_t p_capacity, size_t *p_required);
-
-    /// Solves using an initialized assembly; controller.solve also assigns model hashes.
-    ///
-    /// Inspect StaticResult_get_converged() even when this call returns TORCHFEA_OK.
-    ///
-    /// @param[in] p_solver Required live model handle of the documented class.
-    /// @param[in] p_gc0 Optional reduced coordinates; NULL projects retained solver RGC through current
-    /// masks.
-    /// @param[in] p_need_jacobian Compute load Jacobians when nonzero.
-    /// @param[out] p_out_result Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_function_StaticImplicitSolver_solve(const torchfea_handle_static_implicit_solver *p_solver,
-                                                 const torchfea_handle_tensor *p_gc0,
-                                                 int p_need_jacobian,
-                                                 torchfea_handle_static_result **p_out_result);
-
-    /// Loads a static result without restoring transient sparse factors.
-    ///
-    /// @param[in] p_path Required UTF-8 NPZ path.
-    /// @param[out] p_out_result Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_function_StaticResult_load(const char *p_path, torchfea_handle_static_result **p_out_result);
-
-    /// Saves a static result archive.
-    ///
-    /// @param[in] p_result Live static result with a model hash.
-    /// @param[in] p_path Required UTF-8 NPZ output path.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_function_StaticResult_save(const torchfea_handle_static_result *p_result, const char *p_path);
-
-    /// Retains reduced equilibrium coordinates [n_free].
-    ///
-    /// @param[in] p_result Live static result.
-    /// @param[out] p_out_tensor Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_StaticResult_get_gc(
-        const torchfea_handle_static_result *p_result, torchfea_handle_tensor **p_out_tensor);
-
-    /// Replaces result coordinates and invalidates stored tangent factors.
-    ///
-    /// @param[in] p_result Live static result.
-    /// @param[in] p_gc Replacement coordinates [n_free], retaining graph and storage.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_StaticResult_set_gc(
-        const torchfea_handle_static_result *p_result, const torchfea_handle_tensor *p_gc);
-
-    /// Reports static convergence.
-    ///
-    /// @param[in] p_result Live static result.
-    /// @param[out] p_out_converged One if the requested final load was reached; zero otherwise.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_StaticResult_get_converged(
-        const torchfea_handle_static_result *p_result, int *p_out_converged);
-
-    /// Copies a result work condition while retaining its Tensor graphs.
-    ///
-    /// @param[in] p_result Live static result.
-    /// @param[out] p_out_object Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_StaticResult_get_work_conditions(
-        const torchfea_handle_static_result *p_result, torchfea_handle_work_condition **p_out_object);
-
-    /// Copies the result model hash, or an empty string if absent.
-    ///
-    /// @param[in] p_result Live static result.
-    /// @param[out] p_buffer Caller buffer, or NULL with zero capacity to query size.
-    /// @param[in] p_capacity Buffer capacity in bytes.
-    /// @param[out] p_required Required capacity including NUL, also reported for small buffers.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_StaticResult_get_model_hash(
-        const torchfea_handle_static_result *p_result, char *p_buffer, size_t p_capacity, size_t *p_required);
-
-    /// Retains a displacement/load Jacobian [n_free, load_parameter_count].
-    ///
-    /// @param[in] p_result Live static result with computed Jacobians.
-    /// @param[in] p_load_name Load registry name.
-    /// @param[out] p_out_tensor Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_function_StaticResult_get_jacobian(const torchfea_handle_static_result *p_result,
-                                                const char *p_load_name,
-                                                torchfea_handle_tensor **p_out_tensor);
-
-    /// Releases cached stiffness and direct factors.
-    ///
-    /// @param[in] p_result Live result.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_function_StaticResult_remove_stored_factorization(const torchfea_handle_static_result *p_result);
-
-    /// Computes equilibrium displacement derivatives with respect to load parameters.
-    ///
-    /// Temporarily substituted load parameters are restored so caller-owned upstream
-    /// Tensor graphs remain available after this call.
-    ///
-    /// @param[in] p_solver Required live model handle of the documented class.
-    /// @param[in] p_result Equilibrium state; Jacobians are stored on this result.
-    /// @param[in] p_load_names Ordered load names; NULL with zero count selects all loads.
-    /// @param[in] p_load_count Number of names, or zero for all loads.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_StaticImplicitSolver_get_jacobian(
-        const torchfea_handle_static_implicit_solver *p_solver,
-        const torchfea_handle_static_result *p_result,
-        const char *const *p_load_names,
-        size_t p_load_count);
-
-    /// Computes the native displacement adjoint sensitivity.
-    ///
-    /// The returned detached gradient has the design shape. An independent AD engine
-    /// can use it as a VJP seed for its own upstream graph.
-    ///
-    /// @param[in] p_solver Required live model handle of the documented class.
-    /// @param[in] p_result Equilibrium result; native sensitivity cleanup clears its factors and local graph.
-    /// @param[in] p_design_vars Design values; the kernel constructs a local differentiation leaf.
-    /// @param[in] p_apply Required callback mapping the local leaf to the assembly.
-    /// @param[in] p_objective Required scalar objective callback; receives one borrowed result.
-    /// @param[in] p_user_data Optional synchronous callback context; never retained or freed.
-    /// @param[out] p_out_gradient Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_StaticImplicitSolver_get_sensitivity(
-        const torchfea_handle_static_implicit_solver *p_solver,
-        const torchfea_handle_static_result *p_result,
-        const torchfea_handle_tensor *p_design_vars,
-        torchfea_apply_callback p_apply,
-        torchfea_objective_callback p_objective,
-        void *p_user_data,
-        torchfea_handle_tensor **p_out_gradient);
-
-    /// Computes the native single-state displacement/Jacobian adjoint sensitivity.
-    ///
-    /// @param[in] p_solver Required live model handle of the documented class.
-    /// @param[in] p_result Equilibrium result; native sensitivity cleanup clears its factors and local graph.
-    /// @param[in] p_design_vars Design values; the kernel constructs a local differentiation leaf.
-    /// @param[in] p_load_names Ordered names selecting load Jacobian columns; NULL for an empty list.
-    /// @param[in] p_load_count Number of selected names.
-    /// @param[in] p_apply Required callback mapping the local leaf to the assembly.
-    /// @param[in] p_objective Required scalar objective callback; receives one borrowed result.
-    /// @param[in] p_user_data Optional synchronous callback context; never retained or freed.
-    /// @param[out] p_out_gradient Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_StaticImplicitSolver_get_jacobian_sensitivity(
-        const torchfea_handle_static_implicit_solver *p_solver,
-        const torchfea_handle_static_result *p_result,
-        const torchfea_handle_tensor *p_design_vars,
-        const char *const *p_load_names,
-        size_t p_load_count,
-        torchfea_apply_callback p_apply,
-        torchfea_objective_callback p_objective,
-        void *p_user_data,
-        torchfea_handle_tensor **p_out_gradient);
-
-    /// Computes a combined objective sensitivity over multiple work conditions.
-    ///
-    /// Callbacks that change load parameters run against each state work condition.
-    /// The objective receives all states in the same order as p_results.
-    ///
-    /// @param[in] p_solver Required live model handle of the documented class.
-    /// @param[in] p_results Ordered distinct equilibrium result handles.
-    /// @param[in] p_result_count Positive number of equilibrium states.
-    /// @param[in] p_design_vars Required live Tensor; storage and autograd history are retained.
-    /// @param[in] p_load_names Ordered names selecting load Jacobian columns; NULL for an empty list.
-    /// @param[in] p_load_count Number of selected names.
-    /// @param[in] p_apply Required callback mapping the local leaf to the assembly.
-    /// @param[in] p_objective Required scalar objective callback; receives one borrowed result.
-    /// @param[in] p_user_data Optional synchronous callback context; never retained or freed.
-    /// @param[out] p_out_gradient Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_StaticImplicitSolver_get_jacobian_sensitivity_multistep(
-        const torchfea_handle_static_implicit_solver *p_solver,
-        const torchfea_handle_static_result *const *p_results,
-        size_t p_result_count,
-        const torchfea_handle_tensor *p_design_vars,
-        const char *const *p_load_names,
-        size_t p_load_count,
-        torchfea_apply_callback p_apply,
-        torchfea_objective_callback p_objective,
-        void *p_user_data,
-        torchfea_handle_tensor **p_out_gradient);
-
-    /// Prepares a coordinate leaf for a caller-built objective and first-order implicit VJP.
-    ///
-    /// @param[in] p_result Equilibrium result whose coordinates will become a fresh local leaf.
-    /// @param[out] p_out_tensor Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_StaticResult_prepare_autograd(
-        const torchfea_handle_static_result *p_result, torchfea_handle_tensor **p_out_tensor);
-
-    /// Computes first-order implicit gradients through live caller Tensor graphs.
-    ///
-    /// Preserves caller upstream graphs by never recursively detaching model objects.
-    /// The objective must use the current prepared GC and the result work condition.
-    /// The returned detached gradients include explicit design terms and implicit
-    /// equilibrium terms. This operation is not a higher-order differentiable solve.
-    ///
-    /// @param[in] p_solver Required live model handle of the documented class.
-    /// @param[in] p_result Equilibrium result prepared with StaticResult_prepare_autograd().
-    /// @param[in] p_objective Scalar caller objective built from the prepared GC and live boundary
-    /// parameters.
-    /// @param[in] p_inputs Live differentiable boundary tensors or original upstream variables.
-    /// @param[in] p_input_count Positive number of gradient targets.
-    /// @param[in] p_retain_graph Retain the caller objective/residual graph for another VJP.
-    /// @param[in] p_derivative_order Must be 1; other orders explicitly return TORCHFEA_UNSUPPORTED.
-    /// @param[out] p_out_gradients Required array of input_count slots; owned gradients on success, all NULL
-    /// on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_function_StaticImplicitSolver_get_vjp(const torchfea_handle_static_implicit_solver *p_solver,
-                                                   const torchfea_handle_static_result *p_result,
-                                                   const torchfea_handle_tensor *p_objective,
-                                                   const torchfea_handle_tensor *const *p_inputs,
-                                                   size_t p_input_count,
-                                                   int p_retain_graph,
-                                                   unsigned int p_derivative_order,
-                                                   torchfea_handle_tensor **p_out_gradients);
-
-    /// Creates a sparse solver, summing duplicate entries.
-    ///
-    /// @param[in] p_indices Int64 COO row and column indices [2, nnz].
-    /// @param[in] p_values Matrix coefficients [nnz].
-    /// @param[in] p_size Square system row count.
-    /// @param[in] p_backend auto, pardiso, scipy or cg; NULL selects auto.
-    /// @param[out] p_out_solver Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_function_SparseSolver_from_coo(const torchfea_handle_tensor *p_indices,
-                                            const torchfea_handle_tensor *p_values,
-                                            int64_t p_size,
-                                            const char *p_backend,
-                                            torchfea_handle_sparse_solver **p_out_solver);
-
-    /// Prepares reusable direct factors.
-    ///
-    /// @param[in] p_solver Live sparse solver.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_function_SparseSolver_factorize(const torchfea_handle_sparse_solver *p_solver);
-
-    /// Returns the configured backend before factorization and actual backend afterwards.
-    ///
-    /// @param[in] p_solver Required live sparse solver.
-    /// @param[out] p_buffer UTF-8 buffer, or NULL for a length query.
-    /// @param[in] p_capacity Buffer capacity in bytes.
-    /// @param[out] p_required Required capacity including the terminator.
-    /// @return TORCHFEA_OK on success, otherwise a translated error status.
-    TORCHFEA_API torchfea_status torchfea_function_SparseSolver_get_backend(
-        const torchfea_handle_sparse_solver *p_solver, char *p_buffer, size_t p_capacity, size_t *p_required);
-
-    /// Reports the MKL runtime path or the paths and loader errors from discovery.
-    ///
-    /// @param[out] p_buffer UTF-8 buffer, or NULL for a length query.
-    /// @param[in] p_capacity Buffer capacity in bytes.
-    /// @param[out] p_required Required capacity including the terminator.
-    /// @return TORCHFEA_OK on success, otherwise a translated error status.
-    TORCHFEA_API torchfea_status torchfea_function_SparseSolver_pardiso_diagnostic(
-        char *p_buffer, size_t p_capacity, size_t *p_required);
-
-    /// Solves a vector or column batch, preserving RHS dtype/device for floating inputs.
-    ///
-    /// @param[in] p_solver Live sparse solver.
-    /// @param[in] p_rhs Vector [size] or multiple right-hand sides [size, column].
-    /// @param[in] p_initial Optional initial CG solution; NULL selects zero.
-    /// @param[in] p_tolerance CG squared relative residual tolerance; ignored for direct solves.
-    /// @param[in] p_maximum_iteration CG iteration limit; ignored for direct solves.
-    /// @param[out] p_out_tensor Required output; owned handle on success, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_function_SparseSolver_solve(const torchfea_handle_sparse_solver *p_solver,
-                                         const torchfea_handle_tensor *p_rhs,
-                                         const torchfea_handle_tensor *p_initial,
-                                         double p_tolerance,
-                                         int64_t p_maximum_iteration,
-                                         torchfea_handle_tensor **p_out_tensor);
-
-    /// Counts the redundant-coordinate blocks in assembly order.
-    ///
-    /// @param[in] p_assembly Initialized Assembly handle.
-    /// @param[out] p_out_count Required count of full-coordinate blocks, zero on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_function_Assembly_get_rgc_count(const torchfea_handle_assembly *p_assembly, size_t *p_out_count);
-
-    /// Reconstructs nodal/reference-point coordinates in dependency order.
-    ///
-    /// @param[in] p_assembly Initialized Assembly handle.
-    /// @param[in] p_gc Reduced coordinates [n_free], in assembly dtype/device.
-    /// @param[in] p_block_count Output slot count; must equal Assembly_get_rgc_count().
-    /// @param[out] p_out_blocks Required block_count slots; owned full-coordinate tensors on success, all
-    /// NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_function_Assembly_gc_to_rgc(const torchfea_handle_assembly *p_assembly,
-                                         const torchfea_handle_tensor *p_gc,
-                                         size_t p_block_count,
-                                         torchfea_handle_tensor **p_out_blocks);
-
-    /// Packs the free coordinates from full coordinate blocks.
-    ///
-    /// @param[in] p_assembly Initialized Assembly handle.
-    /// @param[in] p_blocks Borrowed full-coordinate Tensors in assembly order.
-    /// @param[in] p_block_count Number of blocks; must match the initialized assembly.
-    /// @param[out] p_out_tensor Required owned reduced Tensor output, NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_function_Assembly_rgc_to_gc(const torchfea_handle_assembly *p_assembly,
-                                         const torchfea_handle_tensor *const *p_blocks,
-                                         size_t p_block_count,
-                                         torchfea_handle_tensor **p_out_tensor);
-
-    /// Reports the object coordinate rgc index.
-    ///
-    /// @param[in] p_object Initialized instance, reference point, load, constraint or boundary.
-    /// @param[out] p_out_index Required block index or flattened offset; -1 denotes uninitialized, zero on
-    /// failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_function_BaseObj_get_rgc_index(const torchfea_handle_base_obj *p_object, int64_t *p_out_index);
-
-    /// Reports the object coordinate index start.
-    ///
-    /// @param[in] p_object Initialized instance, reference point, load, constraint or boundary.
-    /// @param[out] p_out_index Required block index or flattened offset; -1 denotes uninitialized, zero on
-    /// failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_function_BaseObj_get_index_start(const torchfea_handle_base_obj *p_object, int64_t *p_out_index);
-
-    /// Counts initialized blocks in a named surface selection.
-    ///
-    /// @param[in] p_part Initialized Part handle.
-    /// @param[in] p_name Named surface set.
-    /// @param[out] p_out_count Number of initialized surface blocks, zero if missing or on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Part_get_surface_count(const torchfea_handle_part *p_part,
-                                                                          const char *p_name,
-                                                                          size_t *p_out_count);
-
-    /// Retains a surface block, including its managed node reference.
-    ///
-    /// @param[in] p_part Initialized Part handle.
-    /// @param[in] p_name Named surface set.
-    /// @param[in] p_index Zero-based surface block index.
-    /// @param[out] p_out_surface Required retained initialized surface output; NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_function_Part_get_surface(const torchfea_handle_part *p_part,
-                                       const char *p_name,
-                                       size_t p_index,
-                                       torchfea_handle_base_surface **p_out_surface);
-
-    /// Reports the recorded solver duration.
-    ///
-    /// @param[in] p_result Live static result.
-    /// @param[out] p_out_seconds Elapsed solver time in seconds, zero on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with torchfea_function_Runtime_get_last_error()
-    /// diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_StaticResult_get_total_time(
-        const torchfea_handle_static_result *p_result, double *p_out_seconds);
-
-    /// Reports the number of registered element entries.
-    ///
-    /// @param[in] p_part Required live part.
-    /// @param[out] p_out_count Required output; registered element count, or zero on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with thread-local diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Part_get_element_count(const torchfea_handle_part *p_part,
-                                                                          size_t *p_out_count);
-
-    /// Copies a registered element name in registration order.
-    ///
-    /// @param[in] p_part Required live part.
-    /// @param[in] p_index Zero-based index in registration order.
-    /// @param[out] p_buffer UTF-8 destination; NULL with zero capacity queries the required size.
-    /// @param[in] p_capacity Destination capacity in bytes.
-    /// @param[out] p_required Required byte count including NUL.
-    /// @return TORCHFEA_OK on success; otherwise a status with thread-local diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Part_get_element_name(const torchfea_handle_part *p_part,
-                                                                         size_t p_index,
-                                                                         char *p_buffer,
-                                                                         size_t p_capacity,
-                                                                         size_t *p_required);
-
-    /// Reports the number of registered node-set entries.
-    ///
-    /// @param[in] p_part Required live part.
-    /// @param[out] p_out_count Required output; registered node-set count, or zero on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with thread-local diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Part_get_node_set_count(const torchfea_handle_part *p_part,
-                                                                           size_t *p_out_count);
-
-    /// Copies a registered node-set name in registration order.
-    ///
-    /// @param[in] p_part Required live part.
-    /// @param[in] p_index Zero-based index in registration order.
-    /// @param[out] p_buffer UTF-8 destination; NULL with zero capacity queries the required size.
-    /// @param[in] p_capacity Destination capacity in bytes.
-    /// @param[out] p_required Required byte count including NUL.
-    /// @return TORCHFEA_OK on success; otherwise a status with thread-local diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Part_get_node_set_name(const torchfea_handle_part *p_part,
-                                                                          size_t p_index,
-                                                                          char *p_buffer,
-                                                                          size_t p_capacity,
-                                                                          size_t *p_required);
-
-    /// Reports the number of registered element-set entries.
-    ///
-    /// @param[in] p_part Required live part.
-    /// @param[out] p_out_count Required output; registered element-set count, or zero on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with thread-local diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_function_Part_get_element_set_count(const torchfea_handle_part *p_part, size_t *p_out_count);
-
-    /// Copies a registered element-set name in registration order.
-    ///
-    /// @param[in] p_part Required live part.
-    /// @param[in] p_index Zero-based index in registration order.
-    /// @param[out] p_buffer UTF-8 destination; NULL with zero capacity queries the required size.
-    /// @param[in] p_capacity Destination capacity in bytes.
-    /// @param[out] p_required Required byte count including NUL.
-    /// @return TORCHFEA_OK on success; otherwise a status with thread-local diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_function_Part_get_element_set_name(const torchfea_handle_part *p_part,
-                                                size_t p_index,
-                                                char *p_buffer,
-                                                size_t p_capacity,
-                                                size_t *p_required);
-
-    /// Reports the number of registered surface-set entries.
-    ///
-    /// @param[in] p_part Required live part.
-    /// @param[out] p_out_count Required output; registered surface-set count, or zero on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with thread-local diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_function_Part_get_surface_set_count(const torchfea_handle_part *p_part, size_t *p_out_count);
-
-    /// Copies a registered surface-set name in registration order.
-    ///
-    /// @param[in] p_part Required live part.
-    /// @param[in] p_index Zero-based index in registration order.
-    /// @param[out] p_buffer UTF-8 destination; NULL with zero capacity queries the required size.
-    /// @param[in] p_capacity Destination capacity in bytes.
-    /// @param[out] p_required Required byte count including NUL.
-    /// @return TORCHFEA_OK on success; otherwise a status with thread-local diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_function_Part_get_surface_set_name(const torchfea_handle_part *p_part,
-                                                size_t p_index,
-                                                char *p_buffer,
-                                                size_t p_capacity,
-                                                size_t *p_required);
-
-    /// Copies the exterior-surface registry key; the key may be empty.
-    ///
-    /// @param[in] p_part Required live part.
-    /// @param[out] p_buffer UTF-8 destination; NULL with zero capacity queries size.
-    /// @param[in] p_capacity Destination capacity in bytes.
-    /// @param[out] p_required Required byte count including NUL.
-    /// @return TORCHFEA_OK on success; otherwise a status with thread-local diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Part_get_exterior_surface(
-        const torchfea_handle_part *p_part, char *p_buffer, size_t p_capacity, size_t *p_required);
-
-    /// Selects the exterior-surface key without replacing any named selection.
-    ///
-    /// @param[in] p_part Required live part.
-    /// @param[in] p_name Required UTF-8 key; surrounding whitespace is removed; empty is allowed.
-    /// @return TORCHFEA_OK on success; otherwise a status with thread-local diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_function_Part_set_exterior_surface(const torchfea_handle_part *p_part, const char *p_name);
-
-    /// Reports the three-state enabled flag without changing the work condition.
-    ///
-    /// @param[in] p_object Required live assembly object.
-    /// @param[out] p_out_enabled Required output: -1 for unset, 0 for disabled, 1 for enabled; zero on
-    /// failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with thread-local diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_function_BaseObj_get_enabled(const torchfea_handle_base_obj *p_object, int *p_out_enabled);
-
-    /// Copies the shared part registry name associated with the instance.
-    ///
-    /// @param[in] p_instance Required live instance; initialization is not required.
-    /// @param[out] p_buffer UTF-8 destination; NULL with zero capacity queries size.
-    /// @param[in] p_capacity Destination capacity in bytes.
-    /// @param[out] p_required Required byte count including NUL.
-    /// @return TORCHFEA_OK on success; otherwise a status with thread-local diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Instance_get_part_name(
-        const torchfea_handle_instance *p_instance, char *p_buffer, size_t p_capacity, size_t *p_required);
-
-    /// Retains the linked part; initialization must have resolved the instance part name.
-    ///
-    /// @param[in] p_instance Required instance linked by assembly initialization.
-    /// @param[out] p_out_part Required output; owned retained part handle, or NULL on failure.
-    /// @return TORCHFEA_OK on success; otherwise a status with thread-local diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Instance_get_part(
-        const torchfea_handle_instance *p_instance, torchfea_handle_part **p_out_part);
-
-    /// Copies the instance translation.
-    ///
-    /// @param[in] p_object Required live object of the declared native type.
-    /// @param[out] p_out_tensor Required output; owned Tensor handle, or NULL on failure. Independent [3]
-    /// translation, retaining dtype, device and autograd history.
-    /// @return TORCHFEA_OK on success; otherwise a status with thread-local diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Instance_get_translation(
-        const torchfea_handle_instance *p_object, torchfea_handle_tensor **p_out_tensor);
-
-    /// Copies the instance rotation.
-    ///
-    /// @param[in] p_object Required live object of the declared native type.
-    /// @param[out] p_out_tensor Required output; owned Tensor handle, or NULL on failure. Independent [3]
-    /// rotation vector in radians, retaining dtype, device and autograd history.
-    /// @return TORCHFEA_OK on success; otherwise a status with thread-local diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Instance_get_rotation(
-        const torchfea_handle_instance *p_object, torchfea_handle_tensor **p_out_tensor);
-
-    /// Copies the instance rotation matrix.
-    ///
-    /// @param[in] p_object Required live object of the declared native type.
-    /// @param[out] p_out_tensor Required output; owned Tensor handle, or NULL on failure. Independent [3, 3]
-    /// rotation matrix, identity for zero rotation, retaining dtype, device and autograd history.
-    /// @return TORCHFEA_OK on success; otherwise a status with thread-local diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_Instance_get_rotation_matrix(
-        const torchfea_handle_instance *p_object, torchfea_handle_tensor **p_out_tensor);
-
-    /// Copies element labels in connectivity-row order.
-    ///
-    /// @param[in] p_object Required live object of the declared native type.
-    /// @param[out] p_out_tensor Required output; owned Tensor handle, or NULL on failure. Independent integer
-    /// labels [element], in connectivity-row order.
-    /// @return TORCHFEA_OK on success; otherwise a status with thread-local diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_BaseElement_get_element_labels(
-        const torchfea_handle_base_element *p_object, torchfea_handle_tensor **p_out_tensor);
-
-    /// Copies zero-based element connectivity without exposing writable topology.
-    ///
-    /// @param[in] p_object Required live object of the declared native type.
-    /// @param[out] p_out_tensor Required output; owned Tensor handle, or NULL on failure. Independent integer
-    /// connectivity [element, local_node], using zero-based node rows.
-    /// @return TORCHFEA_OK on success; otherwise a status with thread-local diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_BaseElement_get_connectivity(
-        const torchfea_handle_base_element *p_object, torchfea_handle_tensor **p_out_tensor);
-
-    /// Copies initialized reference-volume integration weights while retaining their graph.
-    ///
-    /// @param[in] p_object Required live object of the declared native type.
-    /// @param[out] p_out_tensor Required output; owned Tensor handle, or NULL on failure. Reference-volume
-    /// weights [quadrature_point, element], retaining geometry autograd history; initialize first.
-    /// @return TORCHFEA_OK on success; otherwise a status with thread-local diagnostics.
-    TORCHFEA_API torchfea_status torchfea_function_BaseElement_get_gaussian_weights(
-        const torchfea_handle_base_element *p_object, torchfea_handle_tensor **p_out_tensor);
-
-    /// Evaluates integration-point positions in the supplied nodal coordinate frame.
-    ///
-    /// @param[in] p_object Required live object of the declared native type.
-    /// @param[in] p_nodes Required nodal coordinates [node, xyz]; use instance.nodes for global positions.
-    /// @param[out] p_out_tensor Required output; owned Tensor handle, or NULL on failure. Coordinates
-    /// [quadrature_point, element, xyz], in the supplied coordinate frame and tensor options.
-    /// @return TORCHFEA_OK on success; otherwise a status with thread-local diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_function_BaseElement_get_gaussian_points(const torchfea_handle_base_element *p_object,
-                                                      const torchfea_handle_tensor *p_nodes,
-                                                      torchfea_handle_tensor **p_out_tensor);
-
-    /// Evaluates the local deformation gradient at integration points.
-    ///
-    /// @param[in] p_object Required live object of the declared native type.
-    /// @param[in] p_displacement Required local nodal displacements [node, xyz]; remove instance placement
-    /// rotation first.
-    /// @param[out] p_out_tensor Required output; owned Tensor handle, or NULL on failure. F
-    /// [quadrature_point, element, spatial_axis, reference_axis]. Part-local frame, current dtype/device and
-    /// autograd history are retained.
-    /// @return TORCHFEA_OK on success; otherwise a status with thread-local diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_function_Element3D_get_deformation_gradient(const torchfea_handle_element_3d *p_object,
-                                                         const torchfea_handle_tensor *p_displacement,
-                                                         torchfea_handle_tensor **p_out_tensor);
-
-    /// Evaluates the local reference-volume strain energy density at integration points.
-    ///
-    /// @param[in] p_object Required live object of the declared native type.
-    /// @param[in] p_displacement Required local nodal displacements [node, xyz]; remove instance placement
-    /// rotation first.
-    /// @param[out] p_out_tensor Required output; owned Tensor handle, or NULL on failure. Reference-volume
-    /// energy density [quadrature_point, element]. Part-local frame, current dtype/device and autograd
-    /// history are retained.
-    /// @return TORCHFEA_OK on success; otherwise a status with thread-local diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_function_Element3D_get_strain_energy_density(const torchfea_handle_element_3d *p_object,
-                                                          const torchfea_handle_tensor *p_displacement,
-                                                          torchfea_handle_tensor **p_out_tensor);
-
-    /// Evaluates the local first Piola-Kirchhoff stress at integration points.
-    ///
-    /// @param[in] p_object Required live object of the declared native type.
-    /// @param[in] p_displacement Required local nodal displacements [node, xyz]; remove instance placement
-    /// rotation first.
-    /// @param[out] p_out_tensor Required output; owned Tensor handle, or NULL on failure. P
-    /// [quadrature_point, element, spatial_axis, reference_axis], not its transpose. Part-local frame,
-    /// current dtype/device and autograd history are retained.
-    /// @return TORCHFEA_OK on success; otherwise a status with thread-local diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_function_Element3D_get_first_piola_stress(const torchfea_handle_element_3d *p_object,
-                                                       const torchfea_handle_tensor *p_displacement,
-                                                       torchfea_handle_tensor **p_out_tensor);
-
-    /// Evaluates the local Cauchy stress at integration points.
-    ///
-    /// @param[in] p_object Required live object of the declared native type.
-    /// @param[in] p_displacement Required local nodal displacements [node, xyz]; remove instance placement
-    /// rotation first.
-    /// @param[out] p_out_tensor Required output; owned Tensor handle, or NULL on failure. Cauchy stress
-    /// [quadrature_point, element, 3, 3]; nonpositive det(F) is rejected. Part-local frame, current
-    /// dtype/device and autograd history are retained.
-    /// @return TORCHFEA_OK on success; otherwise a status with thread-local diagnostics.
-    TORCHFEA_API torchfea_status
-    torchfea_function_Element3D_get_cauchy_stress(const torchfea_handle_element_3d *p_object,
-                                                  const torchfea_handle_tensor *p_displacement,
-                                                  torchfea_handle_tensor **p_out_tensor);
-
+    TORCHFEA_OK = 0,
+    TORCHFEA_INVALID_ARGUMENT = 1,
+    TORCHFEA_OUT_OF_RANGE = 2,
+    TORCHFEA_IO_ERROR = 3,
+    TORCHFEA_OUT_OF_MEMORY = 4,
+    TORCHFEA_CALLBACK_ERROR = 5,
+    TORCHFEA_RUNTIME_ERROR = 6
+} torchfea_status;
+
+typedef struct torchfea_handle_tensor torchfea_handle_tensor;
+typedef struct torchfea_handle_fea_inp torchfea_handle_fea_inp;
+typedef struct torchfea_handle_fea_controller torchfea_handle_fea_controller;
+typedef struct torchfea_handle_assembly_definition torchfea_handle_assembly_definition;
+typedef struct torchfea_handle_static_implicit_solver torchfea_handle_static_implicit_solver;
+typedef struct torchfea_handle_work_condition torchfea_handle_work_condition;
+typedef struct torchfea_handle_load_parameters torchfea_handle_load_parameters;
+typedef struct torchfea_handle_static_result torchfea_handle_static_result;
+typedef struct torchfea_handle_assembly torchfea_handle_assembly;
+typedef struct torchfea_handle_part torchfea_handle_part;
+typedef struct torchfea_handle_assembly_runtime torchfea_handle_assembly_runtime;
+typedef struct torchfea_handle_static_sensitivity_analyzer torchfea_handle_static_sensitivity_analyzer;
+typedef struct torchfea_handle_static_sensitivity_state torchfea_handle_static_sensitivity_state;
+
+typedef struct torchfea_handle_material_definition torchfea_handle_material_definition;
+typedef struct torchfea_handle_element_definition torchfea_handle_element_definition;
+typedef struct torchfea_handle_part_definition torchfea_handle_part_definition;
+typedef struct torchfea_handle_instance_definition torchfea_handle_instance_definition;
+typedef struct torchfea_handle_reference_point_definition torchfea_handle_reference_point_definition;
+typedef struct torchfea_handle_load_definition torchfea_handle_load_definition;
+typedef struct torchfea_handle_constraint_definition torchfea_handle_constraint_definition;
+typedef struct torchfea_handle_boundary_definition torchfea_handle_boundary_definition;
+typedef struct torchfea_handle_instance torchfea_handle_instance;
+typedef struct torchfea_handle_reference_point torchfea_handle_reference_point;
+typedef struct torchfea_handle_element_3d torchfea_handle_element_3d;
+typedef struct torchfea_handle_materials_base torchfea_handle_materials_base;
+typedef struct torchfea_handle_instance_runtime torchfea_handle_instance_runtime;
+typedef struct torchfea_handle_part_runtime torchfea_handle_part_runtime;
+typedef struct torchfea_handle_reference_point_runtime torchfea_handle_reference_point_runtime;
+typedef struct torchfea_handle_base_load_runtime torchfea_handle_base_load_runtime;
+typedef struct torchfea_handle_system torchfea_handle_system;
+typedef struct torchfea_handle_sparse_solver torchfea_handle_sparse_solver;
+
+typedef struct torchfea_handle_load torchfea_handle_load;
+typedef struct torchfea_handle_constraint_runtime torchfea_handle_constraint_runtime;
+typedef struct torchfea_handle_boundary_runtime torchfea_handle_boundary_runtime;
+typedef struct torchfea_handle_element_runtime torchfea_handle_element_runtime;
+typedef struct torchfea_handle_material_runtime torchfea_handle_material_runtime;
+
+/// Severity threshold for console and file logging.
+typedef enum torchfea_log_level
+{
+    TORCHFEA_LOG_DEBUG = 0,
+    TORCHFEA_LOG_INFO = 1,
+    TORCHFEA_LOG_WARNING = 2,
+    TORCHFEA_LOG_ERROR = 3
+} torchfea_log_level;
+
+/// Initialize with torchfea_function_StaticOptions_get_defaults before editing.
+typedef struct torchfea_static_options
+{
+    int32_t m_maximum_iteration;    ///< Newton iteration limit.
+    double m_tolerance;             ///< Convergence tolerance.
+    double m_initial_increment;     ///< First load fraction.
+    double m_minimum_increment;     ///< Smallest trial increment.
+    double m_maximum_increment;     ///< Largest trial increment.
+    double m_cutback_factor;        ///< Failed trial multiplier.
+    double m_growth_factor;         ///< Successful trial multiplier.
+    int32_t m_maximum_cutbacks;     ///< Retry limit.
+    double m_maximum_step_length;   ///< Line search step length bound.
+    const char *const *m_worker_devices; ///< Borrowed device names, e.g. "cpu", "cuda:0". NULL for zero entries.
+    size_t m_worker_count;          ///< Number of entries. Zero selects a single CPU worker.
+} torchfea_static_options;
+
+/// Accepted state metadata. Strings remain valid until the result is destroyed.
+typedef struct torchfea_result_info
+{
+    const char *m_name;   ///< Work condition name.
+    const char *m_backend; ///< Last linear backend, or "not_run".
+    const char *m_execution_device; ///< Device name for an executed step.
+    double m_factor;      ///< Accepted fraction of the step.
+    int32_t m_converged;  ///< One for convergence, zero for a partial or skipped step.
+    int32_t m_has_gc;     ///< Zero for a skipped step with no accepted coordinates.
+} torchfea_result_info;
+
+/// Assigns the graph-connected design to the analysis assembly. All inputs are
+/// borrowed only during the callback. Return TORCHFEA_OK to continue.
+/// @param[in,out] p_assembly Independent model before runtime construction.
+/// @param[in] p_design Differentiable design leaf.
+/// @param[in] p_context Caller data, possibly NULL.
+typedef torchfea_status (*torchfea_apply_design)(torchfea_handle_assembly *p_assembly,
+    const torchfea_handle_tensor *p_design, void *p_context);
+
+/// Computes a scalar objective synchronously. Do not re-enter or destroy the
+/// controller. State views are borrowed only during the callback.
+/// @param[in] p_states States in requested step order.
+/// @param[in] p_count Number of selected steps.
+/// @param[in] p_context Caller data, possibly NULL.
+/// @param[out] p_out_objective Transfer a newly owned scalar tensor to the kernel.
+///     Any handle written here is consumed even if the callback reports failure.
+/// @return TORCHFEA_OK on success, otherwise a failure status.
+typedef torchfea_status (*torchfea_objective)(const torchfea_handle_static_sensitivity_state *const *p_states,
+    size_t p_count, void *p_context, torchfea_handle_tensor **p_out_objective);
+
+/* Errors and logging */
+
+/// Reads the most recent failure on this thread. Never returns NULL.
+/// @return Borrowed text valid until the next status-returning call on this thread.
+TORCHFEA_API const char *torchfea_function_Error_get_last_error(void);
+
+/// Configures native console and append-only file logging.
+///
+/// @param[in] p_level Console threshold.
+/// @param[in] p_path UTF-8 log file path or NULL for console only. Missing parent directories are created.
+/// @param[in] p_file_level File threshold.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_Logging_enable_logging(
+    torchfea_log_level p_level,
+    const char *p_path,
+    torchfea_log_level p_file_level);
+
+/* Tensor ownership, exchange and operations */
+
+/// Copies contiguous row-major doubles into an owned CPU tensor.
+///
+/// @param[in] p_data Required input with exactly p_count values, NULL only for an empty tensor.
+/// @param[in] p_count Number of doubles, one for a scalar.
+/// @param[in] p_shape Nonnegative dimensions. NULL for a scalar.
+/// @param[in] p_rank Dimension count, zero for a scalar.
+/// @param[out] p_out_tensor Required slot. Owned Tensor on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_create_Tensor(
+    const double *p_data,
+    size_t p_count,
+    const int64_t *p_shape,
+    size_t p_rank,
+    torchfea_handle_tensor **p_out_tensor);
+
+/// Reads dimensions without copying the data.
+///
+/// @param[in] p_tensor Required Tensor handle.
+/// @param[out] p_out_shape Required slot. Dimensions borrowed until destruction, NULL on failure or for scalars.
+/// @param[out] p_out_rank Required slot. Rank, zero on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_Tensor_get_shape(
+    const torchfea_handle_tensor *p_tensor,
+    const int64_t **p_out_shape,
+    size_t *p_out_rank);
+
+/// Copies the tensor to contiguous row-major doubles, ending the graph at this boundary.
+///
+/// @param[in] p_tensor Required Tensor handle.
+/// @param[out] p_out_data Caller buffer, NULL only for zero elements. Unchanged on failure.
+/// @param[in] p_capacity Buffer capacity in doubles.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_Tensor_copy_to_cpu(
+    const torchfea_handle_tensor *p_tensor,
+    double *p_out_data,
+    size_t p_capacity);
+
+/// Selects one index along a dimension, retaining the autograd graph.
+///
+/// @param[in] p_tensor Required Tensor handle.
+/// @param[in] p_dim Tensor dimension.
+/// @param[in] p_index Index in the dimension.
+/// @param[out] p_out_tensor Required slot. Owned Tensor on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_Tensor_select(
+    const torchfea_handle_tensor *p_tensor,
+    int64_t p_dim,
+    int64_t p_index,
+    torchfea_handle_tensor **p_out_tensor);
+
+/// Sums all entries, retaining the autograd graph.
+///
+/// @param[in] p_tensor Required Tensor handle.
+/// @param[out] p_out_tensor Required slot. Owned Tensor on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_Tensor_sum(
+    const torchfea_handle_tensor *p_tensor,
+    torchfea_handle_tensor **p_out_tensor);
+
+/// Squares each entry, retaining the autograd graph.
+///
+/// @param[in] p_tensor Required Tensor handle.
+/// @param[out] p_out_tensor Required slot. Owned Tensor on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_Tensor_square(
+    const torchfea_handle_tensor *p_tensor,
+    torchfea_handle_tensor **p_out_tensor);
+
+/// Adds two tensors with broadcasting, retaining the autograd graph.
+///
+/// @param[in] p_tensor Required Tensor handle.
+/// @param[in] p_other Required Tensor handle.
+/// @param[out] p_out_tensor Required slot. Owned Tensor on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_Tensor_add(
+    const torchfea_handle_tensor *p_tensor,
+    const torchfea_handle_tensor *p_other,
+    torchfea_handle_tensor **p_out_tensor);
+
+/// Multiplies two tensors with broadcasting, retaining the autograd graph.
+///
+/// @param[in] p_tensor Required Tensor handle.
+/// @param[in] p_other Required Tensor handle.
+/// @param[out] p_out_tensor Required slot. Owned Tensor on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_Tensor_mul(
+    const torchfea_handle_tensor *p_tensor,
+    const torchfea_handle_tensor *p_other,
+    torchfea_handle_tensor **p_out_tensor);
+
+/// Imports an owning LibTorch at::Tensor pointer without detaching its graph.
+///
+/// @param[in] p_aten Owned at::Tensor from the same LibTorch ABI. Consumed on success only. Never pass a data pointer.
+/// @param[out] p_out_tensor Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_Tensor_from_aten(
+    void *p_aten,
+    torchfea_handle_tensor **p_out_tensor);
+
+/// Exports a new LibTorch handle sharing the tensor storage and graph.
+///
+/// @param[in] p_tensor Required live tensor handle.
+/// @param[out] p_out_aten Required slot. Owned at::Tensor pointer or NULL on failure. Transfer to LibTorch or destroy with torchfea_destroy_AtenTensor.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_Tensor_to_aten(
+    const torchfea_handle_tensor *p_tensor,
+    void **p_out_aten);
+
+/// Moves a tensor to the requested device, preserving autograd.
+///
+/// @param[in] p_tensor Required live tensor handle.
+/// @param[in] p_device Device name such as cpu or cuda:0. NULL selects CPU.
+/// @param[out] p_out_tensor Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_Tensor_to(
+    const torchfea_handle_tensor *p_tensor,
+    const char *p_device,
+    torchfea_handle_tensor **p_out_tensor);
+
+/// Slices a dimension with unit stride, preserving autograd.
+///
+/// @param[in] p_tensor Required live tensor handle.
+/// @param[in] p_dim Dimension to slice.
+/// @param[in] p_start Inclusive start.
+/// @param[in] p_end Exclusive end.
+/// @param[out] p_out_tensor Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_Tensor_slice(
+    const torchfea_handle_tensor *p_tensor,
+    int64_t p_dim,
+    int64_t p_start,
+    int64_t p_end,
+    torchfea_handle_tensor **p_out_tensor);
+
+/// Changes the shape without breaking the graph.
+///
+/// @param[in] p_tensor Required live tensor handle.
+/// @param[in] p_shape Dimensions, one optional -1. NULL only for rank zero.
+/// @param[in] p_rank Number of dimensions.
+/// @param[out] p_out_tensor Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_Tensor_reshape(
+    const torchfea_handle_tensor *p_tensor,
+    const int64_t *p_shape,
+    size_t p_rank,
+    torchfea_handle_tensor **p_out_tensor);
+
+/// Copies a contiguous row-major int64 representation of an index tensor.
+///
+/// @param[in] p_tensor Required live tensor handle.
+/// @param[out] p_destination Output buffer, NULL only for an empty tensor. Unchanged on failure.
+/// @param[in] p_capacity Capacity in int64 entries.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_Tensor_copy_indices_to_cpu(
+    const torchfea_handle_tensor *p_tensor,
+    int64_t *p_destination,
+    size_t p_capacity);
+
+/// Copies contiguous row-major int64 indices into an owned CPU tensor.
+///
+/// @param[in] p_data Source entries. NULL only for zero entries.
+/// @param[in] p_count Number of indices.
+/// @param[in] p_shape Dimensions. NULL for a scalar.
+/// @param[in] p_rank Dimension count.
+/// @param[out] p_out_tensor Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_Tensor_from_indices(
+    const int64_t *p_data,
+    size_t p_count,
+    const int64_t *p_shape,
+    size_t p_rank,
+    torchfea_handle_tensor **p_out_tensor);
+
+/// Counts scalar entries across all dimensions.
+///
+/// @param[in] p_tensor Required live tensor handle.
+/// @param[out] p_out_count Required slot. Entry count, zero on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_Tensor_get_numel(
+    const torchfea_handle_tensor *p_tensor,
+    size_t *p_out_count);
+
+/// Reports whether the tensor participates in gradient recording.
+///
+/// @param[in] p_tensor Required live tensor handle.
+/// @param[out] p_out_enabled Required slot. One for gradient tracking, zero otherwise or on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_Tensor_get_requires_grad(
+    const torchfea_handle_tensor *p_tensor,
+    int32_t *p_out_enabled);
+
+/// Releases an owned Tensor handle.
+/// @param[in] p_handle Owned handle or NULL. Invalid after return.
+TORCHFEA_API void torchfea_destroy_Tensor(torchfea_handle_tensor *p_handle);
+
+/// Releases an exported tensor that was not transferred to another library.
+///
+/// @param[in] p_handle Unconsumed owning at::Tensor pointer or NULL.
+TORCHFEA_API void torchfea_destroy_AtenTensor(
+    void *p_handle);
+
+/* Input decks */
+
+/// Parses an Abaqus input deck.
+///
+/// @param[in] p_path Required UTF-8 file path.
+/// @param[out] p_out_inp Required slot. Owned FeaInp on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_FeaInp_from_inp(
+    const char *p_path,
+    torchfea_handle_fea_inp **p_out_inp);
+
+/// Imports one named part with its materials, sets and part-local surfaces.
+///
+/// @param[in] p_inp Required FeaInp handle.
+/// @param[in] p_name Exact UTF-8 part name.
+/// @param[out] p_out_part Owned definition independent of p_inp. Release with torchfea_destroy_PartDefinition.
+/// @return TORCHFEA_OK on success, TORCHFEA_OUT_OF_RANGE for an unknown name, or another error status.
+TORCHFEA_API torchfea_status torchfea_function_FeaInp_to_part(
+    const torchfea_handle_fea_inp *p_inp,
+    const char *p_name,
+    torchfea_handle_part_definition **p_out_part);
+
+/// Imports model definitions with a default solver and no steps.
+///
+/// @param[in] p_inp Required FeaInp handle.
+/// @param[in] p_create_instance One to include assembly definitions, zero for parts only.
+/// @param[out] p_out_controller Required slot. Owned FEAController on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_FeaInp_to_controller(
+    const torchfea_handle_fea_inp *p_inp,
+    int32_t p_create_instance,
+    torchfea_handle_fea_controller **p_out_controller);
+
+/// Exports a model and its steps using the native default export settings.
+///
+/// @param[in] p_controller Required FEAController handle.
+/// @param[out] p_out_inp Required slot. Owned FeaInp on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_FeaInp_from_controller(
+    const torchfea_handle_fea_controller *p_controller,
+    torchfea_handle_fea_inp **p_out_inp);
+
+/// Writes the source-preserving input deck.
+///
+/// @param[in] p_inp Required FeaInp handle.
+/// @param[in] p_path Required UTF-8 file path.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_FeaInp_to_inp(
+    const torchfea_handle_fea_inp *p_inp,
+    const char *p_path);
+
+/// Exports a model with explicit native INP step and interaction settings.
+///
+/// @param[in] p_controller Required live fea controller handle.
+/// @param[in] p_nlgeom One for geometric nonlinearity or zero to disable.
+/// @param[in] p_initial_increment First load increment.
+/// @param[in] p_minimum_increment Minimum accepted increment.
+/// @param[in] p_maximum_increment Maximum accepted increment.
+/// @param[in] p_maximum_increments Maximum number of increments per step.
+/// @param[in] p_native_interactions One for native Abaqus interaction mappings, zero for TorchFEA records.
+/// @param[out] p_out_inp Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_FeaInp_from_controller_with_options(
+    const torchfea_handle_fea_controller *p_controller,
+    int32_t p_nlgeom,
+    double p_initial_increment,
+    double p_minimum_increment,
+    double p_maximum_increment,
+    int64_t p_maximum_increments,
+    int32_t p_native_interactions,
+    torchfea_handle_fea_inp **p_out_inp);
+
+/// Releases an owned FeaInp handle.
+/// @param[in] p_handle Owned handle or NULL. Invalid after return.
+TORCHFEA_API void torchfea_destroy_FeaInp(torchfea_handle_fea_inp *p_handle);
+
+/* Materials and solid elements */
+
+/// Defines a LinearElastic material.
+///
+/// @param[in] p_young Young modulus, scalar or per integration point.
+/// @param[in] p_poisson Poisson ratio, scalar or per integration point.
+/// @param[out] p_out_material Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_create_LinearElasticDefinition(
+    const torchfea_handle_tensor *p_young,
+    const torchfea_handle_tensor *p_poisson,
+    torchfea_handle_material_definition **p_out_material);
+
+/// Defines a NeoHookean material.
+///
+/// @param[in] p_mu Shear modulus, scalar or per integration point.
+/// @param[in] p_kappa Bulk modulus, scalar or per integration point.
+/// @param[out] p_out_material Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_create_NeoHookeanDefinition(
+    const torchfea_handle_tensor *p_mu,
+    const torchfea_handle_tensor *p_kappa,
+    torchfea_handle_material_definition **p_out_material);
+
+/// Reports the concrete built-in material class for an imported or constructed definition.
+///
+/// @param[in] p_definition Required live material definition handle.
+/// @param[out] p_out_type Required slot. Class name borrowed for the library lifetime, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_MaterialDefinition_get_type(
+    const torchfea_handle_material_definition *p_definition,
+    const char **p_out_type);
+
+/// Reads young from LinearElasticDefinition.
+///
+/// @param[in] p_definition Live material definition handle.
+/// @param[out] p_out_value Required slot. Owned Tensor, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_LinearElasticDefinition_get_young(
+    const torchfea_handle_material_definition *p_definition,
+    torchfea_handle_tensor **p_out_value);
+
+/// Reads poisson from LinearElasticDefinition.
+///
+/// @param[in] p_definition Live material definition handle.
+/// @param[out] p_out_value Required slot. Owned Tensor, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_LinearElasticDefinition_get_poisson(
+    const torchfea_handle_material_definition *p_definition,
+    torchfea_handle_tensor **p_out_value);
+
+/// Reads mu from NeoHookeanDefinition.
+///
+/// @param[in] p_definition Live material definition handle.
+/// @param[out] p_out_value Required slot. Owned Tensor, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_NeoHookeanDefinition_get_mu(
+    const torchfea_handle_material_definition *p_definition,
+    torchfea_handle_tensor **p_out_value);
+
+/// Reads kappa from NeoHookeanDefinition.
+///
+/// @param[in] p_definition Live material definition handle.
+/// @param[out] p_out_value Required slot. Owned Tensor, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_NeoHookeanDefinition_get_kappa(
+    const torchfea_handle_material_definition *p_definition,
+    torchfea_handle_tensor **p_out_value);
+
+/// Releases an owned MaterialDefinition handle.
+///
+/// @param[in] p_handle Owned handle or NULL. Invalid after return.
+TORCHFEA_API void torchfea_destroy_MaterialDefinition(
+    torchfea_handle_material_definition *p_handle);
+
+/// Defines a C3D4 block with copied connectivity and a shared material.
+///
+/// @param[in] p_labels Part-local element labels. Copied on input, NULL only for an empty list.
+/// @param[in] p_count Number of entries.
+/// @param[in] p_connectivity Required row-major zero-based node indices [count,4].
+/// @param[in] p_size Number of indices, count times 4.
+/// @param[in] p_material Required live material definition handle.
+/// @param[out] p_out_element Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_create_C3D4Definition(
+    const int64_t *p_labels,
+    size_t p_count,
+    const int64_t *p_connectivity,
+    size_t p_size,
+    const torchfea_handle_material_definition *p_material,
+    torchfea_handle_element_definition **p_out_element);
+
+/// Defines a C3D6 block with copied connectivity and a shared material.
+///
+/// @param[in] p_labels Part-local element labels. Copied on input, NULL only for an empty list.
+/// @param[in] p_count Number of entries.
+/// @param[in] p_connectivity Required row-major zero-based node indices [count,6].
+/// @param[in] p_size Number of indices, count times 6.
+/// @param[in] p_material Required live material definition handle.
+/// @param[out] p_out_element Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_create_C3D6Definition(
+    const int64_t *p_labels,
+    size_t p_count,
+    const int64_t *p_connectivity,
+    size_t p_size,
+    const torchfea_handle_material_definition *p_material,
+    torchfea_handle_element_definition **p_out_element);
+
+/// Defines a C3D8 block with copied connectivity and a shared material.
+///
+/// @param[in] p_labels Part-local element labels. Copied on input, NULL only for an empty list.
+/// @param[in] p_count Number of entries.
+/// @param[in] p_connectivity Required row-major zero-based node indices [count,8].
+/// @param[in] p_size Number of indices, count times 8.
+/// @param[in] p_material Required live material definition handle.
+/// @param[out] p_out_element Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_create_C3D8Definition(
+    const int64_t *p_labels,
+    size_t p_count,
+    const int64_t *p_connectivity,
+    size_t p_size,
+    const torchfea_handle_material_definition *p_material,
+    torchfea_handle_element_definition **p_out_element);
+
+/// Defines a C3D10 block with copied connectivity and a shared material.
+///
+/// @param[in] p_labels Part-local element labels. Copied on input, NULL only for an empty list.
+/// @param[in] p_count Number of entries.
+/// @param[in] p_connectivity Required row-major zero-based node indices [count,10].
+/// @param[in] p_size Number of indices, count times 10.
+/// @param[in] p_material Required live material definition handle.
+/// @param[out] p_out_element Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_create_C3D10Definition(
+    const int64_t *p_labels,
+    size_t p_count,
+    const int64_t *p_connectivity,
+    size_t p_size,
+    const torchfea_handle_material_definition *p_material,
+    torchfea_handle_element_definition **p_out_element);
+
+/// Defines a C3D15 block with copied connectivity and a shared material.
+///
+/// @param[in] p_labels Part-local element labels. Copied on input, NULL only for an empty list.
+/// @param[in] p_count Number of entries.
+/// @param[in] p_connectivity Required row-major zero-based node indices [count,15].
+/// @param[in] p_size Number of indices, count times 15.
+/// @param[in] p_material Required live material definition handle.
+/// @param[out] p_out_element Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_create_C3D15Definition(
+    const int64_t *p_labels,
+    size_t p_count,
+    const int64_t *p_connectivity,
+    size_t p_size,
+    const torchfea_handle_material_definition *p_material,
+    torchfea_handle_element_definition **p_out_element);
+
+/// Defines a C3D20 block with copied connectivity and a shared material.
+///
+/// @param[in] p_labels Part-local element labels. Copied on input, NULL only for an empty list.
+/// @param[in] p_count Number of entries.
+/// @param[in] p_connectivity Required row-major zero-based node indices [count,20].
+/// @param[in] p_size Number of indices, count times 20.
+/// @param[in] p_material Required live material definition handle.
+/// @param[out] p_out_element Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_create_C3D20Definition(
+    const int64_t *p_labels,
+    size_t p_count,
+    const int64_t *p_connectivity,
+    size_t p_size,
+    const torchfea_handle_material_definition *p_material,
+    torchfea_handle_element_definition **p_out_element);
+
+/// Copies the int64 element labels in connectivity order.
+///
+/// @param[in] p_element Required live element definition handle.
+/// @param[out] p_out_tensor Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_ElementDefinition_get_labels(
+    const torchfea_handle_element_definition *p_element,
+    torchfea_handle_tensor **p_out_tensor);
+
+/// Copies zero-based int64 connectivity [element,node].
+///
+/// @param[in] p_element Required live element definition handle.
+/// @param[out] p_out_tensor Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_ElementDefinition_get_connectivity(
+    const torchfea_handle_element_definition *p_element,
+    torchfea_handle_tensor **p_out_tensor);
+
+/// Retains the assigned material independently of the element.
+///
+/// @param[in] p_element Required live element definition handle.
+/// @param[out] p_out_material Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_ElementDefinition_get_material(
+    const torchfea_handle_element_definition *p_element,
+    torchfea_handle_material_definition **p_out_material);
+
+/// Reports the concrete built-in element class for an imported or constructed definition.
+///
+/// @param[in] p_definition Required live element definition handle.
+/// @param[out] p_out_type Required slot. Class name borrowed for the library lifetime, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_ElementDefinition_get_type(
+    const torchfea_handle_element_definition *p_definition,
+    const char **p_out_type);
+
+/// Releases an owned ElementDefinition handle.
+///
+/// @param[in] p_handle Owned handle or NULL. Invalid after return.
+TORCHFEA_API void torchfea_destroy_ElementDefinition(
+    torchfea_handle_element_definition *p_handle);
+
+/* Part definitions */
+
+/// Defines a source mesh without changing its input nodes.
+///
+/// @param[in] p_nodes Floating source coordinates [node,3], before order elevation.
+/// @param[in] p_order One preserves the source mesh. Values above one promote linear solids to quadratic order.
+/// @param[out] p_out_part Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_create_PartDefinition(
+    const torchfea_handle_tensor *p_nodes,
+    uint8_t p_order,
+    torchfea_handle_part_definition **p_out_part);
+
+/// Replaces the source coordinates before assembly construction.
+///
+/// @param[in,out] p_part Editable part definition.
+/// @param[in] p_nodes Floating source coordinates [node,3], before order elevation.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_PartDefinition_set_parameters(
+    torchfea_handle_part_definition *p_part,
+    const torchfea_handle_tensor *p_nodes);
+
+/// Copies the original source coordinates [node,3].
+///
+/// @param[in] p_part Required live part definition handle.
+/// @param[out] p_out_tensor Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_PartDefinition_get_nodes(
+    const torchfea_handle_part_definition *p_part,
+    torchfea_handle_tensor **p_out_tensor);
+
+/// Selects the runtime element order.
+///
+/// @param[in,out] p_part Editable part definition.
+/// @param[in] p_order One preserves the source mesh. Values above one promote linear solids to quadratic order.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_PartDefinition_set_order(
+    torchfea_handle_part_definition *p_part,
+    uint8_t p_order);
+
+/// Reads the requested runtime element order.
+///
+/// @param[in] p_part Required live part definition handle.
+/// @param[out] p_out_order Required slot. Requested order, zero on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_PartDefinition_get_order(
+    const torchfea_handle_part_definition *p_part,
+    uint8_t *p_out_order);
+
+/// Adds or replaces a named solid block. The part retains the block.
+///
+/// @param[in,out] p_part Editable part definition.
+/// @param[in] p_name Nonempty UTF-8 name.
+/// @param[in] p_element Required live element definition handle.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_PartDefinition_set_element(
+    torchfea_handle_part_definition *p_part,
+    const char *p_name,
+    const torchfea_handle_element_definition *p_element);
+
+/// Adds or replaces a named node set.
+///
+/// @param[in,out] p_part Editable part definition.
+/// @param[in] p_name Nonempty UTF-8 name.
+/// @param[in] p_members Zero-based node indices. Copied on input, NULL only for an empty list.
+/// @param[in] p_count Number of entries.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_PartDefinition_set_node_set(
+    torchfea_handle_part_definition *p_part,
+    const char *p_name,
+    const int64_t *p_members,
+    size_t p_count);
+
+/// Reads the named node set as int64 entries.
+///
+/// @param[in] p_part Required live part definition handle.
+/// @param[in] p_name Nonempty UTF-8 name.
+/// @param[out] p_out_tensor Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_PartDefinition_get_node_set(
+    const torchfea_handle_part_definition *p_part,
+    const char *p_name,
+    torchfea_handle_tensor **p_out_tensor);
+
+/// Adds or replaces a named element set.
+///
+/// @param[in,out] p_part Editable part definition.
+/// @param[in] p_name Nonempty UTF-8 name.
+/// @param[in] p_members Element labels. Copied on input, NULL only for an empty list.
+/// @param[in] p_count Number of entries.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_PartDefinition_set_element_set(
+    torchfea_handle_part_definition *p_part,
+    const char *p_name,
+    const int64_t *p_members,
+    size_t p_count);
+
+/// Reads the named element set as int64 entries.
+///
+/// @param[in] p_part Required live part definition handle.
+/// @param[in] p_name Nonempty UTF-8 name.
+/// @param[out] p_out_tensor Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_PartDefinition_get_element_set(
+    const torchfea_handle_part_definition *p_part,
+    const char *p_name,
+    torchfea_handle_tensor **p_out_tensor);
+
+/// Appends one group of element faces to a named surface.
+///
+/// @param[in,out] p_part Editable part definition.
+/// @param[in] p_name Nonempty UTF-8 name.
+/// @param[in] p_labels Element labels. Copied on input, NULL only for an empty list.
+/// @param[in] p_count Number of entries.
+/// @param[in] p_face Zero-based Abaqus face number, S1 is zero.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_PartDefinition_add_surface(
+    torchfea_handle_part_definition *p_part,
+    const char *p_name,
+    const int64_t *p_labels,
+    size_t p_count,
+    int64_t p_face);
+
+/// Counts registered element entries.
+///
+/// @param[in] p_part Required live part definition handle.
+/// @param[out] p_out_count Required slot. Entry count, zero on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_PartDefinition_get_element_count(
+    const torchfea_handle_part_definition *p_part,
+    size_t *p_out_count);
+
+/// Reads a registered element name.
+///
+/// @param[in] p_part Required live part definition handle.
+/// @param[in] p_index Zero-based index in map order.
+/// @param[out] p_out_name Required slot. Borrowed until mutation or destruction of the definition, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_PartDefinition_get_element_name(
+    const torchfea_handle_part_definition *p_part,
+    size_t p_index,
+    const char **p_out_name);
+
+/// Counts registered node set entries.
+///
+/// @param[in] p_part Required live part definition handle.
+/// @param[out] p_out_count Required slot. Entry count, zero on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_PartDefinition_get_node_set_count(
+    const torchfea_handle_part_definition *p_part,
+    size_t *p_out_count);
+
+/// Reads a registered node set name.
+///
+/// @param[in] p_part Required live part definition handle.
+/// @param[in] p_index Zero-based index in map order.
+/// @param[out] p_out_name Required slot. Borrowed until mutation or destruction of the definition, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_PartDefinition_get_node_set_name(
+    const torchfea_handle_part_definition *p_part,
+    size_t p_index,
+    const char **p_out_name);
+
+/// Counts registered element set entries.
+///
+/// @param[in] p_part Required live part definition handle.
+/// @param[out] p_out_count Required slot. Entry count, zero on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_PartDefinition_get_element_set_count(
+    const torchfea_handle_part_definition *p_part,
+    size_t *p_out_count);
+
+/// Reads a registered element set name.
+///
+/// @param[in] p_part Required live part definition handle.
+/// @param[in] p_index Zero-based index in map order.
+/// @param[out] p_out_name Required slot. Borrowed until mutation or destruction of the definition, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_PartDefinition_get_element_set_name(
+    const torchfea_handle_part_definition *p_part,
+    size_t p_index,
+    const char **p_out_name);
+
+/// Counts registered surface entries.
+///
+/// @param[in] p_part Required live part definition handle.
+/// @param[out] p_out_count Required slot. Entry count, zero on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_PartDefinition_get_surface_count(
+    const torchfea_handle_part_definition *p_part,
+    size_t *p_out_count);
+
+/// Reads a registered surface name.
+///
+/// @param[in] p_part Required live part definition handle.
+/// @param[in] p_index Zero-based index in map order.
+/// @param[out] p_out_name Required slot. Borrowed until mutation or destruction of the definition, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_PartDefinition_get_surface_name(
+    const torchfea_handle_part_definition *p_part,
+    size_t p_index,
+    const char **p_out_name);
+
+/// Retains an immutable element block independently of the part.
+///
+/// @param[in] p_part Required live part definition handle.
+/// @param[in] p_name Nonempty UTF-8 name.
+/// @param[out] p_out_element Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_PartDefinition_get_element(
+    const torchfea_handle_part_definition *p_part,
+    const char *p_name,
+    torchfea_handle_element_definition **p_out_element);
+
+/// Counts element-label groups in a surface.
+///
+/// @param[in] p_part Required live part definition handle.
+/// @param[in] p_name Nonempty UTF-8 name.
+/// @param[out] p_out_count Required slot. Group count, zero on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_PartDefinition_get_surface_group_count(
+    const torchfea_handle_part_definition *p_part,
+    const char *p_name,
+    size_t *p_out_count);
+
+/// Reads the int64 element labels of one surface group.
+///
+/// @param[in] p_part Required live part definition handle.
+/// @param[in] p_name Nonempty UTF-8 name.
+/// @param[in] p_index Zero-based group index in insertion order.
+/// @param[out] p_out_tensor Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_PartDefinition_get_surface_labels(
+    const torchfea_handle_part_definition *p_part,
+    const char *p_name,
+    size_t p_index,
+    torchfea_handle_tensor **p_out_tensor);
+
+/// Reads the zero-based face index of one surface group.
+///
+/// @param[in] p_part Required live part definition handle.
+/// @param[in] p_name Nonempty UTF-8 name.
+/// @param[in] p_index Zero-based group index in insertion order.
+/// @param[out] p_out_face Required slot. Zero-based face index, zero on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_PartDefinition_get_surface_face(
+    const torchfea_handle_part_definition *p_part,
+    const char *p_name,
+    size_t p_index,
+    int64_t *p_out_face);
+
+/// Releases an owned PartDefinition handle.
+///
+/// @param[in] p_handle Owned handle or NULL. Invalid after return.
+TORCHFEA_API void torchfea_destroy_PartDefinition(
+    torchfea_handle_part_definition *p_handle);
+
+/* Placement, boundary and constraint definitions */
+
+/// Places a named part in the assembly.
+///
+/// @param[in] p_part_name Required part name.
+/// @param[in] p_translation Translation [3] or NULL for zero.
+/// @param[in] p_rotation Rotation vector [3] in radians or NULL for zero.
+/// @param[out] p_out_instance Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_create_InstanceDefinition(
+    const char *p_part_name,
+    const torchfea_handle_tensor *p_translation,
+    const torchfea_handle_tensor *p_rotation,
+    torchfea_handle_instance_definition **p_out_instance);
+
+/// Reads the name of the source part.
+///
+/// @param[in] p_instance Required live instance definition handle.
+/// @param[out] p_out_name Required slot. Borrowed until handle destruction, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_InstanceDefinition_get_part_name(
+    const torchfea_handle_instance_definition *p_instance,
+    const char **p_out_name);
+
+/// Reads translation from InstanceDefinition.
+///
+/// @param[in] p_definition Live instance definition handle.
+/// @param[out] p_out_value Required slot. Owned Tensor or NULL for an unset field, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_InstanceDefinition_get_translation(
+    const torchfea_handle_instance_definition *p_definition,
+    torchfea_handle_tensor **p_out_value);
+
+/// Reads rotation from InstanceDefinition.
+///
+/// @param[in] p_definition Live instance definition handle.
+/// @param[out] p_out_value Required slot. Owned Tensor or NULL for an unset field, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_InstanceDefinition_get_rotation(
+    const torchfea_handle_instance_definition *p_definition,
+    torchfea_handle_tensor **p_out_value);
+
+/// Releases an owned InstanceDefinition handle.
+///
+/// @param[in] p_handle Owned handle or NULL. Invalid after return.
+TORCHFEA_API void torchfea_destroy_InstanceDefinition(
+    torchfea_handle_instance_definition *p_handle);
+
+/// Defines a reference point with six full coordinates.
+///
+/// @param[in] p_node Reference coordinates [3].
+/// @param[out] p_out_point Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_create_ReferencePointDefinition(
+    const torchfea_handle_tensor *p_node,
+    torchfea_handle_reference_point_definition **p_out_point);
+
+/// Copies the initial position [3].
+///
+/// @param[in] p_point Required live reference point definition handle.
+/// @param[out] p_out_tensor Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_ReferencePointDefinition_get_node(
+    const torchfea_handle_reference_point_definition *p_point,
+    torchfea_handle_tensor **p_out_tensor);
+
+/// Releases an owned ReferencePointDefinition handle.
+///
+/// @param[in] p_handle Owned handle or NULL. Invalid after return.
+TORCHFEA_API void torchfea_destroy_ReferencePointDefinition(
+    torchfea_handle_reference_point_definition *p_handle);
+
+/// Defines the targets and topology of BoundaryCondition.
+///
+/// @param[in] p_instance_name Required instance name.
+/// @param[in] p_node_set_name Required node set name.
+/// @param[in] p_components Fixed components in [0,2]. Copied on input, NULL only for an empty list.
+/// @param[in] p_count Number of entries.
+/// @param[out] p_out_definition Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_create_BoundaryConditionDefinition(
+    const char *p_instance_name,
+    const char *p_node_set_name,
+    const int64_t *p_components,
+    size_t p_count,
+    torchfea_handle_boundary_definition **p_out_definition);
+
+/// Defines the targets and topology of BoundaryConditionRp.
+///
+/// @param[in] p_rp_name Required rp name.
+/// @param[in] p_components Fixed components in [0,5]. Copied on input, NULL only for an empty list.
+/// @param[in] p_count Number of entries.
+/// @param[out] p_out_definition Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_create_BoundaryConditionRpDefinition(
+    const char *p_rp_name,
+    const int64_t *p_components,
+    size_t p_count,
+    torchfea_handle_boundary_definition **p_out_definition);
+
+/// Reports the concrete built-in boundary class for an imported or constructed definition.
+///
+/// @param[in] p_definition Required live boundary definition handle.
+/// @param[out] p_out_type Required slot. Class name borrowed for the library lifetime, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_BoundaryDefinition_get_type(
+    const torchfea_handle_boundary_definition *p_definition,
+    const char **p_out_type);
+
+/// Reads instance name from BoundaryConditionDefinition.
+///
+/// @param[in] p_definition Live boundary definition handle.
+/// @param[out] p_out_value Required slot. Text borrowed until the input handle expires, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_BoundaryConditionDefinition_get_instance_name(
+    const torchfea_handle_boundary_definition *p_definition,
+    const char **p_out_value);
+
+/// Reads node set name from BoundaryConditionDefinition.
+///
+/// @param[in] p_definition Live boundary definition handle.
+/// @param[out] p_out_value Required slot. Text borrowed until the input handle expires, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_BoundaryConditionDefinition_get_node_set_name(
+    const torchfea_handle_boundary_definition *p_definition,
+    const char **p_out_value);
+
+/// Reads components from BoundaryConditionDefinition.
+///
+/// @param[in] p_definition Live boundary definition handle.
+/// @param[out] p_out_value Required slot. Owned Tensor, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_BoundaryConditionDefinition_get_components(
+    const torchfea_handle_boundary_definition *p_definition,
+    torchfea_handle_tensor **p_out_value);
+
+/// Reads rp name from BoundaryConditionRpDefinition.
+///
+/// @param[in] p_definition Live boundary definition handle.
+/// @param[out] p_out_value Required slot. Text borrowed until the input handle expires, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_BoundaryConditionRpDefinition_get_rp_name(
+    const torchfea_handle_boundary_definition *p_definition,
+    const char **p_out_value);
+
+/// Reads components from BoundaryConditionRpDefinition.
+///
+/// @param[in] p_definition Live boundary definition handle.
+/// @param[out] p_out_value Required slot. Owned Tensor, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_BoundaryConditionRpDefinition_get_components(
+    const torchfea_handle_boundary_definition *p_definition,
+    torchfea_handle_tensor **p_out_value);
+
+/// Releases an owned BoundaryDefinition handle.
+///
+/// @param[in] p_handle Owned handle or NULL. Invalid after return.
+TORCHFEA_API void torchfea_destroy_BoundaryDefinition(
+    torchfea_handle_boundary_definition *p_handle);
+
+/// Defines the targets and topology of Couple.
+///
+/// @param[in] p_instance_name Required instance name.
+/// @param[in] p_node_set_name Required node set name.
+/// @param[in] p_rp_name Required rp name.
+/// @param[out] p_out_definition Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_create_CoupleDefinition(
+    const char *p_instance_name,
+    const char *p_node_set_name,
+    const char *p_rp_name,
+    torchfea_handle_constraint_definition **p_out_definition);
+
+/// Reads instance name from CoupleDefinition.
+///
+/// @param[in] p_definition Live constraint definition handle.
+/// @param[out] p_out_value Required slot. Text borrowed until the input handle expires, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_CoupleDefinition_get_instance_name(
+    const torchfea_handle_constraint_definition *p_definition,
+    const char **p_out_value);
+
+/// Reads node set name from CoupleDefinition.
+///
+/// @param[in] p_definition Live constraint definition handle.
+/// @param[out] p_out_value Required slot. Text borrowed until the input handle expires, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_CoupleDefinition_get_node_set_name(
+    const torchfea_handle_constraint_definition *p_definition,
+    const char **p_out_value);
+
+/// Reads rp name from CoupleDefinition.
+///
+/// @param[in] p_definition Live constraint definition handle.
+/// @param[out] p_out_value Required slot. Text borrowed until the input handle expires, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_CoupleDefinition_get_rp_name(
+    const torchfea_handle_constraint_definition *p_definition,
+    const char **p_out_value);
+
+/// Releases an owned ConstraintDefinition handle.
+///
+/// @param[in] p_handle Owned handle or NULL. Invalid after return.
+TORCHFEA_API void torchfea_destroy_ConstraintDefinition(
+    torchfea_handle_constraint_definition *p_handle);
+
+/* Load definitions */
+
+/// Defines the targets and topology of Pressure.
+///
+/// @param[in] p_instance_name Required instance name.
+/// @param[in] p_surface_name Required surface name.
+/// @param[out] p_out_definition Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_create_PressureDefinition(
+    const char *p_instance_name,
+    const char *p_surface_name,
+    torchfea_handle_load_definition **p_out_definition);
+
+/// Defines the targets and topology of ConcentrateForce.
+///
+/// @param[in] p_rp_name Required rp name.
+/// @param[out] p_out_definition Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_create_ConcentrateForceDefinition(
+    const char *p_rp_name,
+    torchfea_handle_load_definition **p_out_definition);
+
+/// Defines the targets and topology of Moment.
+///
+/// @param[in] p_rp_name Required rp name.
+/// @param[out] p_out_definition Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_create_MomentDefinition(
+    const char *p_rp_name,
+    torchfea_handle_load_definition **p_out_definition);
+
+/// Defines the targets and topology of BodyForce.
+///
+/// @param[in] p_instance_name Required instance name.
+/// @param[in] p_element_name Required element name.
+/// @param[out] p_out_definition Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_create_BodyForceDefinition(
+    const char *p_instance_name,
+    const char *p_element_name,
+    torchfea_handle_load_definition **p_out_definition);
+
+/// Defines the targets and topology of PenaltyDof.
+///
+/// @param[in] p_obj_name Required obj name.
+/// @param[in] p_local_dof Zero-based local full coordinate.
+/// @param[in] p_obj_type Target type instance, rp or auto. NULL selects auto.
+/// @param[out] p_out_definition Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_create_PenaltyDofDefinition(
+    const char *p_obj_name,
+    int64_t p_local_dof,
+    const char *p_obj_type,
+    torchfea_handle_load_definition **p_out_definition);
+
+/// Defines the targets and topology of SpringRpRp.
+///
+/// @param[in] p_rp_name1 Required rp name1.
+/// @param[in] p_rp_name2 Required rp name2.
+/// @param[out] p_out_definition Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_create_SpringRpRpDefinition(
+    const char *p_rp_name1,
+    const char *p_rp_name2,
+    torchfea_handle_load_definition **p_out_definition);
+
+/// Defines the targets and topology of SpringRpPoint.
+///
+/// @param[in] p_rp_name Required rp name.
+/// @param[out] p_out_definition Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_create_SpringRpPointDefinition(
+    const char *p_rp_name,
+    torchfea_handle_load_definition **p_out_definition);
+
+/// Defines the targets and topology of SphericalJoint.
+///
+/// @param[in] p_rp_name1 Required rp name1.
+/// @param[in] p_rp_name2 Required rp name2.
+/// @param[out] p_out_definition Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_create_SphericalJointDefinition(
+    const char *p_rp_name1,
+    const char *p_rp_name2,
+    torchfea_handle_load_definition **p_out_definition);
+
+/// Defines the targets and topology of SingleDoFJoint.
+///
+/// @param[in] p_rp_name1 Required rp name1.
+/// @param[in] p_rp_name2 Required rp name2.
+/// @param[out] p_out_definition Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_create_SingleDoFJointDefinition(
+    const char *p_rp_name1,
+    const char *p_rp_name2,
+    torchfea_handle_load_definition **p_out_definition);
+
+/// Defines the targets and topology of Contact.
+///
+/// @param[in] p_instance_name1 Required instance name1.
+/// @param[in] p_instance_name2 Required instance name2.
+/// @param[in] p_surface_name1 Required surface name1.
+/// @param[in] p_surface_name2 Required surface name2.
+/// @param[in] p_mesh_size Search padding, normally 1.
+/// @param[in] p_pair_batch_size Maximum active pairs per batch, normally 256.
+/// @param[out] p_out_definition Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_create_ContactDefinition(
+    const char *p_instance_name1,
+    const char *p_instance_name2,
+    const char *p_surface_name1,
+    const char *p_surface_name2,
+    double p_mesh_size,
+    int64_t p_pair_batch_size,
+    torchfea_handle_load_definition **p_out_definition);
+
+/// Defines the targets and topology of ContactSelf.
+///
+/// @param[in] p_instance_name Required instance name.
+/// @param[in] p_surface_name Required surface name.
+/// @param[in] p_ignore_min_normal Lower normal cutoff, normally 0.5.
+/// @param[in] p_ignore_max_normal Upper normal cutoff, normally 1.5.
+/// @param[in] p_initial_detect_ratio Search distance multiplier, normally 1.5.
+/// @param[in] p_mesh_size Search padding, normally 1.
+/// @param[in] p_pair_batch_size Maximum active pairs per batch, normally 256.
+/// @param[out] p_out_definition Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_create_ContactSelfDefinition(
+    const char *p_instance_name,
+    const char *p_surface_name,
+    double p_ignore_min_normal,
+    double p_ignore_max_normal,
+    double p_initial_detect_ratio,
+    double p_mesh_size,
+    int64_t p_pair_batch_size,
+    torchfea_handle_load_definition **p_out_definition);
+
+/// Reports the concrete built-in load class for an imported or constructed definition.
+///
+/// @param[in] p_definition Required live load definition handle.
+/// @param[out] p_out_type Required slot. Class name borrowed for the library lifetime, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_LoadDefinition_get_type(
+    const torchfea_handle_load_definition *p_definition,
+    const char **p_out_type);
+
+/// Reads instance name from PressureDefinition.
+///
+/// @param[in] p_definition Live load definition handle.
+/// @param[out] p_out_value Required slot. Text borrowed until the input handle expires, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_PressureDefinition_get_instance_name(
+    const torchfea_handle_load_definition *p_definition,
+    const char **p_out_value);
+
+/// Reads surface name from PressureDefinition.
+///
+/// @param[in] p_definition Live load definition handle.
+/// @param[out] p_out_value Required slot. Text borrowed until the input handle expires, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_PressureDefinition_get_surface_name(
+    const torchfea_handle_load_definition *p_definition,
+    const char **p_out_value);
+
+/// Reads rp name from ConcentrateForceDefinition.
+///
+/// @param[in] p_definition Live load definition handle.
+/// @param[out] p_out_value Required slot. Text borrowed until the input handle expires, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_ConcentrateForceDefinition_get_rp_name(
+    const torchfea_handle_load_definition *p_definition,
+    const char **p_out_value);
+
+/// Reads rp name from MomentDefinition.
+///
+/// @param[in] p_definition Live load definition handle.
+/// @param[out] p_out_value Required slot. Text borrowed until the input handle expires, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_MomentDefinition_get_rp_name(
+    const torchfea_handle_load_definition *p_definition,
+    const char **p_out_value);
+
+/// Reads instance name from BodyForceDefinition.
+///
+/// @param[in] p_definition Live load definition handle.
+/// @param[out] p_out_value Required slot. Text borrowed until the input handle expires, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_BodyForceDefinition_get_instance_name(
+    const torchfea_handle_load_definition *p_definition,
+    const char **p_out_value);
+
+/// Reads element name from BodyForceDefinition.
+///
+/// @param[in] p_definition Live load definition handle.
+/// @param[out] p_out_value Required slot. Text borrowed until the input handle expires, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_BodyForceDefinition_get_element_name(
+    const torchfea_handle_load_definition *p_definition,
+    const char **p_out_value);
+
+/// Reads obj name from PenaltyDofDefinition.
+///
+/// @param[in] p_definition Live load definition handle.
+/// @param[out] p_out_value Required slot. Text borrowed until the input handle expires, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_PenaltyDofDefinition_get_obj_name(
+    const torchfea_handle_load_definition *p_definition,
+    const char **p_out_value);
+
+/// Reads local dof from PenaltyDofDefinition.
+///
+/// @param[in] p_definition Live load definition handle.
+/// @param[out] p_out_value Required slot. Value, zero on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_PenaltyDofDefinition_get_local_dof(
+    const torchfea_handle_load_definition *p_definition,
+    int64_t *p_out_value);
+
+/// Reads obj type from PenaltyDofDefinition.
+///
+/// @param[in] p_definition Live load definition handle.
+/// @param[out] p_out_value Required slot. Text borrowed until the input handle expires, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_PenaltyDofDefinition_get_obj_type(
+    const torchfea_handle_load_definition *p_definition,
+    const char **p_out_value);
+
+/// Reads rp name1 from SpringRpRpDefinition.
+///
+/// @param[in] p_definition Live load definition handle.
+/// @param[out] p_out_value Required slot. Text borrowed until the input handle expires, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_SpringRpRpDefinition_get_rp_name1(
+    const torchfea_handle_load_definition *p_definition,
+    const char **p_out_value);
+
+/// Reads rp name2 from SpringRpRpDefinition.
+///
+/// @param[in] p_definition Live load definition handle.
+/// @param[out] p_out_value Required slot. Text borrowed until the input handle expires, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_SpringRpRpDefinition_get_rp_name2(
+    const torchfea_handle_load_definition *p_definition,
+    const char **p_out_value);
+
+/// Reads rp name from SpringRpPointDefinition.
+///
+/// @param[in] p_definition Live load definition handle.
+/// @param[out] p_out_value Required slot. Text borrowed until the input handle expires, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_SpringRpPointDefinition_get_rp_name(
+    const torchfea_handle_load_definition *p_definition,
+    const char **p_out_value);
+
+/// Reads rp name1 from SphericalJointDefinition.
+///
+/// @param[in] p_definition Live load definition handle.
+/// @param[out] p_out_value Required slot. Text borrowed until the input handle expires, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_SphericalJointDefinition_get_rp_name1(
+    const torchfea_handle_load_definition *p_definition,
+    const char **p_out_value);
+
+/// Reads rp name2 from SphericalJointDefinition.
+///
+/// @param[in] p_definition Live load definition handle.
+/// @param[out] p_out_value Required slot. Text borrowed until the input handle expires, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_SphericalJointDefinition_get_rp_name2(
+    const torchfea_handle_load_definition *p_definition,
+    const char **p_out_value);
+
+/// Reads rp name1 from SingleDoFJointDefinition.
+///
+/// @param[in] p_definition Live load definition handle.
+/// @param[out] p_out_value Required slot. Text borrowed until the input handle expires, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_SingleDoFJointDefinition_get_rp_name1(
+    const torchfea_handle_load_definition *p_definition,
+    const char **p_out_value);
+
+/// Reads rp name2 from SingleDoFJointDefinition.
+///
+/// @param[in] p_definition Live load definition handle.
+/// @param[out] p_out_value Required slot. Text borrowed until the input handle expires, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_SingleDoFJointDefinition_get_rp_name2(
+    const torchfea_handle_load_definition *p_definition,
+    const char **p_out_value);
+
+/// Reads instance name1 from ContactDefinition.
+///
+/// @param[in] p_definition Live load definition handle.
+/// @param[out] p_out_value Required slot. Text borrowed until the input handle expires, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_ContactDefinition_get_instance_name1(
+    const torchfea_handle_load_definition *p_definition,
+    const char **p_out_value);
+
+/// Reads instance name2 from ContactDefinition.
+///
+/// @param[in] p_definition Live load definition handle.
+/// @param[out] p_out_value Required slot. Text borrowed until the input handle expires, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_ContactDefinition_get_instance_name2(
+    const torchfea_handle_load_definition *p_definition,
+    const char **p_out_value);
+
+/// Reads surface name1 from ContactDefinition.
+///
+/// @param[in] p_definition Live load definition handle.
+/// @param[out] p_out_value Required slot. Text borrowed until the input handle expires, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_ContactDefinition_get_surface_name1(
+    const torchfea_handle_load_definition *p_definition,
+    const char **p_out_value);
+
+/// Reads surface name2 from ContactDefinition.
+///
+/// @param[in] p_definition Live load definition handle.
+/// @param[out] p_out_value Required slot. Text borrowed until the input handle expires, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_ContactDefinition_get_surface_name2(
+    const torchfea_handle_load_definition *p_definition,
+    const char **p_out_value);
+
+/// Reads mesh size from ContactDefinition.
+///
+/// @param[in] p_definition Live load definition handle.
+/// @param[out] p_out_value Required slot. Value, zero on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_ContactDefinition_get_mesh_size(
+    const torchfea_handle_load_definition *p_definition,
+    double *p_out_value);
+
+/// Reads pair batch size from ContactDefinition.
+///
+/// @param[in] p_definition Live load definition handle.
+/// @param[out] p_out_value Required slot. Value, zero on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_ContactDefinition_get_pair_batch_size(
+    const torchfea_handle_load_definition *p_definition,
+    int64_t *p_out_value);
+
+/// Reads instance name from ContactSelfDefinition.
+///
+/// @param[in] p_definition Live load definition handle.
+/// @param[out] p_out_value Required slot. Text borrowed until the input handle expires, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_ContactSelfDefinition_get_instance_name(
+    const torchfea_handle_load_definition *p_definition,
+    const char **p_out_value);
+
+/// Reads surface name from ContactSelfDefinition.
+///
+/// @param[in] p_definition Live load definition handle.
+/// @param[out] p_out_value Required slot. Text borrowed until the input handle expires, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_ContactSelfDefinition_get_surface_name(
+    const torchfea_handle_load_definition *p_definition,
+    const char **p_out_value);
+
+/// Reads ignore min normal from ContactSelfDefinition.
+///
+/// @param[in] p_definition Live load definition handle.
+/// @param[out] p_out_value Required slot. Value, zero on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_ContactSelfDefinition_get_ignore_min_normal(
+    const torchfea_handle_load_definition *p_definition,
+    double *p_out_value);
+
+/// Reads ignore max normal from ContactSelfDefinition.
+///
+/// @param[in] p_definition Live load definition handle.
+/// @param[out] p_out_value Required slot. Value, zero on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_ContactSelfDefinition_get_ignore_max_normal(
+    const torchfea_handle_load_definition *p_definition,
+    double *p_out_value);
+
+/// Reads initial detect ratio from ContactSelfDefinition.
+///
+/// @param[in] p_definition Live load definition handle.
+/// @param[out] p_out_value Required slot. Value, zero on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_ContactSelfDefinition_get_initial_detect_ratio(
+    const torchfea_handle_load_definition *p_definition,
+    double *p_out_value);
+
+/// Reads mesh size from ContactSelfDefinition.
+///
+/// @param[in] p_definition Live load definition handle.
+/// @param[out] p_out_value Required slot. Value, zero on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_ContactSelfDefinition_get_mesh_size(
+    const torchfea_handle_load_definition *p_definition,
+    double *p_out_value);
+
+/// Reads pair batch size from ContactSelfDefinition.
+///
+/// @param[in] p_definition Live load definition handle.
+/// @param[out] p_out_value Required slot. Value, zero on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_ContactSelfDefinition_get_pair_batch_size(
+    const torchfea_handle_load_definition *p_definition,
+    int64_t *p_out_value);
+
+/// Releases an owned LoadDefinition handle.
+///
+/// @param[in] p_handle Owned handle or NULL. Invalid after return.
+TORCHFEA_API void torchfea_destroy_LoadDefinition(
+    torchfea_handle_load_definition *p_handle);
+
+/* Assembly definitions */
+
+/// Creates an empty assembly definition.
+///
+/// @param[out] p_out_definition Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_create_AssemblyDefinition(
+    torchfea_handle_assembly_definition **p_out_definition);
+
+/// Counts the registered load targets.
+///
+/// @param[in] p_definition Live assembly definition, owned or borrowed.
+/// @param[out] p_out_count Required slot. Load count, zero on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_AssemblyDefinition_get_load_count(
+    const torchfea_handle_assembly_definition *p_definition,
+    size_t *p_out_count);
+
+/// Reads a registered load name in map order.
+///
+/// @param[in] p_definition Live assembly definition, owned or borrowed.
+/// @param[in] p_index Zero-based load index.
+/// @param[out] p_out_name Required slot. Borrowed until definition mutation or destruction, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_AssemblyDefinition_get_load_name(
+    const torchfea_handle_assembly_definition *p_definition,
+    size_t p_index,
+    const char **p_out_name);
+
+/// Copies an assembly for editing, sharing immutable child definitions.
+///
+/// @param[in] p_definition Required live assembly definition handle.
+/// @param[out] p_out_definition Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_AssemblyDefinition_clone(
+    const torchfea_handle_assembly_definition *p_definition,
+    torchfea_handle_assembly_definition **p_out_definition);
+
+/// Counts registered part entries.
+///
+/// @param[in] p_definition Required live assembly definition handle.
+/// @param[out] p_out_count Required slot. Entry count, zero on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_AssemblyDefinition_get_part_count(
+    const torchfea_handle_assembly_definition *p_definition,
+    size_t *p_out_count);
+
+/// Reads a registered part name.
+///
+/// @param[in] p_definition Required live assembly definition handle.
+/// @param[in] p_index Zero-based index in map order.
+/// @param[out] p_out_name Required slot. Borrowed until mutation or destruction of the definition, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_AssemblyDefinition_get_part_name(
+    const torchfea_handle_assembly_definition *p_definition,
+    size_t p_index,
+    const char **p_out_name);
+
+/// Adds or replaces a named part. The child handle can then be released.
+///
+/// @param[in,out] p_definition Owned, editable assembly definition.
+/// @param[in] p_name Nonempty UTF-8 name.
+/// @param[in] p_child Required live part definition handle.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_AssemblyDefinition_set_part(
+    torchfea_handle_assembly_definition *p_definition,
+    const char *p_name,
+    const torchfea_handle_part_definition *p_child);
+
+/// Retains the named part definition independently of the assembly.
+///
+/// @param[in] p_definition Required live assembly definition handle.
+/// @param[in] p_name Nonempty UTF-8 name.
+/// @param[out] p_out_child Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_AssemblyDefinition_get_part(
+    const torchfea_handle_assembly_definition *p_definition,
+    const char *p_name,
+    torchfea_handle_part_definition **p_out_child);
+
+/// Counts registered instance entries.
+///
+/// @param[in] p_definition Required live assembly definition handle.
+/// @param[out] p_out_count Required slot. Entry count, zero on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_AssemblyDefinition_get_instance_count(
+    const torchfea_handle_assembly_definition *p_definition,
+    size_t *p_out_count);
+
+/// Reads a registered instance name.
+///
+/// @param[in] p_definition Required live assembly definition handle.
+/// @param[in] p_index Zero-based index in map order.
+/// @param[out] p_out_name Required slot. Borrowed until mutation or destruction of the definition, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_AssemblyDefinition_get_instance_name(
+    const torchfea_handle_assembly_definition *p_definition,
+    size_t p_index,
+    const char **p_out_name);
+
+/// Adds or replaces a named instance. The child handle can then be released.
+///
+/// @param[in,out] p_definition Owned, editable assembly definition.
+/// @param[in] p_name Nonempty UTF-8 name.
+/// @param[in] p_child Required live instance definition handle.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_AssemblyDefinition_set_instance(
+    torchfea_handle_assembly_definition *p_definition,
+    const char *p_name,
+    const torchfea_handle_instance_definition *p_child);
+
+/// Retains the named instance definition independently of the assembly.
+///
+/// @param[in] p_definition Required live assembly definition handle.
+/// @param[in] p_name Nonempty UTF-8 name.
+/// @param[out] p_out_child Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_AssemblyDefinition_get_instance(
+    const torchfea_handle_assembly_definition *p_definition,
+    const char *p_name,
+    torchfea_handle_instance_definition **p_out_child);
+
+/// Counts registered reference point entries.
+///
+/// @param[in] p_definition Required live assembly definition handle.
+/// @param[out] p_out_count Required slot. Entry count, zero on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_AssemblyDefinition_get_reference_point_count(
+    const torchfea_handle_assembly_definition *p_definition,
+    size_t *p_out_count);
+
+/// Reads a registered reference point name.
+///
+/// @param[in] p_definition Required live assembly definition handle.
+/// @param[in] p_index Zero-based index in map order.
+/// @param[out] p_out_name Required slot. Borrowed until mutation or destruction of the definition, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_AssemblyDefinition_get_reference_point_name(
+    const torchfea_handle_assembly_definition *p_definition,
+    size_t p_index,
+    const char **p_out_name);
+
+/// Adds or replaces a named reference point. The child handle can then be released.
+///
+/// @param[in,out] p_definition Owned, editable assembly definition.
+/// @param[in] p_name Nonempty UTF-8 name.
+/// @param[in] p_child Required live reference point definition handle.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_AssemblyDefinition_set_reference_point(
+    torchfea_handle_assembly_definition *p_definition,
+    const char *p_name,
+    const torchfea_handle_reference_point_definition *p_child);
+
+/// Retains the named reference point definition independently of the assembly.
+///
+/// @param[in] p_definition Required live assembly definition handle.
+/// @param[in] p_name Nonempty UTF-8 name.
+/// @param[out] p_out_child Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_AssemblyDefinition_get_reference_point(
+    const torchfea_handle_assembly_definition *p_definition,
+    const char *p_name,
+    torchfea_handle_reference_point_definition **p_out_child);
+
+/// Counts registered constraint entries.
+///
+/// @param[in] p_definition Required live assembly definition handle.
+/// @param[out] p_out_count Required slot. Entry count, zero on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_AssemblyDefinition_get_constraint_count(
+    const torchfea_handle_assembly_definition *p_definition,
+    size_t *p_out_count);
+
+/// Reads a registered constraint name.
+///
+/// @param[in] p_definition Required live assembly definition handle.
+/// @param[in] p_index Zero-based index in map order.
+/// @param[out] p_out_name Required slot. Borrowed until mutation or destruction of the definition, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_AssemblyDefinition_get_constraint_name(
+    const torchfea_handle_assembly_definition *p_definition,
+    size_t p_index,
+    const char **p_out_name);
+
+/// Adds or replaces a named constraint. The child handle can then be released.
+///
+/// @param[in,out] p_definition Owned, editable assembly definition.
+/// @param[in] p_name Nonempty UTF-8 name.
+/// @param[in] p_child Required live constraint definition handle.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_AssemblyDefinition_set_constraint(
+    torchfea_handle_assembly_definition *p_definition,
+    const char *p_name,
+    const torchfea_handle_constraint_definition *p_child);
+
+/// Retains the named constraint definition independently of the assembly.
+///
+/// @param[in] p_definition Required live assembly definition handle.
+/// @param[in] p_name Nonempty UTF-8 name.
+/// @param[out] p_out_child Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_AssemblyDefinition_get_constraint(
+    const torchfea_handle_assembly_definition *p_definition,
+    const char *p_name,
+    torchfea_handle_constraint_definition **p_out_child);
+
+/// Counts registered boundary entries.
+///
+/// @param[in] p_definition Required live assembly definition handle.
+/// @param[out] p_out_count Required slot. Entry count, zero on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_AssemblyDefinition_get_boundary_count(
+    const torchfea_handle_assembly_definition *p_definition,
+    size_t *p_out_count);
+
+/// Reads a registered boundary name.
+///
+/// @param[in] p_definition Required live assembly definition handle.
+/// @param[in] p_index Zero-based index in map order.
+/// @param[out] p_out_name Required slot. Borrowed until mutation or destruction of the definition, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_AssemblyDefinition_get_boundary_name(
+    const torchfea_handle_assembly_definition *p_definition,
+    size_t p_index,
+    const char **p_out_name);
+
+/// Adds or replaces a named boundary. The child handle can then be released.
+///
+/// @param[in,out] p_definition Owned, editable assembly definition.
+/// @param[in] p_name Nonempty UTF-8 name.
+/// @param[in] p_child Required live boundary definition handle.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_AssemblyDefinition_set_boundary(
+    torchfea_handle_assembly_definition *p_definition,
+    const char *p_name,
+    const torchfea_handle_boundary_definition *p_child);
+
+/// Retains the named boundary definition independently of the assembly.
+///
+/// @param[in] p_definition Required live assembly definition handle.
+/// @param[in] p_name Nonempty UTF-8 name.
+/// @param[out] p_out_child Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_AssemblyDefinition_get_boundary(
+    const torchfea_handle_assembly_definition *p_definition,
+    const char *p_name,
+    torchfea_handle_boundary_definition **p_out_child);
+
+/// Adds or replaces a named load. The child handle can then be released.
+///
+/// @param[in,out] p_definition Owned, editable assembly definition.
+/// @param[in] p_name Nonempty UTF-8 name.
+/// @param[in] p_child Required live load definition handle.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_AssemblyDefinition_set_load(
+    torchfea_handle_assembly_definition *p_definition,
+    const char *p_name,
+    const torchfea_handle_load_definition *p_child);
+
+/// Retains the named load definition independently of the assembly.
+///
+/// @param[in] p_definition Required live assembly definition handle.
+/// @param[in] p_name Nonempty UTF-8 name.
+/// @param[out] p_out_child Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_AssemblyDefinition_get_load(
+    const torchfea_handle_assembly_definition *p_definition,
+    const char *p_name,
+    torchfea_handle_load_definition **p_out_child);
+
+/// Releases an owned AssemblyDefinition handle.
+///
+/// @param[in] p_handle Owned handle or NULL. Invalid after return.
+TORCHFEA_API void torchfea_destroy_AssemblyDefinition(
+    torchfea_handle_assembly_definition *p_handle);
+
+/* Controller and static options */
+
+/// Reads the native solver defaults, with zero explicit worker devices.
+///
+/// @param[out] p_out_options Required destination, zeroed on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_StaticOptions_get_defaults(
+    torchfea_static_options *p_out_options);
+
+/// Creates a fresh controller from an existing definition without its steps or results.
+///
+/// @param[in] p_definition Live assembly definition, owned or borrowed.
+/// @param[in] p_options Options to copy or NULL for native defaults.
+/// @param[out] p_out_controller Required slot. Owned FEAController on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_create_FEAController(
+    const torchfea_handle_assembly_definition *p_definition,
+    const torchfea_static_options *p_options,
+    torchfea_handle_fea_controller **p_out_controller);
+
+/// Restores a saved model and its step tree without running the solver.
+///
+/// @param[in] p_path Required UTF-8 file path.
+/// @param[in] p_devices Replacement device names, NULL for zero entries.
+/// @param[in] p_count Number of names. Zero keeps saved devices.
+/// @param[out] p_out_controller Required slot. Owned FEAController on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_FEAController_load_model(
+    const char *p_path,
+    const char *const *p_devices,
+    size_t p_count,
+    torchfea_handle_fea_controller **p_out_controller);
+
+/// Saves the model, settings and step tree.
+///
+/// @param[in] p_controller Required FEAController handle.
+/// @param[in] p_path Required UTF-8 file path.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_FEAController_save_model(
+    const torchfea_handle_fea_controller *p_controller,
+    const char *p_path);
+
+/// Replaces the solver, dropping all steps and invalidating solver views.
+///
+/// @param[in] p_controller Required FEAController handle.
+/// @param[in] p_options Options to copy or NULL for native defaults.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_FEAController_set_solver(
+    torchfea_handle_fea_controller *p_controller,
+    const torchfea_static_options *p_options);
+
+/// Reads the persistent definition.
+///
+/// @param[in] p_controller Required FEAController handle.
+/// @param[out] p_out_definition Required slot. Borrowed until controller destruction, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_FEAController_get_definition(
+    const torchfea_handle_fea_controller *p_controller,
+    const torchfea_handle_assembly_definition **p_out_definition);
+
+/// Accesses the current solver.
+///
+/// @param[in] p_controller Required FEAController handle.
+/// @param[out] p_out_solver Required slot. Borrowed until solver replacement or controller destruction, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_FEAController_get_solver(
+    torchfea_handle_fea_controller *p_controller,
+    torchfea_handle_static_implicit_solver **p_out_solver);
+
+/// Accesses the native sensitivity analyzer.
+///
+/// @param[in] p_controller Required FEAController handle.
+/// @param[out] p_out_sensitivity_analyzer Required slot. Borrowed until controller destruction, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_FEAController_get_sensitivity_analyzer(
+    const torchfea_handle_fea_controller *p_controller,
+    const torchfea_handle_static_sensitivity_analyzer **p_out_sensitivity_analyzer);
+
+/// Accesses the most recently built assembly.
+///
+/// @param[in] p_controller Required FEAController handle.
+/// @param[out] p_out_assembly Required slot. Borrowed until the next build, initialize, solve or destruction, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_FEAController_get_assembly(
+    torchfea_handle_fea_controller *p_controller,
+    torchfea_handle_assembly **p_out_assembly);
+
+/// Creates the model tree and binds parents, invalidating previous assembly views.
+///
+/// @param[in] p_controller Required FEAController handle.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_FEAController_build_assembly(
+    torchfea_handle_fea_controller *p_controller);
+
+/// Rebuilds the model tree and prepares all solver devices, invalidating previous assembly views.
+///
+/// @param[in] p_controller Required FEAController handle.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_FEAController_initialize(
+    torchfea_handle_fea_controller *p_controller);
+
+/// Rebuilds the assembly and runs the step tree. Inspect each result for convergence.
+///
+/// @param[in] p_controller Required FEAController handle.
+/// @param[in] p_gc0 Optional initial GC vector, NULL for zero.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_FEAController_solve(
+    torchfea_handle_fea_controller *p_controller,
+    const torchfea_handle_tensor *p_gc0);
+
+/// Checks whether the working assembly has been built.
+///
+/// @param[in] p_controller Required live fea controller handle.
+/// @param[out] p_out_built Required slot. One when built, zero otherwise or on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_FEAController_has_assembly(
+    const torchfea_handle_fea_controller *p_controller,
+    int32_t *p_out_built);
+
+/// Releases an owned FEAController handle.
+/// @param[in] p_handle Owned handle or NULL. Invalid after return.
+TORCHFEA_API void torchfea_destroy_FEAController(torchfea_handle_fea_controller *p_handle);
+
+/* Work conditions and load parameters */
+
+/// Creates an empty named work condition.
+///
+/// @param[in] p_name Required nonempty registered name.
+/// @param[out] p_out_step Required slot. Owned WorkCondition on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_create_WorkCondition(
+    const char *p_name,
+    torchfea_handle_work_condition **p_out_step);
+
+/// Adds or replaces the named load target, retaining a shared reference.
+///
+/// @param[in] p_step Required WorkCondition handle.
+/// @param[in] p_name Required nonempty registered name.
+/// @param[in] p_parameters Required load inputs. Caller retains the handle.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_WorkCondition_set_load_parameters(
+    torchfea_handle_work_condition *p_step,
+    const char *p_name,
+    const torchfea_handle_load_parameters *p_parameters);
+
+/// Retains a named load target independently of the step.
+///
+/// @param[in] p_step Required live work condition handle.
+/// @param[in] p_name Nonempty UTF-8 name.
+/// @param[out] p_out_parameters Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_WorkCondition_get_load_parameters(
+    const torchfea_handle_work_condition *p_step,
+    const char *p_name,
+    torchfea_handle_load_parameters **p_out_parameters);
+
+/// Reads the step name.
+///
+/// @param[in] p_step Live work condition handle.
+/// @param[out] p_out_value Required slot. Text borrowed until the input handle expires, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_WorkCondition_get_name(
+    const torchfea_handle_work_condition *p_step,
+    const char **p_out_value);
+
+/// Counts target loads.
+///
+/// @param[in] p_step Live work condition handle.
+/// @param[out] p_out_value Required slot. Value, zero on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_WorkCondition_get_load_count(
+    const torchfea_handle_work_condition *p_step,
+    size_t *p_out_value);
+
+/// Reads a target load name.
+///
+/// @param[in] p_step Live work condition handle.
+/// @param[in] p_index Zero-based index in map order.
+/// @param[out] p_out_value Required slot. Text borrowed until the input handle expires, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_WorkCondition_get_load_name(
+    const torchfea_handle_work_condition *p_step,
+    size_t p_index,
+    const char **p_out_value);
+
+/// Releases an owned WorkCondition handle.
+/// @param[in] p_handle Owned handle or NULL. Invalid after return.
+TORCHFEA_API void torchfea_destroy_WorkCondition(torchfea_handle_work_condition *p_handle);
+
+/// Copies Pressure inputs into a polymorphic load record.
+///
+/// @param[in] p_pressure Required. Scalar pressure.
+/// @param[out] p_out_parameters Required slot. Release with torchfea_destroy_LoadParameters. NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_create_PressureParameters(
+    const torchfea_handle_tensor *p_pressure,
+    torchfea_handle_load_parameters **p_out_parameters);
+
+/// Copies ConcentrateForce inputs into a polymorphic load record.
+///
+/// @param[in] p_force Required. Force vector [3].
+/// @param[out] p_out_parameters Required slot. Release with torchfea_destroy_LoadParameters. NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_create_ConcentrateForceParameters(
+    const torchfea_handle_tensor *p_force,
+    torchfea_handle_load_parameters **p_out_parameters);
+
+/// Copies Moment inputs into a polymorphic load record.
+///
+/// @param[in] p_moment Required. Moment vector [3].
+/// @param[out] p_out_parameters Required slot. Release with torchfea_destroy_LoadParameters. NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_create_MomentParameters(
+    const torchfea_handle_tensor *p_moment,
+    torchfea_handle_load_parameters **p_out_parameters);
+
+/// Copies BodyForce inputs into a polymorphic load record.
+///
+/// @param[in] p_force_density Required. Body force density [3].
+/// @param[out] p_out_parameters Required slot. Release with torchfea_destroy_LoadParameters. NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_create_BodyForceParameters(
+    const torchfea_handle_tensor *p_force_density,
+    torchfea_handle_load_parameters **p_out_parameters);
+
+/// Copies PenaltyDof inputs into a polymorphic load record.
+///
+/// @param[in] p_k Required. Scalar stiffness.
+/// @param[in] p_target Required. Prescribed scalar coordinate.
+/// @param[out] p_out_parameters Required slot. Release with torchfea_destroy_LoadParameters. NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_create_PenaltyDofParameters(
+    const torchfea_handle_tensor *p_k,
+    const torchfea_handle_tensor *p_target,
+    torchfea_handle_load_parameters **p_out_parameters);
+
+/// Copies SpringRpRp inputs into a polymorphic load record.
+///
+/// @param[in] p_k Required. Scalar stiffness.
+/// @param[in] p_rest_length Optional scalar. NULL infers the initial length.
+/// @param[out] p_out_parameters Required slot. Release with torchfea_destroy_LoadParameters. NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_create_SpringRpRpParameters(
+    const torchfea_handle_tensor *p_k,
+    const torchfea_handle_tensor *p_rest_length,
+    torchfea_handle_load_parameters **p_out_parameters);
+
+/// Copies SpringRpPoint inputs into a polymorphic load record.
+///
+/// @param[in] p_k Required. Scalar stiffness.
+/// @param[in] p_point Required. Anchor position [3].
+/// @param[in] p_rest_length Optional scalar. NULL infers the initial length.
+/// @param[out] p_out_parameters Required slot. Release with torchfea_destroy_LoadParameters. NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_create_SpringRpPointParameters(
+    const torchfea_handle_tensor *p_k,
+    const torchfea_handle_tensor *p_point,
+    const torchfea_handle_tensor *p_rest_length,
+    torchfea_handle_load_parameters **p_out_parameters);
+
+/// Copies SphericalJoint inputs into a polymorphic load record.
+///
+/// @param[in] p_k Required. Scalar stiffness.
+/// @param[in] p_connection_point Required. Joint position [3].
+/// @param[out] p_out_parameters Required slot. Release with torchfea_destroy_LoadParameters. NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_create_SphericalJointParameters(
+    const torchfea_handle_tensor *p_k,
+    const torchfea_handle_tensor *p_connection_point,
+    torchfea_handle_load_parameters **p_out_parameters);
+
+/// Copies SingleDoFJoint inputs into a polymorphic load record.
+///
+/// @param[in] p_k Required. Scalar stiffness.
+/// @param[in] p_connection_point Required. Joint position [3].
+/// @param[in] p_free_direction Required. Translation and rotation direction [6].
+/// @param[out] p_out_parameters Required slot. Release with torchfea_destroy_LoadParameters. NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_create_SingleDoFJointParameters(
+    const torchfea_handle_tensor *p_k,
+    const torchfea_handle_tensor *p_connection_point,
+    const torchfea_handle_tensor *p_free_direction,
+    torchfea_handle_load_parameters **p_out_parameters);
+
+/// Copies Contact inputs into a polymorphic load record.
+///
+/// @param[in] p_penalty_distance_f Required. Scalar penalty distance f.
+/// @param[in] p_penalty_factor_f Required. Scalar penalty factor f.
+/// @param[in] p_penalty_start_g Required. Scalar penalty start g.
+/// @param[in] p_penalty_end_g Required. Scalar penalty end g.
+/// @param[in] p_penalty_threshold_h Required. Scalar penalty threshold h.
+/// @param[in] p_penalty_ratio_h Required. Scalar penalty ratio h.
+/// @param[out] p_out_parameters Required slot. Release with torchfea_destroy_LoadParameters. NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_create_ContactParameters(
+    const torchfea_handle_tensor *p_penalty_distance_f,
+    const torchfea_handle_tensor *p_penalty_factor_f,
+    const torchfea_handle_tensor *p_penalty_start_g,
+    const torchfea_handle_tensor *p_penalty_end_g,
+    const torchfea_handle_tensor *p_penalty_threshold_h,
+    const torchfea_handle_tensor *p_penalty_ratio_h,
+    torchfea_handle_load_parameters **p_out_parameters);
+
+/// Copies ContactSelf inputs into a polymorphic load record.
+///
+/// @param[in] p_penalty_distance_f Required. Scalar penalty distance f.
+/// @param[in] p_penalty_factor_f Required. Scalar penalty factor f.
+/// @param[in] p_penalty_start_g Required. Scalar penalty start g.
+/// @param[in] p_penalty_end_g Required. Scalar penalty end g.
+/// @param[in] p_penalty_threshold_h Required. Scalar penalty threshold h.
+/// @param[in] p_penalty_ratio_h Required. Scalar penalty ratio h.
+/// @param[out] p_out_parameters Required slot. Release with torchfea_destroy_LoadParameters. NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_create_ContactSelfParameters(
+    const torchfea_handle_tensor *p_penalty_distance_f,
+    const torchfea_handle_tensor *p_penalty_factor_f,
+    const torchfea_handle_tensor *p_penalty_start_g,
+    const torchfea_handle_tensor *p_penalty_end_g,
+    const torchfea_handle_tensor *p_penalty_threshold_h,
+    const torchfea_handle_tensor *p_penalty_ratio_h,
+    torchfea_handle_load_parameters **p_out_parameters);
+
+/// Reads pressure from PressureParameters.
+///
+/// @param[in] p_parameters Live load parameters handle.
+/// @param[out] p_out_value Required slot. Owned Tensor, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_PressureParameters_get_pressure(
+    const torchfea_handle_load_parameters *p_parameters,
+    torchfea_handle_tensor **p_out_value);
+
+/// Reads force from ConcentrateForceParameters.
+///
+/// @param[in] p_parameters Live load parameters handle.
+/// @param[out] p_out_value Required slot. Owned Tensor, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_ConcentrateForceParameters_get_force(
+    const torchfea_handle_load_parameters *p_parameters,
+    torchfea_handle_tensor **p_out_value);
+
+/// Reads moment from MomentParameters.
+///
+/// @param[in] p_parameters Live load parameters handle.
+/// @param[out] p_out_value Required slot. Owned Tensor, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_MomentParameters_get_moment(
+    const torchfea_handle_load_parameters *p_parameters,
+    torchfea_handle_tensor **p_out_value);
+
+/// Reads force density from BodyForceParameters.
+///
+/// @param[in] p_parameters Live load parameters handle.
+/// @param[out] p_out_value Required slot. Owned Tensor, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_BodyForceParameters_get_force_density(
+    const torchfea_handle_load_parameters *p_parameters,
+    torchfea_handle_tensor **p_out_value);
+
+/// Reads k from PenaltyDofParameters.
+///
+/// @param[in] p_parameters Live load parameters handle.
+/// @param[out] p_out_value Required slot. Owned Tensor, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_PenaltyDofParameters_get_k(
+    const torchfea_handle_load_parameters *p_parameters,
+    torchfea_handle_tensor **p_out_value);
+
+/// Reads target from PenaltyDofParameters.
+///
+/// @param[in] p_parameters Live load parameters handle.
+/// @param[out] p_out_value Required slot. Owned Tensor, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_PenaltyDofParameters_get_target(
+    const torchfea_handle_load_parameters *p_parameters,
+    torchfea_handle_tensor **p_out_value);
+
+/// Reads k from SpringRpRpParameters.
+///
+/// @param[in] p_parameters Live load parameters handle.
+/// @param[out] p_out_value Required slot. Owned Tensor, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_SpringRpRpParameters_get_k(
+    const torchfea_handle_load_parameters *p_parameters,
+    torchfea_handle_tensor **p_out_value);
+
+/// Reads rest length from SpringRpRpParameters.
+///
+/// @param[in] p_parameters Live load parameters handle.
+/// @param[out] p_out_value Required slot. Owned Tensor or NULL for an unset field, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_SpringRpRpParameters_get_rest_length(
+    const torchfea_handle_load_parameters *p_parameters,
+    torchfea_handle_tensor **p_out_value);
+
+/// Reads k from SpringRpPointParameters.
+///
+/// @param[in] p_parameters Live load parameters handle.
+/// @param[out] p_out_value Required slot. Owned Tensor, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_SpringRpPointParameters_get_k(
+    const torchfea_handle_load_parameters *p_parameters,
+    torchfea_handle_tensor **p_out_value);
+
+/// Reads point from SpringRpPointParameters.
+///
+/// @param[in] p_parameters Live load parameters handle.
+/// @param[out] p_out_value Required slot. Owned Tensor, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_SpringRpPointParameters_get_point(
+    const torchfea_handle_load_parameters *p_parameters,
+    torchfea_handle_tensor **p_out_value);
+
+/// Reads rest length from SpringRpPointParameters.
+///
+/// @param[in] p_parameters Live load parameters handle.
+/// @param[out] p_out_value Required slot. Owned Tensor or NULL for an unset field, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_SpringRpPointParameters_get_rest_length(
+    const torchfea_handle_load_parameters *p_parameters,
+    torchfea_handle_tensor **p_out_value);
+
+/// Reads penalty distance f from ContactBaseParameters.
+///
+/// @param[in] p_parameters Live load parameters handle.
+/// @param[out] p_out_value Required slot. Owned Tensor, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_ContactBaseParameters_get_penalty_distance_f(
+    const torchfea_handle_load_parameters *p_parameters,
+    torchfea_handle_tensor **p_out_value);
+
+/// Reads penalty factor f from ContactBaseParameters.
+///
+/// @param[in] p_parameters Live load parameters handle.
+/// @param[out] p_out_value Required slot. Owned Tensor, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_ContactBaseParameters_get_penalty_factor_f(
+    const torchfea_handle_load_parameters *p_parameters,
+    torchfea_handle_tensor **p_out_value);
+
+/// Reads penalty start g from ContactBaseParameters.
+///
+/// @param[in] p_parameters Live load parameters handle.
+/// @param[out] p_out_value Required slot. Owned Tensor, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_ContactBaseParameters_get_penalty_start_g(
+    const torchfea_handle_load_parameters *p_parameters,
+    torchfea_handle_tensor **p_out_value);
+
+/// Reads penalty end g from ContactBaseParameters.
+///
+/// @param[in] p_parameters Live load parameters handle.
+/// @param[out] p_out_value Required slot. Owned Tensor, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_ContactBaseParameters_get_penalty_end_g(
+    const torchfea_handle_load_parameters *p_parameters,
+    torchfea_handle_tensor **p_out_value);
+
+/// Reads penalty threshold h from ContactBaseParameters.
+///
+/// @param[in] p_parameters Live load parameters handle.
+/// @param[out] p_out_value Required slot. Owned Tensor, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_ContactBaseParameters_get_penalty_threshold_h(
+    const torchfea_handle_load_parameters *p_parameters,
+    torchfea_handle_tensor **p_out_value);
+
+/// Reads penalty ratio h from ContactBaseParameters.
+///
+/// @param[in] p_parameters Live load parameters handle.
+/// @param[out] p_out_value Required slot. Owned Tensor, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_ContactBaseParameters_get_penalty_ratio_h(
+    const torchfea_handle_load_parameters *p_parameters,
+    torchfea_handle_tensor **p_out_value);
+
+/// Reads k from PenaltyJointParameters.
+///
+/// @param[in] p_parameters Live load parameters handle.
+/// @param[out] p_out_value Required slot. Owned Tensor, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_PenaltyJointParameters_get_k(
+    const torchfea_handle_load_parameters *p_parameters,
+    torchfea_handle_tensor **p_out_value);
+
+/// Reads connection point from PenaltyJointParameters.
+///
+/// @param[in] p_parameters Live load parameters handle.
+/// @param[out] p_out_value Required slot. Owned Tensor, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_PenaltyJointParameters_get_connection_point(
+    const torchfea_handle_load_parameters *p_parameters,
+    torchfea_handle_tensor **p_out_value);
+
+/// Reads free direction from SingleDoFJointParameters.
+///
+/// @param[in] p_parameters Live load parameters handle.
+/// @param[out] p_out_value Required slot. Owned Tensor, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_SingleDoFJointParameters_get_free_direction(
+    const torchfea_handle_load_parameters *p_parameters,
+    torchfea_handle_tensor **p_out_value);
+
+/// Reports the load class owning this parameter record.
+///
+/// @param[in] p_parameters Live load parameters handle.
+/// @param[out] p_out_value Required slot. Text borrowed until the input handle expires, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_LoadParameters_get_type(
+    const torchfea_handle_load_parameters *p_parameters,
+    const char **p_out_value);
+
+/// Releases an owned LoadParameters handle.
+/// @param[in] p_handle Owned handle or NULL. Invalid after return.
+TORCHFEA_API void torchfea_destroy_LoadParameters(torchfea_handle_load_parameters *p_handle);
+
+/* Static solver and results */
+
+/// Reads the solver settings, including worker device names.
+///
+/// @param[in] p_solver Live static implicit solver handle.
+/// @param[out] p_out_value Required slot. Options with device names valid until the next options query on this thread. Zeroed on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_StaticImplicitSolver_get_options(
+    const torchfea_handle_static_implicit_solver *p_solver,
+    torchfea_static_options *p_out_value);
+
+/// Registers an independent step in the solve tree.
+///
+/// @param[in] p_solver Solver borrowed from a live controller.
+/// @param[in] p_step Required step. Caller retains the handle.
+/// @param[in] p_parent Earlier step name, NULL to start an independent root at the initial state.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_StaticImplicitSolver_add_step(
+    torchfea_handle_static_implicit_solver *p_solver,
+    const torchfea_handle_work_condition *p_step,
+    const char *p_parent);
+
+/// Counts registered work conditions.
+///
+/// @param[in] p_solver Solver borrowed from a live controller.
+/// @param[out] p_out_count Required slot. Number of steps, zero on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_StaticImplicitSolver_get_step_count(
+    torchfea_handle_static_implicit_solver *p_solver,
+    size_t *p_out_count);
+
+/// Reads a step name in registration order.
+///
+/// @param[in] p_solver Solver borrowed from a live controller.
+/// @param[in] p_index Zero-based step index.
+/// @param[out] p_out_name Required slot. Borrowed until add_step or solver destruction, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_StaticImplicitSolver_get_step_name(
+    torchfea_handle_static_implicit_solver *p_solver,
+    size_t p_index,
+    const char **p_out_name);
+
+/// Retains an accepted, partial or skipped state independently of the controller.
+///
+/// @param[in] p_solver Solver borrowed from a live controller.
+/// @param[in] p_name Required nonempty registered name.
+/// @param[out] p_out_result Required slot. Owned StaticResult on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_StaticImplicitSolver_get_result(
+    torchfea_handle_static_implicit_solver *p_solver,
+    const char *p_name,
+    torchfea_handle_static_result **p_out_result);
+
+/// Copies the named target independently of solve status.
+///
+/// @param[in] p_solver Required live static implicit solver handle.
+/// @param[in] p_name Nonempty UTF-8 name.
+/// @param[out] p_out_step Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_StaticImplicitSolver_get_step(
+    const torchfea_handle_static_implicit_solver *p_solver,
+    const char *p_name,
+    torchfea_handle_work_condition **p_out_step);
+
+/// Reads the parent in the step tree.
+///
+/// @param[in] p_solver Required live static implicit solver handle.
+/// @param[in] p_name Nonempty UTF-8 name.
+/// @param[out] p_out_parent Required slot. Name borrowed until solver mutation, NULL for a root or on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_StaticImplicitSolver_get_parent(
+    const torchfea_handle_static_implicit_solver *p_solver,
+    const char *p_name,
+    const char **p_out_parent);
+
+/// Solves the working assembly without replacing its edited parameters.
+///
+/// @param[in,out] p_solver Required live static implicit solver handle.
+/// @param[in,out] p_assembly Required live assembly handle.
+/// @param[in] p_gc0 Initial reduced coordinates or NULL for zero.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_StaticImplicitSolver_solve(
+    torchfea_handle_static_implicit_solver *p_solver,
+    torchfea_handle_assembly *p_assembly,
+    const torchfea_handle_tensor *p_gc0);
+
+/// Restores a result independently of a model.
+///
+/// @param[in] p_path Required UTF-8 file path.
+/// @param[out] p_out_result Required slot. Owned StaticResult on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_StaticResult_load(
+    const char *p_path,
+    torchfea_handle_static_result **p_out_result);
+
+/// Writes a single accepted state and its target inputs.
+///
+/// @param[in] p_result Required StaticResult handle.
+/// @param[in] p_path Required UTF-8 file path.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_StaticResult_save(
+    const torchfea_handle_static_result *p_result,
+    const char *p_path);
+
+/// Reads convergence, load progress and execution metadata.
+///
+/// @param[in] p_result Required StaticResult handle.
+/// @param[out] p_out_info Required destination. Zeroed on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_StaticResult_get_info(
+    const torchfea_handle_static_result *p_result,
+    torchfea_result_info *p_out_info);
+
+/// Copies the step's target loads for replay on a compatible runtime.
+///
+/// @param[in] p_result Required StaticResult handle.
+/// @param[out] p_out_step Required slot. Owned WorkCondition on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_StaticResult_get_work_condition(
+    const torchfea_handle_static_result *p_result,
+    torchfea_handle_work_condition **p_out_step);
+
+/// Retains the solved GC vector. Skipped steps have no vector.
+///
+/// @param[in] p_result Required StaticResult handle.
+/// @param[out] p_out_tensor Required slot. Owned Tensor on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_StaticResult_get_gc(
+    const torchfea_handle_static_result *p_result,
+    torchfea_handle_tensor **p_out_tensor);
+
+/// Releases an owned StaticResult handle.
+/// @param[in] p_handle Owned handle or NULL. Invalid after return.
+TORCHFEA_API void torchfea_destroy_StaticResult(torchfea_handle_static_result *p_handle);
+
+/* Working components */
+
+/// Retains the active solid topology after order elevation.
+///
+/// @param[in] p_element Live element 3d handle.
+/// @param[out] p_out_value Required slot. Value, zero on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_Element3D_get_definition(
+    const torchfea_handle_element_3d *p_element,
+    torchfea_handle_element_definition **p_out_value);
+
+/// Looks up a part in the bound model.
+///
+/// @param[in] p_assembly Live assembly borrowed from the controller or design callback.
+/// @param[in] p_name Required nonempty registered name.
+/// @param[out] p_out_part Required slot. Borrowed for the assembly lifetime, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_Assembly_get_part(
+    torchfea_handle_assembly *p_assembly,
+    const char *p_name,
+    torchfea_handle_part **p_out_part);
+
+/// Rebuilds all runtimes after parameter changes and invalidates prior runtime views.
+///
+/// @param[in] p_assembly Live assembly borrowed from the controller or design callback.
+/// @param[in] p_devices Device names, NULL for zero entries.
+/// @param[in] p_count Number of entries. Zero selects CPU.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_Assembly_build_runtimes(
+    torchfea_handle_assembly *p_assembly,
+    const char *const *p_devices,
+    size_t p_count);
+
+/// Looks up a prepared device without building it.
+///
+/// @param[in] p_assembly Live assembly borrowed from the controller or design callback.
+/// @param[in] p_device Device name, NULL for CPU.
+/// @param[out] p_out_runtime Required slot. Borrowed until rebuild or assembly destruction, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_Assembly_get_runtime(
+    torchfea_handle_assembly *p_assembly,
+    const char *p_device,
+    torchfea_handle_assembly_runtime **p_out_runtime);
+
+/// Borrows a named load from its owning assembly.
+///
+/// @param[in] p_assembly Live owner.
+/// @param[in] p_name Required component name.
+/// @param[out] p_out_view Borrowed until the owner is rebuilt or destroyed, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_Assembly_get_load(
+    torchfea_handle_assembly *p_assembly,
+    const char *p_name,
+    torchfea_handle_load **p_out_view);
+
+/// Accesses a working instance.
+///
+/// @param[in,out] p_assembly Required live assembly handle.
+/// @param[in] p_name Nonempty UTF-8 name.
+/// @param[out] p_out_view Required slot. Borrowed until the owner is rebuilt or destroyed, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_Assembly_get_instance(
+    torchfea_handle_assembly *p_assembly,
+    const char *p_name,
+    torchfea_handle_instance **p_out_view);
+
+/// Accesses a working reference point.
+///
+/// @param[in,out] p_assembly Required live assembly handle.
+/// @param[in] p_name Nonempty UTF-8 name.
+/// @param[out] p_out_view Required slot. Borrowed until the owner is rebuilt or destroyed, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_Assembly_get_reference_point(
+    torchfea_handle_assembly *p_assembly,
+    const char *p_name,
+    torchfea_handle_reference_point **p_out_view);
+
+/// Copies the original coordinates before any order promotion.
+///
+/// @param[in] p_part Required Part handle.
+/// @param[out] p_out_tensor Required slot. Owned Tensor on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_Part_get_nodes(
+    const torchfea_handle_part *p_part,
+    torchfea_handle_tensor **p_out_tensor);
+
+/// Updates working coordinates with the input graph. Use inside the design callback for sensitivities.
+///
+/// @param[in] p_part Required Part handle.
+/// @param[in] p_nodes Required original node coordinates [node,3].
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_Part_set_parameters(
+    torchfea_handle_part *p_part,
+    const torchfea_handle_tensor *p_nodes);
+
+/// Accesses the active solid block, including order elevation.
+///
+/// @param[in,out] p_part Required live part handle.
+/// @param[in] p_name Nonempty UTF-8 name.
+/// @param[out] p_out_view Required slot. Borrowed until the owner is rebuilt or destroyed, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_Part_get_element(
+    torchfea_handle_part *p_part,
+    const char *p_name,
+    torchfea_handle_element_3d **p_out_view);
+
+/// Changes the working placement while retaining its graph.
+///
+/// @param[in,out] p_instance Required live instance handle.
+/// @param[in] p_translation Translation [3] or NULL for zero.
+/// @param[in] p_rotation Rotation vector [3] in radians or NULL for zero.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_Instance_set_parameters(
+    torchfea_handle_instance *p_instance,
+    const torchfea_handle_tensor *p_translation,
+    const torchfea_handle_tensor *p_rotation);
+
+/// Copies the working translation vector [3]. An unset vector is zero.
+///
+/// @param[in] p_instance Required live instance handle.
+/// @param[out] p_out_tensor Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_Instance_get_translation(
+    const torchfea_handle_instance *p_instance,
+    torchfea_handle_tensor **p_out_tensor);
+
+/// Copies the working rotation vector [3]. An unset vector is zero.
+///
+/// @param[in] p_instance Required live instance handle.
+/// @param[out] p_out_tensor Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_Instance_get_rotation(
+    const torchfea_handle_instance *p_instance,
+    torchfea_handle_tensor **p_out_tensor);
+
+/// Changes the working position while retaining its graph.
+///
+/// @param[in,out] p_point Required live reference point handle.
+/// @param[in] p_node Reference coordinates [3].
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_ReferencePoint_set_parameters(
+    torchfea_handle_reference_point *p_point,
+    const torchfea_handle_tensor *p_node);
+
+/// Copies the working position [3].
+///
+/// @param[in] p_point Required live reference point handle.
+/// @param[out] p_out_tensor Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_ReferencePoint_get_node(
+    const torchfea_handle_reference_point *p_point,
+    torchfea_handle_tensor **p_out_tensor);
+
+/// Accesses the material of the active solid block.
+///
+/// @param[in,out] p_element Required live element 3d handle.
+/// @param[out] p_out_view Required slot. Borrowed until the owner is rebuilt or destroyed, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_Element3D_get_material(
+    torchfea_handle_element_3d *p_element,
+    torchfea_handle_materials_base **p_out_view);
+
+/// Sets graph-connected parameters on the matching material.
+///
+/// @param[in,out] p_material Required live materials base handle.
+/// @param[in] p_young Young modulus.
+/// @param[in] p_poisson Poisson ratio.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_LinearElastic_set_parameters(
+    torchfea_handle_materials_base *p_material,
+    const torchfea_handle_tensor *p_young,
+    const torchfea_handle_tensor *p_poisson);
+
+/// Copies the working Young modulus parameter.
+///
+/// @param[in] p_material Required live materials base handle.
+/// @param[out] p_out_tensor Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_LinearElastic_get_young(
+    const torchfea_handle_materials_base *p_material,
+    torchfea_handle_tensor **p_out_tensor);
+
+/// Copies the working Poisson ratio parameter.
+///
+/// @param[in] p_material Required live materials base handle.
+/// @param[out] p_out_tensor Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_LinearElastic_get_poisson(
+    const torchfea_handle_materials_base *p_material,
+    torchfea_handle_tensor **p_out_tensor);
+
+/// Sets graph-connected parameters on the matching material.
+///
+/// @param[in,out] p_material Required live materials base handle.
+/// @param[in] p_mu Shear modulus.
+/// @param[in] p_kappa Bulk modulus.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_NeoHookean_set_parameters(
+    torchfea_handle_materials_base *p_material,
+    const torchfea_handle_tensor *p_mu,
+    const torchfea_handle_tensor *p_kappa);
+
+/// Copies the working Shear modulus parameter.
+///
+/// @param[in] p_material Required live materials base handle.
+/// @param[out] p_out_tensor Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_NeoHookean_get_mu(
+    const torchfea_handle_materials_base *p_material,
+    torchfea_handle_tensor **p_out_tensor);
+
+/// Copies the working Bulk modulus parameter.
+///
+/// @param[in] p_material Required live materials base handle.
+/// @param[out] p_out_tensor Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_NeoHookean_get_kappa(
+    const torchfea_handle_materials_base *p_material,
+    torchfea_handle_tensor **p_out_tensor);
+
+/// Sets graph-connected working load parameters before runtime construction.
+///
+/// @param[in,out] p_load Borrowed working load.
+/// @param[in] p_parameters Parameters of the same load type.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_BaseLoad_set_parameters(
+    torchfea_handle_load *p_load, const torchfea_handle_load_parameters *p_parameters);
+
+/// Copies the working parameters independently of the currently applied step.
+/// A load without working parameters returns NULL with TORCHFEA_OK.
+///
+/// @param[in] p_load Borrowed working load.
+/// @param[out] p_out_parameters Owned parameter record, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_BaseLoad_get_parameters(
+    const torchfea_handle_load *p_load, torchfea_handle_load_parameters **p_out_parameters);
+
+/* Device runtimes and assembled systems */
+
+/// Sets the runtime loads before evaluating forces and energy at a given GC.
+///
+/// @param[in,out] p_runtime Live runtime borrowed from the assembly.
+/// @param[in] p_start Parent targets, NULL for a root step.
+/// @param[in] p_target Required target values for every load.
+/// @param[in] p_alpha Fraction from start to target in [0, 1].
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_AssemblyRuntime_apply(
+    torchfea_handle_assembly_runtime *p_runtime,
+    const torchfea_handle_work_condition *p_start,
+    const torchfea_handle_work_condition *p_target,
+    double p_alpha);
+
+/// Counts independent coordinates.
+///
+/// @param[in] p_runtime Live runtime view.
+/// @param[out] p_out_count Required slot. Coordinate count, zero on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_AssemblyRuntime_get_num_gc_dofs(
+    const torchfea_handle_assembly_runtime *p_runtime,
+    uint64_t *p_out_count);
+
+/// Counts full coordinates.
+///
+/// @param[in] p_runtime Live runtime view.
+/// @param[out] p_out_count Required slot. Coordinate count, zero on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_AssemblyRuntime_get_num_rgc_dofs(
+    const torchfea_handle_assembly_runtime *p_runtime,
+    uint64_t *p_out_count);
+
+/// Locates an instance or reference point in full coordinates.
+///
+/// @param[in] p_runtime Live runtime view.
+/// @param[in] p_name Required nonempty registered name.
+/// @param[out] p_out_start Required slot. First index, zero on failure.
+/// @param[out] p_out_end Required slot. Exclusive end, zero on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_AssemblyRuntime_get_rgc_slice(
+    const torchfea_handle_assembly_runtime *p_runtime,
+    const char *p_name,
+    int64_t *p_out_start,
+    int64_t *p_out_end);
+
+/// Reconstructs full displacements at the current load state.
+///
+/// @param[in] p_runtime Live runtime view.
+/// @param[in] p_gc Required reduced displacement vector.
+/// @param[out] p_out_tensor Required slot. Owned Tensor on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_AssemblyRuntime_gc_to_rgc(
+    const torchfea_handle_assembly_runtime *p_runtime,
+    const torchfea_handle_tensor *p_gc,
+    torchfea_handle_tensor **p_out_tensor);
+
+/// Assembles force before elimination at the current load state.
+///
+/// @param[in] p_runtime Live runtime view.
+/// @param[in] p_gc Required reduced displacement vector.
+/// @param[out] p_out_tensor Required slot. Owned Tensor on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_AssemblyRuntime_assemble_rgc_force(
+    const torchfea_handle_assembly_runtime *p_runtime,
+    const torchfea_handle_tensor *p_gc,
+    torchfea_handle_tensor **p_out_tensor);
+
+/// Assembles the reduced residual at the current load state.
+///
+/// @param[in] p_runtime Live runtime view.
+/// @param[in] p_gc Required reduced displacement vector.
+/// @param[out] p_out_tensor Required slot. Owned Tensor on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_AssemblyRuntime_assemble_gc_force(
+    const torchfea_handle_assembly_runtime *p_runtime,
+    const torchfea_handle_tensor *p_gc,
+    torchfea_handle_tensor **p_out_tensor);
+
+/// Evaluates the total potential energy at the current load state.
+///
+/// @param[in] p_runtime Live runtime view.
+/// @param[in] p_gc Required reduced displacement vector.
+/// @param[out] p_out_tensor Required slot. Owned Tensor on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_AssemblyRuntime_total_potential_energy(
+    const torchfea_handle_assembly_runtime *p_runtime,
+    const torchfea_handle_tensor *p_gc,
+    torchfea_handle_tensor **p_out_tensor);
+
+/// Accesses a prepared part.
+///
+/// @param[in] p_runtime Required live assembly runtime handle.
+/// @param[in] p_name Nonempty UTF-8 name.
+/// @param[out] p_out_view Required slot. Borrowed until the owner is rebuilt or destroyed, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_AssemblyRuntime_get_part(
+    const torchfea_handle_assembly_runtime *p_runtime,
+    const char *p_name,
+    const torchfea_handle_part_runtime **p_out_view);
+
+/// Borrows a named constraint runtime from its owning assembly.
+///
+/// @param[in] p_runtime Live owner.
+/// @param[in] p_name Required component name.
+/// @param[out] p_out_view Borrowed until the owner is rebuilt or destroyed, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_AssemblyRuntime_get_constraint(
+    const torchfea_handle_assembly_runtime *p_runtime,
+    const char *p_name,
+    const torchfea_handle_constraint_runtime **p_out_view);
+
+/// Borrows a named boundary runtime from its owning assembly.
+///
+/// @param[in] p_runtime Live owner.
+/// @param[in] p_name Required component name.
+/// @param[out] p_out_view Borrowed until the owner is rebuilt or destroyed, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_AssemblyRuntime_get_boundary(
+    const torchfea_handle_assembly_runtime *p_runtime,
+    const char *p_name,
+    const torchfea_handle_boundary_runtime **p_out_view);
+
+/// Accesses a prepared instance.
+///
+/// @param[in] p_runtime Required live assembly runtime handle.
+/// @param[in] p_name Nonempty UTF-8 name.
+/// @param[out] p_out_view Required slot. Borrowed until the owner is rebuilt or destroyed, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_AssemblyRuntime_get_instance(
+    const torchfea_handle_assembly_runtime *p_runtime,
+    const char *p_name,
+    const torchfea_handle_instance_runtime **p_out_view);
+
+/// Accesses a prepared reference point.
+///
+/// @param[in] p_runtime Required live assembly runtime handle.
+/// @param[in] p_name Nonempty UTF-8 name.
+/// @param[out] p_out_view Required slot. Borrowed until the owner is rebuilt or destroyed, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_AssemblyRuntime_get_reference_point(
+    const torchfea_handle_assembly_runtime *p_runtime,
+    const char *p_name,
+    const torchfea_handle_reference_point_runtime **p_out_view);
+
+/// Accesses a prepared load.
+///
+/// @param[in] p_runtime Required live assembly runtime handle.
+/// @param[in] p_name Nonempty UTF-8 name.
+/// @param[out] p_out_view Required slot. Borrowed until the owner is rebuilt or destroyed, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_AssemblyRuntime_get_load(
+    const torchfea_handle_assembly_runtime *p_runtime,
+    const char *p_name,
+    const torchfea_handle_base_load_runtime **p_out_view);
+
+/// Creates a zero vector of independent coordinates.
+///
+/// @param[in] p_runtime Required live assembly runtime handle.
+/// @param[out] p_out_tensor Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_AssemblyRuntime_get_initial_gc(
+    const torchfea_handle_assembly_runtime *p_runtime,
+    torchfea_handle_tensor **p_out_tensor);
+
+/// Copies the latest full coordinate workspace.
+///
+/// @param[in] p_runtime Required live assembly runtime handle.
+/// @param[out] p_out_tensor Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_AssemblyRuntime_get_rgc(
+    const torchfea_handle_assembly_runtime *p_runtime,
+    torchfea_handle_tensor **p_out_tensor);
+
+/// Assembles the reduced residual and COO tangent at the current load state.
+///
+/// @param[in] p_runtime Required live assembly runtime handle.
+/// @param[in] p_gc Reduced coordinates [num_gc_dofs].
+/// @param[out] p_out_system Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_AssemblyRuntime_assemble_gc_system(
+    const torchfea_handle_assembly_runtime *p_runtime,
+    const torchfea_handle_tensor *p_gc,
+    torchfea_handle_system **p_out_system);
+
+/// Assembles the full residual and COO tangent at the current load state.
+///
+/// @param[in] p_runtime Required live assembly runtime handle.
+/// @param[in] p_gc Reduced coordinates [num_gc_dofs].
+/// @param[out] p_out_system Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_AssemblyRuntime_assemble_rgc_system(
+    const torchfea_handle_assembly_runtime *p_runtime,
+    const torchfea_handle_tensor *p_gc,
+    torchfea_handle_system **p_out_system);
+
+/// Returns prepared coordinates [node,3] including differentiable midside nodes.
+///
+/// @param[in] p_runtime Required live part runtime handle.
+/// @param[out] p_out_tensor Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_PartRuntime_get_nodes(
+    const torchfea_handle_part_runtime *p_runtime,
+    torchfea_handle_tensor **p_out_tensor);
+
+/// Returns placed coordinates [node,3] including midside nodes.
+///
+/// @param[in] p_runtime Required live instance runtime handle.
+/// @param[out] p_out_tensor Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_InstanceRuntime_get_nodes(
+    const torchfea_handle_instance_runtime *p_runtime,
+    torchfea_handle_tensor **p_out_tensor);
+
+/// Returns placement rotation [3,3].
+///
+/// @param[in] p_runtime Required live instance runtime handle.
+/// @param[out] p_out_tensor Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_InstanceRuntime_get_rotation_matrix(
+    const torchfea_handle_instance_runtime *p_runtime,
+    torchfea_handle_tensor **p_out_tensor);
+
+/// Returns placement translation [3].
+///
+/// @param[in] p_runtime Required live instance runtime handle.
+/// @param[out] p_out_tensor Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_InstanceRuntime_get_translation(
+    const torchfea_handle_instance_runtime *p_runtime,
+    torchfea_handle_tensor **p_out_tensor);
+
+/// Returns reference point position [3].
+///
+/// @param[in] p_runtime Required live reference point runtime handle.
+/// @param[out] p_out_tensor Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_ReferencePointRuntime_get_node(
+    const torchfea_handle_reference_point_runtime *p_runtime,
+    torchfea_handle_tensor **p_out_tensor);
+
+/// Returns active flattened load values with their graph.
+///
+/// @param[in] p_runtime Required live base load runtime handle.
+/// @param[out] p_out_tensor Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_BaseLoadRuntime_get_parameter_values(
+    const torchfea_handle_base_load_runtime *p_runtime,
+    torchfea_handle_tensor **p_out_tensor);
+
+/// Retains the residual [dof].
+///
+/// @param[in] p_system Required live system handle.
+/// @param[out] p_out_tensor Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_System_get_force(
+    const torchfea_handle_system *p_system,
+    torchfea_handle_tensor **p_out_tensor);
+
+/// Retains the zero-based int64 COO coordinates [2,nnz].
+///
+/// @param[in] p_system Required live system handle.
+/// @param[out] p_out_tensor Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_System_get_indices(
+    const torchfea_handle_system *p_system,
+    torchfea_handle_tensor **p_out_tensor);
+
+/// Retains the tangent coefficients [nnz].
+///
+/// @param[in] p_system Required live system handle.
+/// @param[out] p_out_tensor Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_System_get_values(
+    const torchfea_handle_system *p_system,
+    torchfea_handle_tensor **p_out_tensor);
+
+/// Releases an owned System handle.
+///
+/// @param[in] p_handle Owned handle or NULL. Invalid after return.
+TORCHFEA_API void torchfea_destroy_System(
+    torchfea_handle_system *p_handle);
+
+/// Copies the constraint's input full-coordinate indices.
+///
+/// @param[in] p_runtime Borrowed constraint runtime.
+/// @param[out] p_out_tensor Owned int64 tensor, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_BaseConstraintRuntime_get_input_dofs(
+    const torchfea_handle_constraint_runtime *p_runtime,
+    torchfea_handle_tensor **p_out_tensor);
+
+/// Copies the constraint's output full-coordinate indices.
+///
+/// @param[in] p_runtime Borrowed constraint runtime.
+/// @param[out] p_out_tensor Owned int64 tensor, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_BaseConstraintRuntime_get_output_dofs(
+    const torchfea_handle_constraint_runtime *p_runtime,
+    torchfea_handle_tensor **p_out_tensor);
+
+/// Looks up the prepared solid block.
+///
+/// @param[in] p_runtime Borrowed runtime.
+/// @param[in] p_name Element block name.
+/// @param[out] p_out_value Borrowed until runtime destruction, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_PartRuntime_get_element(
+    const torchfea_handle_part_runtime *p_runtime,
+    const char *p_name,
+    const torchfea_handle_element_runtime **p_out_value);
+
+/// Reads the prepared material.
+///
+/// @param[in] p_runtime Borrowed runtime.
+/// @param[out] p_out_value Borrowed until runtime destruction, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_Element3DRuntime_get_material(
+    const torchfea_handle_element_runtime *p_runtime,
+    const torchfea_handle_material_runtime **p_out_value);
+
+/// Reads prepared jacobian.
+///
+/// @param[in] p_runtime Borrowed runtime.
+/// @param[out] p_out_value Owned tensor, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_Element3DRuntime_get_jacobian(
+    const torchfea_handle_element_runtime *p_runtime,
+    torchfea_handle_tensor **p_out_value);
+
+/// Reads prepared gradients.
+///
+/// @param[in] p_runtime Borrowed runtime.
+/// @param[out] p_out_value Owned tensor, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_Element3DRuntime_get_gradients(
+    const torchfea_handle_element_runtime *p_runtime,
+    torchfea_handle_tensor **p_out_value);
+
+/// Reads prepared weights.
+///
+/// @param[in] p_runtime Borrowed runtime.
+/// @param[out] p_out_value Owned tensor, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_Element3DRuntime_get_weights(
+    const torchfea_handle_element_runtime *p_runtime,
+    torchfea_handle_tensor **p_out_value);
+
+/// Reads prepared num nodes per element.
+///
+/// @param[in] p_runtime Borrowed runtime.
+/// @param[out] p_out_value Count, zero on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_Element3DRuntime_get_num_nodes_per_element(
+    const torchfea_handle_element_runtime *p_runtime,
+    int64_t *p_out_value);
+
+/// Reads prepared num elements.
+///
+/// @param[in] p_runtime Borrowed runtime.
+/// @param[out] p_out_value Count, zero on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_Element3DRuntime_get_num_elements(
+    const torchfea_handle_element_runtime *p_runtime,
+    int64_t *p_out_value);
+
+/// Returns fixed full-coordinate indices.
+///
+/// @param[in] p_runtime Borrowed runtime.
+/// @param[out] p_out_value Owned tensor, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_BoundaryRuntime_get_output_dofs(
+    const torchfea_handle_boundary_runtime *p_runtime,
+    torchfea_handle_tensor **p_out_value);
+
+/// Copies the prepared young parameter.
+///
+/// @param[in] p_runtime Borrowed runtime.
+/// @param[out] p_out_value Owned tensor, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_LinearElasticRuntime_get_young(
+    const torchfea_handle_material_runtime *p_runtime,
+    torchfea_handle_tensor **p_out_value);
+
+/// Copies the prepared poisson parameter.
+///
+/// @param[in] p_runtime Borrowed runtime.
+/// @param[out] p_out_value Owned tensor, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_LinearElasticRuntime_get_poisson(
+    const torchfea_handle_material_runtime *p_runtime,
+    torchfea_handle_tensor **p_out_value);
+
+/// Copies the prepared mu parameter.
+///
+/// @param[in] p_runtime Borrowed runtime.
+/// @param[out] p_out_value Owned tensor, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_NeoHookeanRuntime_get_mu(
+    const torchfea_handle_material_runtime *p_runtime,
+    torchfea_handle_tensor **p_out_value);
+
+/// Copies the prepared kappa parameter.
+///
+/// @param[in] p_runtime Borrowed runtime.
+/// @param[out] p_out_value Owned tensor, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_NeoHookeanRuntime_get_kappa(
+    const torchfea_handle_material_runtime *p_runtime,
+    torchfea_handle_tensor **p_out_value);
+
+/// Reads the actual worker device.
+///
+/// @param[in] p_runtime Borrowed runtime.
+/// @param[out] p_out_value Device name valid until the next device query on this thread, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_AssemblyRuntime_get_device(
+    const torchfea_handle_assembly_runtime *p_runtime,
+    const char **p_out_value);
+
+/// Reads the assigned half-open full-coordinate interval.
+///
+/// @param[in] p_runtime Borrowed runtime.
+/// @param[out] p_out_value Owned CPU int64 pair, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_BaseLoadRuntime_get_rgc_slice(
+    const torchfea_handle_base_load_runtime *p_runtime,
+    torchfea_handle_tensor **p_out_value);
+
+/// Reads the assigned half-open full-coordinate interval.
+///
+/// @param[in] p_runtime Borrowed runtime.
+/// @param[out] p_out_value Owned CPU int64 pair, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_BaseConstraintRuntime_get_rgc_slice(
+    const torchfea_handle_constraint_runtime *p_runtime,
+    torchfea_handle_tensor **p_out_value);
+
+/// Reads the assigned half-open full-coordinate interval.
+///
+/// @param[in] p_runtime Borrowed runtime.
+/// @param[out] p_out_value Owned CPU int64 pair, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_BoundaryRuntime_get_rgc_slice(
+    const torchfea_handle_boundary_runtime *p_runtime,
+    torchfea_handle_tensor **p_out_value);
+
+/// Reads the assigned half-open full-coordinate interval.
+///
+/// @param[in] p_runtime Borrowed runtime.
+/// @param[out] p_out_value Owned CPU int64 pair, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_Element3DRuntime_get_rgc_slice(
+    const torchfea_handle_element_runtime *p_runtime,
+    torchfea_handle_tensor **p_out_value);
+
+/// Reads the assigned half-open full-coordinate interval.
+///
+/// @param[in] p_runtime Borrowed runtime.
+/// @param[out] p_out_value Owned CPU int64 pair, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_InstanceRuntime_get_rgc_slice(
+    const torchfea_handle_instance_runtime *p_runtime,
+    torchfea_handle_tensor **p_out_value);
+
+/// Reads the assigned half-open full-coordinate interval.
+///
+/// @param[in] p_runtime Borrowed runtime.
+/// @param[out] p_out_value Owned CPU int64 pair, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_ReferencePointRuntime_get_rgc_slice(
+    const torchfea_handle_reference_point_runtime *p_runtime,
+    torchfea_handle_tensor **p_out_value);
+
+/* Sparse linear systems */
+
+/// Creates a sparse solver for a square matrix.
+///
+/// @param[in] p_matrix Sparse matrix accepted by the native solver.
+/// @param[in] p_backend Native backend name or NULL for automatic selection.
+/// @param[out] p_out_solver Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_create_SparseSolver(
+    const torchfea_handle_tensor *p_matrix,
+    const char *p_backend,
+    torchfea_handle_sparse_solver **p_out_solver);
+
+/// Reports the native MKL discovery result.
+///
+/// @param[out] p_out_message Required slot. Borrowed for the library lifetime, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_SparseSolver_pardiso_diagnostic(
+    const char **p_out_message);
+
+/// Constructs a sparse solver from a square COO matrix.
+///
+/// @param[in] p_indices Int64 row and column indices [2,nnz].
+/// @param[in] p_values Floating coefficients [nnz].
+/// @param[in] p_size Matrix dimension.
+/// @param[in] p_backend Native backend name or NULL for automatic selection.
+/// @param[out] p_out_solver Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_SparseSolver_from_coo(
+    const torchfea_handle_tensor *p_indices,
+    const torchfea_handle_tensor *p_values,
+    int64_t p_size,
+    const char *p_backend,
+    torchfea_handle_sparse_solver **p_out_solver);
+
+/// Reports the selected linear backend.
+///
+/// @param[in,out] p_solver Required live sparse solver handle.
+/// @param[out] p_out_backend Required slot. Borrowed until the next query or destruction, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_SparseSolver_get_backend(
+    torchfea_handle_sparse_solver *p_solver,
+    const char **p_out_backend);
+
+/// Prepares the matrix factors for repeated solves.
+///
+/// @param[in,out] p_solver Required live sparse solver handle.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_SparseSolver_factorize(
+    torchfea_handle_sparse_solver *p_solver);
+
+/// Solves for one or more right-hand sides.
+///
+/// @param[in,out] p_solver Required live sparse solver handle.
+/// @param[in] p_rhs Right-hand side [n] or [n,k].
+/// @param[in] p_x0 CG starting value or NULL.
+/// @param[in] p_tolerance CG tolerance.
+/// @param[in] p_max_iterations CG iteration limit.
+/// @param[out] p_out_tensor Required slot. Owned handle on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_SparseSolver_solve(
+    torchfea_handle_sparse_solver *p_solver,
+    const torchfea_handle_tensor *p_rhs,
+    const torchfea_handle_tensor *p_x0,
+    double p_tolerance,
+    int64_t p_max_iterations,
+    torchfea_handle_tensor **p_out_tensor);
+
+/// Releases an owned SparseSolver handle.
+///
+/// @param[in] p_handle Owned handle or NULL. Invalid after return.
+TORCHFEA_API void torchfea_destroy_SparseSolver(
+    torchfea_handle_sparse_solver *p_handle);
+
+/* Sensitivity analysis */
+
+/// Reads the differentiable runtime for this state.
+///
+/// @param[in] p_state State borrowed only inside the objective callback.
+/// @param[out] p_out_runtime Required slot. Borrowed until callback return, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_StaticSensitivityState_get_runtime(
+    const torchfea_handle_static_sensitivity_state *p_state,
+    const torchfea_handle_assembly_runtime **p_out_runtime);
+
+/// Retains the differentiable reduced displacement vector.
+///
+/// @param[in] p_state State borrowed only inside the objective callback.
+/// @param[out] p_out_tensor Required slot. Owned Tensor on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_StaticSensitivityState_get_gc(
+    const torchfea_handle_static_sensitivity_state *p_state,
+    torchfea_handle_tensor **p_out_tensor);
+
+/// Retains one requested load Jacobian inside an objective.
+///
+/// @param[in] p_state State borrowed only inside the objective callback.
+/// @param[in] p_name Required nonempty registered name.
+/// @param[out] p_out_tensor Required slot. Owned Tensor on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_StaticSensitivityState_get_jacobian(
+    const torchfea_handle_static_sensitivity_state *p_state,
+    const char *p_name,
+    torchfea_handle_tensor **p_out_tensor);
+
+/// Solves for one load Jacobian [GC,parameter] at a converged step.
+///
+/// @param[in] p_analyzer Analyzer borrowed from a live controller.
+/// @param[in] p_step Required step name.
+/// @param[in] p_load Required load name.
+/// @param[out] p_out_tensor Required slot. Owned Tensor on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_StaticSensitivityAnalyzer_get_jacobian(
+    const torchfea_handle_static_sensitivity_analyzer *p_analyzer,
+    const char *p_step,
+    const char *p_load,
+    torchfea_handle_tensor **p_out_tensor);
+
+/// Differentiates a multi-step objective through equilibrium.
+///
+/// @param[in] p_analyzer Analyzer borrowed from a live controller.
+/// @param[in] p_steps Required array of distinct converged step names.
+/// @param[in] p_step_count Number of selected steps.
+/// @param[in] p_design Required design values at equilibrium.
+/// @param[in] p_apply Required synchronous design callback.
+/// @param[in] p_objective Required synchronous scalar objective callback.
+/// @param[in] p_context Caller data for both callbacks, possibly NULL.
+/// @param[out] p_out_tensor Required slot. Owned Tensor on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_StaticSensitivityAnalyzer_get_sensitivity(
+    const torchfea_handle_static_sensitivity_analyzer *p_analyzer,
+    const char *const *p_steps,
+    size_t p_step_count,
+    const torchfea_handle_tensor *p_design,
+    torchfea_apply_design p_apply,
+    torchfea_objective p_objective,
+    void *p_context,
+    torchfea_handle_tensor **p_out_tensor);
+
+/// Differentiates a multi-step objective through equilibrium and load Jacobians.
+///
+/// @param[in] p_analyzer Analyzer borrowed from a live controller.
+/// @param[in] p_steps Required array of distinct converged step names.
+/// @param[in] p_step_count Number of selected steps.
+/// @param[in] p_loads Requested load names, NULL for zero entries.
+/// @param[in] p_load_count Number of load Jacobians, zero for displacement only.
+/// @param[in] p_design Required design values at equilibrium.
+/// @param[in] p_apply Required synchronous design callback.
+/// @param[in] p_objective Required synchronous scalar objective callback.
+/// @param[in] p_context Caller data for both callbacks, possibly NULL.
+/// @param[out] p_out_tensor Required slot. Owned Tensor on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_StaticSensitivityAnalyzer_get_jacobian_sensitivity(
+    const torchfea_handle_static_sensitivity_analyzer *p_analyzer,
+    const char *const *p_steps,
+    size_t p_step_count,
+    const char *const *p_loads,
+    size_t p_load_count,
+    const torchfea_handle_tensor *p_design,
+    torchfea_apply_design p_apply,
+    torchfea_objective p_objective,
+    void *p_context,
+    torchfea_handle_tensor **p_out_tensor);
 
 #ifdef __cplusplus
-}  // extern "C"
+}
 #endif
 
-#endif  // TORCHFEA_H
+#endif  /* TORCHFEA_H */

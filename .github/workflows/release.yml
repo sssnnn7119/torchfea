@@ -93,7 +93,7 @@ jobs:
           for mode in strict lenient; do
             python -m pip install --no-build-isolation --no-deps -e . \
               --config-settings "editable_mode=$mode"
-            python -I -c 'from pathlib import Path; import torchfea as fe; library = Path(fe.load_library()._name).resolve(); assert library.parent == Path(fe.__file__).resolve().parent, library; assert fe.StaticOptions().m_maximum_iteration > 0'
+            python -I -c 'from pathlib import Path; import torchfea as fe; library = Path(fe.load_library()._name).resolve(); assert library.parent == Path(fe.__file__).resolve().parent, library; assert fe.StaticOptions().maximum_iteration > 0'
             python -I tests/python/test_bindings.py
             python -I tests/python/test_pardiso.py
           done
@@ -104,7 +104,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - name: Require the C++ packaging adapter
-        run: test -f CMakeLists.txt && test -f python/build.py
+        run: test -f CMakeLists.txt && test -f python/build_package.py
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"

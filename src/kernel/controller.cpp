@@ -1,168 +1,153 @@
 #include "controller.h"
-#include "model_hash.h"
-#include "detail/numpy_archive.h"
-#include "detail/tensor_graph.h"
-#include "detail/serialization.h"
 
-#include <stdexcept>
+#include "assembly/assembly.h"
+#include "serialization/archive.h"
+#include "serialization/definition.h"
+
+#include <limits>
+#include <utility>
 
 namespace torchfea
 {
-    FEAController::FEAController(const int64_t p_maximum_iteration) {}
-
-    void FEAController::initialize()
+    namespace
     {
-        if (!this->m_assembly)
-        {
-            throw std::logic_error("FEAController requires an assembly to initialize.");
-        }
-        this->m_assembly->initialize();
-        if (!this->m_solver)
-        {
-            throw std::logic_error("FEAController requires a solver to initialize.");
-        }
-        this->m_solver->initialize(this->m_assembly);
+        constexpr std::string_view model_format = "TorchFEA.Model.1";
     }
 
-    std::vector<torch::Tensor> FEAController::GC2RGC(const torch::Tensor &p_GC) const
+    FEAController::FEAController(AssemblyDefinition p_definition,
+                                 const StaticOptions p_options)
+        : m_assembly_def(std::move(p_definition)),
+          m_solver(std::make_unique<StaticImplicitSolver>(p_options))
     {
-        if (!this->m_assembly)
-        {
-            throw std::logic_error("FEAController requires an assembly to reconstruct coordinates.");
-        }
-        return this->m_assembly->_GC2RGC(p_GC);
     }
 
-    torch::Tensor FEAController::RGC2GC(const std::vector<torch::Tensor> &p_RGC) const
+    FEAController::~FEAController() = default;
+
+    Assembly &FEAController::get_assembly()
     {
-        if (!this->m_assembly)
-        {
-            throw std::logic_error("FEAController requires an assembly to collect coordinates.");
-        }
-        return this->m_assembly->_RGC2GC(p_RGC);
+        TORCH_CHECK(this->m_assembly, "Build the assembly or solve before accessing the model.");
+        return *this->m_assembly;
     }
 
-    void FEAController::set_work_conditions(const WorkCondition &p_work_conditions)
+    const Assembly &FEAController::get_assembly() const
     {
-        if (!this->m_assembly)
-        {
-            throw std::logic_error("FEAController requires an assembly to set work conditions.");
-        }
-        this->m_assembly->set_work_conditions(p_work_conditions);
+        TORCH_CHECK(this->m_assembly, "Build the assembly or solve before accessing the model.");
+        return *this->m_assembly;
     }
-    std::string FEAController::get_model_hash() const
+
+    StaticImplicitSolver &FEAController::get_solver()
     {
-        this->m_model_hash = controller_model_hash(*this);
-        return this->m_model_hash;
+        return *this->m_solver;
     }
-    std::shared_ptr<BaseResult> FEAController::solve(const torch::Tensor &p_GC0, const bool p_if_initialize,
-                                                     const bool p_need_jacobian)
+
+    const StaticImplicitSolver &FEAController::get_solver() const
     {
-        const auto model_hash = this->get_model_hash();
-        if (p_if_initialize)
-        {
-            this->initialize();
-        }
-        else
-        {
-            if (!this->m_assembly)
-            {
-                throw std::logic_error("FEAController requires an assembly to solve.");
-            }
-            this->m_assembly->define_required_DoFs();
-        }
-        if (!this->m_solver)
-        {
-            throw std::logic_error("FEAController requires a solver to solve.");
-        }
-        const auto result = this->m_solver->solve(p_GC0, p_need_jacobian);
-        if (!result)
-        {
-            throw std::logic_error("Solver returned no result.");
-        }
-        result->m_model_hash = model_hash;
-        return result;
+        return *this->m_solver;
     }
-    void FEAController::change_device(const torch::Device &p_device)
+
+    void FEAController::set_solver(std::unique_ptr<StaticImplicitSolver> p_solver)
     {
-        detail::TensorGraph visited(p_device);
-        visited.detach(this->m_assembly);
-        if (this->m_assembly)
-        {
-            this->m_assembly->m_device = p_device;
-        }
-        visited.detach(this->m_solver);
-        if (this->m_solver && this->m_solver->m_assembly)
-        {
-            visited.detach(this->m_solver->m_assembly);
-            this->m_solver->m_assembly->m_device = p_device;
-        }
+        TORCH_CHECK(p_solver, "Provide a static solver for this controller.");
+        this->m_solver = std::move(p_solver);
     }
+
     void FEAController::save_model(const std::filesystem::path &p_path) const
     {
-        const auto model_hash = this->get_model_hash();
-        detail::savez_compressed(p_path, {{"data", this->_serialize()}, {"model_hash", model_hash}});
+        const auto definition = archive::write_definition(this->m_assembly_def);
+        const auto &solver = *this->m_solver;
+        const auto &options = solver.get_options();
+        archive::Writer settings;
+        settings.integer(options.m_maximum_iteration);
+        settings.real(options.m_tolerance);
+        settings.real(options.m_initial_increment);
+        settings.real(options.m_maximum_increment);
+        settings.real(options.m_minimum_increment);
+        settings.real(options.m_cutback_factor);
+        settings.real(options.m_growth_factor);
+        settings.integer(options.m_maximum_cutbacks);
+        settings.real(options.m_maximum_step_length);
+        settings.integer(options.m_worker_devices.size());
+        for (const auto device : options.m_worker_devices)
+        {
+            settings.text(device.str());
+        }
+
+        archive::Writer steps;
+        const auto names = solver.get_step_names();
+        steps.integer(names.size());
+        for (const auto &name : names)
+        {
+            steps.condition(solver.get_step(name));
+            steps.text(solver.get_parent(name).value_or(""));
+        }
+        archive::save(p_path, {{"format", model_format}, {"definition", definition},
+                               {"solver", settings.m_data}, {"work_conditions", steps.m_data}});
     }
-    std::shared_ptr<FEAController> load_model(const std::filesystem::path &p_path)
+
+    std::shared_ptr<FEAController> FEAController::load_model(const std::filesystem::path &p_path,
+                                                           std::vector<torch::Device> p_devices)
     {
-        const auto loaded = detail::load_npz(p_path);
-        const auto &serialized_data = loaded.at("data");
-        const auto controller =
-            std::dynamic_pointer_cast<FEAController>(Serializable::_deserialize(serialized_data));
-        if (!controller || !controller->m_assembly)
+        const auto data = archive::load(p_path, model_format, {"definition", "solver", "work_conditions"});
+        archive::Reader settings(data.at("solver"));
+        const auto read_limit = [&]
         {
-            throw std::invalid_argument("The model archive contains no controller assembly.");
-        }
-        const auto stored_hash = loaded.at("model_hash").toStringRef();
-        const auto &assembly = controller->m_assembly;
-        for (const auto &[name, part] : assembly->m_parts)
+            const auto value = settings.integer();
+            TORCH_CHECK(value >= 0 && value <= std::numeric_limits<int>::max(), "Invalid static solver limit.");
+            return static_cast<int>(value);
+        };
+        StaticOptions options;
+        options.m_maximum_iteration = read_limit();
+        options.m_tolerance = settings.real();
+        options.m_initial_increment = settings.real();
+        options.m_maximum_increment = settings.real();
+        options.m_minimum_increment = settings.real();
+        options.m_cutback_factor = settings.real();
+        options.m_growth_factor = settings.real();
+        options.m_maximum_cutbacks = read_limit();
+        options.m_maximum_step_length = settings.real();
+        for (auto n = settings.count(); n; --n)
         {
-            if (part->m_exterior_surface == "extern" && !part->m_surfaces.contains("extern"))
-            {
-                std::vector<std::pair<torch::Tensor, int64_t>> boundary;
-                for (const auto &key : part->get_element_names())
-                {
-                    const auto &element = dynamic_cast<const Element3D &>(*part->m_elems.at(key));
-                    const auto faces = element.extract_boundary_surface_set();
-                    boundary.insert(boundary.end(), faces.begin(), faces.end());
-                }
-                if (!boundary.empty())
-                {
-                    part->m_surfaces.setitem(part->m_exterior_surface, std::move(boundary));
-                }
-            }
+            options.m_worker_devices.emplace_back(settings.text());
         }
-        if (!controller->m_solver)
+        settings.finish();
+        if (!p_devices.empty())
         {
-            assembly->initialize();
+            options.m_worker_devices = std::move(p_devices);
         }
-        else
+
+        auto controller = std::make_shared<FEAController>(archive::read_definition(data.at("definition")), options);
+        archive::Reader steps(data.at("work_conditions"));
+        const auto count = steps.count();
+        for (size_t i = 0; i < count; ++i)
         {
-            controller->initialize();
+            auto step = steps.condition();
+            const auto parent = steps.text();
+            controller->get_solver().add_step(std::move(step), parent.empty() ? std::nullopt : std::optional(parent));
         }
-        controller->get_model_hash();
-        if (stored_hash.empty())
-        {
-            throw std::invalid_argument("The model archive contains an empty model hash.");
-        }
+        steps.finish();
         return controller;
     }
-    inp::FeaInp FEAController::to_inp(const bool p_nlgeom, const double p_initial_increment,
-                                       const double p_minimum_increment, const double p_maximum_increment,
-                                       const int64_t p_maximum_increments,
-                                       const bool p_native_interactions) const
+
+    Assembly &FEAController::build_assembly()
     {
-        return inp::FeaInp::from_controller(*this, p_nlgeom, p_initial_increment, p_minimum_increment,
-                                             p_maximum_increment, p_maximum_increments,
-                                             p_native_interactions);
+        auto assembly = this->m_assembly_def.create_component();
+        assembly->bind_parents();
+        this->m_assembly = std::move(assembly);
+        return *this->m_assembly;
     }
-    void FEAController::export_inp(const std::filesystem::path &p_path, const bool p_nlgeom,
-                                   const double p_initial_increment, const double p_minimum_increment,
-                                   const double p_maximum_increment, const int64_t p_maximum_increments,
-                                   const bool p_native_interactions) const
+
+    Assembly &FEAController::initialize()
     {
-        this->to_inp(p_nlgeom, p_initial_increment, p_minimum_increment, p_maximum_increment,
-                     p_maximum_increments, p_native_interactions)
-            .to_inp(p_path);
+        auto &assembly = this->build_assembly();
+        const torch::NoGradGuard numeric_phase;
+        assembly.build_runtimes(this->m_solver->get_options().m_worker_devices);
+        return assembly;
     }
-} // namespace torchfea
+
+    std::vector<StaticResult> FEAController::solve(torch::Tensor p_gc0)
+    {
+        // Take the handle by value before replacing the assembly that may own the initial guess.
+        auto &assembly = this->build_assembly();
+        return this->m_solver->solve(assembly, std::move(p_gc0));
+    }
+}  // namespace torchfea

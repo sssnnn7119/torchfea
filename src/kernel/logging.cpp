@@ -5,6 +5,7 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <iterator>
 #include <mutex>
 #include <sstream>
 #include <stdexcept>
@@ -18,21 +19,10 @@ namespace torchfea
         std::ofstream log_file;
         std::optional<LogLevel> console_level;
         LogLevel file_level = LogLevel::info;
+    }  // namespace
 
-        const char *level_name(const LogLevel p_level)
-        {
-            switch (p_level)
-            {
-                case LogLevel::debug: return "DEBUG";
-                case LogLevel::info: return "INFO";
-                case LogLevel::warning: return "WARNING";
-                case LogLevel::error: return "ERROR";
-            }
-            return "UNKNOWN";
-        }
-    }
-
-    void enable_logging(const LogLevel p_level, const std::optional<std::filesystem::path> &p_log_file,
+    void enable_logging(const LogLevel p_level,
+                        const std::optional<std::filesystem::path> &p_log_file,
                         const LogLevel p_file_log_level)
     {
         const std::lock_guard lock(log_mutex);
@@ -66,9 +56,12 @@ namespace torchfea
 #else
         localtime_r(&now, &date);
 #endif
+        static constexpr std::string_view names[]{"DEBUG", "INFO", "WARNING", "ERROR"};
+        const auto index = static_cast<std::size_t>(p_level);
+        const auto level = index < std::size(names) ? names[index] : "UNKNOWN";
         std::ostringstream line;
-        line << std::put_time(&date, "%Y-%m-%d %H:%M:%S") << " | " << level_name(p_level)
-             << " | " << p_message << '\n';
+        line << std::put_time(&date, "%Y-%m-%d %H:%M:%S") << " | " << level << " | "
+             << p_message << '\n';
         const auto record = line.str();
         if (to_console)
         {
@@ -79,4 +72,4 @@ namespace torchfea
             log_file << record << std::flush;
         }
     }
-}
+}  // namespace torchfea

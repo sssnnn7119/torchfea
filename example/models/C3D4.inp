@@ -120628,6 +120628,8 @@ final_model-1.surface_0_Bottom, 6, 6
 *Step, name=Step-Pressure, nlgeom=YES
 *Static
 1., 1., 1e-05, 1.
+*Dsload
+final_model-1.surface_1_All, P, 0.06
 ** 
 ** OUTPUT REQUESTS
 ** 

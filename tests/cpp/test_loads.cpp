@@ -1,163 +1,533 @@
-#include "model/assembly.h"
-#include "model/boundarys/boundary_condition.h"
-#include "model/boundarys/boundary_condition_rp.h"
-#include "model/elements/dimension3/c3d4.h"
-#include "model/elements/materials/mooney_rivlin.h"
-#include "model/loads/pressure.h"
-#include "model/loads/single_dof_joint.h"
-#include "model/loads/spherical_joint.h"
-#include "model/loads/spring_rp_point.h"
-#include "model/loads/spring_rp_rp.h"
+#include "assembly/loads/body_force.h"
+#include "assembly/loads/concentrate_force.h"
+#include "assembly/loads/contact.h"
+#include "assembly/loads/contact_self.h"
+#include "assembly/loads/moment.h"
+#include "assembly/loads/penalty_dof.h"
+#include "assembly/loads/pressure.h"
+#include "assembly/loads/single_dof_joint.h"
+#include "assembly/loads/spherical_joint.h"
+#include "assembly/loads/spring_rp_point.h"
+#include "assembly/loads/spring_rp_rp.h"
+#include "assembly/boundarys/boundary_condition_rp.h"
+#include "assembly/constraints/couple.h"
+#include "controller.h"
+#include "inp/inp.h"
+#include "inp/parse.h"
+#include "part/elements/dimension3/c3d4.h"
+#include "part/elements/materials/linear_elastic.h"
 
-#include "solver/static/solver.h"
+#include <torch/csrc/autograd/autograd.h>
+#include <torch/cuda.h>
 
-#include <torch/autograd.h>
-#include <torch/script.h>
+#include <algorithm>
+#include <array>
+#include <fstream>
+#include <filesystem>
+#include <iostream>
 
-int main(int p_argc, char **p_argv)
+namespace
 {
     using namespace torchfea;
-    c10::set_default_dtype(c10::scalarTypeToTypeMeta(at::kDouble));
-    const auto a = std::make_shared<Assembly>();
-    const auto part =
-        std::make_shared<Part>(torch::tensor({{1., 2., 3.}, {2., 2., 3.}, {1., 3., 3.}, {1., 2., 4.}}));
-    const auto block = std::make_shared<C3D4>(torch::tensor({1}), torch::tensor({{0, 1, 2, 3}}));
-    block->set_materials(std::make_shared<MooneyRivlin>(.6, .1, 4.5));
-    part->add_element(block, "tet");
-    std::vector<std::pair<torch::Tensor, int64_t>> faces;
-    for (int side = 0; side < 4; ++side)
-    {
-        faces.emplace_back(torch::tensor({1}), side);
-    }
-    part->add_surface_set("shell", faces);
-    a->add_part(part, "solid");
-    a->add_instance(std::make_shared<Instance>("solid"), "ins");
-    a->add_reference_point(std::make_shared<ReferencePoint>(torch::tensor({0., 0., 0.})), "a");
-    a->add_reference_point(std::make_shared<ReferencePoint>(torch::tensor({1., 2., -.5})), "b");
-    const auto anchor = torch::tensor({.2, -.4, .7});
-    const auto pressure = std::make_shared<Pressure>("ins", "shell", 2.3);
-    const auto point = std::make_shared<SpringRpPoint>("a", std::vector<double>{1., 2., -.5}, 1.7);
-    a->add_load(pressure, "pressure");
-    a->add_load(std::make_shared<SpringRpRp>("a", "b", 2.1, 1.3), "pair");
-    a->add_load(point, "point");
-    a->add_load(std::make_shared<SphericalJoint>("a", "b", anchor, 2.4), "ball");
-    a->add_load(
-        std::make_shared<SingleDoFJoint>("a", "b", anchor, torch::tensor({1., -.5, .2, .7, -.3, .4}), 3.),
-        "slider");
-    a->initialize();
-    pressure->set_continuation_factor(.35);
-    std::optional<torch::jit::Module> fixture;
-    if (p_argc > 1)
-    {
-        fixture = torch::jit::load(p_argv[1]);
-    }
-    size_t compared = 0;
-    const auto check = [&](const std::string &p_name, const torch::Tensor &p_value) {
-        if (fixture)
-        {
-            const auto ref = fixture->attr(p_name).toTensor();
-            TORCH_CHECK(ref.sizes() == p_value.sizes() && ref.scalar_type() == p_value.scalar_type(), p_name);
-            TORCH_CHECK(ref.is_floating_point() ? torch::allclose(p_value, ref, 1e-9, 1e-11)
-                                                : torch::equal(p_value, ref),
-                        p_name);
-            ++compared;
-        }
-    };
-    for (const std::string key : {"pressure", "pair", "point", "ball", "slider"})
-    {
-        const auto load = a->get_load(key);
-        std::vector<torch::Tensor> masks;
-        for (const auto &size : a->m_RGC_size)
-        {
-            masks.push_back(torch::zeros(size, torch::kBool));
-        }
-        load->set_required_DoFs(masks);
-        for (auto &mask : masks)
-        {
-            mask = mask.flatten();
-        }
-        check(key + "_mask", torch::cat(masks));
-        const auto parameter = key == "point" ? point->m_k : load->m_parameters;
-        parameter.requires_grad_(true);
-        for (const std::string label : {"rest", "moving", "large"})
-        {
-            auto gc = label == "rest" ? torch::zeros({24}) : torch::linspace(-.13, .29, 24);
-            if (label == "large")
-            {
-                gc.slice(0, -3).copy_(torch::tensor({3.3, -.7, .8}));
-            }
-            gc.requires_grad_(true);
-            const auto rgc = a->_GC2RGC(gc);
-            const auto prefix = key + "_" + label;
-            const auto entries = load->get_stiffness(rgc);
-            check(prefix + "_fi", entries.at(0));
-            check(prefix + "_fv", entries.at(1));
-            check(prefix + "_ki", entries.at(2));
-            check(prefix + "_kv", entries.at(3));
-            const auto energy = load->get_potential_energy(rgc);
-            check(prefix + "_energy", energy);
-            const auto gradients = torch::autograd::grad({energy}, {gc, parameter}, {}, true);
-            check(prefix + "_grad_gc", gradients.at(0));
-            check(prefix + "_grad_param", gradients.at(1));
-            const auto only = load->get_stiffness(rgc, true);
-            TORCH_CHECK(only.size() == 2 && torch::equal(only[0], entries[0]) &&
-                        torch::equal(only[1], entries[1]));
-            const auto force = torch::zeros_like(gc).index_add(0, entries[0], entries[1]);
-            TORCH_CHECK(torch::allclose(gradients[0], force, 1e-9, 1e-11), prefix);
-            const auto direction = torch::linspace(.8, -.6, 24);
-            const auto tangent = torch::sparse_coo_tensor(entries[2], entries[3], {24, 24}).to_dense();
-            const auto force_gradient = torch::autograd::grad({force.dot(direction)}, {gc})[0];
-            TORCH_CHECK(torch::allclose(force_gradient, tangent.t().matmul(direction), 1e-9, 1e-11), prefix);
-        }
-    }
-    auto gc = torch::zeros({24});
-    gc.slice(0, 12, 15).copy_(torch::tensor({1., 2., -.5}));
-    for (const auto key : {"pair", "point"})
-    {
-        const auto entries = a->get_load(key)->get_stiffness(a->_GC2RGC(gc));
-        TORCH_CHECK(entries[2].sizes() == at::IntArrayRef({2, 0}) &&
-                    entries[1].count_nonzero().item<int64_t>() == 0);
-    }
-    const auto spring = std::make_shared<SpringRpRp>("a", "b", 1.);
-    a->add_load(spring, "inferred");
-    a->initialize();
-    const auto reference = a->_GC2RGC(torch::zeros({24}));
-    const auto rest = spring->get_stiffness(reference);
-    TORCH_CHECK(torch::count_nonzero(rest[1]).item<int64_t>() == 0);
-    TORCH_CHECK(spring->get_potential_energy(reference).item<double>() == 0.);
-    check("inferred_length", spring->get_rest_length());
-    check("inferred_ki", rest[2]);
-    check("inferred_kv", rest[3]);
 
-    const auto length = torch::tensor(1.25).requires_grad_(true);
-    spring->set_rest_length(length);
-    const auto updated = spring->get_stiffness(reference);
-    TORCH_CHECK(torch::equal(updated[0], rest[0]) && torch::equal(updated[2], rest[2]));
-    TORCH_CHECK(updated[1].abs().sum().item<double>() > 0.);
-    check("updated_fv", updated[1]);
-    check("updated_kv", updated[3]);
-    const auto updated_energy = spring->get_potential_energy(reference);
-    check("updated_energy", updated_energy);
-    check("updated_length_gradient", torch::autograd::grad({updated_energy}, {length})[0]);
-    a->delete_load("inferred");
-    part->add_node_set("base", torch::tensor({0, 1, 2}));
-    part->add_node_set("tip", torch::tensor({3}));
-    a->add_boundary(std::make_shared<BoundaryCondition>("ins", "base"), "base");
-    a->add_boundary(std::make_shared<BoundaryCondition>("ins", "tip", std::vector<int64_t>{0, 1}), "guide");
-    a->add_boundary(std::make_shared<BoundaryConditionRp>("a", std::vector<int64_t>{1, 2, 3, 4, 5}),
-                    "guide_a");
-    a->add_boundary(std::make_shared<BoundaryConditionRp>("b", std::vector<int64_t>{0, 1, 2, 3, 4}),
-                    "guide_b");
-    pressure->set_pressure(.05);
-    a->initialize();
-    StaticImplicitSolver solver(10000, 1e-5, .5);
-    solver.initialize(a);
-    const auto result = std::dynamic_pointer_cast<StaticResult>(solver.solve({}, true));
-    TORCH_CHECK(result->m_converged && a->assemble_force({}, result->m_GC).abs().max().item<double>() < 1e-6);
-    check("solution", result->m_GC);
-    for (const auto &[key, jacobian] : result->m_jacobian)
+    torch::Tensor scalar(const double p_value)
     {
-        check("jac_" + key, jacobian);
+        return torch::tensor(p_value, torch::kDouble);
     }
-    TORCH_CHECK(!fixture || compared == fixture->named_buffers().size());
+
+    torch::Tensor xyz(const double p_x, const double p_y, const double p_z)
+    {
+        return torch::tensor({p_x, p_y, p_z}, torch::kDouble);
+    }
+
+    void close(const torch::Tensor &p_actual, const torch::Tensor &p_expected, const std::string &p_name)
+    {
+        TORCH_CHECK(torch::allclose(p_actual, p_expected.to(p_actual), 3e-6, 2e-8), p_name, " maximum error ",
+                    (p_actual - p_expected.to(p_actual)).abs().max().item<double>());
+    }
+
+    // Load records must own their data, including fields inherited from a family parameter type.
+    void check_load_parameter_copies()
+    {
+        const auto magnitude = scalar(2.).requires_grad_(true);
+        const PressureParameters source(magnitude);
+        auto copy = source;
+        PressureParameters assigned;
+        {
+            const torch::NoGradGuard guard;
+            assigned = source;
+            copy.m_pressure.zero_();
+        }
+        close(source.m_pressure, scalar(2.), "pressure copy");
+        close(assigned.m_pressure, scalar(2.), "pressure assignment");
+        const auto derivative = torch::autograd::grad({assigned.m_pressure}, {magnitude}).front();
+        close(derivative, scalar(1.), "pressure assignment graph");
+        TORCH_CHECK(assigned.m_pressure.data_ptr() != source.m_pressure.data_ptr());
+
+        const ContactParameters contact;
+        auto other = contact;
+        other.m_penalty_factor_f.zero_();
+        TORCH_CHECK(contact.m_penalty_factor_f.item<double>() > 0.);
+        const SpringRpRpParameters spring(scalar(3.));
+        auto spring_copy = spring;
+        spring_copy.m_k.zero_();
+        TORCH_CHECK(!spring_copy.m_rest_length.defined() && spring.m_k.item<double>() == 3.);
+    }
+
+    // Check a component separately so errors cannot cancel between load families.
+    void check_load(BaseLoadRuntime &p_load, const std::string &p_name, const torch::Tensor &p_rgc)
+    {
+        const auto scatter = [&](const ForceContribution &p_force)
+        { return torch::zeros_like(p_rgc).index_add_(0, p_force.m_indices, p_force.m_values); };
+        const auto before = p_load.get_parameter_values();
+        auto query = p_load.get_parameter_values();
+        TORCH_CHECK(query.dim() == 1 && query.device() == p_rgc.device() && query.dtype() == torch::kDouble);
+        query.zero_();
+        const auto leaf = p_load.enable_parameter_gradients();
+        close(leaf, before, p_name + " isolated parameter query");
+        TORCH_CHECK(leaf.is_leaf() && leaf.requires_grad());
+        close(torch::autograd::grad({p_load.get_parameter_values().sum()}, {leaf}).front(),
+              torch::ones_like(leaf), p_name + " parameter query graph");
+        const auto displacement = p_rgc.clone().requires_grad_(true);
+        const auto response = p_load.get_force_and_tangent(displacement);
+        const auto force = scatter(response.m_force);
+        TORCH_CHECK(force.abs().max().item<double>() > 0., p_name, " unexpectedly inactive");
+        close(force, scatter(p_load.get_force(displacement)), p_name + " force");
+        const auto energy = p_load.get_potential_energy(displacement);
+        // Python 1bd4599, joint.py and contact.py, two four-node tetrahedra per instance.
+        // Compare potential, force norm and the Frobenius norm of the consistent tangent.
+        if (p_rgc.numel() == 60)
+        {
+            static const std::map<std::string, std::array<double, 3>> reference{
+                {"ball", {-5.462807542933257e-05, .023340573785923042, 8.168842614881752}},
+                {"hinge", {-5.8165880298150295e-05, .023581268128923884, 9.952810474676683}},
+                {"contact", {-.004160189894560912, .006794904553070626, .01760340109766143}},
+                {"self", {-.0040936423063226346, .0066845046892500485, .017387188773991258}}};
+            if (const auto it = reference.find(p_name); it != reference.end())
+            {
+                const auto &expected = it->second;
+                const auto actual = torch::stack({energy, force.norm(), response.m_values.norm()});
+                TORCH_CHECK(
+                    torch::allclose(actual.cpu(), xyz(expected[0], expected[1], expected[2]), 1e-10, 1e-12),
+                    "Python reference mismatch for ", p_name, ": ", actual);
+            }
+        }
+        const auto derivative = torch::autograd::grad({energy}, {displacement}).front();
+        close(force, derivative, p_name + " energy gradient");
+
+        const auto direction = torch::arange(p_rgc.numel(), p_rgc.options()).cos();
+        const auto tangent = torch::zeros_like(p_rgc).index_add_(
+            0, response.m_indices[0], response.m_values * direction.index_select(0, response.m_indices[1]));
+        const auto gradient = torch::autograd::grad({force.dot(direction)}, {leaf}, {}, true, true).front();
+        TORCH_CHECK(gradient.isfinite().all().item<bool>() && gradient.norm().item<double>() > 0., p_name,
+                    " parameter gradient");
+        if (p_name == "contact" || p_name == "self")
+        {
+            const auto mixed = torch::autograd::grad({gradient[0]}, {displacement}).front();
+            TORCH_CHECK(mixed.isfinite().all().item<bool>() && mixed.norm().item<double>() > 0.);
+        }
+
+        const torch::NoGradGuard guard;
+        constexpr double h = 1e-6;
+        const auto plus = scatter(p_load.get_force(p_rgc + h * direction));
+        const auto minus = scatter(p_load.get_force(p_rgc - h * direction));
+        close(tangent, (plus - minus) / (2 * h), p_name + " tangent");
+    }
+
+    void check_inp(AssemblyDefinition p_definition, WorkCondition p_step, const std::filesystem::path &p_dir)
+    {
+        const auto export_job = [](const FEAController &p_model)
+        { return inp::FeaInp::from_controller(p_model, true, .1, 1e-6, .1, 1000, true); };
+        const auto rejects = [](const auto &p_action, const std::string &p_reason)
+        {
+            try
+            {
+                p_action();
+            }
+            catch (const std::exception &error)
+            {
+                TORCH_CHECK(std::string(error.what()).find(p_reason) != std::string::npos, error.what());
+                return;
+            }
+            TORCH_CHECK(false, "Expected rejection: ", p_reason);
+        };
+        p_definition.m_loads_def["slide"] = std::make_shared<SingleDoFJointDefinition>("r", "s");
+        p_step.m_load_parameters["slide"] = std::make_shared<SingleDoFJointParameters>(
+            scalar(2.), xyz(0., 0., 0.), torch::tensor({3., 4., 0., 0., 0., 0.}, torch::kDouble));
+        p_definition.m_loads_def["spin"] = std::make_shared<PenaltyDofDefinition>("r", 4, "rp");
+        p_step.m_load_parameters["spin"] = std::make_shared<PenaltyDofParameters>(scalar(3.), scalar(.5));
+        FEAController model(p_definition);
+        auto &solver = model.get_solver();
+        solver.add_step(p_step);
+        rejects([&] { inp::FeaInp::from_controller(model); }, "p_native_interactions");
+        auto next = p_step;
+        next.m_name = "next";
+        next.m_load_parameters["penalty"] = std::make_shared<PenaltyDofParameters>(scalar(4.), scalar(.125));
+        solver.add_step(next, p_step.m_name);
+        const auto path = p_dir / "loads.inp";
+        const auto job = export_job(model);
+        job.to_inp(path);
+        const auto restored = inp::FeaInp::from_inp(path).to_controller();
+        const auto &loads = restored->get_definition().m_loads_def;
+        TORCH_CHECK(loads.size() == p_definition.m_loads_def.size());
+        TORCH_CHECK(restored->get_definition().m_reference_points_def.size() == 2);
+        TORCH_CHECK(job.to_controller()->get_definition().m_loads_def.size() == loads.size());
+        TORCH_CHECK(dynamic_cast<const ConcentrateForceDefinition &>(*loads.at("force:r")).m_rp_name == "r");
+        TORCH_CHECK(dynamic_cast<const MomentDefinition &>(*loads.at("moment:s")).m_rp_name == "s");
+        TORCH_CHECK(dynamic_cast<const BodyForceDefinition &>(*loads.at("body:b:C3D4")).m_instance_name == "b");
+        TORCH_CHECK(
+            dynamic_cast<const ContactDefinition &>(*loads.at("contact:a.top:b.bottom")).m_instance_name2 == "b");
+        TORCH_CHECK(
+            dynamic_cast<const ContactSelfDefinition &>(*loads.at("contact:a.both:a.both")).m_surface_name ==
+            "both");
+        int spherical = 0, single = 0, ground = 0, pair = 0, penalties = 0;
+        for (const auto &[name, load] : loads)
+        {
+            spherical += dynamic_cast<const SphericalJointDefinition *>(load.get()) != nullptr;
+            single += dynamic_cast<const SingleDoFJointDefinition *>(load.get()) != nullptr;
+            ground += dynamic_cast<const SpringRpPointDefinition *>(load.get()) != nullptr;
+            pair += dynamic_cast<const SpringRpRpDefinition *>(load.get()) != nullptr;
+            if (const auto *penalty = dynamic_cast<const PenaltyDofDefinition *>(load.get()))
+            {
+                ++penalties;
+                TORCH_CHECK(penalty->m_local_dof == 4 && (penalty->m_obj_name == "r" || penalty->m_obj_name == "b"));
+            }
+        }
+        TORCH_CHECK(spherical == 1 && single == 2 && ground == 1 && pair == 1 && penalties == 2);
+        restored->initialize();
+
+        const auto bytes = [](const std::filesystem::path &p_file)
+        {
+            std::ifstream file(p_file, std::ios::binary);
+            return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+        };
+        const auto text = bytes(path);
+        const auto copy = p_dir / "rewritten.inp";
+        inp::FeaInp::from_inp(path).to_inp(copy);
+        TORCH_CHECK(text == bytes(copy));
+        const auto records = inp::text::parse(text);
+        const auto &assembly = records.select<inp::Assembly>().front()->m_content;
+        TORCH_CHECK(assembly.select<inp::Spring>().size() == 4);
+        TORCH_CHECK(assembly.select<inp::MultiPointConstraint>().size() == 5);
+        TORCH_CHECK(assembly.select<inp::ConnectorSection>().size() == 3);
+        const auto qualified = inp::text::parse("*Element, type=SPRING1, elset=penalties\n1, b.2\n2, b.3\n");
+        const auto blocks = qualified.select<inp::Elements>();
+        TORCH_CHECK(blocks.size() == 1 && blocks.front()->m_node_instance == "b");
+        TORCH_CHECK(blocks.front()->m_connectivity[1][0].item<int64_t>() == 3);
+        const auto axes = assembly.select<inp::Orientation>();
+        TORCH_CHECK(axes.size() == 2);
+        TORCH_CHECK(std::abs(axes.back()->m_first_axis[0] - .6) < 1e-12);
+        TORCH_CHECK(std::abs(axes.back()->m_first_axis[1] - .8) < 1e-12);
+        TORCH_CHECK(std::abs(axes.back()->m_second_axis[2] - 1.) < 1e-12);
+        TORCH_CHECK(records.select<inp::ContactInclusions>().front()->m_pairs.size() == 2);
+        TORCH_CHECK(records.select<inp::ContactPropertyAssignment>().front()->m_assignments.size() == 2);
+        TORCH_CHECK(text.find("JOIN\n") != std::string::npos && text.find("HINGE\n") != std::string::npos &&
+                    text.find("TRANSLATOR\n") != std::string::npos);
+        const auto steps = records.select<inp::Step>();
+        TORCH_CHECK(steps.size() == 2);
+        for (size_t i = 0; i < steps.size(); ++i)
+        {
+            const auto &rows = steps[i]->m_content.select<inp::ConcentratedLoad>().front()->m_values;
+            const auto target = std::find_if(rows.begin(), rows.end(), [](const auto &p_row)
+                                             { return p_row.m_target == "b.2" && p_row.m_dof == 2; });
+            TORCH_CHECK(target != rows.end() && target->m_magnitude == (i ? .5 : .12));
+        }
+        next.m_name = "change";
+        next.m_load_parameters["spring"] = std::make_shared<SpringRpRpParameters>(scalar(6.));
+        solver.add_step(next, "next");
+        rejects([&] { export_job(model); }, "step-independent stiffness");
+
+        const auto invalid_target = [&](const std::string &p_name, std::shared_ptr<const LoadParameters> p_values)
+        {
+            FEAController invalid(p_definition);
+            auto target = p_step;
+            target.m_load_parameters[p_name] = std::move(p_values);
+            invalid.get_solver().add_step(target);
+            export_job(invalid);
+        };
+        rejects([&] { invalid_target("spring", std::make_shared<SpringRpRpParameters>(scalar(3.), scalar(.8))); },
+                "stress-free");
+        rejects(
+            [&]
+            {
+                invalid_target("slide", std::make_shared<SingleDoFJointParameters>(
+                                            scalar(2.), xyz(0., 0., 0.), torch::ones({6}, torch::kDouble)));
+            },
+            "pure translation");
+        rejects([&]
+                { invalid_target("penalty", std::make_shared<PenaltyDofParameters>(scalar(-2.), scalar(.3))); },
+                "positive");
+        for (const auto &name : {"slide", "ball", "hinge"})
+        {
+            p_definition.m_loads_def.erase(name);
+            p_step.m_load_parameters.erase(name);
+        }
+        auto coupled = p_definition;
+        coupled.m_constraints_def["rigid"] = std::make_shared<CoupleDefinition>("b", "base", "r");
+        FEAController conflict(std::move(coupled));
+        conflict.get_solver().add_step(p_step);
+        rejects([&] { export_job(conflict); }, "coupled node penalty");
+        FEAController ordinary(std::move(p_definition));
+        ordinary.get_solver().add_step(std::move(p_step));
+        const auto standard = inp::FeaInp::from_controller(ordinary);
+        TORCH_CHECK(standard.to_controller()->get_definition().m_loads_def.contains("contact:a.top:b.bottom"));
+    }
+
+    // Differentiate a contact-load Jacobian with respect to the initial separation.
+    void check_contact_design(AssemblyDefinition p_definition, const WorkCondition &p_step)
+    {
+        p_definition.m_loads_def = {{"contact", p_definition.m_loads_def.at("contact")}};
+        auto mesh = std::make_shared<PartDefinition>(*p_definition.m_parts_def.at("mesh"));
+        mesh->m_node_sets["all"] = {0, 1, 2, 3, 4, 5, 6, 7};
+        mesh->m_node_sets["support"] = {0, 1, 3, 4, 5, 6, 7};
+        mesh->m_node_sets["free"] = {2};
+        p_definition.m_parts_def["mesh"] = mesh;
+        auto &bc = p_definition.m_boundaries_def;
+        bc.clear();
+        bc["fixed"] = std::make_shared<BoundaryConditionDefinition>("b", "all");
+        bc["support"] = std::make_shared<BoundaryConditionDefinition>("a", "support");
+        bc["guide"] = std::make_shared<BoundaryConditionDefinition>("a", "free", std::vector<int64_t>{0, 1});
+        StaticOptions options;
+        options.m_tolerance = 1e-11;
+        FEAController model(std::move(p_definition), options);
+        model.get_solver().add_step({"step", {{"contact", p_step.m_load_parameters.at("contact")}}});
+        const auto solve = [&](const double p_gap)
+        {
+            model.get_definition().m_instances_def.at("b") =
+                std::make_shared<InstanceDefinition>("mesh", InstanceParameters(xyz(.02, 0., p_gap)));
+            const auto result = model.solve().front();
+            TORCH_CHECK(result.m_converged && result.m_gc.numel() == 1);
+            return model.get_sensitivity_analyzer().get_jacobian({"step"}).at("step").at("contact")[0][0];
+        };
+        constexpr double h = 1e-5;
+        const auto plus = solve(.01 + h);
+        const auto minus = solve(.01 - h);
+        solve(.01);
+        const auto gradient = model.get_sensitivity_analyzer().get_jacobian_sensitivity(
+            {"step"}, {"contact"}, scalar(.01),
+            [](Assembly &p_model, const torch::Tensor &p_design)
+            {
+                p_model.get_instance("b").set_parameters(
+                    InstanceParameters(torch::stack({scalar(.02), scalar(0.), p_design})));
+            },
+            [](const auto &p_states) { return p_states.at("step").m_jacobian.at("contact")[0][0]; });
+        TORCH_CHECK(gradient.abs().item<double>() > 1e-6);
+        close(gradient, (plus - minus) / (2 * h), "contact Jacobian sensitivity");
+    }
+
+    void check_components(const std::filesystem::path &p_dir, const torch::Device p_device, const uint8_t p_order)
+    {
+        // Facing triangles on two disjoint tetrahedra, gap 0.1.
+        const auto nodes = torch::tensor({{0., 0., .1},
+                                          {1., 0., .1},
+                                          {0., 1., .1},
+                                          {0., 0., 1.1},
+                                          {0., 0., 0.},
+                                          {0., 1., 0.},
+                                          {1., 0., 0.},
+                                          {0., 0., -1.}},
+                                         torch::kDouble);
+        auto part = std::make_shared<PartDefinition>(PartParameters(nodes), p_order);
+        const auto material =
+            std::make_shared<LinearElasticDefinition>(LinearElasticParameters(scalar(10.), scalar(.3)));
+        part->m_elements_def["tet"] = std::make_shared<C3D4Definition>(
+            std::vector<int64_t>{1, 2}, std::vector<std::vector<int64_t>>{{0, 1, 2, 3}, {4, 5, 6, 7}}, material);
+        part->m_surfaces["top"] = {{{1}, 0}};
+        part->m_surfaces["bottom"] = {{{2}, 0}};
+        part->m_surfaces["both"] = {{{1, 2}, 0}};
+        part->m_node_sets["base"] = {0, 1, 2};
+        AssemblyDefinition definition;
+        definition.m_parts_def["mesh"] = part;
+        definition.m_instances_def["a"] = std::make_shared<InstanceDefinition>("mesh");
+        definition.m_instances_def["b"] =
+            std::make_shared<InstanceDefinition>("mesh", InstanceParameters(xyz(.02, 0., .01)));
+        definition.m_reference_points_def["r"] =
+            std::make_shared<ReferencePointDefinition>(ReferencePointParameters(xyz(0., 0., 0.)));
+        definition.m_reference_points_def["s"] =
+            std::make_shared<ReferencePointDefinition>(ReferencePointParameters(xyz(1., 0., 0.)));
+        definition.m_boundaries_def["fixed"] = std::make_shared<BoundaryConditionDefinition>("a", "base");
+        auto &loads = definition.m_loads_def;
+        loads["force"] = std::make_shared<ConcentrateForceDefinition>("r");
+        loads["moment"] = std::make_shared<MomentDefinition>("s");
+        loads["body"] = std::make_shared<BodyForceDefinition>("b", "tet");
+        loads["penalty"] = std::make_shared<PenaltyDofDefinition>("b", 4, "instance");
+        loads["spring"] = std::make_shared<SpringRpRpDefinition>("r", "s");
+        loads["ground"] = std::make_shared<SpringRpPointDefinition>("s");
+        loads["ball"] = std::make_shared<SphericalJointDefinition>("r", "s");
+        loads["hinge"] = std::make_shared<SingleDoFJointDefinition>("r", "s");
+        loads["contact"] = std::make_shared<ContactDefinition>("a", "b", "top", "bottom", 1., 1);
+        loads["self"] = std::make_shared<ContactSelfDefinition>("a", "both");
+
+        WorkCondition step{"load", {}};
+        auto &values = step.m_load_parameters;
+        const auto v = xyz(1., 2., 3.);
+        values["force"] = std::make_shared<ConcentrateForceParameters>(v);
+        values["moment"] = std::make_shared<MomentParameters>(v);
+        values["body"] = std::make_shared<BodyForceParameters>(v);
+        values["penalty"] = std::make_shared<PenaltyDofParameters>(scalar(4.), scalar(.03));
+        values["spring"] = std::make_shared<SpringRpRpParameters>(scalar(3.));
+        values["ground"] = std::make_shared<SpringRpPointParameters>(scalar(3.), xyz(2., 0., 0.));
+        values["ball"] = std::make_shared<SphericalJointParameters>(scalar(2.), xyz(.5, .1, 0.));
+        values["hinge"] = std::make_shared<SingleDoFJointParameters>(
+            scalar(2.), xyz(.5, .1, 0.), torch::tensor({0., 0., 0., 0., 0., 1.}, torch::kDouble));
+        values["contact"] = std::make_shared<ContactParameters>(scalar(.02), scalar(2.));
+        values["self"] = std::make_shared<ContactSelfParameters>(scalar(.02), scalar(2.));
+
+        if (p_device.is_cpu() && p_order == 1)
+        {
+            check_inp(definition, step, p_dir);
+            check_contact_design(definition, step);
+        }
+        FEAController source(definition);
+        source.get_solver().add_step(step);
+        source.save_model(p_dir / "loads.tfea");
+        StaticResult state;
+        state.m_work_condition = step;
+        state.save(p_dir / "loads.tres");
+        const auto loaded = FEAController::load_model(p_dir / "loads.tfea", {p_device});
+        const auto restored = StaticResult::load(p_dir / "loads.tres");
+        auto &runtime = loaded->initialize().get_runtime(p_device);
+        // Exercise self-contact alone so solid activation cannot hide a missing surface mask.
+        auto active = torch::zeros({static_cast<int64_t>(runtime.get_num_rgc_dofs())}, torch::kBool);
+        runtime.get_load("self").set_required_DoFs(active);
+        TORCH_CHECK(active.sum().item<int64_t>() == (p_order == 1 ? 18 : 36));
+        TORCH_CHECK(active.slice(0, 0, 9).all().item<bool>() && !active.slice(0, 9, 12).any().item<bool>());
+        TORCH_CHECK(!active.slice(0, runtime.get_rgc_slice("b").first).any().item<bool>());
+        const auto zero = runtime.gc_to_rgc(runtime.get_initial_gc());
+        TORCH_CHECK(p_order != 1 || zero.numel() == 60);
+        const auto rgc = .008 * torch::arange(zero.numel(), zero.options()).sin();
+        runtime.apply(nullptr, loaded->get_solver().get_step("load"), .5);
+        close(runtime.get_load("force").get_force(zero).m_values, .5 * v, "root continuation");
+        close(runtime.get_load("penalty").get_force(zero).m_values, scalar(.06), "penalty continuation");
+        close(runtime.get_load("spring").get_force(zero).m_values, torch::zeros({6}), "inferred reference length");
+        close(runtime.get_load("ground").get_force(zero).m_values, torch::zeros({3}),
+              "inferred fixed spring length");
+        runtime.apply(nullptr, restored.m_work_condition, 1.);
+        if (p_order == 1)
+        {
+            // One unordered pair, opposite normals, unit area factors and 0.5 quadrature weights.
+            close(runtime.get_load("self").get_potential_energy(zero), -.005 * scalar(-.2).exp(), "self penalty");
+        }
+        for (const auto &name : {"contact", "self"})
+        {
+            auto &contact = runtime.get_load(name);
+            const auto before = contact.get_parameter_values();
+            bool rejected = false;
+            try
+            {
+                if (std::string(name) == "contact")
+                {
+                    auto invalid = ContactParameters{};
+                    invalid.m_penalty_threshold_h.zero_();
+                    contact.set_work_condition(invalid);
+                }
+                else
+                {
+                    contact.set_work_condition(ContactParameters{});
+                }
+            }
+            catch (const c10::Error &)
+            {
+                rejected = true;
+            }
+            TORCH_CHECK(rejected && torch::equal(before, contact.get_parameter_values()));
+        }
+        // A wrong parameter type must fail during interpolation, before any load is updated.
+        auto invalid_step = restored.m_work_condition;
+        invalid_step.m_load_parameters.at("force") = std::make_shared<MomentParameters>(v);
+        const auto force_before = runtime.get_load("force").get_parameter_values();
+        bool wrong_type = false;
+        try
+        {
+            runtime.apply(nullptr, invalid_step, .5);
+        }
+        catch (const c10::Error &)
+        {
+            wrong_type = true;
+        }
+        TORCH_CHECK(wrong_type && torch::equal(force_before, runtime.get_load("force").get_parameter_values()));
+        const auto body = runtime.get_load("body").get_force(zero);
+        TORCH_CHECK(body.m_indices.min().item<int64_t>() == runtime.get_rgc_slice("b").first);
+        close(body.m_values.reshape({-1, 3}).sum(0), v / 3., "integrated volume");
+        const auto system = runtime.assemble_gc_system(runtime.get_initial_gc());
+        TORCH_CHECK(system.m_values.isfinite().all().item<bool>());
+        for (const auto &[name, value] : values)
+        {
+            check_load(runtime.get_load(name), name, rgc);
+        }
+        auto separated = zero.clone();
+        const auto [offset, end] = runtime.get_rgc_slice("b");
+        // Coincident Gauss points lie on the constant part of the distance cutoff.
+        separated.slice(0, offset, end).reshape({-1, 3}).copy_(xyz(-.02, 0., .09).to(zero));
+        const auto touching = runtime.get_load("contact").get_force_and_tangent(separated);
+        TORCH_CHECK(touching.m_values.isfinite().all().item<bool>() &&
+                    touching.m_force.m_values.isfinite().all().item<bool>());
+        separated.slice(0, offset, end).fill_(10.);
+        TORCH_CHECK(runtime.get_load("contact").get_force(separated).m_values.numel() == 0);
+    }
+
+    void check_solve()
+    {
+        AssemblyDefinition definition;
+        definition.m_reference_points_def["r"] =
+            std::make_shared<ReferencePointDefinition>(ReferencePointParameters(xyz(0., 0., 0.)));
+        definition.m_reference_points_def["s"] =
+            std::make_shared<ReferencePointDefinition>(ReferencePointParameters(xyz(1., 0., 0.)));
+        definition.m_boundaries_def["anchor"] = std::make_shared<BoundaryConditionRpDefinition>("r");
+        definition.m_boundaries_def["guide"] =
+            std::make_shared<BoundaryConditionRpDefinition>("s", std::vector<int64_t>{1, 2});
+        definition.m_loads_def["spring"] = std::make_shared<SpringRpRpDefinition>("r", "s");
+        definition.m_loads_def["force"] = std::make_shared<ConcentrateForceDefinition>("s");
+        FEAController controller(definition);
+        WorkCondition root{"root",
+                           {{"spring", std::make_shared<SpringRpRpParameters>(scalar(5.), scalar(1.))},
+                            {"force", std::make_shared<ConcentrateForceParameters>(xyz(.5, 0., 0.))}}};
+        controller.get_solver().add_step(root);
+        root.m_name = "next";
+        root.m_load_parameters["force"] = std::make_shared<ConcentrateForceParameters>(xyz(1., 0., 0.));
+        controller.get_solver().add_step(root, "root");
+        const auto rp_job = inp::FeaInp::from_controller(controller);
+        const auto restored = rp_job.to_controller();
+        TORCH_CHECK(restored->get_definition().m_parts_def.empty());
+        TORCH_CHECK(restored->get_definition().m_reference_points_def.size() == 2);
+        TORCH_CHECK(restored->get_definition().m_loads_def.size() == 2);
+        for (const auto &name : controller.get_solver().get_step_names())
+        {
+            WorkCondition step{name, {}};
+            for (const auto &[key, definition] : restored->get_definition().m_loads_def)
+            {
+                const auto source =
+                    dynamic_cast<const SpringRpRpDefinition *>(definition.get()) ? "spring" : "force";
+                step.m_load_parameters[key] = controller.get_solver().get_step(name).m_load_parameters.at(source);
+            }
+            restored->get_solver().add_step(std::move(step), controller.get_solver().get_parent(name));
+        }
+        const auto repeated = restored->solve();
+        const auto results = controller.solve();
+        TORCH_CHECK(repeated[0].m_converged && repeated[1].m_converged);
+        close(repeated[0].m_gc, results[0].m_gc, "INP root spring state");
+        close(repeated[1].m_gc, results[1].m_gc, "INP second spring state");
+        TORCH_CHECK(results[0].m_converged && results[1].m_converged);
+        close(results[0].m_gc, scalar(.1), "first displacement");
+        close(results[1].m_gc, scalar(.2), "second displacement");
+        const auto jacobian = controller.get_sensitivity_analyzer().get_jacobian({"next"}).at("next");
+        close(jacobian.at("force"), xyz(.2, 0., 0.), "force Jacobian");
+        close(jacobian.at("spring"), torch::tensor({-.04, 1.}, torch::kDouble), "spring Jacobian");
+    }
+}
+
+int main(int argc, char **argv)
+{
+    TORCH_CHECK(argc == 2, "Provide the test output directory.");
+    const std::filesystem::path dir(argv[1]);
+    std::filesystem::create_directories(dir);
+    check_load_parameter_copies();
+    check_solve();
+    check_components(dir, torch::kCPU, 1);
+    check_components(dir, torch::kCPU, 2);
+    if (torch::cuda::is_available())
+    {
+        check_components(dir, torch::Device("cuda:0"), 1);
+        std::cout << "CUDA load checks passed.\n";
+    }
 }

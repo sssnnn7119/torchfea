@@ -1,29 +1,27 @@
-find_package(Python3 REQUIRED COMPONENTS Interpreter)
-set(TORCHFEA_PYTHON_EXECUTABLE "${Python3_EXECUTABLE}" PARENT_SCOPE)
-set(TORCHFEA_PYTHON_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/python/torchfea" CACHE PATH
-    "Directory receiving the ctypes Python package and C API runtime")
-file(MAKE_DIRECTORY "${TORCHFEA_PYTHON_OUTPUT_DIRECTORY}")
-get_filename_component(torchfea_python_root "${TORCHFEA_PYTHON_OUTPUT_DIRECTORY}" DIRECTORY)
-set(TORCHFEA_PYTHON_PACKAGE_ROOT "${torchfea_python_root}" PARENT_SCOPE)
-file(GLOB torchfea_python_sources CONFIGURE_DEPENDS
+set(TORCHFEA_PYTHON_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/torchfea" CACHE PATH
+    "Destination for the Python package and native library")
+file(GLOB python_sources CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/torchfea/*.py"
     "${CMAKE_CURRENT_SOURCE_DIR}/torchfea/*.pyi"
     "${CMAKE_CURRENT_SOURCE_DIR}/torchfea/py.typed")
 add_custom_target(torchfea_python ALL
-    COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${torchfea_python_sources}
-        "${TORCHFEA_PYTHON_OUTPUT_DIRECTORY}"
-    DEPENDS torchfea
-    COMMENT "Copying the ctypes Python facade and its C API runtime")
-if(WIN32)
-    add_custom_command(TARGET torchfea_python POST_BUILD COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-        "$<TARGET_FILE:torchfea>" "${TORCHFEA_PYTHON_OUTPUT_DIRECTORY}/$<TARGET_FILE_NAME:torchfea>")
-else()
-    add_custom_command(TARGET torchfea_python POST_BUILD COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-        "$<TARGET_FILE:torchfea>" "${TORCHFEA_PYTHON_OUTPUT_DIRECTORY}/$<TARGET_SONAME_FILE_NAME:torchfea>")
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${TORCHFEA_PYTHON_OUTPUT_DIRECTORY}"
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:torchfea_capi>"
+            "${TORCHFEA_PYTHON_OUTPUT_DIRECTORY}"
+    DEPENDS torchfea_capi VERBATIM)
+if(NOT TORCHFEA_PYTHON_OUTPUT_DIRECTORY STREQUAL "${CMAKE_CURRENT_SOURCE_DIR}/torchfea")
+    add_custom_command(TARGET torchfea_python POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${python_sources}
+                "${TORCHFEA_PYTHON_OUTPUT_DIRECTORY}" VERBATIM)
 endif()
-set(TORCHFEA_PYTHON_INSTALL_DIRECTORY
-    "${CMAKE_INSTALL_LIBDIR}/python${Python3_VERSION_MAJOR}.${Python3_VERSION_MINOR}/site-packages/torchfea"
-    CACHE STRING "Python package installation directory")
-install(TARGETS torchfea LIBRARY DESTINATION "${TORCHFEA_PYTHON_INSTALL_DIRECTORY}"
-    RUNTIME DESTINATION "${TORCHFEA_PYTHON_INSTALL_DIRECTORY}")
-install(FILES ${torchfea_python_sources} DESTINATION "${TORCHFEA_PYTHON_INSTALL_DIRECTORY}")
+
+if(BUILD_TESTING AND torch_package AND Python3_Interpreter_FOUND)
+    add_test(NAME python_signatures COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/generate_signatures.py" --check)
+    foreach(test_name IN ITEMS bindings pardiso)
+        add_test(NAME python_${test_name} COMMAND "${Python3_EXECUTABLE}"
+            "${PROJECT_SOURCE_DIR}/tests/python/test_${test_name}.py")
+        set_tests_properties(python_${test_name} PROPERTIES ENVIRONMENT
+            "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR};TORCHFEA_LIBRARY=$<TARGET_FILE:torchfea_capi>;OMP_NUM_THREADS=1")
+    endforeach()
+endif()
