@@ -1,10 +1,9 @@
-#include "controller.h"
-#include "logging.h"
-#include "inp/inp.h"
 #include "assembly/loads/pressure.h"
+#include "controller.h"
+#include "inp/inp.h"
+#include "logging.h"
 #include "solver/sparse_solver.h"
 
-#include <utility>
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
@@ -12,6 +11,7 @@
 #include <iomanip>
 #include <iostream>
 #include <memory>
+#include <utility>
 
 namespace
 {
@@ -106,13 +106,12 @@ int main(const int p_argc, char **p_argv)
         options.m_worker_devices = {device};
 
         auto solver = std::make_unique<StaticImplicitSolver>(options);
-        const auto &loads = controller->get_assembly().get_definition().m_loads;
+        const auto &loads = controller->get_definition().m_loads_def;
         solver->add_step({"pressure",
                           {{loads.begin()->first, std::make_shared<PressureParameters>(torch::tensor(.06, torch::kDouble))}},
                           {}});
         controller->set_solver(std::move(solver));
-        auto &part = controller->get_assembly().get_part("final_model");
-        std::cout << "Nodes: " << part.get_nodes().size(0)
+        std::cout << "Nodes: " << controller->get_definition().m_parts_def.at("final_model")->m_parameters.m_nodes.size(0)
                   << "; device: " << device << std::endl;
         std::cout << SparseSolver::pardiso_diagnostic() << std::endl;
         std::cout << "Solving pressure equilibrium..." << std::endl;
@@ -142,6 +141,7 @@ int main(const int p_argc, char **p_argv)
                   << reference_rotation(runtime, gc).item<double>() << " rad" << std::endl;
         write_displacements(output / "pressure_displacements.csv", runtime, gc);
         std::cout << "Computing rotation sensitivity to all node coordinates..." << std::endl;
+        auto &part = controller->get_part("final_model");
         const auto design = part.get_nodes();
         /// Assigns reference coordinates for the adjoint evaluation and subsequent numeric restoration.
         /// @param[in] p_nodes Coordinates of all part nodes.

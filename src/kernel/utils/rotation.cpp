@@ -246,6 +246,32 @@ namespace torchfea
         return (w * w - v.matmul(v)) * eye + 2 * torch::outer(v, v) + 2 * w * skew_symmetric(v);
     }
 
+    torch::Tensor Rotation::as_rotvec() const
+    {
+        return _quaternion_log_value(this->m_quaternion);
+    }
+
+    torch::Tensor Rotation::as_euler(bool p_degrees) const
+    {
+        const auto r = this->as_matrix();
+        const auto cos_pitch = torch::hypot(r[0][0], r[1][0]);
+        const auto pitch = torch::atan2(-r[2][0], cos_pitch);
+        torch::Tensor roll;
+        torch::Tensor yaw;
+        if ((cos_pitch < 1e-7).item<bool>())
+        {
+            roll = pitch.new_zeros({});
+            yaw = torch::atan2(-r[0][1], r[1][1]);
+        }
+        else
+        {
+            roll = torch::atan2(r[2][1], r[2][2]);
+            yaw = torch::atan2(r[1][0], r[0][0]);
+        }
+        const auto angles = torch::stack({roll, pitch, yaw});
+        return p_degrees ? torch::rad2deg(angles) : angles;
+    }
+
     std::tuple<torch::Tensor, torch::Tensor, torch::Tensor> Rotation::matrix_derivatives(
         const torch::Tensor &p_rotation_vector)
     {
@@ -281,32 +307,6 @@ namespace torchfea
                   basis.index({None}).matmul(basis.index({Slice(), None}))))
                 .permute({2, 3, 0, 1});
         return {rotation, first, second};
-    }
-
-    torch::Tensor Rotation::as_rotvec() const
-    {
-        return _quaternion_log_value(this->m_quaternion);
-    }
-
-    torch::Tensor Rotation::as_euler(bool p_degrees) const
-    {
-        const auto r = this->as_matrix();
-        const auto cos_pitch = torch::hypot(r[0][0], r[1][0]);
-        const auto pitch = torch::atan2(-r[2][0], cos_pitch);
-        torch::Tensor roll;
-        torch::Tensor yaw;
-        if ((cos_pitch < 1e-7).item<bool>())
-        {
-            roll = pitch.new_zeros({});
-            yaw = torch::atan2(-r[0][1], r[1][1]);
-        }
-        else
-        {
-            roll = torch::atan2(r[2][1], r[2][2]);
-            yaw = torch::atan2(r[1][0], r[0][0]);
-        }
-        const auto angles = torch::stack({roll, pitch, yaw});
-        return p_degrees ? torch::rad2deg(angles) : angles;
     }
 
     Rotation Rotation::inverse() const

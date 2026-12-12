@@ -1,6 +1,7 @@
 #pragma once
 #include "assembly/assembly.h"
 #include "solver/static/result.h"
+
 #include <functional>
 #include <optional>
 #include <string>
@@ -36,6 +37,12 @@ namespace torchfea
         /// @return Actual sparse solver backend, or not_run before a linear solve in the latest analysis.
         std::string get_linear_solver_backend() const;
 
+        /// @return One device per worker in scheduling order, including repeated devices.
+        const std::vector<torch::Device> &get_worker_devices() const noexcept
+        {
+            return this->m_options.m_worker_devices;
+        }
+
         /// Lists registered work conditions in their solve order.
         ///
         /// @return Independent sequence of step names.
@@ -46,6 +53,12 @@ namespace torchfea
         /// @param[in] p_name Registered work-condition name.
         /// @return Parent name, or no value for a root condition.
         std::optional<std::string> get_parent(const std::string &p_name) const;
+
+        /// Looks up a named load target and its latest converged displacements.
+        ///
+        /// @param[in] p_name Name of an existing step.
+        /// @return Target parameters and latest converged coordinates.
+        const WorkCondition &get_step(const std::string &p_name) const;
 
         /// Registers an absolute load target and its earlier parent step.
         ///
@@ -60,11 +73,11 @@ namespace torchfea
         /// @return Results in insertion order. A skipped descendant has undefined coordinates.
         std::vector<StaticResult> solve(Assembly &p_assembly, const torch::Tensor &p_gc0 = {});
 
-        /// Looks up a named load target and its latest converged displacements.
-        ///
-        /// @param[in] p_name Name of an existing step.
-        /// @return Target parameters and latest converged coordinates.
-        const WorkCondition &get_step(const std::string &p_name) const;
+        /// Runs the step tree on the prepared worker runtimes.
+        /// @param[in,out] p_assembly Model just prepared for this solver.
+        /// @param[in] p_gc0 Optional root initial displacement.
+        /// @return Static results in registered step order.
+        std::vector<StaticResult> solve_prepared(Assembly &p_assembly, const torch::Tensor &p_gc0);
 
         /// Evaluates a scalar objective's total design gradient by an adjoint solve.
         ///
@@ -80,14 +93,6 @@ namespace torchfea
             const std::function<torch::Tensor(const AssemblyRuntime &, const torch::Tensor &)> &p_objective);
 
     private:
-        StaticOptions m_options;                                  ///< Newton and increment controls.
-        std::vector<WorkCondition> m_steps;                       ///< Insertion-ordered conditions.
-        std::vector<std::optional<size_t>> m_parents;             ///< Earlier parent indices.
-        std::map<std::string, size_t> m_indices;                  ///< Lookup by unique name.
-        const Assembly *m_assembly = nullptr;               ///< Model of the latest solve.
-        std::unordered_map<torch::Device, uint64_t> m_revisions;  ///< Geometry versions at equilibrium.
-        std::string m_linear_solver_backend = "not_run";          ///< Last solved step in registration order.
-
         /// Newton progress and backend policy local to one work condition.
         struct IterationState
         {
@@ -96,6 +101,14 @@ namespace torchfea
             std::string m_backend = "not_run";  ///< Actual backend used for this step.
             std::string m_label;                ///< Work condition and device for concurrent progress rows.
         };
+
+        StaticOptions m_options;                                  ///< Newton and increment controls.
+        std::vector<WorkCondition> m_steps;                       ///< Insertion-ordered conditions.
+        std::vector<std::optional<size_t>> m_parents;             ///< Earlier parent indices.
+        std::map<std::string, size_t> m_indices;                  ///< Lookup by unique name.
+        std::weak_ptr<const Assembly> m_assembly;               ///< Model of the latest solve.
+        std::unordered_map<torch::Device, uint64_t> m_revisions;  ///< Geometry versions at equilibrium.
+        std::string m_linear_solver_backend = "not_run";          ///< Last solved step in registration order.
 
         /// Solves one eligible step using private load and iteration state.
         ///

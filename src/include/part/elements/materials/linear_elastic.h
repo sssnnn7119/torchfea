@@ -4,18 +4,21 @@
 
 #include <memory>
 #include <optional>
+#include <unordered_map>
 #include <utility>
 
 namespace torchfea
 {
-    /// Topology of an isotropic linear elastic material.
-    struct LinearElasticDefinition final : ComponentDefinition
-    {
-    };
+    class LinearElastic;
 
     /// Independently differentiable elastic constants.
-    struct LinearElasticParameters final : ComponentParameters
+    struct LinearElasticParameters final : MaterialParameters
     {
+        using Model = LinearElastic; ///< Model accepting these inputs.
+
+        torch::Tensor m_E;  ///< Young's modulus, scalar or [element,quadrature]-broadcastable.
+        torch::Tensor m_nu; ///< Poisson's ratio, scalar or [element,quadrature]-broadcastable.
+
         /// Copies independently differentiable elastic constants into isolated CPU storage.
         ///
         /// @param[in] p_E Young's modulus, scalar or broadcastable to [element,quadrature].
@@ -25,6 +28,27 @@ namespace torchfea
         {
         }
 
+        /// @param[in] p_source Parameter fields to copy into independent storage.
+        LinearElasticParameters(const LinearElasticParameters &p_source)
+            : LinearElasticParameters(p_source.m_E, p_source.m_nu)
+        {
+        }
+
+        LinearElasticParameters(LinearElasticParameters &&) noexcept = default;
+
+        LinearElasticParameters &operator=(LinearElasticParameters &&) noexcept = default;
+
+        LinearElasticParameters &operator=(const LinearElasticParameters &p_source)
+        {
+            return *this = p_source.clone();
+        }
+
+        /// @return Independent initial values with no autograd history.
+        LinearElasticParameters detached() const
+        {
+            return LinearElasticParameters(_detach_tensor(this->m_E), _detach_tensor(this->m_nu));
+        }
+
         /// Copies each parameter field into independent tensor storage.
         ///
         /// @return Independent elastic constants retaining their autograd graphs.
@@ -32,16 +56,33 @@ namespace torchfea
         {
             return LinearElasticParameters(this->m_E, this->m_nu);
         }
-        torch::Tensor m_E;   ///< Young's modulus, scalar or [element,quadrature]-broadcastable.
-        torch::Tensor m_nu;  ///< Poisson's ratio, scalar or [element,quadrature]-broadcastable.
+    };
+
+    /// Constitutive law and its initial tensor parameters.
+    struct LinearElasticDefinition final : MaterialDefinition, std::enable_shared_from_this<LinearElasticDefinition>
+    {
+        using Model = LinearElastic; ///< Model created by this definition.
+
+        LinearElasticParameters m_parameters; ///< Initial material constants.
+
+        /// @param[in] p_parameters Initial constitutive inputs.
+        explicit LinearElasticDefinition(LinearElasticParameters p_parameters)
+            : m_parameters(std::move(p_parameters))
+        {
+        }
+
+        /// @return Model retaining this definition or a copy of a standalone definition.
+        std::shared_ptr<MaterialsBase> create_component() const override;
     };
 
     /// Standalone Saint Venant-Kirchhoff constitutive calculations and their prepared elastic constants.
     class LinearElasticRuntime final : public MaterialsBaseRuntime
     {
     public:
-        torch::Tensor m_E;   ///< Floating runtime Young's modulus, scalar or [e,q]-broadcastable, with graph.
-        torch::Tensor m_nu;  ///< Floating runtime Poisson's ratio, scalar or [e,q]-broadcastable, with graph.
+        using Model = LinearElastic; ///< Model preparing this snapshot.
+
+        torch::Tensor m_E;  ///< Floating runtime Young's modulus, scalar or [e,q]-broadcastable, with graph.
+        torch::Tensor m_nu; ///< Floating runtime Poisson's ratio, scalar or [e,q]-broadcastable, with graph.
 
         /// Copies material inputs into independent constitutive calculation storage.
         ///
@@ -65,10 +106,60 @@ namespace torchfea
     };
 
     /// Saint Venant–Kirchhoff solid with Green–Lagrange strain.
-    class LinearElastic final
-        : public TypedMaterial<LinearElasticDefinition, LinearElasticParameters, LinearElasticRuntime>
+    class LinearElastic final : public MaterialsBase
     {
     public:
-        using TypedMaterial::TypedMaterial;
+        using Model = LinearElastic;                ///< Concrete model.
+        using Definition = LinearElasticDefinition; ///< Persistent inputs.
+        using Parameters = LinearElasticParameters; ///< Working inputs.
+        using Runtime = LinearElasticRuntime;       ///< Prepared snapshot.
+
+        /// @return Borrowed persistent inputs retained by the model.
+        const Definition &get_definition() const override { return *this->m_definiition; }
+
+        /// @return Independent working inputs retaining autograd history.
+        Parameters get_parameters() const { return this->m_parameters.clone(); }
+
+        /// @param[in] p_parameters Working inputs copied with their autograd history.
+        void set_parameters(const Parameters &p_parameters) { this->m_parameters = p_parameters.clone(); }
+
+        /// @param[in] p_device Prepared calculation device.
+        /// @return Mutable concrete snapshot.
+        Runtime &get_runtime(torch::Device p_device = torch::kCPU) override;
+
+        /// @param[in] p_device Prepared calculation device.
+        /// @return Read-only concrete snapshot.
+        const Runtime &get_runtime(torch::Device p_device = torch::kCPU) const override;
+
+        /// @param[in] p_device Prepared calculation device.
+        /// @return Shared snapshot retained across subsequent builds.
+        std::shared_ptr<const Runtime> get_shared_runtime(torch::Device p_device = torch::kCPU) const;
+
+        /// Releases the prepared snapshots of this model.
+        void clear_runtimes() override { this->m_runtimes.clear(); }
+
+        /// @param[in] p_device Calculation device for the material inputs.
+        /// @return Prepared constitutive runtime shared with the owning element.
+        std::shared_ptr<const MaterialsBaseRuntime> build_runtimes(torch::Device p_device = torch::kCPU) override
+        {
+            const auto runtime = std::make_shared<Runtime>(this->m_parameters, resolve_device(p_device));
+            this->m_runtimes.insert_or_assign(runtime->get_device(), runtime);
+            return runtime;
+        }
+
+    private:
+        std::shared_ptr<const LinearElasticDefinition> m_definiition;                        ///< Retained topology.
+        LinearElasticParameters m_parameters;                                                ///< Independent working inputs.
+        std::unordered_map<torch::Device, std::shared_ptr<LinearElasticRuntime>> m_runtimes; ///< Snapshots by device.
+
+        /// @param[in] p_definition Immutable inputs retained by the factory.
+        explicit LinearElastic(std::shared_ptr<const LinearElasticDefinition> p_definition)
+            : m_definiition(std::move(p_definition)),
+              m_parameters(this->m_definiition->m_parameters.detached()) {}
+
+        /// @param[in] p_parameters Inputs supplied through a component reference.
+        void set_parameters(const ComponentParameters &p_parameters) override;
+
+        friend struct LinearElasticDefinition;
     };
-}  // namespace torchfea
+} // namespace torchfea

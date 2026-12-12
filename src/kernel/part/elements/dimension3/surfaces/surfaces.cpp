@@ -1,9 +1,9 @@
 #include "part/elements/dimension3/surfaces/surfaces.h"
 
-#include "part/elements/dimension3/surfaces/t3.h"
-#include "part/elements/dimension3/surfaces/t6.h"
 #include "part/elements/dimension3/surfaces/q4.h"
 #include "part/elements/dimension3/surfaces/q8.h"
+#include "part/elements/dimension3/surfaces/t3.h"
+#include "part/elements/dimension3/surfaces/t6.h"
 
 #include <algorithm>
 #include <array>
@@ -11,28 +11,8 @@
 
 namespace torchfea
 {
-    std::shared_ptr<BaseSurface> create_surface(std::vector<std::vector<int64_t>> p_elems)
-    {
-        TORCH_CHECK(!p_elems.empty(), "Surface interpolation requires at least one face.");
-        const auto node_count = p_elems.front().size();
-        if (node_count == T3::m_num_nodes_per_elem)
-        {
-            return std::make_shared<T3>(SurfaceDefinition(std::move(p_elems)));
-        }
-        if (node_count == T6::m_num_nodes_per_elem)
-        {
-            return std::make_shared<T6>(SurfaceDefinition(std::move(p_elems)));
-        }
-        if (node_count == Q4::m_num_nodes_per_elem)
-        {
-            return std::make_shared<Q4>(SurfaceDefinition(std::move(p_elems)));
-        }
-        TORCH_CHECK(node_count == Q8::m_num_nodes_per_elem, "Unsupported surface interpolation type.");
-        return std::make_shared<Q8>(SurfaceDefinition(std::move(p_elems)));
-    }
-
-    std::vector<std::shared_ptr<BaseSurface>>
-    create_surfaces(std::vector<std::vector<int64_t>> p_faces)
+    std::vector<std::shared_ptr<const SurfaceDefinition>>
+    create_surface_definitions(std::vector<std::vector<int64_t>> p_faces)
     {
         static constexpr std::array<std::size_t, 4> node_counts{
             T3::m_num_nodes_per_elem, T6::m_num_nodes_per_elem, Q4::m_num_nodes_per_elem, Q8::m_num_nodes_per_elem};
@@ -44,13 +24,22 @@ namespace torchfea
             groups[family - node_counts.begin()].push_back(std::move(face));
         }
 
-        std::vector<std::shared_ptr<BaseSurface>> surfaces;
-        for (auto &group : groups)
+        std::vector<std::shared_ptr<const SurfaceDefinition>> surfaces;
+        if (!groups[0].empty())
         {
-            if (!group.empty())
-            {
-                surfaces.push_back(create_surface(std::move(group)));
-            }
+            surfaces.push_back(std::make_shared<T3Definition>(std::move(groups[0])));
+        }
+        if (!groups[1].empty())
+        {
+            surfaces.push_back(std::make_shared<T6Definition>(std::move(groups[1])));
+        }
+        if (!groups[2].empty())
+        {
+            surfaces.push_back(std::make_shared<Q4Definition>(std::move(groups[2])));
+        }
+        if (!groups[3].empty())
+        {
+            surfaces.push_back(std::make_shared<Q8Definition>(std::move(groups[3])));
         }
         return surfaces;
     }

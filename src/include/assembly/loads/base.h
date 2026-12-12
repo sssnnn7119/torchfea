@@ -7,26 +7,35 @@
 namespace torchfea
 {
     class BaseLoad;
-    class BaseLoadRuntime;
 
-    /// Persistent target definition and factory for one load type.
-    struct LoadDefinition : ComponentDefinition
-    {
-        /// Constructs the CPU model for this assembly definition.
-        ///
-        /// @return Model owned by the assembly across device preparations.
-        virtual std::unique_ptr<BaseLoad> create_component() const = 0;
-    };
+    class BaseLoadRuntime;
 
     /// Heterogeneous base of a work condition's continuous inputs.
     struct LoadParameters : ComponentParameters
     {
+        using Model = BaseLoad; ///< Model interface using these inputs.
+    };
+
+    /// Persistent target definition and factory for one load type.
+    struct LoadDefinition : ComponentDefinition
+    {
+        using Model = BaseLoad; ///< Model interface created by this definition.
+        using Parent = Assembly; ///< Direct model owner.
+
+        /// @return Model selected by this definition in a heterogeneous collection.
+        virtual std::shared_ptr<BaseLoad> create_component() const = 0;
+
+        /// @param[in] p_parameters Initial working inputs of the concrete load type.
+        /// @return Load initialized with an independent, graph-connected copy of the inputs.
+        std::shared_ptr<BaseLoad> create_component(const LoadParameters &p_parameters) const;
     };
 
     /// Standalone external contributions and continuation rules of one prepared load.
     class BaseLoadRuntime : public EnergyProvider
     {
     public:
+        using Model = BaseLoad; ///< Model interface preparing this runtime.
+
         /// Creates private continuation state referencing this load's prepared geometry.
         ///
         /// @return Worker-owned load runtime.
@@ -49,19 +58,54 @@ namespace torchfea
     };
 
     /// Load model inputs preparing standalone numerical runtimes.
-    class BaseLoad : public AssemblyComponent<BaseLoadRuntime>
+    class BaseLoad : public Component, public std::enable_shared_from_this<BaseLoad>
     {
     public:
+        using Model = BaseLoad; ///< Heterogeneous model interface.
+        using Definition = LoadDefinition; ///< Family topology.
+        using Parameters = LoadParameters; ///< Family inputs.
+        using Runtime = BaseLoadRuntime; ///< Family runtime.
+
+        virtual ~BaseLoad() = default;
+
+        /// @return Definition of this load model.
+        virtual const LoadDefinition &get_definition() const override = 0;
+
+        /// @return Direct owner of this model.
+        std::weak_ptr<const Assembly> get_parent() const noexcept { return this->m_parent; }
+
+        /// @param[in] p_parent Direct owner in the completed model tree.
+        void bind_parent(std::weak_ptr<const Assembly> p_parent)
+        {
+            this->m_parent = std::move(p_parent);
+            this->bind_parents();
+        }
+
         /// Borrows the prepared load calculations for runtime ownership transfer.
         ///
         /// @param[in] p_device Calculation device, CPU by default.
         /// @return Mutable runtime borrowed until the next build on this device or model destruction.
-        virtual BaseLoadRuntime &get_runtime(torch::Device p_device = torch::kCPU) = 0;
+        virtual BaseLoadRuntime &get_runtime(torch::Device p_device = torch::kCPU) override = 0;
 
         /// Borrows the load calculations without accessing model inputs.
         ///
         /// @param[in] p_device Calculation device, CPU by default.
         /// @return Read-only runtime borrowed until the next build on this device or model destruction.
-        virtual const BaseLoadRuntime &get_runtime(torch::Device p_device = torch::kCPU) const = 0;
+        virtual const BaseLoadRuntime &get_runtime(torch::Device p_device = torch::kCPU) const override = 0;
+
+        /// Builds this component against the current assembly snapshot.
+        /// @param[in] p_runtime Assembly geometry and numbering on the selected device.
+        /// @return Prepared component runtime.
+        virtual std::shared_ptr<BaseLoadRuntime> build_runtimes(const AssemblyRuntime &p_runtime) = 0;
+
+    private:
+        std::weak_ptr<const Assembly> m_parent; ///< Direct model owner.
     };
+
+    inline std::shared_ptr<BaseLoad> LoadDefinition::create_component(const LoadParameters &p_parameters) const
+    {
+        auto load = this->create_component();
+        load->set_parameters(p_parameters);
+        return load;
+    }
 }  // namespace torchfea

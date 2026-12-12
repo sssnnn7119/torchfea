@@ -4,6 +4,32 @@
 
 namespace torchfea
 {
+
+    std::shared_ptr<BaseSurface> Q8Definition::create_component() const
+    {
+        auto definition = this->weak_from_this().lock();
+        if (!definition)
+        {
+            definition = std::make_shared<Q8Definition>(*this);
+        }
+        return std::shared_ptr<Q8>(new Q8(std::move(definition)));
+    }
+
+    Q8Runtime &Q8::get_runtime(torch::Device p_device)
+    {
+        return *this->m_runtimes.at(resolve_device(p_device));
+    }
+
+    const Q8Runtime &Q8::get_runtime(torch::Device p_device) const
+    {
+        return *this->m_runtimes.at(resolve_device(p_device));
+    }
+
+    std::shared_ptr<const SurfaceRuntime> Q8::get_shared_runtime(torch::Device p_device) const
+    {
+        return this->m_runtimes.at(resolve_device(p_device));
+    }
+
     const SurfaceQuadrature &Q8::quadrature() const
     {
         /// Positive three-point Gauss coordinate, sqrt(3/5), rounded to double.
@@ -34,5 +60,12 @@ namespace torchfea
         static constexpr auto shape = make_shape<m_num_nodes_per_elem>(coefficients, points);
         static const SurfaceQuadrature rule = make_rule(shape, m_num_nodes_per_elem, weights);
         return rule;
+    }
+
+    void Q8::set_parameters(const ComponentParameters &p_parameters)
+    {
+        const auto *parameters = dynamic_cast<const Parameters *>(&p_parameters);
+        TORCH_CHECK(parameters, "Expected Q8Parameters.");
+        this->set_parameters(*parameters);
     }
 }  // namespace torchfea

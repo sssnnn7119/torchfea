@@ -8,9 +8,11 @@ components into Definition, Parameters and Runtime. Parameters store Tensor
 inputs; prepared runtimes perform the calculations and retain the input graphs.
 The refactor preserves the existing numerical algorithms.
 
-`FEAController` owns one Assembly and one static solver. The Assembly retains the named Parts.
-Instances reference Parts directly and share their prepared reference geometry.
-The Assembly owns its definition and a runtime for each prepared device.
+The controller owns the definition tree and the Assembly. Each model references its
+definition and owns its child models through unique pointers. Parent definitions
+retain read-only child definitions through shared pointers. Initial parameters are detached
+copies. Explicit parameter updates retain the design graph. On each device, a
+parent runtime and the corresponding child model share the same child runtime.
 
 See the [architecture](docs/ARCHITECTURE.md), [coding rules](docs/CODING_RULES.md)
 and [INP interface](docs/INP.md) for the component and ownership contracts.

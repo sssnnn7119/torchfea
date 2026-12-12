@@ -15,33 +15,44 @@ namespace torchfea
     class FEAController final
     {
     public:
-        /// Transfers model inputs to the assembly and initializes its solver.
+        /// Retains the definition tree and configures the initial solver.
         ///
-        /// @param[in] p_definition Move-only assembly configuration transferred with std::move.
-        /// @param[in] p_parts Optional named meshes retained in addition to the parts referenced by
-        /// instances; each registered pointer must be valid.
-        /// @param[in] p_options Newton and continuation controls for the owned static solver.
+        /// @param[in] p_definition Complete definition tree owned by the controller.
+        /// @param[in] p_options Initial static solver options.
+        explicit FEAController(AssemblyDefinition p_definition, StaticOptions p_options = {});
 
-        FEAController(AssemblyDefinition p_definition,
-                      std::map<std::string, std::shared_ptr<Part>> p_parts = {}, StaticOptions p_options = {});
+        FEAController(const FEAController &) = delete;
+
+        FEAController &operator=(const FEAController &) = delete;
 
         /// Destroys the solver before the assembly and its named parts.
         ~FEAController();
 
+        /// @return Source definition used to construct the next assembly.
+        AssemblyDefinition &get_definition() noexcept { return this->m_assembly_def; }
+
+        /// @return Read-only source definition, available before the first solve.
+        const AssemblyDefinition &get_definition() const noexcept { return this->m_assembly_def; }
+
+        /// @return Whether a model has been explicitly built or prepared for a solve.
+        bool has_assembly() const noexcept { return static_cast<bool>(this->m_assembly); }
+
         /// Looks up a named part model.
         ///
         /// @param[in] p_name Registered name; unknown names raise std::out_of_range.
-        /// @return Model borrowed from the assembly.
-        Part &get_part(const std::string &p_name) const;
+        /// @return Model borrowed until the next build or solve.
+        Part &get_part(const std::string &p_name);
 
-        /// Provides access to the controller-owned source assembly for model edits.
+        const Part &get_part(const std::string &p_name) const;
+
+        /// Provides access to the current assembly for this analysis.
         ///
-        /// @return Assembly borrowed for this controller's lifetime; refresh runtimes after edits.
+        /// @return Current assembly, borrowed until the next build or solve.
         Assembly &get_assembly();
 
-        /// Provides read-only access to the controller-owned source assembly.
+        /// Provides read-only access to the current assembly.
         ///
-        /// @return Assembly borrowed for this controller's lifetime.
+        /// @return Current assembly, borrowed until the next build or solve.
         const Assembly &get_assembly() const;
 
         /// Provides access to the owned solver for named work-condition configuration.
@@ -58,6 +69,15 @@ namespace torchfea
         ///
         /// @param[in] p_solver Required solver whose ownership is transferred with std::move.
         void set_solver(std::unique_ptr<StaticImplicitSolver> p_solver);
+
+        /// Builds and links a fresh model for inspection or numerical preparation.
+        /// @return New assembly, borrowed until the next build or solve.
+        Assembly &build_assembly();
+
+        /// Rebuilds and links the complete model, prepares worker runtimes and solves the configured steps.
+        /// @param[in] p_gc0 Optional root initial displacement vector.
+        /// @return Static results in registered step order.
+        std::vector<StaticResult> initialize(const torch::Tensor &p_gc0 = {});
 
         /// Solves the owned solver's work-condition tree on its configured worker devices.
         ///
@@ -78,8 +98,8 @@ namespace torchfea
             const std::function<torch::Tensor(const AssemblyRuntime &, const torch::Tensor &)> &p_objective);
 
     private:
-        std::unique_ptr<Assembly> m_assembly;                 ///< Owned model including its inputs and calculation runtime.
-        std::unique_ptr<StaticImplicitSolver>
-            m_solver; ///< Owned solver destroyed before its borrowed runtime.
+        AssemblyDefinition m_assembly_def; ///< Persistent inputs for each new analysis.
+        std::shared_ptr<Assembly> m_assembly; ///< Current model, replaced on each build or solve.
+        std::unique_ptr<StaticImplicitSolver> m_solver; ///< Solver destroyed before its model.
     };
 } // namespace torchfea

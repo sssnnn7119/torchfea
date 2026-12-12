@@ -13,11 +13,6 @@
 namespace torchfea
 {
 
-    std::shared_ptr<const SurfaceRuntime> BaseSurface::build_runtimes(const torch::Tensor &p_nodes, RuntimeBuild &p_build)
-    {
-        return this->_link_runtime(p_build, std::make_shared<SurfaceRuntime>(this->get_definition(),
-                                                                             this->quadrature(), p_nodes));
-    }
     SurfaceRuntime::SurfaceRuntime(const SurfaceDefinition &p_definition, const SurfaceQuadrature &p_quadrature,
                                 const torch::Tensor &p_nodes)
     {
@@ -56,6 +51,7 @@ namespace torchfea
         this->m_tangent_indices = ForceAndTangent::coo_indices(indices.flatten(1));
         this->m_indices = indices;
     }
+
     SurfaceQuadrature BaseSurface::make_rule(const std::span<const double> p_shape,
                                              const int64_t p_node_count,
                                              const std::span<const double> p_weights)

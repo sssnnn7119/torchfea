@@ -31,6 +31,7 @@ namespace torchfea::inp::text
     /// @param[in] p_separator Text inserted between consecutive fields.
     /// @return Joined line.
     std::string join(const std::vector<std::string> &p_parts, std::string_view p_separator);
+
     /// Parses one decimal integer field completely, including an optional sign.
     ///
     /// @param[in] p_text Input field.

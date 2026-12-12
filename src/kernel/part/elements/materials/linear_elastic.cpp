@@ -19,6 +19,17 @@ namespace torchfea
             return {young_modulus * nu / ((1 + nu) * (1 - 2 * nu)), young_modulus / (2 * (1 + nu))};
         }
     }  // namespace
+
+    std::shared_ptr<MaterialsBase> LinearElasticDefinition::create_component() const
+    {
+        auto definition = this->weak_from_this().lock();
+        if (!definition)
+        {
+            definition = std::make_shared<LinearElasticDefinition>(*this);
+        }
+        return std::shared_ptr<LinearElastic>(new LinearElastic(std::move(definition)));
+    }
+
     LinearElasticRuntime::LinearElasticRuntime(const LinearElasticParameters &p_parameters,
                                       const std::optional<torch::Device> p_device)
     {
@@ -31,6 +42,7 @@ namespace torchfea
         this->m_nu = parameters.m_nu.to(device).clone();
         this->m_device = this->m_E.device();
     }
+
     torch::Tensor LinearElasticRuntime::strain_energy_density_C3(const torch::Tensor &p_F) const
     {
         const auto [lambda, mu] = lame(*this, p_F);
@@ -38,6 +50,7 @@ namespace torchfea
         const auto trace = strain.diagonal(0, -2, -1).sum(-1);
         return .5 * lambda * trace.square() + mu * strain.square().sum({-2, -1});
     }
+
     std::pair<torch::Tensor, torch::Tensor>
     LinearElasticRuntime::material_Constitutive_C3(const torch::Tensor &p_F, const bool p_tangent) const
     {
@@ -65,5 +78,27 @@ namespace torchfea
                                  expand(lambda) * torch::einsum("...ij,...kl->...ijkl", {p_F, p_F}) +
                                  expand(mu) * (torch::einsum("...il,...kj->...ijkl", {p_F, p_F}) +
                                                torch::einsum("...ik,jl->...ijkl", {b, identity}))};
+    }
+
+    LinearElasticRuntime &LinearElastic::get_runtime(torch::Device p_device)
+    {
+        return *this->m_runtimes.at(resolve_device(p_device));
+    }
+
+    const LinearElasticRuntime &LinearElastic::get_runtime(torch::Device p_device) const
+    {
+        return *this->m_runtimes.at(resolve_device(p_device));
+    }
+
+    std::shared_ptr<const LinearElasticRuntime> LinearElastic::get_shared_runtime(torch::Device p_device) const
+    {
+        return this->m_runtimes.at(resolve_device(p_device));
+    }
+
+    void LinearElastic::set_parameters(const ComponentParameters &p_parameters)
+    {
+        const auto *parameters = dynamic_cast<const Parameters *>(&p_parameters);
+        TORCH_CHECK(parameters, "Expected LinearElasticParameters.");
+        this->set_parameters(*parameters);
     }
 }  // namespace torchfea

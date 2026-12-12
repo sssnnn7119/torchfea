@@ -4,21 +4,21 @@
 #include "assembly/constraints/couple.h"
 #include "assembly/loads/pressure.h"
 #include "inp/parse.h"
-#include "part/elements/dimension3/c3d4.h"
-#include "part/elements/dimension3/c3d6.h"
-#include "part/elements/dimension3/c3d8.h"
 #include "part/elements/dimension3/c3d10.h"
 #include "part/elements/dimension3/c3d15.h"
 #include "part/elements/dimension3/c3d20.h"
+#include "part/elements/dimension3/c3d4.h"
+#include "part/elements/dimension3/c3d6.h"
+#include "part/elements/dimension3/c3d8.h"
 #include "part/elements/materials/linear_elastic.h"
 #include "part/elements/materials/neo_hookean.h"
 #include "utils/rotation.h"
 
 #include <array>
 #include <cmath>
+#include <limits>
 #include <map>
 #include <numbers>
-#include <limits>
 #include <set>
 #include <tuple>
 
@@ -69,29 +69,29 @@ namespace torchfea::inp
         ///
         /// @param[in] p_element Source element block.
         /// @return Abaqus element type name.
-        std::string element_type(const std::shared_ptr<BaseElement> &p_element)
+        std::string element_type(const BaseElement &p_element)
         {
-            if (std::dynamic_pointer_cast<const C3D4>(p_element))
+            if (dynamic_cast<const C3D4 *>(&p_element))
             {
                 return "C3D4";
             }
-            if (std::dynamic_pointer_cast<const C3D6>(p_element))
+            if (dynamic_cast<const C3D6 *>(&p_element))
             {
                 return "C3D6";
             }
-            if (std::dynamic_pointer_cast<const C3D8>(p_element))
+            if (dynamic_cast<const C3D8 *>(&p_element))
             {
                 return "C3D8";
             }
-            if (std::dynamic_pointer_cast<const C3D10>(p_element))
+            if (dynamic_cast<const C3D10 *>(&p_element))
             {
                 return "C3D10";
             }
-            if (std::dynamic_pointer_cast<const C3D15>(p_element))
+            if (dynamic_cast<const C3D15 *>(&p_element))
             {
                 return "C3D15";
             }
-            if (std::dynamic_pointer_cast<const C3D20>(p_element))
+            if (dynamic_cast<const C3D20 *>(&p_element))
             {
                 return "C3D20";
             }
@@ -120,46 +120,28 @@ namespace torchfea::inp
             /// Borrows the source controller and records requested Abaqus step defaults.
             ///
             /// @param[in] p_controller Model and solver inputs to export.
+            /// @param[in] p_assembly Model supplying component parameter values.
             /// @param[in] p_nlgeom Geometric nonlinearity flag for exported steps.
             /// @param[in] p_defaults Exported continuation settings.
             /// @param[in] p_maximum_increments Accepted increment limit for exported steps.
-            ControllerToInp(const FEAController &p_controller, const bool p_nlgeom,
+            ControllerToInp(const FEAController &p_controller, const torchfea::Assembly &p_assembly, const bool p_nlgeom,
                             const StaticOptions p_defaults, const int64_t p_maximum_increments)
-                : m_controller(p_controller), m_definition(p_controller.get_assembly().get_definition()),
+                : m_controller(p_controller), m_assembly(p_assembly), m_assembly_def(p_assembly.get_definition()),
                   m_nlgeom(p_nlgeom), m_maximum_increments(p_maximum_increments), m_defaults(p_defaults)
             {
             }
 
             /// Converts the undeformed parts, assembly conditions and ordered work conditions.
             ///
-            /// @param[in] p_parts Registered source meshes, extended locally for unnamed placements.
             /// @return Owned Abaqus job records.
-            RecordList build(std::map<std::string, std::shared_ptr<torchfea::Part>> p_parts)
+            RecordList build()
             {
-                for (const auto &[name, part] : p_parts)
-                {
-                    this->m_part_names.try_emplace(part.get(), name);
-                }
-                for (const auto &[name, inputs] : this->m_definition.m_instances)
-                {
-                    const auto &part = inputs.first->m_part;
-                    if (!this->m_part_names.contains(part.get()))
-                    {
-                        auto part_name = this->_new_name("Part");
-                        while (p_parts.contains(part_name))
-                        {
-                            part_name = this->_new_name("Part");
-                        }
-                        p_parts.emplace(part_name, part);
-                        this->m_part_names.emplace(part.get(), part_name);
-                    }
-                }
                 this->m_records = text::parse("*Heading\nTorchFEA static analysis\n"
                                               "** Coordinates and constants use the model's original units.\n"
                                               "*Preprint,echo=NO,model=NO,history=NO,contact=NO\n");
-                for (const auto &[name, part] : p_parts)
+                for (const auto &[name, part] : this->m_assembly_def.m_parts_def)
                 {
-                    this->_part(name, *part);
+                    this->_part(name, this->m_assembly.get_part(name));
                 }
                 for (auto &material : this->m_materials)
                 {
@@ -172,13 +154,13 @@ namespace torchfea::inp
 
         private:
             const FEAController &m_controller;       ///< Borrowed native model and static solver.
-            const AssemblyDefinition &m_definition;  ///< Borrowed assembly inputs.
+            const torchfea::Assembly &m_assembly; ///< Model supplying current component parameters.
+            const AssemblyDefinition &m_assembly_def;  ///< Borrowed assembly inputs.
             const bool m_nlgeom;                     ///< Exported geometric nonlinearity flag.
             const int64_t m_maximum_increments;      ///< Exported accepted increment limit.
             const StaticOptions m_defaults;          ///< Explicit fallback continuation controls.
             RecordList m_records;                    ///< Owned document under construction.
             int64_t m_name_count = 0;  ///< Counter for generated material, section and coupling names.
-            std::map<const torchfea::Part *, std::string> m_part_names;  ///< Names of shared source meshes.
             std::map<std::tuple<std::string, double, double>, std::string>
                 m_material_names;  ///< Deduplicated constitutive constants.
             std::vector<std::unique_ptr<Material>>
@@ -252,14 +234,13 @@ namespace torchfea::inp
                     this->m_generated_names.insert(name);
                     part.m_content.emplace<ElementSet>(name, set_members(members));
                 }
-                for (const auto &[name, element] : definition.m_elements)
+                for (const auto &[name, inputs] : definition.m_elements_def)
                 {
-                    const auto solid = std::dynamic_pointer_cast<const Element3D>(element);
+                    const auto &element = p_part.get_element(name);
+                    const auto *solid = dynamic_cast<const SolidElement *>(&element);
                     TORCH_CHECK(solid, "Missing supported solid element: ", name);
-                    const auto &inputs = solid->get_definition();
-                    TORCH_CHECK(inputs.m_material, "Missing supported solid material.");
                     std::vector<int64_t> connectivity;
-                    for (const auto &row : inputs.m_elems)
+                    for (const auto &row : inputs->m_elems)
                     {
                         for (const auto node : row)
                         {
@@ -268,7 +249,7 @@ namespace torchfea::inp
                         }
                     }
                     std::vector<int64_t> element_labels;
-                    for (const auto label : inputs.m_element_labels)
+                    for (const auto label : inputs->m_element_labels)
                     {
                         TORCH_CHECK(label >= 0 && label < std::numeric_limits<int64_t>::max(),
                                     "Invalid element label.");
@@ -276,7 +257,7 @@ namespace torchfea::inp
                     }
                     const auto count = static_cast<int64_t>(element_labels.size());
                     const auto width =
-                        inputs.m_elems.empty() ? 0 : static_cast<int64_t>(inputs.m_elems.front().size());
+                        inputs->m_elems.empty() ? 0 : static_cast<int64_t>(inputs->m_elems.front().size());
                     if (!count)
                     {
                         continue;
@@ -288,14 +269,14 @@ namespace torchfea::inp
                     std::string type;
                     torch::Tensor first;
                     torch::Tensor second;
-                    if (const auto elastic = std::dynamic_pointer_cast<const LinearElastic>(inputs.m_material))
+                    if (const auto elastic = dynamic_cast<const LinearElastic *>(&solid->get_material()))
                     {
                         const auto parameters = elastic->get_parameters();
                         type = "Elastic";
                         first = element_field(parameters.m_E, count, quadrature);
                         second = element_field(parameters.m_nu, count, quadrature);
                     }
-                    else if (const auto neo = std::dynamic_pointer_cast<const NeoHookean>(inputs.m_material))
+                    else if (const auto neo = dynamic_cast<const NeoHookean *>(&solid->get_material()))
                     {
                         const auto parameters = neo->get_parameters();
                         type = "NeoHookean";
@@ -338,9 +319,9 @@ namespace torchfea::inp
             void _assembly()
             {
                 auto &assembly = this->m_records.emplace<Assembly>("Assembly");
-                for (const auto &[name, inputs] : this->m_definition.m_instances)
+                for (const auto &[name, inputs] : this->m_assembly_def.m_instances_def)
                 {
-                    const auto parameters = this->m_controller.get_assembly().get_instance(name).get_parameters();
+                    const auto parameters = this->m_assembly.get_instance(name).get_parameters();
                     const auto translation = parameters.m_translation.defined()
                                                  ? numeric(parameters.m_translation)
                                                  : torch::zeros({3}, torch::kDouble);
@@ -361,15 +342,15 @@ namespace torchfea::inp
                                                      angle * 180. / std::numbers::pi};
                     }
                     assembly.m_content.emplace<Instance>(name,
-                                                         this->m_part_names.at(inputs.first->m_part.get()),
+                                                         inputs->m_part_name,
                                                          vector_values(matrix.t().matmul(translation)), axis);
                 }
                 std::vector<torch::Tensor> coordinates;
-                for (const auto &[name, inputs] : this->m_definition.m_reference_points)
+                for (const auto &[name, inputs] : this->m_assembly_def.m_reference_points_def)
                 {
                     const auto label = static_cast<int64_t>(coordinates.size()) + 1;
                     this->m_point_labels.emplace(name, label);
-                    coordinates.push_back(numeric(this->m_controller.get_assembly().get_reference_point(name).get_parameters().m_node).reshape({3}));
+                    coordinates.push_back(numeric(this->m_assembly.get_reference_point(name).get_parameters().m_node).reshape({3}));
                 }
                 if (!coordinates.empty())
                 {
@@ -381,10 +362,10 @@ namespace torchfea::inp
                     assembly.m_content.emplace<NodeSet>(name,
                                                         std::vector<std::string>{std::to_string(label)});
                 }
-                for (const auto &[name, inputs] : this->m_definition.m_constraints)
+                for (const auto &[name, inputs] : this->m_assembly_def.m_constraints_def)
                 {
-                    const auto *couple = dynamic_cast<const CoupleDefinition *>(inputs.first.get());
-                    TORCH_CHECK(couple && dynamic_cast<const EmptyParameters *>(inputs.second.get()),
+                    const auto *couple = dynamic_cast<const CoupleDefinition *>(inputs.get());
+                    TORCH_CHECK(couple,
                                 "Unsupported constraint in INP export.");
                     const auto surface = this->_new_name("CouplingSurface");
                     assembly.m_content.emplace<Surface>(
@@ -394,12 +375,10 @@ namespace torchfea::inp
                     assembly.m_content.emplace<Kinematic>(1, 3);
                 }
                 std::vector<BoundaryValue> boundaries;
-                for (const auto &[name, inputs] : this->m_definition.m_boundaries)
+                for (const auto &[name, inputs] : this->m_assembly_def.m_boundaries_def)
                 {
-                    TORCH_CHECK(dynamic_cast<const EmptyParameters *>(inputs.second.get()),
-                                "Unsupported boundary parameters.");
                     if (const auto *boundary =
-                            dynamic_cast<const BoundaryConditionDefinition *>(inputs.first.get()))
+                            dynamic_cast<const BoundaryConditionDefinition *>(inputs.get()))
                     {
                         for (const auto component : boundary->m_components)
                         {
@@ -408,7 +387,7 @@ namespace torchfea::inp
                         }
                     }
                     else if (const auto *point =
-                                 dynamic_cast<const BoundaryConditionRpDefinition *>(inputs.first.get()))
+                                 dynamic_cast<const BoundaryConditionRpDefinition *>(inputs.get()))
                     {
                         for (const auto component : point->m_components)
                         {
@@ -433,7 +412,7 @@ namespace torchfea::inp
                 auto names = solver.get_step_names();
                 if (names.empty())
                 {
-                    TORCH_CHECK(this->m_definition.m_loads.empty(),
+                    TORCH_CHECK(this->m_assembly_def.m_loads_def.empty(),
                                 "Define work conditions before exporting loaded analysis.");
                     names.push_back("Static");
                 }
@@ -455,7 +434,7 @@ namespace torchfea::inp
                     step.m_content.emplace<Static>(options.m_initial_increment, 1.,
                                                    options.m_minimum_increment, options.m_maximum_increment);
                     std::map<std::string, double> pressures;
-                    for (const auto &[load_name, definition] : this->m_definition.m_loads)
+                    for (const auto &[load_name, definition] : this->m_assembly_def.m_loads_def)
                     {
                         const auto *pressure = dynamic_cast<const PressureDefinition *>(definition.get());
                         TORCH_CHECK(pressure && condition, "Unsupported load in INP export.");
@@ -484,7 +463,7 @@ namespace torchfea::inp
     }  // namespace
 
     RecordList export_controller(const FEAController &p_controller,
-                                 const std::map<std::string, std::shared_ptr<torchfea::Part>> &p_parts, const bool p_nlgeom,
+                                 const bool p_nlgeom,
                                  const double p_initial_increment, const double p_minimum_increment,
                                  const double p_maximum_increment, const int64_t p_maximum_increments,
                                  const bool p_native_interactions)
@@ -498,6 +477,8 @@ namespace torchfea::inp
         defaults.m_maximum_increment = p_maximum_increment;
         TORCH_CHECK(p_maximum_increments > 0, "maximum_increments must be positive.");
         const StaticImplicitSolver validation(defaults);
-        return ControllerToInp(p_controller, p_nlgeom, defaults, p_maximum_increments).build(p_parts);
+        const auto model = p_controller.has_assembly() ? nullptr : p_controller.get_definition().create_component();
+        const auto &assembly = model ? dynamic_cast<const torchfea::Assembly &>(*model) : p_controller.get_assembly();
+        return ControllerToInp(p_controller, assembly, p_nlgeom, defaults, p_maximum_increments).build();
     }
 }  // namespace torchfea::inp

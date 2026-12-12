@@ -4,6 +4,32 @@
 
 namespace torchfea
 {
+
+    std::shared_ptr<BaseSurface> T3Definition::create_component() const
+    {
+        auto definition = this->weak_from_this().lock();
+        if (!definition)
+        {
+            definition = std::make_shared<T3Definition>(*this);
+        }
+        return std::shared_ptr<T3>(new T3(std::move(definition)));
+    }
+
+    T3Runtime &T3::get_runtime(torch::Device p_device)
+    {
+        return *this->m_runtimes.at(resolve_device(p_device));
+    }
+
+    const T3Runtime &T3::get_runtime(torch::Device p_device) const
+    {
+        return *this->m_runtimes.at(resolve_device(p_device));
+    }
+
+    std::shared_ptr<const SurfaceRuntime> T3::get_shared_runtime(torch::Device p_device) const
+    {
+        return this->m_runtimes.at(resolve_device(p_device));
+    }
+
     const SurfaceQuadrature &T3::quadrature() const
     {
         /// Original row-major shape polynomial coefficients [node,term].
@@ -19,5 +45,12 @@ namespace torchfea
         static constexpr auto shape = make_shape<m_num_nodes_per_elem>(coefficients, points);
         static const SurfaceQuadrature rule = make_rule(shape, m_num_nodes_per_elem, weights);
         return rule;
+    }
+
+    void T3::set_parameters(const ComponentParameters &p_parameters)
+    {
+        const auto *parameters = dynamic_cast<const Parameters *>(&p_parameters);
+        TORCH_CHECK(parameters, "Expected T3Parameters.");
+        this->set_parameters(*parameters);
     }
 }  // namespace torchfea

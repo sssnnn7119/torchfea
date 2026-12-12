@@ -1,23 +1,27 @@
 #include "assembly/constraints/couple.h"
+
 #include "assembly/assembly.h"
 #include "utils/rotation.h"
 
 namespace torchfea
 {
-    std::unique_ptr<BaseConstraint> CoupleDefinition::create_component(const ComponentParameters &p_parameters) const
+
+    std::shared_ptr<BaseConstraint> CoupleDefinition::create_component() const
     {
-        const auto *parameters = dynamic_cast<const EmptyParameters *>(&p_parameters);
-        TORCH_CHECK(parameters, "Unexpected component parameter type.");
-        return std::make_unique<Couple>(*this, *parameters);
+        auto definition = this->weak_from_this().lock();
+        if (!definition)
+        {
+            definition = std::make_shared<CoupleDefinition>(*this);
+        }
+        return std::shared_ptr<Couple>(new Couple(std::move(definition)));
     }
 
-    CoupleRuntime::CoupleRuntime(const CoupleDefinition &p_definition, const EmptyParameters &, const AssemblyRuntime &p_runtime)
+    CoupleRuntime::CoupleRuntime(const CoupleDefinition &p_definition, const CoupleParameters &, const AssemblyRuntime &p_runtime)
     {
         const auto &def = p_definition;
         const auto &instance = p_runtime.get_instance(def.m_instance);
-        const auto &part = instance.get_part();
         const auto nodes =
-            torch::tensor(part.get_definition().m_node_sets.at(def.m_set),
+            torch::tensor(instance.get_part_runtime()->m_node_sets.at(def.m_set),
                           torch::TensorOptions().dtype(torch::kLong).device(p_runtime.get_device()));
         const auto &x = instance.get_nodes();
         const auto &point = p_runtime.get_reference_point(def.m_rp);
@@ -27,19 +31,23 @@ namespace torchfea
         this->m_rp = p_runtime.get_rgc_slice(def.m_rp).first + torch::arange(6, nodes.options());
         this->m_device = p_runtime.get_device();
     }
+
     torch::Tensor CoupleRuntime::get_input_dofs() const
     {
         return this->m_rp;
     }
+
     torch::Tensor CoupleRuntime::get_output_dofs() const
     {
         return this->m_nodes.flatten();
     }
+
     void CoupleRuntime::set_required_DoFs(torch::Tensor &p_mask) const
     {
         p_mask.index_fill_(0, this->get_output_dofs(), false);
         p_mask.index_fill_(0, this->get_input_dofs(), true);
     }
+
     torch::Tensor CoupleRuntime::modify_RGC(const torch::Tensor &p_rgc) const
     {
         const auto q = p_rgc.index_select(0, this->m_rp);
@@ -48,6 +56,7 @@ namespace torchfea
             this->m_offsets.matmul((rotation - torch::eye(3, q.options())).t()) + q.slice(0, 0, 3);
         return p_rgc.index_copy(0, this->get_output_dofs(), displacement.flatten());
     }
+
     void CoupleRuntime::modify_R_K(const torch::Tensor &p_rgc, torch::Tensor &p_force,
                                    torch::Tensor &p_indices, torch::Tensor &p_values) const
     {
@@ -85,5 +94,27 @@ namespace torchfea
         const auto rot = runtime.m_rp.slice(0, 3);
         p_indices = torch::cat({p_indices, torch::stack({rot.repeat_interleave(3), rot.repeat({3})})}, 1);
         p_values = torch::cat({p_values, geometric.flatten()});
+    }
+
+    CoupleRuntime &Couple::get_runtime(torch::Device p_device)
+    {
+        return *this->m_runtimes.at(resolve_device(p_device));
+    }
+
+    const CoupleRuntime &Couple::get_runtime(torch::Device p_device) const
+    {
+        return *this->m_runtimes.at(resolve_device(p_device));
+    }
+
+    std::shared_ptr<const CoupleRuntime> Couple::get_shared_runtime(torch::Device p_device) const
+    {
+        return this->m_runtimes.at(resolve_device(p_device));
+    }
+
+    void Couple::set_parameters(const ComponentParameters &p_parameters)
+    {
+        const auto *parameters = dynamic_cast<const Parameters *>(&p_parameters);
+        TORCH_CHECK(parameters, "Expected CoupleParameters.");
+        this->set_parameters(*parameters);
     }
 }  // namespace torchfea

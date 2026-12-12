@@ -6,15 +6,17 @@
 
 本次重构仅调整架构本身，包括职责划分、接口、数据组织、对象所有权和生命周期。算法沿用重构前的旧实现，保持原有计算公式、求解策略和数值语义，并通过旧实现算例与数值对照验证等价性。算法优化或替换作为独立任务讨论和实施。具体范围见[新内核架构](ARCHITECTURE.md#重构范围)。
 
-组件采用 Definition、Parameters、Runtime 三部分结构，由 `TypedComponent` 统一持有 `m_definition`、`m_parameters`、按设备索引的 `m_runtimes`。持有具体 Runtime 的成员按类型命名，单个对象用 `m_part_runtime` 这样的单数形式，集合用 `m_elements_runtimes` 这样的复数形式。设备归属保存在 Runtime 中，组件用 Runtime 自身的设备作为映射键。模型的 `build_runtimes` 为各设备调用 Runtime 构造函数，全部成功后发布快照。构造函数完成本设备的几何解析、索引与缓存准备。模型类管理输入、提供模型查询并转交更新请求；Runtime 独立准备数据并完成所属组件的计算。能量、力、切线、本构、自由度标记、运动学重建与约束映射方法定义在对应 Runtime 上。Runtime 之间直接引用已准备的运行数据，参与设计灵敏度的复制和缓存保留自动微分关系。职责与更新约定见[组件的共同协议](ARCHITECTURE.md#21-组件的共同协议)。
+每个具体本体在自己的头文件的 private 区依次声明三个成员。只读定义共享指针命名为 `m_definiition`，工作参数值命名为 `m_parameters`，按设备持有具体运行时共享指针的表命名为 `m_runtimes`。子定义沿用 `_def` 后缀，如 `m_elements_def`。运行态引用子快照时沿用 `_runtime` 后缀，如 `m_elements_runtime`。本体的子组件按领域名称命名，如 `m_elements` 和 `m_material`。
 
-**Definition 的数据成员统一使用 C++ 基础类型、枚举及 STL 标准数据结构。** 名称使用 `std::string`，拓扑与离散选择使用 `std::vector`、`std::array`、`std::map` 等标准容器；组件、子定义和参数记录的引用使用标准智能指针，并遵循下文的所有权约定。该规则同样适用于 `AssemblyDefinition` 及各类具体 Definition。Definition 中不直接存储 `torch::Tensor`、`c10::IValue` 或 Eigen 矩阵等计算类型。连续数值输入放入 Parameters，计算缓存放入 Runtime；Runtime 构造函数按运行设备将 STL 拓扑转换为计算所需的索引 Tensor。
+父定义通过 `std::shared_ptr<const 子定义类型>` 持有子定义。实例用 Part 注册名表达跨分支引用。拓扑和集合使用 STL，初始数值放在具体的 Parameters 值成员中。载荷定义保存作用目标，载荷数值归工况管理。
 
 存储类型和布局的调整保留原有数据语义、选择标识、编号约定、节点顺序及积分规则。例如曲面继续用“单元标签集合 + Abaqus 局部面号”定义，面号在内核中沿用零起始约定，面节点连接关系由运行时按单元类型提取。
 
-`m_parameters` 保留为具体 Parameters 结构体，结构体的数据成员全部使用 `torch::Tensor`。模板采用 `TypedComponent<D, P, R, B = Component>`，其中 `P` 表示参数结构体。不同物理量保留具名字段，并逐个说明形状、单位、默认值和广播规则。参数为空的组件使用 `EmptyParameters`，可选 Tensor 字段保留原有未定义值语义。拓扑、名称和离散选择归入 Definition。
+每个具体组件在同一个头文件中声明四个具名类型。例如 C3D4 对应 `C3D4Definition`、`C3D4Parameters`、`C3D4Runtime` 和 `C3D4`。没有连续输入时，仍声明继承 `EmptyParameters` 的具体参数结构体。参数的复制和分离均返回该具体类型。可复用的计算放在公共 Runtime 基类，构建时创建具体 Runtime，并将同一个快照登记到本体和父节点。
 
-参数结构体的构造函数只读接收各 Tensor 输入，逐字段使用 `clone()` 保存。每种 Parameters 提供返回同类型结构体的 `clone()`，按字段复制存储并保留自动微分关系。组件构造和 `set_parameters()` 通过该操作隔离输入，具体 TypedComponent 的 `get_parameters()` 按值返回字段独立的副本。灵敏度求导使用实际传入模型的原始 Tensor 字段。每次构建都通过构造函数得到可直接求值的 Runtime。
+`m_parameters` 保留为具体 Parameters 结构体，结构体的数据成员全部使用 `torch::Tensor`。具体本体按值持有参数。不同物理量保留具名字段，并逐个说明形状、单位、默认值和广播规则。可选 Tensor 字段保留原有未定义值语义。拓扑、名称和离散选择归入 Definition。
+
+本体初始化时，使用定义中参数的 `detached()` 逐字段复制到独立的 CPU 张量并分离计算图。后续调用 `set_parameters()` 以及 `get_parameters()` 时，使用保留计算图的 `clone()`。Runtime 读取本体当前工作参数。
 
 **Runtime 以外的对象在 CPU 上保存数据。** 模型参数、INP 数据、工况和已发布结果的 Tensor 均在 CPU。执行设备作为结果元数据保存；工作线程按 Runtime 所在设备准备临时计算张量。 Parameters 的构造、设置和查询逐字段执行 CPU 转换与 `clone()`，保留输入计算图。Runtime 构造函数将所需数据复制到目标 Runtime 设备，同一套 Runtime 的坐标、材料、积分规则、曲面、索引和工况计算值使用同一设备。设备别名在 Runtime 创建时解析为实际设备，后续更新沿用该设备。PartRuntime 保存目标设备上的参考计算快照。
 
@@ -24,9 +26,11 @@
 
 **Runtime 类与所属模型类定义在同一个头文件，非内联实现放在同一个源文件。** 例如 `Element3D` 与 `Element3DRuntime` 同属 `element_3d.h/.cpp`，`Assembly` 与 `AssemblyRuntime` 同属 `assembly.h/.cpp`。模型通过 `get_runtime()` 提供明确的计算入口，数值方法直接调用 Runtime。`Component` 描述输入管理与更新协议，`ComponentRuntime` 描述自由度与计算运行协议，`EnergyProvider` 继承后者。
 
-`TypedComponent` 统一实现公共的 `get_runtime()`，分别返回 `R &` 和 `const R &`，并以 `final` 固定访问约定。具体模型直接继承该接口，内部同样调用 `get_runtime()`；多态模型基类保留对应 Runtime 基类的查询声明。该引用可借用至本设备的下一次重建。跨重建持有只读快照时，使用 `model.get_shared_runtime(device)`。
+组件体系使用普通继承。本体、定义、参数、运行时分别继承对应的领域基类。例如 `Pressure` 直接继承 `BaseLoad`，另三个类型分别继承 `LoadDefinition`、`LoadParameters` 和 `BaseLoadRuntime`。装配通过 `std::shared_ptr<BaseLoad>` 存放各类载荷。
 
-装配配置中的组件定义和参数记录统一使用 `std::unique_ptr<const ...>`。Part 的源单元块使用 `shared_ptr<BaseElement>` 持有，PartDefinition 与 AssemblyDefinition 均采用移动语义；定义在对象构造时传入，构造后仅通过 `get_definition()` 返回 const 引用，参数结构体继续逐字段 `clone()`。InstanceDefinition 直接持有 `shared_ptr<Part>`，实例共享只读 PartRuntime；PartRuntime 使用 `shared_ptr<const BaseElementRuntime>` 持有准备后的参考单元计算对象。父 Runtime 按名称使用 `shared_ptr` 链接子模型在同设备上构建的 Runtime。Solver 将线程设备列表传给 Assembly，由各层模型调用子模型的 `build_runtimes`。Assembly 以 `m_parts` 持有命名 Part 注册表，Controller 分别独占一个 Assembly 和当前 Solver，通过 `get_part(name)` 提供 Part 查询。Assembly 在每次求解前通过 `build_runtimes(devices)` 清空所有设备的运行态，再构建本轮设备树。重建后通过 `get_runtime(device)` 重新取得借用引用；计算所需 Part 由实例直接引用。Controller 先销毁 Solver，再销毁 Assembly，最后释放 Part 注册表；Assembly 内部先释放运行态，再释放装配定义。求解与灵敏度入口保持原有算法；实例位移、力及切线沿用旧实现的坐标变换。AssemblyRuntime 借用所属装配，Assembly 保持地址稳定，实际共享的 Part 和计算快照按生命周期使用 `shared_ptr`；只读借用使用 `const T &` 或 `const T *`。
+本体在类内显式声明 `Definition`、`Parameters`、`Runtime`，每个记录通过 `using Model` 声明所属本体。异构组件的定义基类直接声明公共纯虚函数 `create_component()`，具体定义在覆写中创建本体，返回领域基类共享指针。新载荷可用 `using LoadDefinition::create_component;` 公开基类提供的带初始参数重载。通过领域基类访问不同组件时使用虚函数。具体本体的 `get_runtime(device)` 返回具体运行时引用，需要跨重建持有时使用 `get_shared_runtime(device)`。
+
+共享定义保留原节点，可复制的按值定义在建树时复制到本体持有的存储。自定义的不可复制定义通过共享指针建树。构造函数按定义创建子本体，父节点以 `shared_ptr` 持有子节点，每个本体保活自己的定义。Controller 每次求解都从定义重建完整 Assembly，随后调用一次 `bind_parents()`，从根到叶绑定直接父本体的弱指针。独立建树的调用方需要父节点查询时，也在建树完成后显式调用此方法。每个子本体用 `get_parent().lock()` 查询直接父本体，根节点或已销毁的父节点返回空。异构集合使用领域基类指针。父 Runtime 持有子 Runtime 的共享指针，与子本体共享同一设备快照。Runtime 按值保存自己的计算数据。
 
 ## 第一版的适用范围
 
@@ -58,7 +62,7 @@
 
 ## STL 容器与类型拼写
 
-- 普通集合优先使用 STL。按名称查找对象时直接写出键和值的类型，如 `std::map<std::string, std::shared_ptr<MaterialsBase>>`。函数签名、成员声明和实现中直接使用标准类型，省去仅为缩短拼写而引入的 `using` 或 `typedef`。名称与用途由变量名和接口注释表达。
+- 普通集合优先使用 STL。按名称索引单元定义使用 `std::map<std::string, std::shared_ptr<const ElementDefinition>>`。函数签名和成员声明直接使用类型全名。
 - 编译期已知类型的中间值使用各自的静态类型。例如先用 `std::vector<torch::Tensor> R_values_list` 收集张量，再用 `const auto R_values = torch::cat(R_values_list, 0);` 接收拼接结果。`c10::IValue` 适用于需要在运行时识别类型的异构数据。
 - `std::map` 按键排序。Python 基准依赖注册顺序或调用方指定顺序时，用 `std::vector` 记录该顺序，再按名称从 map 取值。读取已有键使用 `at()` 或 `find()`，允许新增或替换键值时使用 `insert_or_assign()`。
 
@@ -75,8 +79,8 @@
 | `tests/cpp/` | C++ 测试文件，命名为 `test_<主题>.cpp` |
 
 - 目录按组件归属组织，并在 `src/include/` 与 `src/kernel/` 中保持对应。`part/` 保存 Part、单元、面单元和材料，`assembly/` 保存 Assembly、AssemblyRuntime、实例、参考点和装配条件。实体单元放在 `part/elements/dimension3/`，面单元在其 `surfaces/` 子目录，本构材料在 `part/elements/materials/`。载荷、约束和边界条件分别使用 `assembly/loads/`、`assembly/constraints/` 和 `assembly/boundarys/`。同一类别的公开基类放在该目录的 `base.h`，每个具体类型使用独立的同名头文件和源文件。
-- Part 与 Assembly 共用的 `Component`、`TypedComponent` 和 `EnergyProvider` 协议分别位于 `src/include/component.h`、`src/include/energy_provider.h`，对应的非内联实现放在 `src/kernel/`。
-- 单元公共基类保留维度无关的抽象协议。运动学、几何映射、积分、本构调用及其 Runtime 按单元维度归属；三维实体计算放在 `Element3D` 和 `Element3DRuntime` 中。
+- Part 与 Assembly 共用的 `Component` 和 `EnergyProvider` 协议分别位于 `src/include/component.h`、`src/include/energy_provider.h`，对应的非内联实现放在 `src/kernel/`。
+- 单元公共基类保留维度无关的抽象协议。运动学、几何映射、积分、本构调用及其 Runtime 按单元维度归属；三维实体的共享计算放在 `SolidElement` 和 `SolidElementRuntime` 中。
 - 参考面单元沿用 `BaseSurface`、`T3`、`T6`、`Q4`、`Q8` 分层，由 Part 持有并通过 `shared_ptr<const SurfaceRuntime>` 只读共享。通用参考几何和积分缓存归入 `SurfaceRuntime`，实例放置、全局索引偏移及接触求解状态按各自上下文维护。内部共享缓存的只读借用与外部 Tensor 查询的副本隔离分别遵循各自接口契约。
 - 模型类与共享协议按类型组织头文件，Runtime 遵循与所属模型同文件的约定。例如，`src/include/part/part.h` 的非内联实现放在 `src/kernel/part/part.cpp`。只服务于一个类的辅助类型可放在该类的 `private` 区。
 - 每个实现文件首先包含自身对应的头文件。随后依次包含项目内头文件、LibTorch 等第三方头文件和标准库头文件，各组之间留一空行。私有头文件从 `src/include/` 根目录引用，如 `#include "part/part.h"`。
@@ -94,15 +98,32 @@
 ## 只读与编译期求值
 
 - **能用 `const` 就用 `const`。** 初始化后只读的局部变量声明为 `const` 或 `const auto`。形参只读借用时使用 `const T &` 或 `const T *`。只读的按值形参可在函数定义中加 `const`。只读成员函数声明为 `const`。在保留类原有赋值和移动语义的前提下，构造后固定的数据成员也声明为 `const`。
-- 模板接口由所属类型显式提供，避免使用 C++20 的 `requires` 子句和表达式探测成员函数。例如，材料的 `build_runtimes()` 由 `TypedMaterial` 提供。
+- 组件协议由领域基类显式声明。例如，具体材料覆写 `MaterialsBase::build_runtimes()`。
 - **能在编译期确定的量和选择，就在编译期确定。** 固定维数、索引表和其他常量表达式使用 `constexpr`，类共享常量使用 `static constexpr`。适合常量求值的纯函数声明为 `constexpr`，需要编译期结果时用 `constexpr` 接收。模板中由类型或模板实参决定的分支使用 `if constexpr`，编译期可验证的约束使用 `static_assert`。
 - 单元类型固定的节点数、面数、面节点表、形函数系数和积分表使用 `constexpr` 基础类型及 STL 数组。固定次数的积分表生成循环、积分点处的形函数值及自然坐标导数在编译期求值，并以 `constexpr` 表保存。Tensor 计算入口负责复制预计算表；依赖模型节点坐标的雅可比、物理坐标梯度及积分权重在 Runtime 构造时建立并保留计算图。
 - 第一版移植时，按 Python 基准的赋值、调用和语句顺序应用上述规则。由输入 Tensor 决定的形状、dtype、device 和可微参数在运行时取得。只读 Tensor 可以使用 `const` 并参与自动微分，原地写入的 Tensor 或视图须保留写入语义。
 
-## 类头文件的声明顺序
+## 头文件与源文件的固定顺序
 
-- 所有类按 `public`、`protected`、`private` 排列访问区，省略空区。每个区内的函数依次按生命周期（构造、拷贝、移动、赋值、析构）、属性访问（查询、设置）、业务操作分组，组间留一空行。同一职责的函数连续声明，同名重载相邻，同一属性的读写接口相邻。
-- **`private` 区先声明数据成员，再声明私有成员函数。** 如果数据成员依赖类内定义的类型，先给出所需的嵌套类型或类型别名。数据成员之间保留初始化所需的声明顺序。
+头文件从上到下依次放置 `#pragma once`、项目头文件、第三方头文件、标准库头文件，然后进入命名空间。各 include 组以空行分隔，组内按路径排序。平台宏控制的 include 保持在对应条件块内。
+
+组件头文件先写前置声明和共用的辅助类型，再按 **Parameters → Definition → Runtime → 本体** 声明四种类型。Definition 可以按值持有已经完整声明的 Parameters，本体通过类内类型别名列明其余三个类型。同一文件同时提供领域基类和具体组件时，先排完基类，再排具体组件。其他模块先声明被依赖的类型，再声明使用它们的类型。
+
+类内按 `public`、`protected`、`private` 排列，省略空区。签名依赖的私有嵌套类型可以在首次使用前单独声明。每个访问区按下表排列。
+
+| 顺序 | 内容 |
+| --- | --- |
+| 1 | 嵌套类型、类型别名、依赖这些类型的编译期检查 |
+| 2 | 数据成员与具名常量。保留数据成员的相对声明顺序，以保持初始化和析构顺序 |
+| 3 | 生命周期函数。依次放构造（含继承、拷贝、移动构造）、赋值、析构 |
+| 4 | 属性查询与设置。同一属性的读写放在一起，查询在前，同名重载相邻 |
+| 5 | 业务操作与辅助函数。按职责分组，同名重载相邻 |
+| 6 | 友元声明 |
+
+`private` 区的数据成员放在私有构造函数、操作和辅助函数之前。函数组之间留一空行；声明的说明、参数注释和返回值注释随声明一起移动。
+
+源文件先包含对应头文件，再按项目、第三方和标准库分组。文件内辅助类型和函数按依赖顺序放在使用处之前。对外的函数定义按对应头文件的类型和声明顺序排列，重载相邻。条件编译块及具有初始化依赖的静态数据保留各自的边界和顺序。示例和测试按同样的 include 规则组织，局部辅助代码在调用入口前定义。
+
 - 仅供本类实现使用的辅助函数，凡需读取或修改对象状态，均声明为私有成员函数，通过 `this->` 访问成员。只读状态的辅助函数加 `const`。仅依赖显式参数的辅助函数直接定义在对应 `.cpp` 的匿名命名空间中，作为自由函数使用。
 
 ## Tensor 签名

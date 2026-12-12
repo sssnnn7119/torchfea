@@ -1,26 +1,27 @@
 #include "inp/import.h"
 
-#include "inp/mesh.h"
-#include "inp/text.h"
 #include "assembly/boundarys/boundary_condition_rp.h"
 #include "assembly/constraints/couple.h"
 #include "assembly/loads/pressure.h"
-#include "utils/rotation.h"
-#include "part/elements/dimension3/c3d4.h"
-#include "part/elements/dimension3/c3d6.h"
-#include "part/elements/dimension3/c3d8.h"
+#include "inp/mesh.h"
+#include "inp/text.h"
 #include "part/elements/dimension3/c3d10.h"
 #include "part/elements/dimension3/c3d15.h"
 #include "part/elements/dimension3/c3d20.h"
+#include "part/elements/dimension3/c3d4.h"
+#include "part/elements/dimension3/c3d6.h"
+#include "part/elements/dimension3/c3d8.h"
 #include "part/elements/materials/linear_elastic.h"
 #include "part/elements/materials/neo_hookean.h"
+#include "utils/rotation.h"
 
-#include <cmath>
 #include <algorithm>
-#include <sstream>
-#include <tuple>
+#include <cmath>
 #include <set>
+#include <span>
+#include <sstream>
 #include <stdexcept>
+#include <tuple>
 #include <utility>
 
 namespace torchfea::inp
@@ -53,13 +54,12 @@ namespace torchfea::inp
         ///
         /// @param[in] p_material Material record referenced by a solid section.
         /// @return Material inputs using the original Elastic or compressible Neo-Hookean formulas.
-        std::shared_ptr<MaterialsBase> import_material(const Material &p_material)
+        std::shared_ptr<const MaterialDefinition> import_material(const Material &p_material)
         {
             const auto elastic = p_material.m_content.select<Elastic>();
             if (!elastic.empty())
             {
-                return std::make_shared<LinearElastic>(
-                    LinearElasticDefinition{},
+                return std::make_shared<LinearElasticDefinition>(
                     LinearElasticParameters(torch::tensor(elastic.back()->m_young_modulus, torch::kDouble),
                                             torch::tensor(elastic.back()->m_poisson_ratio, torch::kDouble)));
             }
@@ -73,44 +73,44 @@ namespace torchfea::inp
                     throw std::invalid_argument(
                         "Compressible Neo-Hookean import requires positive C10 and D1.");
                 }
-                return std::make_shared<NeoHookean>(
-                    NeoHookeanDefinition{},
+                return std::make_shared<NeoHookeanDefinition>(
                     NeoHookeanParameters(torch::tensor(2 * constants[0], torch::kDouble),
                                          torch::tensor(2 / constants[1], torch::kDouble)));
             }
             throw std::invalid_argument("Unsupported solver material '" + p_material.m_name + "'.");
         }
 
-        /// Constructs a solid element block without changing interpolation or integration rules.
+        /// Dispatches Abaqus input to the corresponding native solid type.
         ///
         /// @param[in] p_type Abaqus solid element name.
-        /// @param[in] p_definition Owned connectivity, local labels and shared material inputs.
-        /// @return Exclusively owned source element block.
-        std::shared_ptr<BaseElement> make_element(const std::string &p_type, ElementDefinition p_definition)
+        /// @param[in] p_operation Operation parameterized by the solid model and its definition.
+        /// @return Result of the type-specific operation.
+        template <class F>
+        auto visit_element_type(const std::string &p_type, F p_operation)
         {
             if (p_type == "C3D4")
             {
-                return std::make_shared<C3D4>(std::move(p_definition));
+                return p_operation.template operator()<C3D4, C3D4Definition>();
             }
             if (p_type == "C3D6")
             {
-                return std::make_shared<C3D6>(std::move(p_definition));
+                return p_operation.template operator()<C3D6, C3D6Definition>();
             }
             if (p_type == "C3D8")
             {
-                return std::make_shared<C3D8>(std::move(p_definition));
+                return p_operation.template operator()<C3D8, C3D8Definition>();
             }
             if (p_type == "C3D10")
             {
-                return std::make_shared<C3D10>(std::move(p_definition));
+                return p_operation.template operator()<C3D10, C3D10Definition>();
             }
             if (p_type == "C3D15")
             {
-                return std::make_shared<C3D15>(std::move(p_definition));
+                return p_operation.template operator()<C3D15, C3D15Definition>();
             }
             if (p_type == "C3D20")
             {
-                return std::make_shared<C3D20>(std::move(p_definition));
+                return p_operation.template operator()<C3D20, C3D20Definition>();
             }
             throw std::invalid_argument("Unsupported solver element '" + p_type + "'.");
         }
@@ -121,7 +121,7 @@ namespace torchfea::inp
         /// @param[in] p_materials Top-level material records indexed by name.
         /// @param[in] p_selections Additional part-local selections resolved from the assembly.
         /// @return Native part inputs with independent coordinates and shared element blocks.
-        std::shared_ptr<torchfea::Part>
+        std::shared_ptr<const PartDefinition>
         import_part(const Part &p_part, const std::map<std::string, const Material *> &p_materials,
                     const PartSelections &p_selections)
         {
@@ -162,7 +162,7 @@ namespace torchfea::inp
                     }
                 }
             }
-            PartDefinition definition;
+            PartDefinition definition{PartParameters(source.get_coordinates())};
             std::set<std::string> node_set_names;
             for (const auto *selection : source.m_node_sets)
             {
@@ -210,15 +210,10 @@ namespace torchfea::inp
                 definition.m_element_sets.emplace(name, std::move(members));
             }
             std::set<int64_t> assigned;
-            std::map<std::string, std::shared_ptr<MaterialsBase>> materials;
             for (size_t section_index = 0; section_index < source.m_sections.size(); ++section_index)
             {
                 const auto &section = *source.m_sections[section_index];
-                const auto material = materials.try_emplace(section.m_material);
-                if (material.second)
-                {
-                    material.first->second = import_material(*p_materials.at(section.m_material));
-                }
+                const auto material = import_material(*p_materials.at(section.m_material));
                 std::map<std::string, std::pair<std::vector<int64_t>, std::vector<std::vector<int64_t>>>>
                     groups;
                 for (const auto label : labels(source.get_element_set_labels(section.m_element_set)))
@@ -237,10 +232,12 @@ namespace torchfea::inp
                 {
                     const auto name =
                         source.m_sections.size() == 1 ? type : type + ":" + std::to_string(section_index);
-                    definition.m_elements.emplace(
-                        name,
-                        make_element(type, ElementDefinition(std::move(group.first), std::move(group.second),
-                                                             material.first->second)));
+                    auto element_def = visit_element_type(type, [&]<class, class D>()
+                        -> std::shared_ptr<const ElementDefinition> {
+                        return std::make_shared<D>(
+                            std::move(group.first), std::move(group.second), material);
+                    });
+                    definition.m_elements_def.emplace(name, std::move(element_def));
                 }
             }
             if (elements.empty() || assigned.size() != elements.size())
@@ -289,8 +286,7 @@ namespace torchfea::inp
                 TORCH_CHECK(definition.m_surfaces.emplace(name, faces).second,
                             "Derived surface name collision: ", name);
             }
-            return std::make_shared<torchfea::Part>(std::move(definition),
-                                                    PartParameters(source.get_coordinates()));
+            return std::make_shared<PartDefinition>(std::move(definition));
         }
         /// Reads one source header option, including options retained as unknown fields by typed records.
         ///
@@ -382,7 +378,7 @@ namespace torchfea::inp
                     TORCH_CHECK(materials.emplace(material->m_name, material).second,
                                 "Duplicate material: ", material->m_name);
                 }
-                std::map<std::string, std::shared_ptr<torchfea::Part>> parts;
+                auto &parts = this->m_assembly_def.m_parts_def;
                 for (const auto &[name, source] : this->m_parts)
                 {
                     parts.emplace(name, import_part(*source, materials,
@@ -391,12 +387,11 @@ namespace torchfea::inp
                 TORCH_CHECK(!parts.empty(), "The solver importer needs part-based solid meshes.");
                 for (const auto &[name, placement] : this->m_instances)
                 {
-                    this->m_definition.m_instances.emplace(
-                        name, std::pair{std::make_unique<InstanceDefinition>(parts.at(placement.first)),
-                                        std::make_unique<InstanceParameters>(placement.second.clone())});
+                    this->m_assembly_def.m_instances_def.emplace(
+                        name, std::make_shared<InstanceDefinition>(placement.first, placement.second));
                 }
                 auto controller = std::make_unique<FEAController>(
-                    std::move(this->m_definition), std::move(parts));
+                    std::move(this->m_assembly_def));
                 return controller;
             }
 
@@ -414,7 +409,7 @@ namespace torchfea::inp
             std::map<std::string, PartSelections> m_selections;  ///< Derived part-local selections.
             std::map<std::string, std::vector<std::pair<std::string, std::string>>>
                 m_surface_targets;            ///< Resolved pressure targets.
-            AssemblyDefinition m_definition;  ///< Exclusive native assembly inputs under construction.
+            AssemblyDefinition m_assembly_def;  ///< Exclusive native assembly inputs under construction.
 
             /// Resolves the source mesh corresponding to an instance.
             ///
@@ -487,9 +482,8 @@ namespace torchfea::inp
                     TORCH_CHECK(!this->m_instances.contains(name),
                                 "Reference point and instance names overlap: ", name);
                     this->m_point_names.emplace(label, name);
-                    this->m_definition.m_reference_points.emplace(
-                        name, std::pair{std::make_unique<ReferencePointDefinition>(),
-                                        std::make_unique<ReferencePointParameters>(coordinates[row])});
+                    this->m_assembly_def.m_reference_points_def.emplace(
+                        name, std::make_shared<ReferencePointDefinition>(ReferencePointParameters(coordinates[row])));
                 }
             }
 
@@ -757,8 +751,9 @@ namespace torchfea::inp
                 std::set<int64_t> found;
                 for (const auto *block : mesh.m_elements)
                 {
-                    const auto metadata = make_element(block->m_element_type, ElementDefinition({}, {}, {}));
-                    const auto tables = metadata->get_surface_nodes();
+                    const auto tables = visit_element_type(block->m_element_type, []<class T, class>() {
+                        return std::span<const std::span<const int64_t>>(T::m_surface_nodes);
+                    });
                     const auto block_labels = labels(block->m_labels);
                     const auto connectivity = block->m_connectivity.accessor<int64_t, 2>();
                     for (size_t row = 0; row < block_labels.size(); ++row)
@@ -924,11 +919,10 @@ namespace torchfea::inp
                         const auto name = "INP:coupling:" + constraint_name;
                         this->m_selections.try_emplace(this->m_instances.at(instance).first)
                             .first->second.m_node_sets.emplace(name, rows);
-                        this->m_definition.m_constraints.emplace(
+                        this->m_assembly_def.m_constraints_def.emplace(
                             constraint_name,
-                            std::pair{std::make_unique<CoupleDefinition>(
-                                          instance, name, this->m_point_names.at(reference.front().second)),
-                                      std::make_unique<EmptyParameters>()});
+                            std::make_shared<CoupleDefinition>(
+                                          instance, name, this->m_point_names.at(reference.front().second)));
                     }
                 }
             }
@@ -1029,8 +1023,8 @@ namespace torchfea::inp
                         {
                             const auto name =
                                 prefix + value.m_target + ":" + value.m_load_type + ":" + instance;
-                            this->m_definition.m_loads.try_emplace(
-                                name, std::make_unique<PressureDefinition>(instance, surface));
+                            this->m_assembly_def.m_loads_def.try_emplace(
+                                name, std::make_shared<PressureDefinition>(instance, surface));
                         }
                     }
                 }
@@ -1078,18 +1072,16 @@ namespace torchfea::inp
                     const auto name = "INP:boundary:" + instance + ":" + std::to_string(component);
                     this->m_selections.try_emplace(this->m_instances.at(instance).first)
                         .first->second.m_node_sets.emplace(name, rows);
-                    this->m_definition.m_boundaries.emplace(
-                        name, std::pair{std::make_unique<BoundaryConditionDefinition>(
-                                            instance, name, std::vector<int64_t>{component}),
-                                        std::make_unique<EmptyParameters>()});
+                    this->m_assembly_def.m_boundaries_def.emplace(
+                        name, std::make_shared<BoundaryConditionDefinition>(
+                                            instance, name, std::vector<int64_t>{component}));
                 }
                 for (const auto &[label, components] : point_groups)
                 {
                     const auto &name = this->m_point_names.at(label);
-                    this->m_definition.m_boundaries.emplace(
+                    this->m_assembly_def.m_boundaries_def.emplace(
                         "INP:boundary:" + name,
-                        std::pair{std::make_unique<BoundaryConditionRpDefinition>(name, components),
-                                  std::make_unique<EmptyParameters>()});
+                        std::make_shared<BoundaryConditionRpDefinition>(name, components));
                 }
             }
         };

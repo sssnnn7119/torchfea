@@ -43,16 +43,19 @@ namespace torchfea
         /// @param[in] p_quaternion Four components in scalar-first [w, x, y, z] order.
         /// @return Rotation represented by the normalized input quaternion.
         [[nodiscard]] static Rotation from_quaternion(const torch::Tensor &p_quaternion);
+
         /// Creates a rotation from axis times angle in radians.
         ///
         /// @param[in] p_rotation_vector Rotation axis times angle in radians, with three components.
         /// @return Rotation about the supplied axis through the supplied angle.
         [[nodiscard]] static Rotation from_rotvec(const torch::Tensor &p_rotation_vector);
+
         /// Creates a rotation from a proper orthogonal 3x3 matrix.
         ///
         /// @param[in] p_matrix Proper orthogonal rotation matrix [3, 3].
         /// @return Rotation corresponding to the active rotation matrix.
         [[nodiscard]] static Rotation from_matrix(const torch::Tensor &p_matrix);
+
         /// Creates a rotation from XYZ roll, pitch and yaw.
         ///
         /// @param[in] p_angles Euler angles in xyz order.
@@ -64,14 +67,17 @@ namespace torchfea
         ///
         /// @return Independent copy of the normalized scalar-first quaternion.
         [[nodiscard]] torch::Tensor as_quaternion() const;
+
         /// Returns the active 3x3 rotation matrix.
         ///
         /// @return Active rotation matrix [3, 3].
         [[nodiscard]] torch::Tensor as_matrix() const;
+
         /// Returns the principal rotation vector in radians.
         ///
         /// @return Principal rotation vector [3] in radians.
         [[nodiscard]] torch::Tensor as_rotvec() const;
+
         /// Returns XYZ angles, choosing roll zero at gimbal lock.
         ///
         /// @param[in] p_degrees Use degrees when true and radians otherwise.
@@ -85,15 +91,18 @@ namespace torchfea
         ///     The derivative axes come last.
         [[nodiscard]] static std::tuple<torch::Tensor, torch::Tensor, torch::Tensor> matrix_derivatives(
             const torch::Tensor &p_rotation_vector);
+
         /// Returns the inverse rotation.
         ///
         /// @return Inverse of the stored rotation.
         [[nodiscard]] Rotation inverse() const;
+
         /// Composes self with other, applying other first.
         ///
         /// @param[in] p_other Rotation applied before this rotation.
         /// @return Product of this rotation with p_other.
         [[nodiscard]] Rotation compose(const Rotation &p_other) const;
+
         /// Rotates vectors stored along the last axis.
         ///
         /// @param[in] p_vector Vector components along the last tensor axis.

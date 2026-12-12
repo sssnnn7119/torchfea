@@ -2,6 +2,17 @@
 
 namespace torchfea
 {
+
+    std::shared_ptr<MaterialsBase> NeoHookeanDefinition::create_component() const
+    {
+        auto definition = this->weak_from_this().lock();
+        if (!definition)
+        {
+            definition = std::make_shared<NeoHookeanDefinition>(*this);
+        }
+        return std::shared_ptr<NeoHookean>(new NeoHookean(std::move(definition)));
+    }
+
     NeoHookeanRuntime::NeoHookeanRuntime(const NeoHookeanParameters &p_parameters,
                                    const std::optional<torch::Device> p_device)
     {
@@ -64,5 +75,27 @@ namespace torchfea
             }
         }
         return {stress_transposed.transpose(-1, -2), tangent.transpose(-4, -3)};
+    }
+
+    NeoHookeanRuntime &NeoHookean::get_runtime(torch::Device p_device)
+    {
+        return *this->m_runtimes.at(resolve_device(p_device));
+    }
+
+    const NeoHookeanRuntime &NeoHookean::get_runtime(torch::Device p_device) const
+    {
+        return *this->m_runtimes.at(resolve_device(p_device));
+    }
+
+    std::shared_ptr<const NeoHookeanRuntime> NeoHookean::get_shared_runtime(torch::Device p_device) const
+    {
+        return this->m_runtimes.at(resolve_device(p_device));
+    }
+
+    void NeoHookean::set_parameters(const ComponentParameters &p_parameters)
+    {
+        const auto *parameters = dynamic_cast<const Parameters *>(&p_parameters);
+        TORCH_CHECK(parameters, "Expected NeoHookeanParameters.");
+        this->set_parameters(*parameters);
     }
 }  // namespace torchfea

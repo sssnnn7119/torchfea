@@ -1,8 +1,8 @@
 #include "inp/inp.h"
 
 #include "controller.h"
-#include "inp/import.h"
 #include "inp/export.h"
+#include "inp/import.h"
 #include "inp/parse.h"
 
 #include <fstream>
@@ -11,16 +11,12 @@
 
 namespace torchfea::inp
 {
-    FeaInp::FeaInp(RecordList p_content) : m_content(std::move(p_content))
-    {
-    }
-
     FeaInp FeaInp::from_controller(const FEAController &p_controller, const bool p_nlgeom,
                                    const double p_initial_increment, const double p_minimum_increment,
                                    const double p_maximum_increment, const int64_t p_maximum_increments,
                                    const bool p_native_interactions)
     {
-        return FeaInp(export_controller(p_controller, p_controller.get_assembly().m_parts, p_nlgeom, p_initial_increment, p_minimum_increment,
+        return FeaInp(export_controller(p_controller, p_nlgeom, p_initial_increment, p_minimum_increment,
                                         p_maximum_increment, p_maximum_increments, p_native_interactions));
     }
 
@@ -46,5 +42,9 @@ namespace torchfea::inp
         file.open(p_path, std::ios::binary);
         file.write(source.data(), static_cast<std::streamsize>(source.size()));
         file.close();
+    }
+
+    FeaInp::FeaInp(RecordList p_content) : m_content(std::move(p_content))
+    {
     }
 }  // namespace torchfea::inp

@@ -7,10 +7,13 @@
 #include <cstdint>
 #include <memory>
 #include <span>
+#include <unordered_map>
 
 namespace torchfea
 {
     class Element3D;
+
+    class SolidElement;
 
     /// Three-dimensional natural-coordinate integration rule shared by one solid type.
     struct SolidQuadrature
@@ -19,10 +22,26 @@ namespace torchfea
         torch::Tensor m_weights;      ///< Natural quadrature weights [q].
     };
 
+    /// Continuous inputs shared by three-dimensional solid blocks.
+    struct SolidElementParameters : ElementParameters
+    {
+        using Model = SolidElement; ///< Model interface using these inputs.
+    };
+
+    /// Connectivity and material selection shared by three-dimensional solid definitions.
+    struct SolidElementDefinition : ElementDefinition
+    {
+        using Model = SolidElement; ///< Model interface of this solid block.
+
+        using ElementDefinition::ElementDefinition;
+    };
+
     /// Standalone three-dimensional integration geometry, energy, force and tangent calculations.
-    class Element3DRuntime final : public BaseElementRuntime
+    class SolidElementRuntime : public BaseElementRuntime
     {
     public:
+        using Model = SolidElement; ///< Model interface preparing this runtime.
+
         SolidQuadrature m_quadrature;     ///< Natural-coordinate integration rule for this block.
         torch::Tensor m_jacobian;         ///< Reference maps [element,q,3,3].
         torch::Tensor m_indices;          ///< Global displacement indices [element,node,3].
@@ -30,6 +49,15 @@ namespace torchfea
         torch::Tensor m_gradients;        ///< Spatial shape gradients [element,q,node,3].
         torch::Tensor m_weights;          ///< Reference-volume weights [element,q].
         std::shared_ptr<const MaterialsBaseRuntime> m_material_runtime;  ///< Independent constitutive calculations.
+
+        /// Prepares geometry using the constitutive runtime supplied by the element.
+        ///
+        /// @param[in] p_element Solid block supplying the integration rule and model inputs.
+        /// @param[in] p_nodes Reference coordinates [node,3] on the calculation device.
+        /// @param[in] p_offset First coordinate of this block's owner.
+        /// @param[in] p_material Constitutive snapshot shared on this device.
+        SolidElementRuntime(const SolidElement &p_element, const torch::Tensor &p_nodes, int64_t p_offset,
+                         std::shared_ptr<const MaterialsBaseRuntime> p_material);
 
         /// Counts the prepared elements in this block.
         ///
@@ -40,15 +68,6 @@ namespace torchfea
         ///
         /// @return Node count from the runtime index tensor.
         int64_t get_num_nodes_per_element() const override;
-
-        /// Prepares geometry using the constitutive runtime supplied by the element.
-        ///
-        /// @param[in] p_element Solid block supplying the integration rule and model inputs.
-        /// @param[in] p_nodes Reference coordinates [node,3] on the calculation device.
-        /// @param[in] p_offset First coordinate of this block's owner.
-        /// @param[in] p_material Constitutive snapshot shared on this device.
-        Element3DRuntime(const Element3D &p_element, const torch::Tensor &p_nodes, int64_t p_offset,
-                         std::shared_ptr<const MaterialsBaseRuntime> p_material);
 
         /// Copies the cached reference isoparametric mapping Jacobians.
         ///
@@ -104,44 +123,43 @@ namespace torchfea
     };
 
     /// Three-dimensional element inputs and fixed interpolation metadata preparing a calculation runtime.
-    class Element3D : public TypedComponent<ElementDefinition, EmptyParameters, Element3DRuntime, BaseElement>
+    class SolidElement : public BaseElement
     {
     public:
-        using TypedComponent::TypedComponent;
+        using Model = SolidElement; ///< Heterogeneous model interface.
+        using Definition = SolidElementDefinition; ///< Family topology.
+        using Parameters = SolidElementParameters; ///< Family inputs.
+        using Runtime = SolidElementRuntime; ///< Family runtime.
 
-        /// Creates a calculation component using an existing natural integration rule.
-        ///
-        /// @param[in] p_definition Connectivity and material of the source element block.
-        /// @param[in] p_quadrature Read-only natural integration rule retained by tensor handles.
-        /// @param[in] p_parameters Independent continuous inputs of this element block.
-        Element3D(ElementDefinition p_definition, const SolidQuadrature &p_quadrature,
-                  const EmptyParameters &p_parameters = {});
+        /// @return Material owned by this solid block.
+        MaterialsBase &get_material()
+        {
+            return *this->m_material;
+        }
 
-        /// Provides the natural-coordinate integration rule for this solid type.
-        ///
-        /// @return Natural-coordinate integration rule.
-        virtual const SolidQuadrature &quadrature() const;
+        /// @return Read-only material owned by this solid block.
+        const MaterialsBase &get_material() const
+        {
+            return *this->m_material;
+        }
 
         /// Provides the original Abaqus face topology for a concrete solid type.
         ///
         /// @return Read-only local node rows in zero-based face order, borrowed from static type data.
         std::span<const std::span<const int64_t>> get_surface_nodes() const override;
 
-        using BaseElement::build_runtimes;
-
-        /// Builds material and integration data on the reference geometry's device.
+        /// Provides the natural-coordinate integration rule for this solid type.
         ///
-        /// @param[in] p_nodes Device-local reference coordinates.
-        /// @param[in] p_offset Start of this block in full coordinates.
-        /// @param[in,out] p_build Current hierarchy preparation.
-        /// @return Shared element calculation.
-        std::shared_ptr<const BaseElementRuntime> build_runtimes(const torch::Tensor &p_nodes,
-                                                                 int64_t p_offset, RuntimeBuild &p_build) override;
+        /// @return Natural-coordinate integration rule.
+        virtual const SolidQuadrature &quadrature() const = 0;
 
-    private:
-        SolidQuadrature m_rule;  ///< Fixed natural integration rule for a generic solid block.
+        /// Binds weak parent links throughout this subtree.
+        void bind_parents() override;
 
     protected:
+        /// @param[in] p_definition Element topology and initial material definition.
+        explicit SolidElement(const ElementDefinition &p_definition);
+
         /// Evaluates the original polynomial derivatives at fixed natural integration points.
         ///
         /// @tparam p_node_count Fixed nodes per element.
@@ -216,5 +234,105 @@ namespace torchfea
         /// @return Independently stored CPU float64 derivatives and weights for runtime calculations.
         static SolidQuadrature make_rule(std::span<const double> p_derivatives, int64_t p_node_count,
                                          std::span<const double> p_weights);
+
+    private:
+        std::shared_ptr<MaterialsBase> m_material; ///< Constitutive model owned by this element block.
+    };
+
+
+    /// Continuous inputs of Element3D, currently empty.
+    struct Element3DParameters final : SolidElementParameters
+    {
+        using Model = Element3D; ///< Model accepting these inputs.
+
+        /// @return Independent working parameters.
+        Element3DParameters clone() const { return *this; }
+
+        /// @return Independent initial parameters.
+        Element3DParameters detached() const { return *this; }
+    };
+
+    /// Solid block with a caller-supplied integration rule.
+    struct Element3DDefinition final : SolidElementDefinition, std::enable_shared_from_this<Element3DDefinition>
+    {
+        using Model = Element3D; ///< Model created by this definition.
+
+        Element3DParameters m_parameters; ///< Initial Element3D inputs.
+        SolidQuadrature m_quadrature; ///< Natural derivatives and weights for this block.
+
+        using SolidElementDefinition::SolidElementDefinition;
+
+        /// @return Model retaining this definition or a copy of a standalone definition.
+        std::shared_ptr<BaseElement> create_component() const override;
+    };
+
+    /// Geometry snapshot of a solid using a caller-supplied quadrature rule.
+    class Element3DRuntime final : public SolidElementRuntime
+    {
+    public:
+        using Model = Element3D; ///< Model preparing this snapshot.
+
+        using SolidElementRuntime::SolidElementRuntime;
+    };
+
+    /// Solid block with a definition-supplied quadrature rule.
+    class Element3D : public SolidElement
+    {
+    public:
+        using Model = Element3D; ///< Concrete model.
+        using Definition = Element3DDefinition; ///< Persistent inputs.
+        using Parameters = Element3DParameters; ///< Working inputs.
+        using Runtime = Element3DRuntime; ///< Prepared snapshot.
+
+        /// @return Borrowed persistent inputs retained by the model.
+        const Definition &get_definition() const override { return *this->m_definiition; }
+
+        /// @return Independent working inputs retaining autograd history.
+        Parameters get_parameters() const { return this->m_parameters.clone(); }
+
+        /// @param[in] p_parameters Working inputs copied with their autograd history.
+        void set_parameters(const Parameters &p_parameters) { this->m_parameters = p_parameters.clone(); }
+
+        /// @param[in] p_device Prepared calculation device.
+        /// @return Mutable concrete snapshot.
+        Runtime &get_runtime(torch::Device p_device = torch::kCPU) override;
+
+        /// @param[in] p_device Prepared calculation device.
+        /// @return Read-only concrete snapshot.
+        const Runtime &get_runtime(torch::Device p_device = torch::kCPU) const override;
+
+        /// @param[in] p_device Prepared calculation device.
+        /// @return Shared snapshot retained across subsequent builds.
+        std::shared_ptr<const Runtime> get_shared_runtime(torch::Device p_device = torch::kCPU) const;
+
+        /// Releases the solid and its material snapshots.
+        void clear_runtimes() override
+        {
+            this->m_runtimes.clear();
+            this->get_material().clear_runtimes();
+        }
+
+        /// @return Natural integration rule retained by this block.
+        const SolidQuadrature &quadrature() const override;
+
+        /// @param[in] p_nodes Device-local reference coordinates.
+        /// @param[in] p_offset First full coordinate of the block owner.
+        /// @return Prepared geometry and constitutive snapshot.
+        std::shared_ptr<const BaseElementRuntime> build_runtimes(const torch::Tensor &p_nodes, int64_t p_offset) override;
+
+    private:
+        std::shared_ptr<const Element3DDefinition> m_definiition; ///< Retained topology.
+        Element3DParameters m_parameters; ///< Independent working inputs.
+        std::unordered_map<torch::Device, std::shared_ptr<Element3DRuntime>> m_runtimes; ///< Snapshots by device.
+
+        SolidQuadrature m_rule; ///< Natural integration rule stored on CPU.
+
+        /// @param[in] p_definition Geometry, material and quadrature of this block.
+        explicit Element3D(std::shared_ptr<const Element3DDefinition> p_definition);
+
+        /// @param[in] p_parameters Inputs supplied through a component reference.
+        void set_parameters(const ComponentParameters &p_parameters) override;
+
+        friend struct Element3DDefinition;
     };
 }  // namespace torchfea

@@ -6,6 +6,45 @@
 
 namespace torchfea
 {
+    namespace
+    {
+        /// Original local node rows for faces with 6 nodes.
+        constexpr std::array<std::array<int64_t, 6>, 2> triangular_faces{
+            {{0, 2, 1, 6, 7, 8}, {3, 4, 5, 9, 10, 11}}};
+        /// Original local node rows for faces with 8 nodes.
+        constexpr std::array<std::array<int64_t, 8>, 3> quadrilateral_faces{
+            {{0, 1, 4, 3, 6, 13, 9, 12}, {1, 2, 5, 4, 7, 14, 10, 13}, {2, 0, 3, 5, 8, 12, 11, 14}}};
+    }  // namespace
+
+    std::shared_ptr<BaseElement> C3D15Definition::create_component() const
+    {
+        auto definition = this->weak_from_this().lock();
+        if (!definition)
+        {
+            definition = std::make_shared<C3D15Definition>(*this);
+        }
+        return std::shared_ptr<C3D15>(new C3D15(std::move(definition)));
+    }
+
+    constinit const std::array<std::span<const int64_t>, C3D15::m_num_surfaces> C3D15::m_surface_nodes{
+        triangular_faces[0], triangular_faces[1], quadrilateral_faces[0],
+        quadrilateral_faces[1], quadrilateral_faces[2]};
+
+    C3D15Runtime &C3D15::get_runtime(torch::Device p_device)
+    {
+        return *this->m_runtimes.at(resolve_device(p_device));
+    }
+
+    const C3D15Runtime &C3D15::get_runtime(torch::Device p_device) const
+    {
+        return *this->m_runtimes.at(resolve_device(p_device));
+    }
+
+    std::shared_ptr<const C3D15Runtime> C3D15::get_shared_runtime(torch::Device p_device) const
+    {
+        return this->m_runtimes.at(resolve_device(p_device));
+    }
+
     const SolidQuadrature &C3D15::quadrature() const
     {
         /// Positive three-point Gauss coordinate, sqrt(3/5), rounded to double.
@@ -53,18 +92,11 @@ namespace torchfea
         static const SolidQuadrature rule = make_rule(derivatives, m_num_nodes_per_elem, weights);
         return rule;
     }
-    std::span<const std::span<const int64_t>> C3D15::get_surface_nodes() const
+
+    void C3D15::set_parameters(const ComponentParameters &p_parameters)
     {
-        /// Original local node rows for faces with 6 nodes.
-        static constexpr std::array<std::array<int64_t, 6>, 2> triangular_faces{
-            {{0, 2, 1, 6, 7, 8}, {3, 4, 5, 9, 10, 11}}};
-        /// Original local node rows for faces with 8 nodes.
-        static constexpr std::array<std::array<int64_t, 8>, 3> quadrilateral_faces{
-            {{0, 1, 4, 3, 6, 13, 9, 12}, {1, 2, 5, 4, 7, 14, 10, 13}, {2, 0, 3, 5, 8, 12, 11, 14}}};
-        /// Read-only views in the original Abaqus face order.
-        static constexpr std::array<std::span<const int64_t>, 5> surface_nodes{
-            triangular_faces[0], triangular_faces[1], quadrilateral_faces[0], quadrilateral_faces[1],
-            quadrilateral_faces[2]};
-        return surface_nodes;
+        const auto *parameters = dynamic_cast<const Parameters *>(&p_parameters);
+        TORCH_CHECK(parameters, "Expected C3D15Parameters.");
+        this->set_parameters(*parameters);
     }
 }  // namespace torchfea

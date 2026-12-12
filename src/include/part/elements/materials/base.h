@@ -7,10 +7,30 @@
 
 namespace torchfea
 {
+    class MaterialsBase;
+
+    /// Continuous inputs accepted by the MaterialsBase family.
+    struct MaterialParameters : ComponentParameters
+    {
+        using Model = MaterialsBase; ///< Model interface using these inputs.
+    };
+
+    /// Shared constitutive definition used to instantiate an element-owned material.
+    struct MaterialDefinition : ComponentDefinition
+    {
+        using Model = MaterialsBase; ///< Model interface created by this definition.
+        using Parent = BaseElement; ///< Direct model owner.
+
+        /// @return Model selected by this definition in a heterogeneous collection.
+        virtual std::shared_ptr<MaterialsBase> create_component() const = 0;
+    };
+
     /// Constitutive calculations independent of material definitions and input records.
     class MaterialsBaseRuntime : public ComponentRuntime
     {
     public:
+        using Model = MaterialsBase; ///< Model interface preparing this runtime.
+
         /// Evaluates stored energy density at solid integration points.
         ///
         /// @param[in] p_F Deformation gradients [element, quadrature, 3, 3].
@@ -27,53 +47,37 @@ namespace torchfea
     };
 
     /// Constitutive inputs preparing independent calculation runtimes for element blocks.
-    class MaterialsBase : public Component
+    class MaterialsBase : public Component, public std::enable_shared_from_this<MaterialsBase>
     {
     public:
+        using Model = MaterialsBase; ///< Heterogeneous model interface.
+        using Definition = MaterialDefinition; ///< Family topology.
+        using Parameters = MaterialParameters; ///< Family inputs.
+        using Runtime = MaterialsBaseRuntime; ///< Family runtime.
+
+        virtual ~MaterialsBase() = default;
+
+        /// @return Definition of this material model.
+        virtual const MaterialDefinition &get_definition() const override = 0;
+
+        /// @return Direct owner of this model.
+        std::weak_ptr<const BaseElement> get_parent() const noexcept { return this->m_parent; }
+
+        /// @param[in] p_parent Direct owner in the completed model tree.
+        void bind_parent(std::weak_ptr<const BaseElement> p_parent)
+        {
+            this->m_parent = std::move(p_parent);
+            this->bind_parents();
+        }
+
         /// Prepares constitutive calculations for one device.
         ///
         /// @param[in] p_device Target calculation device.
         /// @return Material snapshot shared by elements on this device.
-        std::shared_ptr<const MaterialsBaseRuntime> build_runtimes(torch::Device p_device = torch::kCPU)
-        {
-            RuntimeBuild build;
-            auto runtime = this->build_runtimes(resolve_device(p_device), build);
-            build.commit();
-            return runtime;
-        }
+        virtual std::shared_ptr<const MaterialsBaseRuntime> build_runtimes(torch::Device p_device = torch::kCPU) = 0;
 
-        /// Shares one constitutive snapshot across the current device tree.
-        ///
-        /// @param[in] p_device Concrete calculation device.
-        /// @param[in,out] p_build Current hierarchy preparation.
-        /// @return Material calculation shared by all referring elements.
-        virtual std::shared_ptr<const MaterialsBaseRuntime> build_runtimes(torch::Device p_device, RuntimeBuild &p_build) = 0;
+    private:
+        std::weak_ptr<const BaseElement> m_parent; ///< Direct model owner.
     };
 
-    /// Common update operation for material models with device-local constitutive runtimes.
-    /// @tparam D Material definition.
-    /// @tparam P Tensor-valued material parameters.
-    /// @tparam R Constitutive runtime.
-    template <class D, class P, class R>
-    class TypedMaterial : public TypedComponent<D, P, R, MaterialsBase>
-    {
-    public:
-        using TypedComponent<D, P, R, MaterialsBase>::TypedComponent;
-
-        using MaterialsBase::build_runtimes;
-
-        /// Prepares the material once in this device tree.
-        ///
-        /// @param[in] p_device Concrete calculation device.
-        /// @param[in,out] p_build Current hierarchy preparation.
-        /// @return Shared constitutive calculation.
-        std::shared_ptr<const MaterialsBaseRuntime> build_runtimes(torch::Device p_device, RuntimeBuild &p_build) final
-        {
-            if (auto runtime = this->_built_runtime(p_device, p_build))
-            {
-                return runtime;
-            }
-            return this->_link_runtime(p_build, std::make_shared<R>(this->_get_parameters(), p_device));
-        }
-    };
 }  // namespace torchfea

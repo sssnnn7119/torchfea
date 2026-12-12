@@ -6,6 +6,42 @@
 
 namespace torchfea
 {
+    namespace
+    {
+        /// Original local node rows for faces with 3 nodes.
+        constexpr std::array<std::array<int64_t, 3>, 4> face_nodes{
+            {{0, 2, 1}, {0, 1, 3}, {1, 2, 3}, {0, 3, 2}}};
+    }  // namespace
+
+    std::shared_ptr<BaseElement> C3D4Definition::create_component() const
+    {
+        auto definition = this->weak_from_this().lock();
+        if (!definition)
+        {
+            definition = std::make_shared<C3D4Definition>(*this);
+        }
+        return std::shared_ptr<C3D4>(new C3D4(std::move(definition)));
+    }
+
+    constinit const std::array<std::span<const int64_t>, C3D4::m_num_surfaces> C3D4::m_surface_nodes{
+        face_nodes[0], face_nodes[1], face_nodes[2],
+        face_nodes[3]};
+
+    C3D4Runtime &C3D4::get_runtime(torch::Device p_device)
+    {
+        return *this->m_runtimes.at(resolve_device(p_device));
+    }
+
+    const C3D4Runtime &C3D4::get_runtime(torch::Device p_device) const
+    {
+        return *this->m_runtimes.at(resolve_device(p_device));
+    }
+
+    std::shared_ptr<const C3D4Runtime> C3D4::get_shared_runtime(torch::Device p_device) const
+    {
+        return this->m_runtimes.at(resolve_device(p_device));
+    }
+
     const SolidQuadrature &C3D4::quadrature() const
     {
         /// Original row-major shape polynomial coefficients [node,term].
@@ -23,14 +59,11 @@ namespace torchfea
         static const SolidQuadrature rule = make_rule(derivatives, m_num_nodes_per_elem, weights);
         return rule;
     }
-    std::span<const std::span<const int64_t>> C3D4::get_surface_nodes() const
+
+    void C3D4::set_parameters(const ComponentParameters &p_parameters)
     {
-        /// Original local node rows for faces with 3 nodes.
-        static constexpr std::array<std::array<int64_t, 3>, 4> face_nodes{
-            {{0, 2, 1}, {0, 1, 3}, {1, 2, 3}, {0, 3, 2}}};
-        /// Read-only views in the original Abaqus face order.
-        static constexpr std::array<std::span<const int64_t>, 4> surface_nodes{face_nodes[0], face_nodes[1],
-                                                                               face_nodes[2], face_nodes[3]};
-        return surface_nodes;
+        const auto *parameters = dynamic_cast<const Parameters *>(&p_parameters);
+        TORCH_CHECK(parameters, "Expected C3D4Parameters.");
+        this->set_parameters(*parameters);
     }
 }  // namespace torchfea

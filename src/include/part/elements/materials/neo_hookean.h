@@ -4,18 +4,21 @@
 
 #include <memory>
 #include <optional>
+#include <unordered_map>
 #include <utility>
 
 namespace torchfea
 {
-    /// Definition of the compressible isochoric Neo-Hookean material.
-    struct NeoHookeanDefinition final : ComponentDefinition
-    {
-    };
+    class NeoHookean;
 
     /// Differentiable shear and bulk moduli in the model's stress units.
-    struct NeoHookeanParameters final : ComponentParameters
+    struct NeoHookeanParameters final : MaterialParameters
     {
+        using Model = NeoHookean; ///< Model accepting these inputs.
+
+        torch::Tensor m_mu;     ///< Shear modulus, scalar or [element,quadrature]-broadcastable.
+        torch::Tensor m_kappa;  ///< Bulk modulus, scalar or [element,quadrature]-broadcastable.
+
         /// Copies the moduli into independent CPU parameter storage, retaining their graphs.
         ///
         /// @param[in] p_mu Positive shear modulus, scalar or broadcastable to [element,quadrature].
@@ -25,6 +28,27 @@ namespace torchfea
         {
         }
 
+        /// @param[in] p_source Parameter fields to copy into independent storage.
+        NeoHookeanParameters(const NeoHookeanParameters &p_source)
+            : NeoHookeanParameters(p_source.m_mu, p_source.m_kappa)
+        {
+        }
+
+        NeoHookeanParameters(NeoHookeanParameters &&) noexcept = default;
+
+        NeoHookeanParameters &operator=(NeoHookeanParameters &&) noexcept = default;
+
+        NeoHookeanParameters &operator=(const NeoHookeanParameters &p_source)
+        {
+            return *this = p_source.clone();
+        }
+
+        /// @return Independent initial values with no autograd history.
+        NeoHookeanParameters detached() const
+        {
+            return NeoHookeanParameters(_detach_tensor(this->m_mu), _detach_tensor(this->m_kappa));
+        }
+
         /// Copies both parameter fields into independent graph-connected storage.
         ///
         /// @return Independent shear and bulk modulus tensors.
@@ -32,15 +56,28 @@ namespace torchfea
         {
             return NeoHookeanParameters(this->m_mu, this->m_kappa);
         }
+    };
 
-        torch::Tensor m_mu;     ///< Shear modulus, scalar or [element,quadrature]-broadcastable.
-        torch::Tensor m_kappa;  ///< Bulk modulus, scalar or [element,quadrature]-broadcastable.
+    /// Constitutive law and its initial tensor parameters.
+    struct NeoHookeanDefinition final : MaterialDefinition, std::enable_shared_from_this<NeoHookeanDefinition>
+    {
+        using Model = NeoHookean; ///< Model created by this definition.
+
+        NeoHookeanParameters m_parameters; ///< Initial material constants.
+
+        /// @param[in] p_parameters Initial constitutive inputs.
+        explicit NeoHookeanDefinition(NeoHookeanParameters p_parameters) : m_parameters(std::move(p_parameters)) {}
+
+        /// @return Model retaining this definition or a copy of a standalone definition.
+        std::shared_ptr<MaterialsBase> create_component() const override;
     };
 
     /// Prepared Neo-Hookean energy, first Piola stress and consistent tangent calculations.
     class NeoHookeanRuntime final : public MaterialsBaseRuntime
     {
     public:
+        using Model = NeoHookean; ///< Model preparing this snapshot.
+
         torch::Tensor m_mu;     ///< Independent prepared shear modulus retaining its input graph.
         torch::Tensor m_kappa;  ///< Independent prepared bulk modulus retaining its input graph.
 
@@ -66,10 +103,60 @@ namespace torchfea
     };
 
     /// Model inputs for the original compressible Neo-Hookean constitutive law.
-    class NeoHookean final
-        : public TypedMaterial<NeoHookeanDefinition, NeoHookeanParameters, NeoHookeanRuntime>
+    class NeoHookean final : public MaterialsBase
     {
     public:
-        using TypedMaterial::TypedMaterial;
+        using Model = NeoHookean; ///< Concrete model.
+        using Definition = NeoHookeanDefinition; ///< Persistent inputs.
+        using Parameters = NeoHookeanParameters; ///< Working inputs.
+        using Runtime = NeoHookeanRuntime; ///< Prepared snapshot.
+
+        /// @return Borrowed persistent inputs retained by the model.
+        const Definition &get_definition() const override { return *this->m_definiition; }
+
+        /// @return Independent working inputs retaining autograd history.
+        Parameters get_parameters() const { return this->m_parameters.clone(); }
+
+        /// @param[in] p_parameters Working inputs copied with their autograd history.
+        void set_parameters(const Parameters &p_parameters) { this->m_parameters = p_parameters.clone(); }
+
+        /// @param[in] p_device Prepared calculation device.
+        /// @return Mutable concrete snapshot.
+        Runtime &get_runtime(torch::Device p_device = torch::kCPU) override;
+
+        /// @param[in] p_device Prepared calculation device.
+        /// @return Read-only concrete snapshot.
+        const Runtime &get_runtime(torch::Device p_device = torch::kCPU) const override;
+
+        /// @param[in] p_device Prepared calculation device.
+        /// @return Shared snapshot retained across subsequent builds.
+        std::shared_ptr<const Runtime> get_shared_runtime(torch::Device p_device = torch::kCPU) const;
+
+        /// Releases the prepared snapshots of this model.
+        void clear_runtimes() override { this->m_runtimes.clear(); }
+
+        /// @param[in] p_device Calculation device for the material inputs.
+        /// @return Prepared constitutive runtime shared with the owning element.
+        std::shared_ptr<const MaterialsBaseRuntime> build_runtimes(torch::Device p_device = torch::kCPU) override
+        {
+            const auto runtime = std::make_shared<Runtime>(this->m_parameters, resolve_device(p_device));
+            this->m_runtimes.insert_or_assign(runtime->get_device(), runtime);
+            return runtime;
+        }
+
+    private:
+        std::shared_ptr<const NeoHookeanDefinition> m_definiition; ///< Retained topology.
+        NeoHookeanParameters m_parameters; ///< Independent working inputs.
+        std::unordered_map<torch::Device, std::shared_ptr<NeoHookeanRuntime>> m_runtimes; ///< Snapshots by device.
+
+        /// @param[in] p_definition Immutable inputs retained by the factory.
+        explicit NeoHookean(std::shared_ptr<const NeoHookeanDefinition> p_definition)
+            : m_definiition(std::move(p_definition)),
+              m_parameters(this->m_definiition->m_parameters.detached()) {}
+
+        /// @param[in] p_parameters Inputs supplied through a component reference.
+        void set_parameters(const ComponentParameters &p_parameters) override;
+
+        friend struct NeoHookeanDefinition;
     };
 }  // namespace torchfea

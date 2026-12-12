@@ -4,13 +4,35 @@
 
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <utility>
 
 namespace torchfea
 {
-    /// Rigid attachment of instance nodes to one reference point.
-    struct CoupleDefinition final : ConstraintDefinition
+    class Couple;
+
+    /// Continuous inputs of Couple, currently empty.
+    struct CoupleParameters final : ConstraintParameters
     {
+        using Model = Couple; ///< Model accepting these inputs.
+
+        /// @return Independent working parameters.
+        CoupleParameters clone() const { return *this; }
+
+        /// @return Independent initial parameters.
+        CoupleParameters detached() const { return *this; }
+    };
+
+    /// Rigid attachment of instance nodes to one reference point.
+    struct CoupleDefinition final : ConstraintDefinition, std::enable_shared_from_this<CoupleDefinition>
+    {
+        using Model = Couple; ///< Model created by this definition.
+
+        std::string m_instance;  ///< Dependent instance.
+        std::string m_set;       ///< Dependent node set.
+        std::string m_rp;        ///< Driving reference point.
+        CoupleParameters m_parameters; ///< Initial component inputs.
+
         /// Defines a finite-rotation rigid attachment to a reference point.
         ///
         /// @param[in] p_instance Registered instance name.
@@ -20,20 +42,17 @@ namespace torchfea
             : m_instance(std::move(p_instance)), m_set(std::move(p_set)), m_rp(std::move(p_rp))
         {
         }
-        std::string m_instance;  ///< Dependent instance.
-        std::string m_set;       ///< Dependent node set.
-        std::string m_rp;        ///< Driving reference point.
-        /// Constructs the CPU model for this assembly definition.
-        ///
-        /// @param[in] p_parameters Input parameters for the concrete model.
-        /// @return Model owned by the assembly across device preparations.
-        std::unique_ptr<BaseConstraint> create_component(const ComponentParameters &p_parameters) const override;
+
+        /// @return Model retaining this definition or a copy of a standalone definition.
+        std::shared_ptr<BaseConstraint> create_component() const override;
     };
 
     /// Standalone finite-rotation rigid kinematics and consistent residual and tangent mappings.
     class CoupleRuntime final : public BaseConstraintRuntime
     {
     public:
+        using Model = Couple; ///< Model preparing this snapshot.
+
         torch::Tensor m_offsets;  ///< Reference offsets from the master [node,3].
         torch::Tensor m_nodes;    ///< Full dependent coordinate indices [node,3].
         torch::Tensor m_rp;       ///< Master indices [6].
@@ -43,7 +62,7 @@ namespace torchfea
         /// @param[in] p_definition Instance node selection and driving reference point.
         /// @param[in] p_runtime Assembly providing placed nodes, reference position and coordinate ranges.
         /// @param[in] p_parameters Empty input record for this definition.
-        CoupleRuntime(const CoupleDefinition &p_definition, const EmptyParameters &p_parameters, const AssemblyRuntime &p_runtime);
+        CoupleRuntime(const CoupleDefinition &p_definition, const CoupleParameters &p_parameters, const AssemblyRuntime &p_runtime);
 
         /// Provides the full-coordinate indices read by the kinematic relation.
         ///
@@ -77,10 +96,62 @@ namespace torchfea
     };
 
     /// Rigid-coupling model inputs preparing standalone kinematic calculations.
-    class Couple final
-        : public TypedAssemblyComponent<CoupleDefinition, EmptyParameters, CoupleRuntime, BaseConstraint>
+    class Couple final : public BaseConstraint
     {
     public:
-        using TypedAssemblyComponent::TypedAssemblyComponent;
+        using Model = Couple; ///< Concrete model.
+        using Definition = CoupleDefinition; ///< Persistent inputs.
+        using Parameters = CoupleParameters; ///< Working inputs.
+        using Runtime = CoupleRuntime; ///< Prepared snapshot.
+
+        /// @return Borrowed persistent inputs retained by the model.
+        const Definition &get_definition() const override { return *this->m_definiition; }
+
+        /// @return Independent working inputs retaining autograd history.
+        Parameters get_parameters() const { return this->m_parameters.clone(); }
+
+        /// @param[in] p_parameters Working inputs copied with their autograd history.
+        void set_parameters(const Parameters &p_parameters) { this->m_parameters = p_parameters.clone(); }
+
+        /// @param[in] p_device Prepared calculation device.
+        /// @return Mutable concrete snapshot.
+        Runtime &get_runtime(torch::Device p_device = torch::kCPU) override;
+
+        /// @param[in] p_device Prepared calculation device.
+        /// @return Read-only concrete snapshot.
+        const Runtime &get_runtime(torch::Device p_device = torch::kCPU) const override;
+
+        /// @param[in] p_device Prepared calculation device.
+        /// @return Shared snapshot retained across subsequent builds.
+        std::shared_ptr<const Runtime> get_shared_runtime(torch::Device p_device = torch::kCPU) const;
+
+        /// Releases the prepared snapshots of this model.
+        void clear_runtimes() override { this->m_runtimes.clear(); }
+
+        /// Builds and registers this component on the assembly device.
+        /// @param[in] p_runtime Assembly snapshot resolving the component's targets.
+        /// @return Snapshot shared with the assembly.
+        std::shared_ptr<BaseConstraintRuntime> build_runtimes(const AssemblyRuntime &p_runtime) override
+        {
+            const auto runtime = std::make_shared<Runtime>(
+                this->get_definition(), this->m_parameters, p_runtime);
+            this->m_runtimes.insert_or_assign(runtime->get_device(), runtime);
+            return runtime;
+        }
+
+    private:
+        std::shared_ptr<const CoupleDefinition> m_definiition; ///< Retained topology.
+        CoupleParameters m_parameters; ///< Independent working inputs.
+        std::unordered_map<torch::Device, std::shared_ptr<CoupleRuntime>> m_runtimes; ///< Snapshots by device.
+
+        /// @param[in] p_definition Immutable inputs retained by the factory.
+        explicit Couple(std::shared_ptr<const CoupleDefinition> p_definition)
+            : m_definiition(std::move(p_definition)),
+              m_parameters(this->m_definiition->m_parameters.detached()) {}
+
+        /// @param[in] p_parameters Inputs supplied through a component reference.
+        void set_parameters(const ComponentParameters &p_parameters) override;
+
+        friend struct CoupleDefinition;
     };
 }  // namespace torchfea

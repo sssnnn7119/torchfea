@@ -6,33 +6,23 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
 namespace torchfea
 {
-    /// Selects an oriented surface of an instance.
-    struct PressureDefinition final : LoadDefinition
-    {
-        /// Selects an element-based surface for a pressure load.
-        ///
-        /// @param[in] p_instance_name Registered instance.
-        /// @param[in] p_surface_name Registered element-label groups and Abaqus face numbers.
-        PressureDefinition(std::string p_instance_name, std::string p_surface_name)
-            : m_instance_name(std::move(p_instance_name)), m_surface_name(std::move(p_surface_name))
-        {
-        }
-        std::string m_instance_name;  ///< Target instance.
-        std::string m_surface_name;   ///< Face set on its part.
-        /// Constructs the CPU model for this assembly definition.
-        ///
-        /// @return Model owned by the assembly across device preparations.
-        std::unique_ptr<BaseLoad> create_component() const override;
-    };
+    class Pressure;
+
+    struct PressureParameters;
 
     /// Uniform follower pressure.
     struct PressureParameters final : LoadParameters
     {
+        using Model = Pressure; ///< Model accepting these inputs.
+
+        torch::Tensor m_pressure;  ///< Positive inward pressure.
+
         /// Copies the optional pressure magnitude into isolated storage.
         ///
         /// @param[in] p_pressure Scalar pressure tensor.
@@ -48,32 +38,43 @@ namespace torchfea
         {
             return PressureParameters(this->m_pressure);
         }
-        torch::Tensor m_pressure;  ///< Positive inward pressure.
+    };
+
+    /// Selects an oriented surface of an instance.
+    struct PressureDefinition final : LoadDefinition, std::enable_shared_from_this<PressureDefinition>
+    {
+        using Model = Pressure; ///< Model created by this definition.
+
+        std::string m_instance_name;  ///< Target instance.
+        std::string m_surface_name;   ///< Face set on its part.
+
+        /// Selects an element-based surface for a pressure load.
+        ///
+        /// @param[in] p_instance_name Registered instance.
+        /// @param[in] p_surface_name Registered element-label groups and Abaqus face numbers.
+        PressureDefinition(std::string p_instance_name, std::string p_surface_name)
+            : m_instance_name(std::move(p_instance_name)), m_surface_name(std::move(p_surface_name))
+        {
+        }
+
+        using LoadDefinition::create_component;
+
+        /// @return Model retaining this definition or a copy of a standalone definition.
+        std::shared_ptr<BaseLoad> create_component() const override;
     };
 
     /// Standalone follower-pressure calculations with shared reference surfaces and independent load state.
     class PressureRuntime final : public BaseLoadRuntime
     {
     public:
+        using Model = Pressure; ///< Model preparing this snapshot.
+
         std::vector<std::shared_ptr<const SurfaceRuntime>>
-            m_surfaces_runtimes;                   ///< Part-owned reference surface calculations.
+            m_surfaces_runtime;                   ///< Part-owned reference surface calculations.
         torch::Tensor m_rotation_matrix;  ///< Instance reference rotation [3,3], retaining placement graphs.
         torch::Tensor m_translation;      ///< Instance reference translation [3], retaining placement graphs.
         int64_t m_offset = 0;             ///< Instance start in the full displacement vector.
         torch::Tensor m_pressure;  ///< Independent float64 scalar pressure on the runtime device, with graph.
-
-        /// Shares placement and surface data while isolating pressure updates.
-        ///
-        /// @return Worker-owned pressure runtime.
-        std::unique_ptr<BaseLoadRuntime> create_worker_runtime() const override
-        {
-            return std::make_unique<PressureRuntime>(*this);
-        }
-
-        /// Copies the current pressure into prepared runtime storage without changing model parameters.
-        ///
-        /// @param[in] p_parameters Scalar floating pressure inputs; prepare geometry before applying them.
-        void set_work_condition(const LoadParameters &p_parameters) override;
 
         /// Prepares standalone pressure geometry and optional initial pressure inputs.
         ///
@@ -87,6 +88,19 @@ namespace torchfea
         ///
         /// @return Read-only T3, T6, Q4 or Q8 blocks; empty before the first successful update.
         std::vector<std::shared_ptr<const SurfaceRuntime>> get_surfaces() const;
+
+        /// Shares placement and surface data while isolating pressure updates.
+        ///
+        /// @return Worker-owned pressure runtime.
+        std::unique_ptr<BaseLoadRuntime> create_worker_runtime() const override
+        {
+            return std::make_unique<PressureRuntime>(*this);
+        }
+
+        /// Copies the current pressure into prepared runtime storage without changing model parameters.
+        ///
+        /// @param[in] p_parameters Scalar floating pressure inputs; prepare geometry before applying them.
+        void set_work_condition(const LoadParameters &p_parameters) override;
 
         /// Updates the independent-coordinate requirements of this component.
         ///
@@ -138,10 +152,61 @@ namespace torchfea
     };
 
     /// Pressure model inputs preparing standalone oriented-surface calculations.
-    class Pressure final
-        : public TypedAssemblyComponent<PressureDefinition, PressureParameters, PressureRuntime, BaseLoad>
+    class Pressure final : public BaseLoad
     {
     public:
-        using TypedAssemblyComponent::TypedAssemblyComponent;
+        using Model = Pressure; ///< Concrete model.
+        using Definition = PressureDefinition; ///< Persistent inputs.
+        using Parameters = PressureParameters; ///< Working inputs.
+        using Runtime = PressureRuntime; ///< Prepared snapshot.
+
+        /// @return Borrowed persistent inputs retained by the model.
+        const Definition &get_definition() const override { return *this->m_definiition; }
+
+        /// @return Independent working inputs retaining autograd history.
+        Parameters get_parameters() const { return this->m_parameters.clone(); }
+
+        /// @param[in] p_parameters Working inputs copied with their autograd history.
+        void set_parameters(const Parameters &p_parameters) { this->m_parameters = p_parameters.clone(); }
+
+        /// @param[in] p_device Prepared calculation device.
+        /// @return Mutable concrete snapshot.
+        Runtime &get_runtime(torch::Device p_device = torch::kCPU) override;
+
+        /// @param[in] p_device Prepared calculation device.
+        /// @return Read-only concrete snapshot.
+        const Runtime &get_runtime(torch::Device p_device = torch::kCPU) const override;
+
+        /// @param[in] p_device Prepared calculation device.
+        /// @return Shared snapshot retained across subsequent builds.
+        std::shared_ptr<const Runtime> get_shared_runtime(torch::Device p_device = torch::kCPU) const;
+
+        /// Releases the prepared snapshots of this model.
+        void clear_runtimes() override { this->m_runtimes.clear(); }
+
+        /// Builds and registers this component on the assembly device.
+        /// @param[in] p_runtime Assembly snapshot resolving the component's targets.
+        /// @return Snapshot shared with the assembly.
+        std::shared_ptr<BaseLoadRuntime> build_runtimes(const AssemblyRuntime &p_runtime) override
+        {
+            const auto runtime = std::make_shared<Runtime>(
+                this->get_definition(), this->m_parameters, p_runtime);
+            this->m_runtimes.insert_or_assign(runtime->get_device(), runtime);
+            return runtime;
+        }
+
+    private:
+        std::shared_ptr<const PressureDefinition> m_definiition; ///< Retained topology.
+        PressureParameters m_parameters; ///< Independent working inputs.
+        std::unordered_map<torch::Device, std::shared_ptr<PressureRuntime>> m_runtimes; ///< Snapshots by device.
+
+        /// @param[in] p_definition Immutable inputs retained by the factory.
+        explicit Pressure(std::shared_ptr<const PressureDefinition> p_definition)
+            : m_definiition(std::move(p_definition)) {}
+
+        /// @param[in] p_parameters Inputs supplied through a component reference.
+        void set_parameters(const ComponentParameters &p_parameters) override;
+
+        friend struct PressureDefinition;
     };
 }  // namespace torchfea

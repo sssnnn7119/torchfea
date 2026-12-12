@@ -14,14 +14,15 @@ namespace torchfea
     /// Consistent force and tangent from the same component evaluation.
     struct ForceAndTangent
     {
+        ForceContribution m_force;  ///< Local contributions to full force.
+        torch::Tensor m_indices;    ///< Tangent COO coordinates [2,k].
+        torch::Tensor m_values;     ///< Tangent coefficients [k].
+
         /// Expands entity displacement indices into dense local COO tangent coordinates.
         ///
         /// @param[in] p_dofs Full component indices [entity,local degree of freedom].
         /// @return COO coordinates for consecutive dense local tangent blocks.
         static torch::Tensor coo_indices(const torch::Tensor &p_dofs);
-        ForceContribution m_force;  ///< Local contributions to full force.
-        torch::Tensor m_indices;    ///< Tangent COO coordinates [2,k].
-        torch::Tensor m_values;     ///< Tangent coefficients [k].
     };
 
     /// Provides component contributions before boundary and constraint elimination.

@@ -11,9 +11,22 @@
 
 namespace torchfea
 {
-    /// Derived face-node topology extracted from the part's Abaqus surface selections.
-    struct SurfaceDefinition final : ComponentDefinition
+    class BaseSurface;
+
+    /// Continuous inputs accepted by the BaseSurface family.
+    struct SurfaceParameters : EmptyParameters
     {
+        using Model = BaseSurface; ///< Model interface using these inputs.
+    };
+
+    /// Derived face-node topology extracted from the part's Abaqus surface selections.
+    struct SurfaceDefinition : ComponentDefinition
+    {
+        using Model = BaseSurface; ///< Model interface created by this definition.
+        using Parent = Part; ///< Direct model owner.
+
+        std::vector<std::vector<int64_t>> m_elems;  ///< Extracted part-local face-node rows.
+
         /// Stores the extracted node rows in the original interpolation order.
         ///
         /// @param[in] p_elems Zero-based part-local connectivity, one equally sized row per face.
@@ -21,7 +34,8 @@ namespace torchfea
         {
         }
 
-        std::vector<std::vector<int64_t>> m_elems;  ///< Extracted part-local face-node rows.
+        /// @return Model selected by this definition in a heterogeneous collection.
+        virtual std::shared_ptr<BaseSurface> create_component() const = 0;
     };
 
     /// Original interpolation and quadrature for one T3, T6, Q4 or Q8 face type.
@@ -35,6 +49,8 @@ namespace torchfea
     class SurfaceRuntime : public Runtime
     {
     public:
+        using Model = BaseSurface; ///< Model interface preparing this runtime.
+
         std::vector<std::vector<int64_t>> m_elems;  ///< Independent original part-local face topology.
         torch::Tensor m_connectivity;               ///< Part-local node rows [face,node], int64.
         torch::Tensor m_nodes;            ///< Part-reference face nodes [face,node,xyz], float64 with graph.
@@ -57,34 +73,51 @@ namespace torchfea
     };
 
     /// Base of the original T3, T6, Q4 and Q8 surface interpolation types.
-    class BaseSurface : public TypedComponent<SurfaceDefinition, EmptyParameters, SurfaceRuntime>
+    class BaseSurface : public Component, public std::enable_shared_from_this<BaseSurface>
     {
     public:
-        using TypedComponent::TypedComponent;
+        using Model = BaseSurface; ///< Heterogeneous model interface.
+        using Definition = SurfaceDefinition; ///< Family topology.
+        using Parameters = SurfaceParameters; ///< Family inputs.
+        using Runtime = SurfaceRuntime; ///< Family runtime.
+
+        virtual ~BaseSurface() = default;
+
+        /// @return Direct owner of this model.
+        std::weak_ptr<const Part> get_parent() const noexcept { return this->m_parent; }
+
+        /// @param[in] p_parent Direct owner in the completed model tree.
+        void bind_parent(std::weak_ptr<const Part> p_parent)
+        {
+            this->m_parent = std::move(p_parent);
+            this->bind_parents();
+        }
+
+        /// @return Immutable definition retained by this model.
+        virtual const SurfaceDefinition &get_definition() const override = 0;
+
+        /// @param[in] p_device Prepared calculation device.
+        /// @return Mutable snapshot borrowed until the next build on this device.
+        virtual SurfaceRuntime &get_runtime(torch::Device p_device = torch::kCPU) override = 0;
+
+        /// @param[in] p_device Prepared calculation device.
+        /// @return Read-only snapshot borrowed until the next build on this device.
+        virtual const SurfaceRuntime &get_runtime(torch::Device p_device = torch::kCPU) const override = 0;
+
+        /// @param[in] p_device Prepared calculation device.
+        /// @return Shared geometry retained across subsequent builds.
+        virtual std::shared_ptr<const SurfaceRuntime> get_shared_runtime(torch::Device p_device = torch::kCPU) const = 0;
 
         /// Provides this surface type's original shape functions and integration rule.
         ///
         /// @return Shared read-only CPU float64 shape data and natural weights.
         virtual const SurfaceQuadrature &quadrature() const = 0;
 
-        /// Prepares standalone face integration geometry.
-        ///
-        /// @param[in] p_nodes Part-reference coordinates on the target device.
-        /// @return Shared face integration geometry.
-        std::shared_ptr<const SurfaceRuntime> build_runtimes(const torch::Tensor &p_nodes)
-        {
-            RuntimeBuild build;
-            auto runtime = this->build_runtimes(p_nodes, build);
-            build.commit();
-            return runtime;
-        }
-
         /// Refreshes this block's reference geometry in part-local coordinates.
         ///
         /// @param[in] p_nodes Part-reference coordinates [node,3]; caches retain the geometry graph.
-        /// @param[in,out] p_build Current hierarchy preparation.
         /// @return Shared face integration geometry.
-        std::shared_ptr<const SurfaceRuntime> build_runtimes(const torch::Tensor &p_nodes, RuntimeBuild &p_build);
+        virtual std::shared_ptr<const SurfaceRuntime> build_runtimes(const torch::Tensor &p_nodes) = 0;
 
     protected:
         /// Evaluates the original surface shape values and derivatives at fixed natural integration points.
@@ -140,5 +173,9 @@ namespace torchfea
         /// @return Independently stored CPU float64 shape values, derivatives and weights.
         static SurfaceQuadrature make_rule(std::span<const double> p_shape, int64_t p_node_count,
                                            std::span<const double> p_weights);
+
+    private:
+        std::weak_ptr<const Part> m_parent; ///< Direct model owner.
     };
+
 }  // namespace torchfea

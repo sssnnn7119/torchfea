@@ -42,39 +42,29 @@ namespace torchfea::inp
         }
     }  // namespace
 
-    std::string RecordList::to_text() const
+    void InpRecord::bind_source(const std::string &p_header, const std::vector<std::string> &p_data)
     {
-        std::string result;
-        for (const auto &record : this->m_records)
+        this->m_source_header = p_header;
+        this->m_source_data = p_data;
+        this->m_original_render = this->_render();
+    }
+
+    std::string InpRecord::to_text() const
+    {
+        const auto rendered = this->_render();
+        if (!this->m_source_header.empty() && rendered == this->m_original_render)
         {
-            if (!record)
+            return this->m_source_header + text::join(this->m_source_data, "");
+        }
+        std::string comments;
+        for (const auto &line : this->m_source_data)
+        {
+            if (text::trim(line).starts_with("**"))
             {
-                throw std::invalid_argument("Expected an INP record.");
+                comments += line;
             }
-            result += record->to_text();
         }
-        return result;
-    }
-
-    NamedBlock::NamedBlock(std::string p_name, const std::string_view p_end_name)
-        : NamedRecord(std::move(p_name))
-    {
-        if (!p_end_name.empty())
-        {
-            const std::string word = "End " + std::string(p_end_name);
-            this->m_end = std::make_unique<RawRecord>(text::upper(word), "*" + word + "\n");
-        }
-    }
-
-    std::string NamedBlock::to_text() const
-    {
-        auto result = this->InpRecord::to_text();
-        result += this->m_content.to_text();
-        if (this->m_end)
-        {
-            result += this->m_end->to_text();
-        }
-        return result;
+        return rendered + comments;
     }
 
     std::string InpRecord::_render() const
@@ -127,33 +117,33 @@ namespace torchfea::inp
         return header;
     }
 
-    void InpRecord::bind_source(const std::string &p_header, const std::vector<std::string> &p_data)
+    std::string RecordList::to_text() const
     {
-        this->m_source_header = p_header;
-        this->m_source_data = p_data;
-        this->m_original_render = this->_render();
+        std::string result;
+        for (const auto &record : this->m_records)
+        {
+            if (!record)
+            {
+                throw std::invalid_argument("Expected an INP record.");
+            }
+            result += record->to_text();
+        }
+        return result;
     }
 
-    std::string InpRecord::to_text() const
-    {
-        const auto rendered = this->_render();
-        if (!this->m_source_header.empty() && rendered == this->m_original_render)
-        {
-            return this->m_source_header + text::join(this->m_source_data, "");
-        }
-        std::string comments;
-        for (const auto &line : this->m_source_data)
-        {
-            if (text::trim(line).starts_with("**"))
-            {
-                comments += line;
-            }
-        }
-        return rendered + comments;
-    }
     std::string RawRecord::to_text() const
     {
         return this->m_text;
+    }
+
+    std::vector<std::pair<std::string, std::optional<std::string>>> Nodes::get_header_values() const
+    {
+        std::vector<std::pair<std::string, std::optional<std::string>>> result;
+        if (this->m_node_set)
+        {
+            result.emplace_back("nset", this->m_node_set);
+        }
+        return result;
     }
 
     std::vector<std::string> Nodes::get_data_lines() const
@@ -167,6 +157,17 @@ namespace torchfea::inp
         {
             result.push_back(std::to_string(ids[i]) + ", " +
                              _numeric({rows[i].data(), static_cast<size_t>(coordinates.size(1))}));
+        }
+        return result;
+    }
+
+    std::vector<std::pair<std::string, std::optional<std::string>>> Elements::get_header_values() const
+    {
+        std::vector<std::pair<std::string, std::optional<std::string>>> result;
+        result.emplace_back("type", this->m_element_type);
+        if (this->m_element_set)
+        {
+            result.emplace_back("elset", this->m_element_set);
         }
         return result;
     }
@@ -191,6 +192,21 @@ namespace torchfea::inp
                 result.push_back(text::join({entries.begin() + start, entries.begin() + end}, ", ") +
                                  (end < entries.size() ? "," : ""));
             }
+        }
+        return result;
+    }
+
+    std::vector<std::pair<std::string, std::optional<std::string>>> LabelSet::get_header_values() const
+    {
+        std::vector<std::pair<std::string, std::optional<std::string>>> result{
+            {text::lower(std::string(this->get_keyword())), this->m_name}};
+        if (this->m_generate)
+        {
+            result.emplace_back("generate", std::nullopt);
+        }
+        if (this->m_instance)
+        {
+            result.emplace_back("instance", this->m_instance);
         }
         return result;
     }
@@ -246,6 +262,128 @@ namespace torchfea::inp
         return torch::tensor(std::vector<int64_t>(result.begin(), result.end()), torch::kLong);
     }
 
+    std::vector<std::pair<std::string, std::optional<std::string>>> Surface::get_header_values() const
+    {
+        std::vector<std::pair<std::string, std::optional<std::string>>> result;
+        result.emplace_back("type", this->m_surface_type);
+        result.emplace_back("name", this->m_name);
+        return result;
+    }
+
+    std::vector<std::string> Surface::get_data_lines() const
+    {
+        std::vector<std::string> result;
+        for (const auto &entry : this->m_entries)
+        {
+            result.push_back(entry.m_target + (entry.m_face.empty() ? "" : ", " + entry.m_face) +
+                             (entry.m_weight ? ", " + number(*entry.m_weight) : ""));
+        }
+        return result;
+    }
+
+    std::vector<std::pair<std::string, std::optional<std::string>>> SolidSection::get_header_values() const
+    {
+        std::vector<std::pair<std::string, std::optional<std::string>>> result;
+        result.emplace_back("elset", this->m_element_set);
+        result.emplace_back("material", this->m_material);
+        return result;
+    }
+
+    std::vector<std::string> SolidSection::get_data_lines() const
+    {
+        return {this->m_thickness ? number(*this->m_thickness) : ","};
+    }
+
+    std::vector<std::pair<std::string, std::optional<std::string>>> NamedRecord::get_header_values() const
+    {
+        std::vector<std::pair<std::string, std::optional<std::string>>> result;
+        result.emplace_back("name", this->m_name);
+        return result;
+    }
+
+    NamedBlock::NamedBlock(std::string p_name, const std::string_view p_end_name)
+        : NamedRecord(std::move(p_name))
+    {
+        if (!p_end_name.empty())
+        {
+            const std::string word = "End " + std::string(p_end_name);
+            this->m_end = std::make_unique<RawRecord>(text::upper(word), "*" + word + "\n");
+        }
+    }
+
+    std::string NamedBlock::to_text() const
+    {
+        auto result = this->InpRecord::to_text();
+        result += this->m_content.to_text();
+        if (this->m_end)
+        {
+            result += this->m_end->to_text();
+        }
+        return result;
+    }
+
+    std::vector<std::pair<std::string, std::optional<std::string>>> Step::get_header_values() const
+    {
+        return {{"name", this->m_name},
+                {"nlgeom", this->m_nlgeom ? "YES" : "NO"},
+                {"inc", std::to_string(this->m_maximum_increments)}};
+    }
+
+    std::vector<std::string> Elastic::get_data_lines() const
+    {
+        return {_numeric(std::array{this->m_young_modulus, this->m_poisson_ratio})};
+    }
+
+    std::vector<std::pair<std::string, std::optional<std::string>>> Hyperelastic::get_header_values() const
+    {
+        std::vector<std::pair<std::string, std::optional<std::string>>> result{
+            {text::lower(this->m_model), std::nullopt}};
+        const auto model = text::upper(this->m_model);
+        if (model == "OGDEN" || model == "POLYNOMIAL" || model == "REDUCED POLYNOMIAL")
+        {
+            result.emplace_back("n", std::to_string(this->m_order));
+        }
+        return result;
+    }
+
+    std::vector<std::string> Hyperelastic::get_data_lines() const
+    {
+        std::vector<std::string> result;
+        for (size_t i = 0; i < this->m_constants.size(); i += 8)
+        {
+            result.push_back(_numeric(
+                std::span(this->m_constants).subspan(i, std::min<size_t>(8, this->m_constants.size() - i))));
+        }
+        return result;
+    }
+
+    std::vector<std::string> Density::get_data_lines() const
+    {
+        return {number(this->m_value)};
+    }
+
+    std::vector<std::pair<std::string, std::optional<std::string>>> Instance::get_header_values() const
+    {
+        std::vector<std::pair<std::string, std::optional<std::string>>> result;
+        result.emplace_back("name", this->m_name);
+        result.emplace_back("part", this->m_part_name);
+        return result;
+    }
+
+    std::vector<std::string> Instance::get_data_lines() const
+    {
+        std::vector<std::string> rows;
+        if (this->m_translation || this->m_rotation)
+        {
+            rows.push_back(_numeric(this->m_translation.value_or(std::array<double, 3>{})));
+        }
+        if (this->m_rotation)
+        {
+            rows.push_back(_numeric(*this->m_rotation));
+        }
+        return rows;
+    }
+
     torch::Tensor Instance::get_transform_matrix() const
     {
         auto transform = torch::eye(4, torch::kDouble);
@@ -269,201 +407,19 @@ namespace torchfea::inp
         }
         return transform;
     }
-    std::vector<std::pair<std::string, std::optional<std::string>>> Nodes::get_header_values() const
+
+    std::vector<std::string> Static::get_data_lines() const
     {
-        std::vector<std::pair<std::string, std::optional<std::string>>> result;
-        if (this->m_node_set)
+        std::vector<double> values{this->m_initial_increment, this->m_time_period};
+        if (this->m_minimum_increment)
         {
-            result.emplace_back("nset", this->m_node_set);
+            values.push_back(*this->m_minimum_increment);
         }
-        return result;
-    }
-
-    std::vector<std::pair<std::string, std::optional<std::string>>> Elements::get_header_values() const
-    {
-        std::vector<std::pair<std::string, std::optional<std::string>>> result;
-        result.emplace_back("type", this->m_element_type);
-        if (this->m_element_set)
+        if (this->m_maximum_increment)
         {
-            result.emplace_back("elset", this->m_element_set);
+            values.push_back(*this->m_maximum_increment);
         }
-        return result;
-    }
-
-    std::vector<std::pair<std::string, std::optional<std::string>>> Surface::get_header_values() const
-    {
-        std::vector<std::pair<std::string, std::optional<std::string>>> result;
-        result.emplace_back("type", this->m_surface_type);
-        result.emplace_back("name", this->m_name);
-        return result;
-    }
-
-    std::vector<std::pair<std::string, std::optional<std::string>>> SolidSection::get_header_values() const
-    {
-        std::vector<std::pair<std::string, std::optional<std::string>>> result;
-        result.emplace_back("elset", this->m_element_set);
-        result.emplace_back("material", this->m_material);
-        return result;
-    }
-
-    std::vector<std::pair<std::string, std::optional<std::string>>> NamedRecord::get_header_values() const
-    {
-        std::vector<std::pair<std::string, std::optional<std::string>>> result;
-        result.emplace_back("name", this->m_name);
-        return result;
-    }
-
-    std::vector<std::pair<std::string, std::optional<std::string>>> Instance::get_header_values() const
-    {
-        std::vector<std::pair<std::string, std::optional<std::string>>> result;
-        result.emplace_back("name", this->m_name);
-        result.emplace_back("part", this->m_part_name);
-        return result;
-    }
-
-    std::vector<std::pair<std::string, std::optional<std::string>>> Coupling::get_header_values() const
-    {
-        std::vector<std::pair<std::string, std::optional<std::string>>> result;
-        result.emplace_back("constraint name", this->m_name);
-        result.emplace_back("ref node", this->m_reference_node);
-        result.emplace_back("surface", this->m_surface);
-        return result;
-    }
-
-    std::vector<std::pair<std::string, std::optional<std::string>>> Spring::get_header_values() const
-    {
-        std::vector<std::pair<std::string, std::optional<std::string>>> result;
-        result.emplace_back("elset", this->m_element_set);
-        return result;
-    }
-
-    std::vector<std::pair<std::string, std::optional<std::string>>>
-    ConnectorSection::get_header_values() const
-    {
-        std::vector<std::pair<std::string, std::optional<std::string>>> result;
-        result.emplace_back("elset", this->m_element_set);
-        return result;
-    }
-
-    std::vector<std::pair<std::string, std::optional<std::string>>> Orientation::get_header_values() const
-    {
-        std::vector<std::pair<std::string, std::optional<std::string>>> result;
-        result.emplace_back("name", this->m_name);
-        result.emplace_back("system", "RECTANGULAR");
-        return result;
-    }
-
-    std::vector<std::pair<std::string, std::optional<std::string>>> NodeOutput::get_header_values() const
-    {
-        std::vector<std::pair<std::string, std::optional<std::string>>> result;
-        if (this->m_node_set)
-        {
-            result.emplace_back("nset", this->m_node_set);
-        }
-        return result;
-    }
-
-    std::vector<std::pair<std::string, std::optional<std::string>>> ElementOutput::get_header_values() const
-    {
-        std::vector<std::pair<std::string, std::optional<std::string>>> result;
-        if (this->m_element_set)
-        {
-            result.emplace_back("elset", this->m_element_set);
-        }
-        return result;
-    }
-
-    std::vector<std::pair<std::string, std::optional<std::string>>> SurfaceBehavior::get_header_values() const
-    {
-        std::vector<std::pair<std::string, std::optional<std::string>>> result;
-        result.emplace_back("pressure-overclosure", this->m_pressure_overclosure);
-        return result;
-    }
-
-    std::vector<std::pair<std::string, std::optional<std::string>>> Step::get_header_values() const
-    {
-        return {{"name", this->m_name},
-                {"nlgeom", this->m_nlgeom ? "YES" : "NO"},
-                {"inc", std::to_string(this->m_maximum_increments)}};
-    }
-
-    std::vector<std::pair<std::string, std::optional<std::string>>> Hyperelastic::get_header_values() const
-    {
-        std::vector<std::pair<std::string, std::optional<std::string>>> result{
-            {text::lower(this->m_model), std::nullopt}};
-        const auto model = text::upper(this->m_model);
-        if (model == "OGDEN" || model == "POLYNOMIAL" || model == "REDUCED POLYNOMIAL")
-        {
-            result.emplace_back("n", std::to_string(this->m_order));
-        }
-        return result;
-    }
-
-    std::vector<std::pair<std::string, std::optional<std::string>>> Output::get_header_values() const
-    {
-        std::vector<std::pair<std::string, std::optional<std::string>>> result{
-            {text::lower(this->m_output_type), std::nullopt}};
-        if (this->m_frequency)
-        {
-            result.emplace_back("frequency", std::to_string(*this->m_frequency));
-        }
-        return result;
-    }
-
-    std::vector<std::pair<std::string, std::optional<std::string>>> LabelSet::get_header_values() const
-    {
-        std::vector<std::pair<std::string, std::optional<std::string>>> result{
-            {text::lower(std::string(this->get_keyword())), this->m_name}};
-        if (this->m_generate)
-        {
-            result.emplace_back("generate", std::nullopt);
-        }
-        if (this->m_instance)
-        {
-            result.emplace_back("instance", this->m_instance);
-        }
-        return result;
-    }
-
-    std::vector<std::string> SolidSection::get_data_lines() const
-    {
-        return {this->m_thickness ? number(*this->m_thickness) : ","};
-    }
-
-    std::vector<std::string> Density::get_data_lines() const
-    {
-        return {number(this->m_value)};
-    }
-
-    std::vector<std::string> Elastic::get_data_lines() const
-    {
-        return {_numeric(std::array{this->m_young_modulus, this->m_poisson_ratio})};
-    }
-
-    std::vector<std::string> Kinematic::get_data_lines() const
-    {
-        return {std::to_string(this->m_first_dof) + ", " + std::to_string(this->m_last_dof)};
-    }
-
-    std::vector<std::string> NodeOutput::get_data_lines() const
-    {
-        return {text::join(this->m_variables, ", ")};
-    }
-
-    std::vector<std::string> ElementOutput::get_data_lines() const
-    {
-        return {text::join(this->m_variables, ", ")};
-    }
-
-    std::vector<std::string> Surface::get_data_lines() const
-    {
-        std::vector<std::string> result;
-        for (const auto &entry : this->m_entries)
-        {
-            result.push_back(entry.m_target + (entry.m_face.empty() ? "" : ", " + entry.m_face) +
-                             (entry.m_weight ? ", " + number(*entry.m_weight) : ""));
-        }
-        return result;
+        return {_numeric(values)};
     }
 
     std::vector<std::string> Boundary::get_data_lines() const
@@ -497,6 +453,74 @@ namespace torchfea::inp
         return result;
     }
 
+    std::vector<std::pair<std::string, std::optional<std::string>>> Coupling::get_header_values() const
+    {
+        std::vector<std::pair<std::string, std::optional<std::string>>> result;
+        result.emplace_back("constraint name", this->m_name);
+        result.emplace_back("ref node", this->m_reference_node);
+        result.emplace_back("surface", this->m_surface);
+        return result;
+    }
+
+    std::vector<std::string> Kinematic::get_data_lines() const
+    {
+        return {std::to_string(this->m_first_dof) + ", " + std::to_string(this->m_last_dof)};
+    }
+
+    std::vector<std::pair<std::string, std::optional<std::string>>> Spring::get_header_values() const
+    {
+        std::vector<std::pair<std::string, std::optional<std::string>>> result;
+        result.emplace_back("elset", this->m_element_set);
+        return result;
+    }
+
+    std::vector<std::string> Spring::get_data_lines() const
+    {
+        std::string dofs = this->m_first_dof ? std::to_string(*this->m_first_dof) : "";
+        if (this->m_second_dof)
+        {
+            dofs += ", " + std::to_string(*this->m_second_dof);
+        }
+        return {dofs, number(this->m_stiffness)};
+    }
+
+    std::vector<std::pair<std::string, std::optional<std::string>>>
+    ConnectorSection::get_header_values() const
+    {
+        std::vector<std::pair<std::string, std::optional<std::string>>> result;
+        result.emplace_back("elset", this->m_element_set);
+        return result;
+    }
+
+    std::vector<std::string> ConnectorSection::get_data_lines() const
+    {
+        std::vector<std::string> result{this->m_connection_type};
+        if (this->m_first_orientation)
+        {
+            result.push_back(*this->m_first_orientation + ", " +
+                             ((!this->m_second_orientation || this->m_second_orientation->empty())
+                                  ? *this->m_first_orientation
+                                  : *this->m_second_orientation));
+        }
+        return result;
+    }
+
+    std::vector<std::pair<std::string, std::optional<std::string>>> Orientation::get_header_values() const
+    {
+        std::vector<std::pair<std::string, std::optional<std::string>>> result;
+        result.emplace_back("name", this->m_name);
+        result.emplace_back("system", "RECTANGULAR");
+        return result;
+    }
+
+    std::vector<std::string> Orientation::get_data_lines() const
+    {
+        std::vector<double> values(this->m_first_axis.begin(), this->m_first_axis.end());
+        values.insert(values.end(), this->m_second_axis.begin(), this->m_second_axis.end());
+        return {_numeric(values),
+                std::to_string(this->m_rotation_axis) + ", " + number(this->m_additional_angle)};
+    }
+
     std::vector<std::string> MultiPointConstraint::get_data_lines() const
     {
         std::vector<std::string> result;
@@ -505,6 +529,54 @@ namespace torchfea::inp
             result.push_back(value.m_constraint_type +
                              (value.m_nodes.empty() ? "" : ", " + text::join(value.m_nodes, ", ")));
         }
+        return result;
+    }
+
+    std::vector<std::pair<std::string, std::optional<std::string>>> Output::get_header_values() const
+    {
+        std::vector<std::pair<std::string, std::optional<std::string>>> result{
+            {text::lower(this->m_output_type), std::nullopt}};
+        if (this->m_frequency)
+        {
+            result.emplace_back("frequency", std::to_string(*this->m_frequency));
+        }
+        return result;
+    }
+
+    std::vector<std::pair<std::string, std::optional<std::string>>> NodeOutput::get_header_values() const
+    {
+        std::vector<std::pair<std::string, std::optional<std::string>>> result;
+        if (this->m_node_set)
+        {
+            result.emplace_back("nset", this->m_node_set);
+        }
+        return result;
+    }
+
+    std::vector<std::string> NodeOutput::get_data_lines() const
+    {
+        return {text::join(this->m_variables, ", ")};
+    }
+
+    std::vector<std::pair<std::string, std::optional<std::string>>> ElementOutput::get_header_values() const
+    {
+        std::vector<std::pair<std::string, std::optional<std::string>>> result;
+        if (this->m_element_set)
+        {
+            result.emplace_back("elset", this->m_element_set);
+        }
+        return result;
+    }
+
+    std::vector<std::string> ElementOutput::get_data_lines() const
+    {
+        return {text::join(this->m_variables, ", ")};
+    }
+
+    std::vector<std::pair<std::string, std::optional<std::string>>> SurfaceBehavior::get_header_values() const
+    {
+        std::vector<std::pair<std::string, std::optional<std::string>>> result;
+        result.emplace_back("pressure-overclosure", this->m_pressure_overclosure);
         return result;
     }
 
@@ -527,76 +599,6 @@ namespace torchfea::inp
                              value.m_interaction);
         }
         return result;
-    }
-
-    std::vector<std::string> Hyperelastic::get_data_lines() const
-    {
-        std::vector<std::string> result;
-        for (size_t i = 0; i < this->m_constants.size(); i += 8)
-        {
-            result.push_back(_numeric(
-                std::span(this->m_constants).subspan(i, std::min<size_t>(8, this->m_constants.size() - i))));
-        }
-        return result;
-    }
-
-    std::vector<std::string> Instance::get_data_lines() const
-    {
-        std::vector<std::string> rows;
-        if (this->m_translation || this->m_rotation)
-        {
-            rows.push_back(_numeric(this->m_translation.value_or(std::array<double, 3>{})));
-        }
-        if (this->m_rotation)
-        {
-            rows.push_back(_numeric(*this->m_rotation));
-        }
-        return rows;
-    }
-
-    std::vector<std::string> Static::get_data_lines() const
-    {
-        std::vector<double> values{this->m_initial_increment, this->m_time_period};
-        if (this->m_minimum_increment)
-        {
-            values.push_back(*this->m_minimum_increment);
-        }
-        if (this->m_maximum_increment)
-        {
-            values.push_back(*this->m_maximum_increment);
-        }
-        return {_numeric(values)};
-    }
-
-    std::vector<std::string> Spring::get_data_lines() const
-    {
-        std::string dofs = this->m_first_dof ? std::to_string(*this->m_first_dof) : "";
-        if (this->m_second_dof)
-        {
-            dofs += ", " + std::to_string(*this->m_second_dof);
-        }
-        return {dofs, number(this->m_stiffness)};
-    }
-
-    std::vector<std::string> ConnectorSection::get_data_lines() const
-    {
-        std::vector<std::string> result{this->m_connection_type};
-        if (this->m_first_orientation)
-        {
-            result.push_back(*this->m_first_orientation + ", " +
-                             ((!this->m_second_orientation || this->m_second_orientation->empty())
-                                  ? *this->m_first_orientation
-                                  : *this->m_second_orientation));
-        }
-        return result;
-    }
-
-    std::vector<std::string> Orientation::get_data_lines() const
-    {
-        std::vector<double> values(this->m_first_axis.begin(), this->m_first_axis.end());
-        values.insert(values.end(), this->m_second_axis.begin(), this->m_second_axis.end());
-        return {_numeric(values),
-                std::to_string(this->m_rotation_axis) + ", " + number(this->m_additional_angle)};
     }
 
 }  // namespace torchfea::inp

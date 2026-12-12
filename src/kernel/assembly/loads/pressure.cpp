@@ -1,4 +1,5 @@
 #include "assembly/loads/pressure.h"
+
 #include "assembly/assembly.h"
 
 #include <cstdint>
@@ -34,21 +35,23 @@ namespace torchfea
             return torch::stack({zero, -z, y, z, zero, -x, -y, x, zero}, 1).reshape({-1, 3, 3});
         }
     }  // namespace
-    std::unique_ptr<BaseLoad> PressureDefinition::create_component() const
+
+    std::shared_ptr<BaseLoad> PressureDefinition::create_component() const
     {
-        return std::make_unique<Pressure>(*this, PressureParameters{});
+        auto definition = this->weak_from_this().lock();
+        if (!definition)
+        {
+            definition = std::make_shared<PressureDefinition>(*this);
+        }
+        return std::shared_ptr<Pressure>(new Pressure(std::move(definition)));
     }
 
-    std::vector<std::shared_ptr<const SurfaceRuntime>> PressureRuntime::get_surfaces() const
-    {
-        return this->m_surfaces_runtimes;
-    }
     PressureRuntime::PressureRuntime(const PressureDefinition &p_definition,
                                  const PressureParameters &p_parameters, const AssemblyRuntime &p_runtime)
     {
         const auto &instance = p_runtime.get_instance(p_definition.m_instance_name);
         const auto rotation = instance.get_rotation_matrix();
-        this->m_surfaces_runtimes = instance.get_part_runtime()->m_surfaces_runtimes.at(p_definition.m_surface_name);
+        this->m_surfaces_runtime = instance.get_part_runtime()->m_surfaces_runtime.at(p_definition.m_surface_name);
         this->m_rotation_matrix = rotation;
         this->m_translation = instance.get_translation();
         this->m_offset = p_runtime.get_rgc_slice(p_definition.m_instance_name).first;
@@ -58,32 +61,31 @@ namespace torchfea
         }
         this->m_device = p_runtime.get_device();
     }
+
+    std::vector<std::shared_ptr<const SurfaceRuntime>> PressureRuntime::get_surfaces() const
+    {
+        return this->m_surfaces_runtime;
+    }
+
     void PressureRuntime::set_work_condition(const LoadParameters &p_parameters)
     {
         const auto *parameters = dynamic_cast<const PressureParameters *>(&p_parameters);
         TORCH_CHECK(parameters, "Pressure requires PressureParameters.");
         this->m_pressure = copy_pressure(parameters->m_pressure, this->m_rotation_matrix);
     }
+
     void PressureRuntime::set_required_DoFs(torch::Tensor &p_mask) const
     {
-        for (const auto &surface : this->m_surfaces_runtimes)
+        for (const auto &surface : this->m_surfaces_runtime)
         {
             p_mask.index_fill_(0, surface->m_indices.to(p_mask.device()).flatten() + this->m_offset, true);
         }
     }
-    torch::Tensor PressureRuntime::_positions(const SurfaceRuntime &p_surface,
-                                              const torch::Tensor &p_rgc) const
-    {
-        TORCH_CHECK(this->m_pressure.defined(), "Apply the pressure work condition before assembly.");
-        const auto &runtime = *this;
-        const auto reference =
-            p_surface.m_nodes.to(p_rgc).matmul(runtime.m_rotation_matrix.t()) + runtime.m_translation;
-        return reference + p_rgc.index({p_surface.m_indices.to(p_rgc.device()) + runtime.m_offset});
-    }
+
     torch::Tensor PressureRuntime::get_potential_energy(const torch::Tensor &p_rgc) const
     {
         auto volume = torch::zeros({}, p_rgc.options());
-        for (const auto &block : this->m_surfaces_runtimes)
+        for (const auto &block : this->m_surfaces_runtime)
         {
             const auto &surface = *block;
             const auto shape = surface.m_shape.to(p_rgc);
@@ -95,14 +97,50 @@ namespace torchfea
         }
         return -this->m_pressure.to(p_rgc) * volume;
     }
+
     ForceContribution PressureRuntime::get_force(const torch::Tensor &p_rgc) const
     {
         return this->_evaluate(p_rgc, false).m_force;
     }
+
     ForceAndTangent PressureRuntime::get_force_and_tangent(const torch::Tensor &p_rgc) const
     {
         return this->_evaluate(p_rgc, true);
     }
+
+    std::shared_ptr<const LoadParameters>
+    PressureRuntime::interpolate_parameters(const LoadParameters *p_start, const LoadParameters &p_target,
+                                            const double p_alpha) const
+    {
+        const auto *target = dynamic_cast<const PressureParameters *>(&p_target);
+        const auto *start = dynamic_cast<const PressureParameters *>(p_start);
+        TORCH_CHECK(target && (!p_start || start), "Pressure requires PressureParameters.");
+        /// Validates and copies one pressure magnitude into a scalar tensor.
+        ///
+        /// @param[in] p_values Pressure record with one floating magnitude.
+        /// @return Independent scalar copy retaining the pressure input graph.
+        const auto scalar = [](const PressureParameters &p_values)
+        {
+            TORCH_CHECK(p_values.m_pressure.defined() && p_values.m_pressure.is_floating_point() &&
+                            p_values.m_pressure.numel() == 1,
+                        "Expected one floating pressure magnitude.");
+            return p_values.m_pressure.clone().reshape({});
+        };
+        const auto end = scalar(*target);
+        const auto begin = start ? scalar(*start).to(end) : torch::zeros_like(end);
+        return std::make_shared<PressureParameters>(p_alpha == 1. ? end : torch::lerp(begin, end, p_alpha));
+    }
+
+    torch::Tensor PressureRuntime::_positions(const SurfaceRuntime &p_surface,
+                                              const torch::Tensor &p_rgc) const
+    {
+        TORCH_CHECK(this->m_pressure.defined(), "Apply the pressure work condition before assembly.");
+        const auto &runtime = *this;
+        const auto reference =
+            p_surface.m_nodes.to(p_rgc).matmul(runtime.m_rotation_matrix.t()) + runtime.m_translation;
+        return reference + p_rgc.index({p_surface.m_indices.to(p_rgc.device()) + runtime.m_offset});
+    }
+
     ForceAndTangent PressureRuntime::_evaluate(const torch::Tensor &p_rgc, const bool p_tangent) const
     {
         std::vector<torch::Tensor> indices;
@@ -111,7 +149,7 @@ namespace torchfea
         std::vector<torch::Tensor> tangents;
         TORCH_CHECK(this->m_pressure.defined(), "Apply the pressure work condition before assembly.");
         const auto pressure = this->m_pressure.to(p_rgc);
-        for (const auto &block : this->m_surfaces_runtimes)
+        for (const auto &block : this->m_surfaces_runtime)
         {
             const auto &surface = *block;
             const auto shape = surface.m_shape.to(p_rgc);
@@ -142,26 +180,26 @@ namespace torchfea
                 p_tangent ? torch::cat(tangent_indices, 1) : torch::empty({2, 0}, indices.front().options()),
                 p_tangent ? torch::cat(tangents) : p_rgc.slice(0, 0, 0)};
     }
-    std::shared_ptr<const LoadParameters>
-    PressureRuntime::interpolate_parameters(const LoadParameters *p_start, const LoadParameters &p_target,
-                                            const double p_alpha) const
+
+    PressureRuntime &Pressure::get_runtime(torch::Device p_device)
     {
-        const auto *target = dynamic_cast<const PressureParameters *>(&p_target);
-        const auto *start = dynamic_cast<const PressureParameters *>(p_start);
-        TORCH_CHECK(target && (!p_start || start), "Pressure requires PressureParameters.");
-        /// Validates and copies one pressure magnitude into a scalar tensor.
-        ///
-        /// @param[in] p_values Pressure record with one floating magnitude.
-        /// @return Independent scalar copy retaining the pressure input graph.
-        const auto scalar = [](const PressureParameters &p_values)
-        {
-            TORCH_CHECK(p_values.m_pressure.defined() && p_values.m_pressure.is_floating_point() &&
-                            p_values.m_pressure.numel() == 1,
-                        "Expected one floating pressure magnitude.");
-            return p_values.m_pressure.clone().reshape({});
-        };
-        const auto end = scalar(*target);
-        const auto begin = start ? scalar(*start).to(end) : torch::zeros_like(end);
-        return std::make_shared<PressureParameters>(p_alpha == 1. ? end : torch::lerp(begin, end, p_alpha));
+        return *this->m_runtimes.at(resolve_device(p_device));
+    }
+
+    const PressureRuntime &Pressure::get_runtime(torch::Device p_device) const
+    {
+        return *this->m_runtimes.at(resolve_device(p_device));
+    }
+
+    std::shared_ptr<const PressureRuntime> Pressure::get_shared_runtime(torch::Device p_device) const
+    {
+        return this->m_runtimes.at(resolve_device(p_device));
+    }
+
+    void Pressure::set_parameters(const ComponentParameters &p_parameters)
+    {
+        const auto *parameters = dynamic_cast<const Parameters *>(&p_parameters);
+        TORCH_CHECK(parameters, "Expected PressureParameters.");
+        this->set_parameters(*parameters);
     }
 }  // namespace torchfea

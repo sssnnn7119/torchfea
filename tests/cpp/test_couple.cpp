@@ -1,9 +1,9 @@
-#include "controller.h"
 #include "assembly/assembly.h"
 #include "assembly/constraints/couple.h"
+#include "assembly/loads/pressure.h"
+#include "controller.h"
 #include "part/elements/dimension3/c3d4.h"
 #include "part/elements/materials/linear_elastic.h"
-#include "assembly/loads/pressure.h"
 
 #include <c10/util/Exception.h>
 
@@ -18,23 +18,24 @@ int main()
 {
     using namespace torchfea;
     const auto X = torch::cat({torch::zeros({1, 3}, torch::kDouble), torch::eye(3, torch::kDouble)});
-    auto mat = std::make_shared<LinearElastic>(LinearElasticDefinition{},
-                                               LinearElasticParameters(torch::tensor(8.), torch::tensor(.2)));
-    PartDefinition mesh;
-    mesh.m_elements.emplace("tet", std::make_shared<C3D4>(ElementDefinition({0}, {{0, 1, 2, 3}}, mat)));
+    auto mat = std::make_shared<LinearElasticDefinition>(
+        LinearElasticParameters(torch::tensor(8.), torch::tensor(.2)));
+    PartDefinition mesh{PartParameters(X)};
+    mesh.m_elements_def.emplace(
+        "tet", std::make_shared<C3D4Definition>(
+                   std::vector<int64_t>{0}, std::vector<std::vector<int64_t>>{{0, 1, 2, 3}}, mat));
     mesh.m_node_sets.emplace("tip", std::vector<int64_t>{1, 3});
     mesh.m_surfaces.emplace("face", std::vector<std::pair<std::vector<int64_t>, int64_t>>{{{0}, 2}});
-    auto part = std::make_shared<Part>(std::move(mesh), PartParameters(X));
     AssemblyDefinition def;
-    def.m_instances.emplace(
-        "ins", std::pair{std::make_unique<InstanceDefinition>(part), std::make_unique<InstanceParameters>()});
-    def.m_reference_points.emplace("rp", std::pair{std::make_unique<ReferencePointDefinition>(),
-                                                   std::make_unique<ReferencePointParameters>(X[0])});
-    def.m_constraints.emplace("rigid", std::pair{std::make_unique<CoupleDefinition>("ins", "tip", "rp"),
-                                                 std::make_unique<EmptyParameters>()});
-    def.m_loads.emplace("p", std::make_unique<PressureDefinition>("ins", "face"));
-    FEAController controller(std::move(def), {{"part", part}});
-    auto *const runtime = &controller.get_assembly().get_runtime();
+    def.m_parts_def.emplace("part", std::make_shared<torchfea::PartDefinition>(std::move(mesh)));
+    def.m_instances_def.emplace(
+        "ins", std::make_shared<torchfea::InstanceDefinition>("part", InstanceParameters()));
+    def.m_reference_points_def.emplace(
+        "rp", std::make_shared<ReferencePointDefinition>(ReferencePointParameters(X[0])));
+    def.m_constraints_def.emplace("rigid", std::make_shared<CoupleDefinition>("ins", "tip", "rp"));
+    def.m_loads_def.emplace("p", std::make_shared<PressureDefinition>("ins", "face"));
+    FEAController controller(std::move(def));
+    auto *const runtime = &controller.build_assembly().get_runtime();
     runtime->apply(nullptr, {"p", {{"p", std::make_shared<PressureParameters>(torch::tensor(.2))}}, {}}, 1.);
     const auto q = torch::arange(1, 13, torch::kDouble) * .01;
     const auto d = torch::arange(12, torch::kDouble).cos();
@@ -52,21 +53,14 @@ int main()
     TORCH_CHECK(full.numel() == 18 && runtime->get_initial_gc().numel() == 12);
 
     AssemblyDefinition invalid_definition;
-    invalid_definition.m_instances.emplace(
-        "ins", std::pair{std::make_unique<InstanceDefinition>(part), std::make_unique<InstanceParameters>()});
-    invalid_definition.m_reference_points.emplace(
-        "rp", std::pair{std::make_unique<ReferencePointDefinition>(),
-                        std::make_unique<ReferencePointParameters>(X[0])});
-    invalid_definition.m_constraints.emplace(
-        "rigid", std::pair{std::make_unique<CoupleDefinition>("ins", "tip", "rp"),
-                           std::make_unique<PressureParameters>(torch::tensor(.2))});
+    invalid_definition.m_instances_def.emplace("ins", std::make_shared<InstanceDefinition>("unregistered"));
     const auto revision = runtime->get_revision();
     bool rejected = false;
     try
     {
-        Assembly invalid(std::move(invalid_definition));
+        invalid_definition.create_component();
     }
-    catch (const c10::Error &)
+    catch (const std::out_of_range &)
     {
         rejected = true;
     }

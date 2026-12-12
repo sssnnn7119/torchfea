@@ -1,19 +1,19 @@
-#include "controller.h"
 #include "assembly/boundarys/boundary_condition_rp.h"
 #include "assembly/constraints/couple.h"
 #include "assembly/loads/pressure.h"
+#include "controller.h"
 #include "inp/inp.h"
 #include "inp/mesh.h"
 #include "inp/parse.h"
 #include "part/elements/materials/neo_hookean.h"
 #include "solver/static/solver.h"
 
-#include <utility>
 #include <cmath>
 #include <fstream>
 #include <iterator>
 #include <limits>
 #include <locale>
+#include <utility>
 
 using namespace torchfea::inp;
 
@@ -42,7 +42,7 @@ namespace
     void configure_solver(torchfea::FEAController &p_controller, const torchfea::StaticOptions p_options)
     {
         auto solver = std::make_unique<torchfea::StaticImplicitSolver>(p_options);
-        const auto &loads = p_controller.get_assembly().get_definition().m_loads;
+        const auto &loads = p_controller.get_definition().m_loads_def;
         for (const auto &[name, pressure] :
              std::vector<std::pair<std::string, double>>{{"pressure", .01}, {"hold", .01}, {"release", 0.}})
         {
@@ -82,9 +82,14 @@ namespace
         const auto controller = read_source(p_directory, source).to_controller();
         TORCH_CHECK(controller->get_solver().get_step_names().empty());
         configure_solver(*controller, options);
-        auto &part = controller->get_part("P");
-        const auto design = part.get_nodes();
+        TORCH_CHECK(!controller->has_assembly());
+        const auto unsolved_path = p_directory / "unsolved-job.inp";
+        FeaInp::from_controller(*controller).to_inp(unsolved_path);
+        TORCH_CHECK(!controller->has_assembly());
+        const auto unsolved = FeaInp::from_inp(unsolved_path).to_controller();
+        TORCH_CHECK(unsolved->get_definition().m_parts_def.contains("P"));
         const auto results = controller->solve();
+        const auto design = controller->get_part("P").get_nodes();
         TORCH_CHECK(results.size() == 3);
         for (const auto &result : results)
         {
@@ -115,13 +120,13 @@ namespace
         };
         /// Assigns reference coordinates for the adjoint evaluation and subsequent numeric restoration.
         /// @param[in] p_nodes Coordinates of all part nodes.
-        const auto set_nodes = [&part](const torch::Tensor &p_nodes)
+        const auto set_nodes = [&controller](const torch::Tensor &p_nodes)
         {
-            part.set_parameters(PartParameters(p_nodes));
+            controller->get_part("P").set_parameters(PartParameters(p_nodes));
         };
         TORCH_CHECK(!results.front().m_gc.requires_grad() && !design.requires_grad());
         const auto gradient = controller->get_sensitivity("pressure", design, set_nodes, rotation);
-        TORCH_CHECK(!gradient.requires_grad() && !part.get_nodes().requires_grad());
+        TORCH_CHECK(!gradient.requires_grad() && !controller->get_part("P").get_nodes().requires_grad());
         TORCH_CHECK(!controller->get_assembly().get_runtime().get_instance("ins").get_nodes().requires_grad());
         TORCH_CHECK(gradient.sizes() == design.sizes() && gradient.isfinite().all().item<bool>());
         TORCH_CHECK(gradient.abs().max().item<double>() > 1e-5);
@@ -132,8 +137,10 @@ namespace
         /// @return Reference-point y rotation at the perturbed equilibrium.
         const auto evaluate = [&](const double p_delta)
         {
-            part.set_parameters(PartParameters(design.detach() + p_delta * direction));
-            controller->get_assembly().build_runtimes();
+            auto &part_def = controller->get_definition().m_parts_def.at("P");
+            auto edited = std::make_shared<PartDefinition>(*part_def);
+            edited->m_parameters = PartParameters(design.detach() + p_delta * direction);
+            part_def = std::move(edited);
             const auto states = controller->solve();
             TORCH_CHECK(states.front().m_converged);
             return rotation(controller->get_assembly().get_runtime(), states.front().m_gc).item<double>();
@@ -180,25 +187,31 @@ namespace
             "*Boundary\nnested,1,3\n*Step,name=ignored,perturbation\n*Dynamic\n.1,1\n"
             "*Dsload\nfaces,P,.02\n*End Step\n";
         const auto controller = read_source(p_directory, source).to_controller();
-        const auto &definition = controller->get_assembly().get_definition();
-        TORCH_CHECK(definition.m_instances.size() == 2);
-        TORCH_CHECK(definition.m_constraints.size() == 2 && definition.m_loads.size() == 2);
-        TORCH_CHECK(definition.m_boundaries.size() == 3 && definition.m_reference_points.contains("point"));
+        const auto &definition = controller->get_definition();
+        TORCH_CHECK(definition.m_instances_def.size() == 2);
+        TORCH_CHECK(definition.m_constraints_def.size() == 2 && definition.m_loads_def.size() == 2);
+        TORCH_CHECK(definition.m_boundaries_def.size() == 3 &&
+                    definition.m_reference_points_def.contains("point"));
         TORCH_CHECK(controller->get_solver().get_step_names().empty());
-        const auto &runtime = controller->get_assembly().get_runtime();
+        const auto &runtime = controller->build_assembly().get_runtime();
         const auto &assembly = controller->get_assembly();
+        TORCH_CHECK(assembly.get_instance("first").get_parent().lock().get() == &assembly);
+        TORCH_CHECK(assembly.get_reference_point("point").get_parent().lock().get() == &assembly);
         TORCH_CHECK(&assembly.get_instance("first").get_part() == &assembly.get_part("P"));
         TORCH_CHECK(&assembly.get_reference_point("point").get_runtime() == &runtime.get_reference_point("point"));
-        for (const auto &[name, inputs] : definition.m_loads)
+        for (const auto &[name, inputs] : definition.m_loads_def)
         {
+            TORCH_CHECK(assembly.get_load(name).get_parent().lock().get() == &assembly);
             TORCH_CHECK(&assembly.get_load(name).get_runtime() == &runtime.get_load(name));
         }
-        for (const auto &[name, inputs] : definition.m_constraints)
+        for (const auto &[name, inputs] : definition.m_constraints_def)
         {
+            TORCH_CHECK(assembly.get_constraint(name).get_parent().lock().get() == &assembly);
             TORCH_CHECK(&assembly.get_constraint(name).get_runtime() == &runtime.get_constraint(name));
         }
-        for (const auto &[name, inputs] : definition.m_boundaries)
+        for (const auto &[name, inputs] : definition.m_boundaries_def)
         {
+            TORCH_CHECK(assembly.get_boundary(name).get_parent().lock().get() == &assembly);
             TORCH_CHECK(&assembly.get_boundary(name).get_runtime() == &runtime.get_boundary(name));
         }
         TORCH_CHECK(torch::allclose(runtime.get_instance("first").get_nodes()[0],
@@ -211,14 +224,14 @@ namespace
         const auto path = p_directory / "placed-job.inp";
         FeaInp::from_controller(*controller).to_inp(path);
         const auto restored = FeaInp::from_inp(path).to_controller();
-        const auto &restored_runtime = restored->get_assembly().get_runtime();
+        const auto &restored_runtime = restored->build_assembly().get_runtime();
         for (const auto name : {"first", "second"})
         {
             TORCH_CHECK(torch::allclose(runtime.get_instance(name).get_nodes(),
                                         restored_runtime.get_instance(name).get_nodes(), 1e-10, 1e-12));
         }
-        TORCH_CHECK(restored->get_assembly().get_definition().m_constraints.size() == 2);
-        TORCH_CHECK(restored->get_assembly().get_definition().m_loads.size() == 2);
+        TORCH_CHECK(restored->get_assembly().get_definition().m_constraints_def.size() == 2);
+        TORCH_CHECK(restored->get_assembly().get_definition().m_loads_def.size() == 2);
     }
 
     class CommaDecimal final : public std::numpunct<char>
@@ -272,27 +285,27 @@ int main(const int p_argc, char **p_argv)
     TORCH_CHECK(part.get_element_set_labels("solid").equal(torch::tensor({1001, 2001})));
     const auto file_deck = from_source(model_text);
     const auto controller = file_deck.to_controller();
-    const auto &runtime = controller->get_assembly().get_runtime();
+    const auto &runtime = controller->build_assembly().get_runtime();
     const auto gc = torch::arange(12, torch::kDouble);
     TORCH_CHECK(runtime.gc_to_rgc(gc).equal(gc));
     const auto &block = controller->get_part("Block").get_definition();
     TORCH_CHECK(block.m_node_sets.at("second") == std::vector<int64_t>({3, 2}));
-    TORCH_CHECK(block.m_elements.at("C3D4")->get_definition().m_element_labels.size() == 2);
+    TORCH_CHECK(block.m_elements_def.at("C3D4")->m_element_labels.size() == 2);
     TORCH_CHECK(block.m_surfaces.at("face").at(0).first == std::vector<int64_t>({2000}));
     TORCH_CHECK(block.m_surfaces.at("face").at(0).second == 1);
-    TORCH_CHECK(block.m_elements.at("C3D4")->get_definition().m_elems.front() ==
+    TORCH_CHECK(block.m_elements_def.at("C3D4")->m_elems.front() ==
                 std::vector<int64_t>({3, 1, 2, 0}));
     const auto unplaced = file_deck.to_controller(false);
-    auto &assembly = unplaced->get_assembly();
+    auto &assembly = unplaced->build_assembly();
     const auto &source_assembly = assembly.get_runtime().get_assembly();
-    TORCH_CHECK(&source_assembly == &assembly && source_assembly.get_definition().m_instances.empty());
+    TORCH_CHECK(&source_assembly == &assembly && source_assembly.get_definition().m_instances_def.empty());
     TORCH_CHECK(&source_assembly.get_part("Block") == &unplaced->get_part("Block"));
     TORCH_CHECK(source_assembly.get_part("Block").get_nodes().size(0) == 4);
     TORCH_CHECK(&assembly.get_runtime().get_part("Block") == &source_assembly.get_part("Block").get_runtime());
     const auto unplaced_path = directory / "unplaced-part.inp";
     FeaInp::from_controller(*unplaced).to_inp(unplaced_path);
     const auto restored_unplaced = FeaInp::from_inp(unplaced_path).to_controller(false);
-    TORCH_CHECK(restored_unplaced->get_part("Block").get_nodes().equal(source_assembly.get_part("Block").get_nodes()));
+    TORCH_CHECK(restored_unplaced->build_assembly().get_part("Block").get_nodes().equal(source_assembly.get_part("Block").get_nodes()));
     const auto original_section = "*Solid Section, material=Steel, elset=solid\n,\n";
     auto partitioned = std::string(model_text);
     partitioned.replace(partitioned.find(original_section), std::string(original_section).size(),
@@ -301,15 +314,15 @@ int main(const int p_argc, char **p_argv)
                         "*Solid Section,material=Rubber,elset=right\n,\n");
     partitioned += "*Material,name=Rubber\n*Hyperelastic,neo hooke\n.225,.444444\n";
     const auto partitioned_controller = from_source(partitioned).to_controller(false);
-    const auto &partitioned_definition = partitioned_controller->get_part("Block").get_definition();
-    TORCH_CHECK(partitioned_definition.m_elements.size() == 2);
+    const auto &partitioned_definition = *partitioned_controller->get_definition().m_parts_def.at("Block");
+    TORCH_CHECK(partitioned_definition.m_elements_def.size() == 2);
     TORCH_CHECK(partitioned_definition.m_element_sets.at("left") == std::vector<int64_t>({1000}));
-    TORCH_CHECK(partitioned_definition.m_elements.at("C3D4:1")->get_definition().m_element_labels ==
+    TORCH_CHECK(partitioned_definition.m_elements_def.at("C3D4:1")->m_element_labels ==
                 std::vector<int64_t>({2000}));
-    const auto rubber = std::dynamic_pointer_cast<torchfea::NeoHookean>(
-        partitioned_definition.m_elements.at("C3D4:1")->get_definition().m_material);
-    TORCH_CHECK(rubber && std::abs(rubber->get_parameters().m_mu.item<double>() - .45) < 1e-14);
-    TORCH_CHECK(std::abs(rubber->get_parameters().m_kappa.item<double>() - 2 / .444444) < 1e-14);
+    const auto &rubber = dynamic_cast<const torchfea::NeoHookeanDefinition &>(
+        *partitioned_definition.m_elements_def.at("C3D4:1")->m_material_def);
+    TORCH_CHECK(std::abs(rubber.m_parameters.m_mu.item<double>() - .45) < 1e-14);
+    TORCH_CHECK(std::abs(rubber.m_parameters.m_kappa.item<double>() - 2 / .444444) < 1e-14);
     for (const auto invalid_section :
          {"*Solid Section,material=Steel,elset=missing\n,\n",
           "*Solid Section,material=Missing,elset=solid\n,\n",
@@ -384,13 +397,13 @@ int main(const int p_argc, char **p_argv)
     auto edited = text::parse(model_text);
     auto *edited_part = edited.select<Part>().at(0);
     edited_part->m_name = "Renamed";
-    TORCH_CHECK(from_source(edited.to_text()).to_controller()->get_part("Renamed").get_nodes().size(0) == 4);
+    TORCH_CHECK(from_source(edited.to_text()).to_controller()->build_assembly().get_part("Renamed").get_nodes().size(0) == 4);
     TORCH_CHECK(text::parse(edited.to_text()).select<Part>().at(0)->m_name == "Renamed");
     auto moved = std::move(edited.m_records.front());
     edited.m_records.erase(edited.m_records.begin());
     TORCH_CHECK(edited.select<Part>().empty() && edited.to_text().find("*End Part") == std::string::npos);
     edited.m_records.push_back(std::move(moved));
-    TORCH_CHECK(from_source(edited.to_text()).to_controller()->get_part("Renamed").get_nodes().size(0) == 4);
+    TORCH_CHECK(from_source(edited.to_text()).to_controller()->build_assembly().get_part("Renamed").get_nodes().size(0) == 4);
 
     const std::string blocks = "*Material, name=M\n*Density\n1\n*Unmodeled property\nabc\n"
                                "*Assembly, name=A\n*Instance, name=I, part=P\n*End Instance\n*End Assembly\n"
@@ -419,9 +432,9 @@ int main(const int p_argc, char **p_argv)
     TORCH_CHECK(wide_mesh.get_node_labels()[0].item<int64_t>() == 9007199254740993LL);
     TORCH_CHECK(from_source(wide_labels)
                     .to_controller()
-                    ->get_part("Block")
+                    ->build_assembly().get_part("Block")
                     .get_definition()
-                    .m_elements.contains("C3D4"));
+                    .m_elements_def.contains("C3D4"));
     const auto malformed = text::parse("*Element,type=C3D4\n+-1,1,2,3,4\n");
     TORCH_CHECK(malformed.select<RawRecord>().at(0)->get_keyword() == "ELEMENT");
 
@@ -432,10 +445,10 @@ int main(const int p_argc, char **p_argv)
         if (path.filename() == "C3D4.inp")
         {
             const auto imported = input.to_controller(false);
-            const auto &model = imported->get_part("final_model");
+            const auto &model = imported->build_assembly().get_part("final_model");
             TORCH_CHECK(model.get_nodes().size(0) == 20723);
             TORCH_CHECK(
-                model.get_definition().m_elements.at("C3D4")->get_definition().m_element_labels.size() ==
+                model.get_definition().m_elements_def.at("C3D4")->m_element_labels.size() ==
                 94240);
             TORCH_CHECK(model.get_definition().m_surfaces.at("surface_1_All").size() == 4);
         }

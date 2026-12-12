@@ -25,63 +25,17 @@ namespace torchfea
         }
     } // namespace
 
-    Instance::Instance(std::string p_name, InstanceDefinition p_definition,
-                       const InstanceParameters &p_parameters)
-        : TypedComponent(std::move(p_definition), p_parameters), m_name(std::move(p_name))
+    std::shared_ptr<Instance> InstanceDefinition::create_component(std::string p_name) const
     {
-    }
-    int InstanceRuntime::get_num_rgc_dofs() const
-    {
-        const auto &part = this->m_part_runtime;
-        TORCH_CHECK(part, "The instance has no prepared part.");
-        const auto count = part->m_nodes.numel();
-        TORCH_CHECK(count <= std::numeric_limits<int>::max(), "Instance coordinate count exceeds int.");
-        return static_cast<int>(count);
-    }
-    const Part &Instance::get_part() const
-    {
-        const auto &part = this->get_definition().m_part;
-        TORCH_CHECK(part, "Provide a part for this instance.");
-        return *part;
-    }
-    const Part &InstanceRuntime::get_part() const
-    {
-        TORCH_CHECK(this->m_source_part, "Prepare the instance before selecting part topology.");
-        return *this->m_source_part;
-    }
-    std::shared_ptr<const PartRuntime> InstanceRuntime::get_part_runtime() const
-    {
-        return this->m_part_runtime;
-    }
-    torch::Tensor InstanceRuntime::get_nodes() const
-    {
-        const at::AutoGradMode guard(true);
-        const auto &runtime = *this;
-        TORCH_CHECK(runtime.m_part_runtime, "The instance has no prepared part.");
-        return runtime.m_part_runtime->m_nodes.matmul(runtime.m_rotation_matrix.t()) +
-               runtime.m_translation;
-    }
-    torch::Tensor InstanceRuntime::get_rotation_matrix() const
-    {
-        const at::AutoGradMode guard(true);
-        return this->m_rotation_matrix.clone();
-    }
-    torch::Tensor InstanceRuntime::get_translation() const
-    {
-        const at::AutoGradMode guard(true);
-        return this->m_translation.clone();
-    }
-    std::shared_ptr<InstanceRuntime> Instance::build_runtimes(const AssemblyRuntime &p_runtime, RuntimeBuild &p_build)
-    {
-        const auto &definition = this->get_definition();
-        TORCH_CHECK(definition.m_part, "Provide a part for this instance.");
-        auto part = definition.m_part->build_runtimes(p_runtime.get_device(), p_build);
-        return this->_link_runtime(p_build, std::make_shared<InstanceRuntime>(
-            definition, this->_get_parameters(), this->m_name, p_runtime, std::move(part)));
+        auto definition = this->weak_from_this().lock();
+        if (!definition)
+        {
+            definition = std::make_shared<InstanceDefinition>(*this);
+        }
+        return std::shared_ptr<Instance>(new Instance(std::move(definition), std::move(p_name)));
     }
 
-    InstanceRuntime::InstanceRuntime(const InstanceDefinition &p_definition,
-                                     const InstanceParameters &p_parameters, const std::string &p_name,
+    InstanceRuntime::InstanceRuntime(const InstanceParameters &p_parameters, const std::string &p_name,
                                      const AssemblyRuntime &p_runtime, std::shared_ptr<const PartRuntime> p_part_runtime)
         : m_part_runtime(std::move(p_part_runtime))
     {
@@ -105,19 +59,76 @@ namespace torchfea
         }
         this->m_rotation_matrix = rotation;
         this->m_translation = translation;
-        this->m_source_part = p_definition.m_part;
         this->m_offset = p_runtime.get_rgc_slice(p_name).first;
         this->m_device = p_runtime.get_device();
     }
+
+    int InstanceRuntime::get_num_rgc_dofs() const
+    {
+        const auto &part = this->m_part_runtime;
+        TORCH_CHECK(part, "The instance has no prepared part.");
+        const auto count = part->m_nodes.numel();
+        TORCH_CHECK(count <= std::numeric_limits<int>::max(), "Instance coordinate count exceeds int.");
+        return static_cast<int>(count);
+    }
+
+    std::shared_ptr<const PartRuntime> InstanceRuntime::get_part_runtime() const
+    {
+        return this->m_part_runtime;
+    }
+
+    torch::Tensor InstanceRuntime::get_nodes() const
+    {
+        const at::AutoGradMode guard(true);
+        const auto &runtime = *this;
+        TORCH_CHECK(runtime.m_part_runtime, "The instance has no prepared part.");
+        return runtime.m_part_runtime->m_nodes.matmul(runtime.m_rotation_matrix.t()) +
+               runtime.m_translation;
+    }
+
+    torch::Tensor InstanceRuntime::get_rotation_matrix() const
+    {
+        const at::AutoGradMode guard(true);
+        return this->m_rotation_matrix.clone();
+    }
+
+    torch::Tensor InstanceRuntime::get_translation() const
+    {
+        const at::AutoGradMode guard(true);
+        return this->m_translation.clone();
+    }
+
     void InstanceRuntime::set_required_DoFs(torch::Tensor &p_mask) const
     {
         const auto &runtime = *this;
         auto local_mask = p_mask.slice(0, runtime.m_offset, runtime.m_offset + this->get_num_rgc_dofs());
-        for (const auto &[name, block] : runtime.m_part_runtime->m_elements_runtimes)
+        for (const auto &[name, block] : runtime.m_part_runtime->m_elements_runtime)
         {
             block->set_required_DoFs(local_mask);
         }
     }
+
+    torch::Tensor InstanceRuntime::get_potential_energy(const torch::Tensor &p_rgc) const
+    {
+        const auto local = this->_local_coordinates(p_rgc);
+        auto energy = torch::zeros({}, p_rgc.options());
+        for (const auto &[name, block] : this->m_part_runtime->m_elements_runtime)
+        {
+            energy = energy + block->get_potential_energy(local);
+        }
+        return energy;
+    }
+
+    ForceContribution InstanceRuntime::get_force(const torch::Tensor &p_rgc) const
+    {
+        return this->_evaluate(p_rgc, false).m_force;
+    }
+
+    ForceAndTangent InstanceRuntime::get_force_and_tangent(const torch::Tensor &p_rgc) const
+    {
+        return this->_evaluate(p_rgc, true);
+    }
+
     torch::Tensor InstanceRuntime::_local_coordinates(const torch::Tensor &p_rgc) const
     {
         const auto &runtime = *this;
@@ -126,16 +137,7 @@ namespace torchfea
             .matmul(runtime.m_rotation_matrix)
             .flatten();
     }
-    torch::Tensor InstanceRuntime::get_potential_energy(const torch::Tensor &p_rgc) const
-    {
-        const auto local = this->_local_coordinates(p_rgc);
-        auto energy = torch::zeros({}, p_rgc.options());
-        for (const auto &[name, block] : this->m_part_runtime->m_elements_runtimes)
-        {
-            energy = energy + block->get_potential_energy(local);
-        }
-        return energy;
-    }
+
     ForceAndTangent InstanceRuntime::_evaluate(const torch::Tensor &p_rgc, const bool p_tangent) const
     {
         const auto &runtime = *this;
@@ -144,7 +146,7 @@ namespace torchfea
         std::vector<torch::Tensor> forces;
         std::vector<torch::Tensor> rows;
         std::vector<torch::Tensor> values;
-        for (const auto &[name, block] : runtime.m_part_runtime->m_elements_runtimes)
+        for (const auto &[name, block] : runtime.m_part_runtime->m_elements_runtime)
         {
             const auto response = p_tangent ? block->get_force_and_tangent(local)
                                             : ForceAndTangent{block->get_force(local), {}, {}};
@@ -175,12 +177,49 @@ namespace torchfea
                              : torch::cat(rows, 1),
                 values.empty() ? empty : torch::cat(values)};
     }
-    ForceContribution InstanceRuntime::get_force(const torch::Tensor &p_rgc) const
+
+    InstanceRuntime &Instance::get_runtime(torch::Device p_device)
     {
-        return this->_evaluate(p_rgc, false).m_force;
+        return *this->m_runtimes.at(resolve_device(p_device));
     }
-    ForceAndTangent InstanceRuntime::get_force_and_tangent(const torch::Tensor &p_rgc) const
+
+    const InstanceRuntime &Instance::get_runtime(torch::Device p_device) const
     {
-        return this->_evaluate(p_rgc, true);
+        return *this->m_runtimes.at(resolve_device(p_device));
+    }
+
+    std::shared_ptr<const InstanceRuntime> Instance::get_shared_runtime(torch::Device p_device) const
+    {
+        return this->m_runtimes.at(resolve_device(p_device));
+    }
+
+    const Part &Instance::get_part() const
+    {
+        const auto assembly = this->get_parent().lock();
+        TORCH_CHECK(assembly, "Instance requires its owning assembly to look up its source part.");
+        return assembly->get_part(this->get_definition().m_part_name);
+    }
+
+    std::shared_ptr<InstanceRuntime> Instance::build_runtimes(const AssemblyRuntime &p_runtime)
+    {
+        const auto runtime = std::make_shared<Runtime>(
+            this->m_parameters, this->m_name, p_runtime,
+            p_runtime.get_part_runtime(this->get_definition().m_part_name));
+        this->m_runtimes.insert_or_assign(runtime->get_device(), runtime);
+        return runtime;
+    }
+
+    Instance::Instance(std::shared_ptr<const InstanceDefinition> p_definition, std::string p_name)
+        : m_definiition(std::move(p_definition)),
+          m_parameters(this->m_definiition->m_parameters.detached()),
+          m_name(std::move(p_name))
+    {
+    }
+
+    void Instance::set_parameters(const ComponentParameters &p_parameters)
+    {
+        const auto *parameters = dynamic_cast<const Parameters *>(&p_parameters);
+        TORCH_CHECK(parameters, "Expected InstanceParameters.");
+        this->set_parameters(*parameters);
     }
 } // namespace torchfea

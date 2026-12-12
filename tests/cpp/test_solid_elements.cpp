@@ -1,14 +1,15 @@
-#include "part/elements/dimension3/c3d4.h"
-#include "part/elements/dimension3/c3d6.h"
-#include "part/elements/dimension3/c3d8.h"
 #include "part/elements/dimension3/c3d10.h"
 #include "part/elements/dimension3/c3d15.h"
 #include "part/elements/dimension3/c3d20.h"
+#include "part/elements/dimension3/c3d4.h"
+#include "part/elements/dimension3/c3d6.h"
+#include "part/elements/dimension3/c3d8.h"
 #include "part/elements/materials/linear_elastic.h"
 
 #include <array>
 #include <cstdint>
 #include <numeric>
+#include <type_traits>
 #include <vector>
 
 namespace
@@ -34,10 +35,11 @@ namespace
     /// Verifies integration geometry and STL connectivity conversion for one solid type.
     ///
     /// @tparam T Concrete solid element type.
+    /// @tparam D Definition used to build the solid block.
     /// @param[in] p_corners Corner-node reference coordinates [corner,3].
     /// @param[in] p_edges Corner pairs defining optional midside nodes.
     /// @param[in] p_volume Analytical reference volume.
-    template <class T>
+    template <class T, class D>
     void check(const torch::Tensor &p_corners, const std::vector<std::pair<int, int>> &p_edges,
                const double p_volume)
     {
@@ -47,54 +49,65 @@ namespace
             nodes.push_back(((p_corners[a] + p_corners[b]) * .5).unsqueeze(0));
         }
         const auto X = torch::cat(nodes);
-        const auto mat = std::make_shared<torchfea::LinearElastic>(
-            torchfea::LinearElasticDefinition{},
+        const auto mat = std::make_shared<torchfea::LinearElasticDefinition>(
             torchfea::LinearElasticParameters(torch::tensor(10.), torch::tensor(.25)));
         std::vector<int64_t> connectivity(static_cast<std::size_t>(X.size(0)));
         std::iota(connectivity.begin(), connectivity.end(), int64_t{0});
-        T element(torchfea::ElementDefinition({17}, {connectivity}, mat));
-        element.build_runtimes(X, 0);
-        TORCH_CHECK(std::abs(element.get_runtime().get_weights().sum().template item<double>() - p_volume) <
+        const D element_def({17}, {connectivity}, mat);
+        const auto element = std::dynamic_pointer_cast<typename D::Model>(element_def.create_component());
+        TORCH_CHECK(element);
+        static_assert(std::is_same_v<decltype(element->get_parameters()), decltype(element_def.m_parameters)>);
+        static_assert(std::is_base_of_v<torchfea::EmptyParameters, decltype(element_def.m_parameters)>);
+        element->set_parameters(element->get_parameters());
+        const auto runtime = element->build_runtimes(X, 0);
+        TORCH_CHECK(runtime.get() == &element->get_runtime());
+        TORCH_CHECK(std::abs(element->get_runtime().get_weights().sum().template item<double>() - p_volume) <
                     1e-6);
-        const auto id = torch::einsum("ai,eqaj->eqij", {X, element.get_runtime().get_gradients()});
+        const auto id = torch::einsum("ai,eqaj->eqij", {X, element->get_runtime().get_gradients()});
         TORCH_CHECK(torch::allclose(id, torch::eye(3, X.options()).expand_as(id), 1e-8, 1e-9));
-        TORCH_CHECK(element.get_runtime().get_gradients().sum(2).abs().max().template item<double>() < 1e-8);
-        auto jacobian = element.get_runtime().get_jacobian();
+        TORCH_CHECK(element->get_runtime().get_gradients().sum(2).abs().max().template item<double>() < 1e-8);
+        auto jacobian = element->get_runtime().get_jacobian();
         jacobian.zero_();
         TORCH_CHECK(
-            torch::linalg_det(element.get_runtime().get_jacobian()).gt(0.).all().template item<bool>());
+            torch::linalg_det(element->get_runtime().get_jacobian()).gt(0.).all().template item<bool>());
 
         auto second_connectivity = connectivity;
         for (auto &node : second_connectivity)
         {
             node += X.size(0);
         }
-        T batched(torchfea::ElementDefinition({17, 29}, {connectivity, second_connectivity}, mat));
+        const D batched_def({17, 29}, {connectivity, second_connectivity}, mat);
+        const auto batched = std::dynamic_pointer_cast<typename D::Model>(batched_def.create_component());
+        TORCH_CHECK(batched);
         const auto combined_nodes = torch::cat({X, X + 2.});
-        batched.build_runtimes(combined_nodes, 0);
-        TORCH_CHECK(std::abs(batched.get_runtime().get_weights().sum().template item<double>() -
+        batched->build_runtimes(combined_nodes, 0);
+        TORCH_CHECK(std::abs(batched->get_runtime().get_weights().sum().template item<double>() -
                              2. * p_volume) < 1e-6);
         auto displacement = torch::zeros({combined_nodes.numel()}, X.options());
         displacement.index_put_({X.numel() + 3}, .01);
-        const auto force = batched.get_runtime().get_force(displacement);
+        const auto force = batched->get_runtime().get_force(displacement);
         TORCH_CHECK(torch::equal(force.m_indices, torch::arange(combined_nodes.numel(), torch::kLong)));
         TORCH_CHECK(force.m_values.slice(0, 0, X.numel()).eq(0.).all().template item<bool>());
         TORCH_CHECK(force.m_values.slice(0, X.numel()).abs().max().template item<double>() > 0.);
 
-        T empty(torchfea::ElementDefinition({}, {}, mat));
-        empty.build_runtimes(X, 0);
-        TORCH_CHECK(empty.get_runtime().get_weights().numel() == 0);
-        TORCH_CHECK(empty.get_runtime()
+        const D empty_def({}, {}, mat);
+        const auto empty = std::dynamic_pointer_cast<typename D::Model>(empty_def.create_component());
+        TORCH_CHECK(empty);
+        empty->build_runtimes(X, 0);
+        TORCH_CHECK(empty->get_runtime().get_weights().numel() == 0);
+        TORCH_CHECK(empty->get_runtime()
                         .get_potential_energy(torch::zeros({X.numel()}, X.options()))
                         .template item<double>() == 0.);
 
         auto short_connectivity = connectivity;
         short_connectivity.pop_back();
-        T invalid(torchfea::ElementDefinition({17, 29}, {connectivity, short_connectivity}, mat));
+        const D invalid_def({17, 29}, {connectivity, short_connectivity}, mat);
+        const auto invalid = invalid_def.create_component();
+        TORCH_CHECK(invalid);
         bool rejected = false;
         try
         {
-            invalid.build_runtimes(combined_nodes, 0);
+            invalid->build_runtimes(combined_nodes, 0);
         }
         catch (const c10::Error &)
         {
@@ -122,12 +135,12 @@ int main()
                                     {1., 1., 1.},
                                     {-1., 1., 1.}},
                                    torch::kDouble);
-    check<C3D4>(tet, {}, 1. / 6);
-    check<C3D6>(wedge, {}, 1.);
-    check<C3D8>(hex, {}, 8.);
-    check<C3D10>(tet, {{0, 1}, {1, 2}, {2, 0}, {0, 3}, {1, 3}, {2, 3}}, 1. / 6);
-    check<C3D15>(wedge, {{0, 1}, {1, 2}, {2, 0}, {3, 4}, {4, 5}, {5, 3}, {0, 3}, {1, 4}, {2, 5}}, 1.);
-    check<C3D20>(
+    check<C3D4, C3D4Definition>(tet, {}, 1. / 6);
+    check<C3D6, C3D6Definition>(wedge, {}, 1.);
+    check<C3D8, C3D8Definition>(hex, {}, 8.);
+    check<C3D10, C3D10Definition>(tet, {{0, 1}, {1, 2}, {2, 0}, {0, 3}, {1, 3}, {2, 3}}, 1. / 6);
+    check<C3D15, C3D15Definition>(wedge, {{0, 1}, {1, 2}, {2, 0}, {3, 4}, {4, 5}, {5, 3}, {0, 3}, {1, 4}, {2, 5}}, 1.);
+    check<C3D20, C3D20Definition>(
         hex, {{0, 1}, {1, 2}, {2, 3}, {3, 0}, {4, 5}, {5, 6}, {6, 7}, {7, 4}, {0, 4}, {1, 5}, {2, 6}, {3, 7}},
         8.);
 }

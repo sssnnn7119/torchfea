@@ -1,18 +1,19 @@
-#include "solver/sparse_solver.h"
 #include "solver/static/solver.h"
 
 #include "logging.h"
+#include "solver/sparse_solver.h"
 
 #include <c10/core/DeviceGuard.h>
 #include <c10/core/StreamGuard.h>
-#include <condition_variable>
-#include <set>
-#include <thread>
+
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <iomanip>
 #include <iostream>
+#include <set>
 #include <sstream>
+#include <thread>
 
 namespace torchfea
 {
@@ -82,21 +83,27 @@ namespace torchfea
         }
     }  // namespace
 
-    StaticImplicitSolver::StaticImplicitSolver(StaticOptions p_options) : m_options(p_options)
+    StaticImplicitSolver::StaticImplicitSolver(StaticOptions p_options) : m_options(std::move(p_options))
     {
-        TORCH_CHECK(p_options.m_maximum_iteration > 0 && p_options.m_tolerance > 0 &&
-                        0 < p_options.m_minimum_increment &&
-                        p_options.m_minimum_increment <= p_options.m_maximum_increment &&
-                        0 < p_options.m_initial_increment && p_options.m_initial_increment <= 1 &&
-                        p_options.m_maximum_increment <= 1 && 0 < p_options.m_cutback_factor &&
-                        p_options.m_cutback_factor < 1 && p_options.m_growth_factor >= 1 &&
-                        p_options.m_maximum_cutbacks >= 0,
+        if (this->m_options.m_worker_devices.empty())
+        {
+            this->m_options.m_worker_devices.emplace_back(torch::kCPU);
+        }
+        TORCH_CHECK(this->m_options.m_maximum_iteration > 0 && this->m_options.m_tolerance > 0 &&
+                        0 < this->m_options.m_minimum_increment &&
+                        this->m_options.m_minimum_increment <= this->m_options.m_maximum_increment &&
+                        0 < this->m_options.m_initial_increment && this->m_options.m_initial_increment <= 1 &&
+                        this->m_options.m_maximum_increment <= 1 && 0 < this->m_options.m_cutback_factor &&
+                        this->m_options.m_cutback_factor < 1 && this->m_options.m_growth_factor >= 1 &&
+                        this->m_options.m_maximum_cutbacks >= 0,
                     "Invalid static options.");
     }
+
     std::string StaticImplicitSolver::get_linear_solver_backend() const
     {
         return this->m_linear_solver_backend;
     }
+
     std::vector<std::string> StaticImplicitSolver::get_step_names() const
     {
         std::vector<std::string> names;
@@ -106,11 +113,18 @@ namespace torchfea
         }
         return names;
     }
+
     std::optional<std::string> StaticImplicitSolver::get_parent(const std::string &p_name) const
     {
         const auto parent = this->m_parents.at(this->m_indices.at(p_name));
         return parent ? std::optional<std::string>(this->m_steps.at(*parent).m_name) : std::nullopt;
     }
+
+    const WorkCondition &StaticImplicitSolver::get_step(const std::string &p_name) const
+    {
+        return this->m_steps.at(this->m_indices.at(p_name));
+    }
+
     void StaticImplicitSolver::add_step(WorkCondition p_step, std::optional<std::string> p_parent)
     {
         TORCH_CHECK(!p_step.m_name.empty() && !this->m_indices.contains(p_step.m_name),
@@ -130,264 +144,33 @@ namespace torchfea
         this->m_steps.push_back(std::move(p_step));
         this->m_parents.push_back(parent);
     }
-    const WorkCondition &StaticImplicitSolver::get_step(const std::string &p_name) const
-    {
-        return this->m_steps.at(this->m_indices.at(p_name));
-    }
-    bool StaticImplicitSolver::_iterate(const AssemblyRuntime &p_runtime, torch::Tensor &p_gc,
-                                        IterationState &p_state)
-    {
-        p_state.m_iter_now = 0;
-        const auto start = seconds();
-        if (p_gc.numel() == 0)
-        {
-            return true;
-        }
-        auto energy = p_runtime.total_potential_energy(p_gc);
-        auto direction = torch::zeros_like(p_gc);
-        int64_t low_alpha = 0;
-        double alpha = 0.;
-        p_state.m_low_alpha_count = 0;
-        while (true)
-        {
-            if (p_state.m_iter_now > this->m_options.m_maximum_iteration)
-            {
-                log_message(LogLevel::warning, "Maximum Newton iteration count reached");
-                return false;
-            }
-            const auto t1 = seconds();
-            const auto system = p_runtime.assemble_gc_system(p_gc);
-            ++p_state.m_iter_now;
-            const auto t2 = seconds();
-            direction = this->_solve_linear_equation(p_state, system.m_indices, system.m_values,
-                                                     -system.m_force, alpha, direction)
-                            .flatten();
-            const auto t3 = seconds();
-            torch::Tensor next_gc, next_energy;
-            std::tie(alpha, next_gc, next_energy) =
-                this->_line_search(p_runtime, p_gc, direction, system.m_force, energy);
-            const auto error = system.m_force.abs().max().item<double>();
-            if (alpha == 0.)
-            {
-                return error <= this->m_options.m_tolerance;
-            }
-            low_alpha = alpha < .1 ? low_alpha + 1 : std::max<int64_t>(low_alpha - 5, 0);
-            if (low_alpha > 10)
-            {
-                return false;
-            }
-            p_gc = next_gc;
-            next_energy = p_runtime.total_potential_energy(p_gc);
-            const auto t4 = seconds();
-            log_iteration(p_state.m_label, {p_state.m_iter_now, alpha, t4 - start, next_energy.item<double>(),
-                                            next_energy.item<double>() - energy.item<double>(), error,
-                                            t2 - t1, t3 - t2, t4 - t3, t4 - t1, p_state.m_backend});
-            energy = next_energy;
-            if ((direction.abs().max().item<double>() < this->m_options.m_tolerance &&
-                 error < this->m_options.m_tolerance) ||
-                error < 1e-6)
-            {
-                return true;
-            }
-        }
-    }
-    torch::Tensor
-    StaticImplicitSolver::_solve_linear_equation(IterationState &p_state, const torch::Tensor &p_K_indices,
-                                                 const torch::Tensor &p_K_values, const torch::Tensor &p_R,
-                                                 const double p_alpha0, const torch::Tensor &p_dGC0)
-    {
-        const auto matrix_size = p_K_indices.numel() ? p_K_indices.max().item<int64_t>() + 1 : 0;
-        if (matrix_size != p_R.numel())
-        {
-            throw std::invalid_argument(c10::str(
-                "Reduced stiffness matrix and residual have different dimensions: matrix=", matrix_size,
-                ", residual=", p_R.numel(), ". Check active constraints and boundary conditions."));
-        }
-        const auto index = torch::where(p_K_indices[0] == p_K_indices[1])[0];
-        auto diag = torch::zeros_like(p_R)
-                        .scatter_add(0, p_K_indices[0].index({index}), p_K_values.index({index}))
-                        .abs()
-                        .sqrt();
-        diag.index_put_({diag == 0}, 1.);
-        auto K_values_preconditioned = p_K_values / diag.index({p_K_indices[0]});
-        K_values_preconditioned = K_values_preconditioned / diag.index({p_K_indices[1]});
-        const auto R_preconditioned = p_R / diag;
-        const auto x0 = p_dGC0 * diag;
-        if (p_alpha0 < .1)
-        {
-            ++p_state.m_low_alpha_count;
-        }
-        else
-        {
-            p_state.m_low_alpha_count = 0;
-        }
-        torch::Tensor dx;
-        if (p_state.m_low_alpha_count > 5 || R_preconditioned.abs().max().item<double>() < .01 ||
-            K_values_preconditioned.device().is_cpu())
-        {
-            auto solver = SparseSolver::from_coo(p_K_indices, K_values_preconditioned, p_R.numel());
-            dx = solver.solve(R_preconditioned);
-            p_state.m_backend = solver.get_backend();
-            p_state.m_low_alpha_count = 0;
-        }
-        else
-        {
-            const auto [tol, max_iter] =
-                p_state.m_low_alpha_count > 0 ? std::pair{1e-5, 3000} : std::pair{1e-3, 1200};
-            auto solver = SparseSolver::from_coo(p_K_indices, K_values_preconditioned, p_R.numel(), "cg");
-            dx = solver.solve(R_preconditioned, x0, tol, max_iter);
-            p_state.m_backend = solver.get_backend();
-        }
-        const auto result = dx.to(p_R.scalar_type()) / diag;
-        return result;
-    }
-    std::tuple<double, torch::Tensor, torch::Tensor>
-    StaticImplicitSolver::_line_search(const AssemblyRuntime &p_runtime, const torch::Tensor &p_GC0,
-                                       torch::Tensor p_dGC, const torch::Tensor &p_R,
-                                       const torch::Tensor &p_energy0) const
-    {
-        double alpha = 1.;
-        constexpr double c1 = .3;
-        auto deltaE = (p_dGC * p_R).sum();
-        if (deltaE.item<double>() > 0)
-        {
-            p_dGC = -p_dGC;
-            deltaE = -deltaE;
-            log_message(LogLevel::warning, "Newton direction is not a descent direction");
-        }
-        if (torch::isnan(p_dGC).sum().item<int64_t>() > 0 || torch::isinf(p_dGC).sum().item<int64_t>() > 0)
-        {
-            throw std::invalid_argument("dGC has nan or inf");
-        }
-        torch::Tensor GCnew;
-        torch::Tensor energy_new;
-        while (true)
-        {
-            GCnew = p_GC0 + alpha * p_dGC;
-            energy_new = p_runtime.total_potential_energy(GCnew);
-            if (energy_new.isnan().item<bool>() || energy_new.isinf().item<bool>() ||
-                (energy_new > p_energy0 + c1 * deltaE * alpha).item<bool>() ||
-                (alpha * p_dGC).abs().max().item<double>() > 1e10)
-            {
-                alpha = .5 * alpha;
-                if (alpha < 1e-12)
-                {
-                    alpha = 0.;
-                    GCnew = p_GC0.clone();
-                    energy_new = p_energy0;
-                    break;
-                }
-            }
-            else
-            {
-                break;
-            }
-        }
-        return {alpha, GCnew.detach(), energy_new.detach()};
-    }
-    StaticResult StaticImplicitSolver::_solve_step(AssemblyRuntime &p_runtime, const size_t p_index,
-                                                   const torch::Tensor &p_initial)
-    {
-        const auto start = seconds();
-        const auto &step = this->m_steps[p_index];
-        const auto parent = this->m_parents[p_index] ? &this->m_steps.at(*this->m_parents[p_index]) : nullptr;
-        if (this->m_steps.size() > 1)
-        {
-            log_message(LogLevel::info, c10::str("work_condition:", step.m_name,
-                                                 ", parent:", parent ? parent->m_name : "root"));
-        }
-        StaticResult result;
-        IterationState state;
-        if (this->m_options.m_worker_devices.size() > 1)
-        {
-            state.m_label = c10::str(step.m_name, " [", p_runtime.get_device(), "]");
-        }
-        auto accepted_gc = p_initial.detach().to(p_runtime.get_device(), p_initial.scalar_type(), false, true);
-        auto increment = std::min(this->m_options.m_initial_increment, this->m_options.m_maximum_increment);
-        int cutbacks = 0;
-        while (result.m_factor < 1. - 1e-14)
-        {
-            const auto trial_increment = std::min(increment, 1. - result.m_factor);
-            const auto trial_factor = result.m_factor + trial_increment;
-            p_runtime.apply(parent, step, trial_factor);
-            auto gc = accepted_gc;
-            bool accepted = false;
-            try
-            {
-                accepted = this->_iterate(p_runtime, gc, state);
-            }
-            catch (const std::exception &error)
-            {
-                if (!dynamic_cast<const c10::Error *>(&error) &&
-                    !dynamic_cast<const std::runtime_error *>(&error) &&
-                    !dynamic_cast<const std::invalid_argument *>(&error))
-                {
-                    throw;
-                }
-                log_message(LogLevel::warning,
-                            c10::str("load increment ", trial_factor, " failed: ", error.what()));
-            }
-            if (accepted)
-            {
-                accepted_gc = gc.detach().clone();
-                result.m_factor = trial_factor;
-                increment = std::min(this->m_options.m_maximum_increment,
-                                     trial_increment * this->m_options.m_growth_factor);
-            }
-            else
-            {
-                p_runtime.apply(parent, step, result.m_factor);
-                if (++cutbacks >= this->m_options.m_maximum_cutbacks ||
-                    trial_increment <= this->m_options.m_minimum_increment * (1. + 1e-12))
-                {
-                    log_message(LogLevel::warning,
-                                c10::str("Static solve stopped at load factor ", result.m_factor, " after ",
-                                         cutbacks, " cutbacks"));
-                    break;
-                }
-                increment = std::max(this->m_options.m_minimum_increment,
-                                     trial_increment * this->m_options.m_cutback_factor);
-            }
-        }
-        p_runtime.apply(parent, step, result.m_factor);
-        result.m_converged = result.m_factor >= 1. - 1e-14;
-        log_message(LogLevel::info, c10::str("total_iter:", state.m_iter_now, ", total_time:", std::fixed,
-                                             std::setprecision(2), seconds() - start));
-        double error = 0.;
-        if (accepted_gc.numel())
-        {
-            error = p_runtime.assemble_gc_force(accepted_gc).abs().max().item<double>();
-        }
-        log_message(LogLevel::info, c10::str("max_error:", std::scientific, std::setprecision(4), error));
-        result.m_backend = state.m_backend;
-        result.m_gc = accepted_gc.cpu();
-        result.m_execution_device = p_runtime.get_device();
-        return result;
-    }
+
     std::vector<StaticResult> StaticImplicitSolver::solve(Assembly &p_assembly,
                                                           const torch::Tensor &p_gc0)
     {
         TORCH_CHECK(!this->m_steps.empty(), "Define a root work condition first.");
-        // Prepare geometry and solve equilibrium without recording an autograd graph.
-        // Sensitivity builds its own graph after the selected step has converged.
         const torch::NoGradGuard numeric_phase;
-        this->m_assembly = nullptr;
-        // Assembly builds one complete runtime tree per distinct worker device. Workers
-        // on the same device share geometry and keep independent load continuation state.
-        const auto &configured = this->m_options.m_worker_devices;
-        const auto devices = configured.empty() ? std::vector<torch::Device>{torch::kCPU} : configured;
-        p_assembly.build_runtimes(devices);
+        p_assembly.build_runtimes(this->get_worker_devices());
+        return this->solve_prepared(p_assembly, p_gc0);
+    }
+
+    std::vector<StaticResult> StaticImplicitSolver::solve_prepared(Assembly &p_assembly,
+                                                                   const torch::Tensor &p_gc0)
+    {
+        TORCH_CHECK(!this->m_steps.empty(), "Define a root work condition first.");
+        this->m_assembly.reset();
+        const torch::NoGradGuard numeric_phase;
         std::unordered_map<torch::Device, AssemblyRuntime *> prepared;
         std::vector<c10::Stream> streams;
         std::vector<AssemblyRuntime *> contexts;
         std::vector<std::unique_ptr<AssemblyRuntime>> extra_contexts;
-        for (const auto requested : devices)
+        for (const auto requested : this->m_options.m_worker_devices)
         {
             const auto device = resolve_device(requested);
             const auto existing = prepared.find(device);
             if (existing == prepared.end())
             {
-                auto &slot = p_assembly.get_runtime(device);
+                auto &slot = p_assembly._get_prepared_runtime(device);
                 prepared.emplace(device, &slot);
                 contexts.push_back(&slot);
                 if (!device.is_cpu())
@@ -403,7 +186,7 @@ namespace torchfea
         }
         const auto initial = p_gc0.defined() ? p_gc0 : contexts.front()->get_initial_gc();
         TORCH_CHECK(initial.dim() == 1 && initial.scalar_type() == torch::kDouble &&
-                        initial.numel() == contexts.front()->m_state->m_free.numel(),
+                        initial.numel() == contexts.front()->m_state.m_free.numel(),
                     "Invalid root displacement vector.");
         if (!initial.is_cpu() && !prepared.contains(initial.device()))
         {
@@ -574,7 +357,7 @@ namespace torchfea
                                        results[i].m_factor);
         }
         // Sensitivity uses the model identity and device revision to verify the saved equilibrium.
-        this->m_assembly = &p_assembly;
+        this->m_assembly = p_assembly.weak_from_this();
         this->m_revisions.clear();
         for (const auto &[device, slot] : prepared)
         {
@@ -583,13 +366,14 @@ namespace torchfea
         log_message(LogLevel::info, "------------------------ FEA Finished ------------------------");
         return results;
     }
+
     torch::Tensor StaticImplicitSolver::get_sensitivity(
         Assembly &p_assembly, const std::string &p_name, const torch::Tensor &p_design,
         const std::function<void(const torch::Tensor &)> &p_apply_design,
         const std::function<torch::Tensor(const AssemblyRuntime &, const torch::Tensor &)> &p_objective)
     {
         const auto i = this->m_indices.at(p_name);
-        TORCH_CHECK(this->m_assembly == &p_assembly &&
+        TORCH_CHECK(this->m_assembly.lock().get() == &p_assembly &&
                         this->m_steps[i].m_result.m_converged,
                     "Solve this model and step before sensitivity.");
         const torch::NoGradGuard numeric_phase;
@@ -644,5 +428,239 @@ namespace torchfea
         }
         restore();
         return gradient;
+    }
+
+    StaticResult StaticImplicitSolver::_solve_step(AssemblyRuntime &p_runtime, const size_t p_index,
+                                                   const torch::Tensor &p_initial)
+    {
+        const auto start = seconds();
+        const auto &step = this->m_steps[p_index];
+        const auto parent = this->m_parents[p_index] ? &this->m_steps.at(*this->m_parents[p_index]) : nullptr;
+        if (this->m_steps.size() > 1)
+        {
+            log_message(LogLevel::info, c10::str("work_condition:", step.m_name,
+                                                 ", parent:", parent ? parent->m_name : "root"));
+        }
+        StaticResult result;
+        IterationState state;
+        if (this->m_options.m_worker_devices.size() > 1)
+        {
+            state.m_label = c10::str(step.m_name, " [", p_runtime.get_device(), "]");
+        }
+        auto accepted_gc = p_initial.detach().to(p_runtime.get_device(), p_initial.scalar_type(), false, true);
+        auto increment = std::min(this->m_options.m_initial_increment, this->m_options.m_maximum_increment);
+        int cutbacks = 0;
+        while (result.m_factor < 1. - 1e-14)
+        {
+            const auto trial_increment = std::min(increment, 1. - result.m_factor);
+            const auto trial_factor = result.m_factor + trial_increment;
+            p_runtime.apply(parent, step, trial_factor);
+            auto gc = accepted_gc;
+            bool accepted = false;
+            try
+            {
+                accepted = this->_iterate(p_runtime, gc, state);
+            }
+            catch (const std::exception &error)
+            {
+                if (!dynamic_cast<const c10::Error *>(&error) &&
+                    !dynamic_cast<const std::runtime_error *>(&error) &&
+                    !dynamic_cast<const std::invalid_argument *>(&error))
+                {
+                    throw;
+                }
+                log_message(LogLevel::warning,
+                            c10::str("load increment ", trial_factor, " failed: ", error.what()));
+            }
+            if (accepted)
+            {
+                accepted_gc = gc.detach().clone();
+                result.m_factor = trial_factor;
+                increment = std::min(this->m_options.m_maximum_increment,
+                                     trial_increment * this->m_options.m_growth_factor);
+            }
+            else
+            {
+                p_runtime.apply(parent, step, result.m_factor);
+                if (++cutbacks >= this->m_options.m_maximum_cutbacks ||
+                    trial_increment <= this->m_options.m_minimum_increment * (1. + 1e-12))
+                {
+                    log_message(LogLevel::warning,
+                                c10::str("Static solve stopped at load factor ", result.m_factor, " after ",
+                                         cutbacks, " cutbacks"));
+                    break;
+                }
+                increment = std::max(this->m_options.m_minimum_increment,
+                                     trial_increment * this->m_options.m_cutback_factor);
+            }
+        }
+        p_runtime.apply(parent, step, result.m_factor);
+        result.m_converged = result.m_factor >= 1. - 1e-14;
+        log_message(LogLevel::info, c10::str("total_iter:", state.m_iter_now, ", total_time:", std::fixed,
+                                             std::setprecision(2), seconds() - start));
+        double error = 0.;
+        if (accepted_gc.numel())
+        {
+            error = p_runtime.assemble_gc_force(accepted_gc).abs().max().item<double>();
+        }
+        log_message(LogLevel::info, c10::str("max_error:", std::scientific, std::setprecision(4), error));
+        result.m_backend = state.m_backend;
+        result.m_gc = accepted_gc.cpu();
+        result.m_execution_device = p_runtime.get_device();
+        return result;
+    }
+
+    torch::Tensor
+    StaticImplicitSolver::_solve_linear_equation(IterationState &p_state, const torch::Tensor &p_K_indices,
+                                                 const torch::Tensor &p_K_values, const torch::Tensor &p_R,
+                                                 const double p_alpha0, const torch::Tensor &p_dGC0)
+    {
+        const auto matrix_size = p_K_indices.numel() ? p_K_indices.max().item<int64_t>() + 1 : 0;
+        if (matrix_size != p_R.numel())
+        {
+            throw std::invalid_argument(c10::str(
+                "Reduced stiffness matrix and residual have different dimensions: matrix=", matrix_size,
+                ", residual=", p_R.numel(), ". Check active constraints and boundary conditions."));
+        }
+        const auto index = torch::where(p_K_indices[0] == p_K_indices[1])[0];
+        auto diag = torch::zeros_like(p_R)
+                        .scatter_add(0, p_K_indices[0].index({index}), p_K_values.index({index}))
+                        .abs()
+                        .sqrt();
+        diag.index_put_({diag == 0}, 1.);
+        auto K_values_preconditioned = p_K_values / diag.index({p_K_indices[0]});
+        K_values_preconditioned = K_values_preconditioned / diag.index({p_K_indices[1]});
+        const auto R_preconditioned = p_R / diag;
+        const auto x0 = p_dGC0 * diag;
+        if (p_alpha0 < .1)
+        {
+            ++p_state.m_low_alpha_count;
+        }
+        else
+        {
+            p_state.m_low_alpha_count = 0;
+        }
+        torch::Tensor dx;
+        if (p_state.m_low_alpha_count > 5 || R_preconditioned.abs().max().item<double>() < .01 ||
+            K_values_preconditioned.device().is_cpu())
+        {
+            auto solver = SparseSolver::from_coo(p_K_indices, K_values_preconditioned, p_R.numel());
+            dx = solver.solve(R_preconditioned);
+            p_state.m_backend = solver.get_backend();
+            p_state.m_low_alpha_count = 0;
+        }
+        else
+        {
+            const auto [tol, max_iter] =
+                p_state.m_low_alpha_count > 0 ? std::pair{1e-5, 3000} : std::pair{1e-3, 1200};
+            auto solver = SparseSolver::from_coo(p_K_indices, K_values_preconditioned, p_R.numel(), "cg");
+            dx = solver.solve(R_preconditioned, x0, tol, max_iter);
+            p_state.m_backend = solver.get_backend();
+        }
+        const auto result = dx.to(p_R.scalar_type()) / diag;
+        return result;
+    }
+
+    std::tuple<double, torch::Tensor, torch::Tensor>
+    StaticImplicitSolver::_line_search(const AssemblyRuntime &p_runtime, const torch::Tensor &p_GC0,
+                                       torch::Tensor p_dGC, const torch::Tensor &p_R,
+                                       const torch::Tensor &p_energy0) const
+    {
+        double alpha = 1.;
+        constexpr double c1 = .3;
+        auto deltaE = (p_dGC * p_R).sum();
+        if (deltaE.item<double>() > 0)
+        {
+            p_dGC = -p_dGC;
+            deltaE = -deltaE;
+            log_message(LogLevel::warning, "Newton direction is not a descent direction");
+        }
+        if (torch::isnan(p_dGC).sum().item<int64_t>() > 0 || torch::isinf(p_dGC).sum().item<int64_t>() > 0)
+        {
+            throw std::invalid_argument("dGC has nan or inf");
+        }
+        torch::Tensor GCnew;
+        torch::Tensor energy_new;
+        while (true)
+        {
+            GCnew = p_GC0 + alpha * p_dGC;
+            energy_new = p_runtime.total_potential_energy(GCnew);
+            if (energy_new.isnan().item<bool>() || energy_new.isinf().item<bool>() ||
+                (energy_new > p_energy0 + c1 * deltaE * alpha).item<bool>() ||
+                (alpha * p_dGC).abs().max().item<double>() > 1e10)
+            {
+                alpha = .5 * alpha;
+                if (alpha < 1e-12)
+                {
+                    alpha = 0.;
+                    GCnew = p_GC0.clone();
+                    energy_new = p_energy0;
+                    break;
+                }
+            }
+            else
+            {
+                break;
+            }
+        }
+        return {alpha, GCnew.detach(), energy_new.detach()};
+    }
+
+    bool StaticImplicitSolver::_iterate(const AssemblyRuntime &p_runtime, torch::Tensor &p_gc,
+                                        IterationState &p_state)
+    {
+        p_state.m_iter_now = 0;
+        const auto start = seconds();
+        if (p_gc.numel() == 0)
+        {
+            return true;
+        }
+        auto energy = p_runtime.total_potential_energy(p_gc);
+        auto direction = torch::zeros_like(p_gc);
+        int64_t low_alpha = 0;
+        double alpha = 0.;
+        p_state.m_low_alpha_count = 0;
+        while (true)
+        {
+            if (p_state.m_iter_now > this->m_options.m_maximum_iteration)
+            {
+                log_message(LogLevel::warning, "Maximum Newton iteration count reached");
+                return false;
+            }
+            const auto t1 = seconds();
+            const auto system = p_runtime.assemble_gc_system(p_gc);
+            ++p_state.m_iter_now;
+            const auto t2 = seconds();
+            direction = this->_solve_linear_equation(p_state, system.m_indices, system.m_values,
+                                                     -system.m_force, alpha, direction)
+                            .flatten();
+            const auto t3 = seconds();
+            torch::Tensor next_gc, next_energy;
+            std::tie(alpha, next_gc, next_energy) =
+                this->_line_search(p_runtime, p_gc, direction, system.m_force, energy);
+            const auto error = system.m_force.abs().max().item<double>();
+            if (alpha == 0.)
+            {
+                return error <= this->m_options.m_tolerance;
+            }
+            low_alpha = alpha < .1 ? low_alpha + 1 : std::max<int64_t>(low_alpha - 5, 0);
+            if (low_alpha > 10)
+            {
+                return false;
+            }
+            p_gc = next_gc;
+            next_energy = p_runtime.total_potential_energy(p_gc);
+            const auto t4 = seconds();
+            log_iteration(p_state.m_label, {p_state.m_iter_now, alpha, t4 - start, next_energy.item<double>(),
+                                            next_energy.item<double>() - energy.item<double>(), error,
+                                            t2 - t1, t3 - t2, t4 - t3, t4 - t1, p_state.m_backend});
+            energy = next_energy;
+            if ((direction.abs().max().item<double>() < this->m_options.m_tolerance &&
+                 error < this->m_options.m_tolerance) ||
+                error < 1e-6)
+            {
+                return true;
+            }
+        }
     }
 }  // namespace torchfea

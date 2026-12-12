@@ -3,8 +3,8 @@
 #include "controller.h"
 #include "inp/records.h"
 
-#include <filesystem>
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 
 namespace torchfea::inp
@@ -38,7 +38,6 @@ namespace torchfea::inp
         ///
         /// @param[in] p_create_instance Import the assembly and its conditions; false imports only registered
         /// parts.
-
         /// @return Controller owning the imported model and a default solver without work conditions.
         std::unique_ptr<FEAController> to_controller(bool p_create_instance = true) const;
 
