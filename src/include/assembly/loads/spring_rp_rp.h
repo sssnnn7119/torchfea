@@ -27,6 +27,29 @@ namespace torchfea
             this->m_rest_length = _clone_tensor(p_rest_length);
         }
 
+        /// Copies each field into independent CPU storage while preserving its graph.
+        ///
+        /// @param[in] p_source Load inputs to copy.
+        SpringRpRpParameters(const SpringRpRpParameters &p_source)
+            : SpringRpRpParameters(p_source.clone()) {}
+
+        /// Transfers the source tensor handles without copying data.
+        SpringRpRpParameters(SpringRpRpParameters &&) noexcept = default;
+
+        /// Transfers the source tensor handles into this record.
+        ///
+        /// @return This updated parameter record.
+        SpringRpRpParameters &operator=(SpringRpRpParameters &&) noexcept = default;
+
+        /// Replaces the fields with independent copies retaining their autograd history.
+        ///
+        /// @param[in] p_source Load inputs to copy.
+        /// @return This updated parameter record.
+        SpringRpRpParameters &operator=(const SpringRpRpParameters &p_source)
+        {
+            return *this = p_source.clone();
+        }
+
         /// Freezes the two-point spring targets for a saved work condition without retaining the analysis graph.
         ///
         /// @return Independent CPU targets for a result snapshot.
@@ -60,8 +83,6 @@ namespace torchfea
             this->m_rp_name2 = std::move(p_rp_name2);
         }
 
-        using LoadDefinition::create_component;
-
         /// Creates the two-point spring model for this selection. Work conditions supply the load values.
         ///
         /// @return Model retaining this definition or an independent copy.
@@ -74,37 +95,10 @@ namespace torchfea
     public:
         using Model = SpringRpRp; ///< Owner of this runtime.
 
-        /// Retains the load targets for coordinate activation before geometry preparation.
-        ///
-        /// @param[in] p_device Calculation device.
-        /// @param[in] p_definition Immutable selection shared with the model.
-        /// @param[in] p_parameters Initial inputs copied with their design graph.
-        SpringRpRpRuntime(torch::Device p_device, std::shared_ptr<const SpringRpRpDefinition> p_definition,
-                          const SpringRpRpParameters &p_parameters)
-            : BaseLoadRuntime(p_device), m_load_def(std::move(p_definition)),
-              m_parameters(p_parameters.clone())
-        {
-            TORCH_CHECK(this->m_load_def, "Missing SpringRpRp definition.");
-        }
-
         /// Activates the translations of both spring endpoints without activating their rotations.
         ///
-        /// @param[in] p_runtime Assembly snapshot with assigned full-coordinate ranges.
         /// @param[in,out] p_mask CPU mask of independent coordinates.
-        void set_required_DoFs(const AssemblyRuntime &p_runtime, torch::Tensor &p_mask) const override;
-
-        /// Caches the reference separation and the six translation rows for the spring pair.
-        ///
-        /// @param[in] p_runtime Prepared assembly and coordinate numbering.
-        void prepare_geometry(const AssemblyRuntime &p_runtime) override;
-
-        /// Shares the prepared two-point spring geometry while isolating subsequent work-condition updates.
-        ///
-        /// @return Worker snapshot sharing immutable geometry.
-        std::unique_ptr<BaseLoadRuntime> create_worker_runtime() const override
-        {
-            return std::make_unique<SpringRpRpRuntime>(*this);
-        }
+        void set_required_DoFs(torch::Tensor &p_mask) const override;
 
         /// Sets stiffness and rest length. An omitted or negative length uses the initial endpoint distance.
         ///
@@ -144,9 +138,22 @@ namespace torchfea
     private:
         std::shared_ptr<const SpringRpRpDefinition> m_load_def; ///< Target selection shared by numbering and geometry.
         SpringRpRpParameters m_parameters; ///< Initial inputs consumed during geometry preparation.
-        torch::Tensor m_indices; ///< Active full coordinates.
+        torch::Tensor m_force_indices; ///< Active full coordinates.
         torch::Tensor m_reference; ///< Reference separation.
         torch::Tensor m_tangent_indices; ///< Cartesian product of active coordinates.
+
+        /// Retains the load targets for coordinate activation before geometry preparation.
+        ///
+        /// @param[in] p_device Calculation device.
+        /// @param[in] p_definition Immutable selection shared with the model.
+        /// @param[in] p_parameters Initial inputs copied with their design graph.
+        SpringRpRpRuntime(torch::Device p_device, std::shared_ptr<const SpringRpRpDefinition> p_definition,
+                          const SpringRpRpParameters &p_parameters)
+            : BaseLoadRuntime(p_device), m_load_def(std::move(p_definition)),
+              m_parameters(p_parameters.clone())
+        {
+            TORCH_CHECK(this->m_load_def, "Missing SpringRpRp definition.");
+        }
 
         /// Computes the current vector from the first moving endpoint to the second.
         ///
@@ -160,6 +167,19 @@ namespace torchfea
         /// @param[in] p_tangent Whether to assemble the consistent derivative.
         /// @return Axial force and optional geometric stiffness.
         ForceAndTangent _evaluate(const torch::Tensor &p_rgc, bool p_tangent) const;
+
+        /// Caches the reference separation and the six translation rows for the spring pair.
+        void initialize() override;
+
+        /// Shares the prepared two-point spring geometry while isolating subsequent work-condition updates.
+        ///
+        /// @return Worker snapshot sharing immutable geometry.
+        std::unique_ptr<BaseLoadRuntime> create_worker_runtime() const override
+        {
+            return std::make_unique<SpringRpRpRuntime>(*this);
+        }
+
+        friend class SpringRpRp;
     };
 
     /// Axial spring between two reference points.
@@ -211,17 +231,6 @@ namespace torchfea
         /// Releases the prepared snapshots of this model.
         void clear_runtimes() override { this->m_runtimes.clear(); }
 
-        /// Registers the load on this device before any global coordinates are assigned.
-        ///
-        /// @param[in] p_device Calculation device.
-        /// @return Lightweight load runtime.
-        std::shared_ptr<BaseLoadRuntime> create_runtime(torch::Device p_device) override
-        {
-            const auto runtime = std::make_shared<Runtime>(p_device, this->m_definiition, this->m_parameters);
-            this->m_runtimes.insert_or_assign(runtime->get_device(), runtime);
-            return runtime;
-        }
-
     private:
         std::shared_ptr<const SpringRpRpDefinition> m_definiition; ///< Retained topology.
         SpringRpRpParameters m_parameters; ///< Independent working inputs.
@@ -233,6 +242,18 @@ namespace torchfea
         explicit SpringRpRp(std::shared_ptr<const SpringRpRpDefinition> p_definition)
             : m_definiition(std::move(p_definition))
         {
+        }
+
+        /// Registers the load on this device before any global coordinates are assigned.
+        ///
+        /// @param[in] p_device Calculation device.
+        /// @return Lightweight load runtime.
+        std::shared_ptr<BaseLoadRuntime> create_runtime(torch::Device p_device) override
+        {
+            const auto runtime = std::shared_ptr<Runtime>(
+                new Runtime(p_device, this->m_definiition, this->m_parameters));
+            this->m_runtimes.insert_or_assign(runtime->get_device(), runtime);
+            return runtime;
         }
 
         friend struct SpringRpRpDefinition;

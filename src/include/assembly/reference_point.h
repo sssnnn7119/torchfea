@@ -87,26 +87,13 @@ namespace torchfea
         std::shared_ptr<ReferencePoint> create_component() const;
     };
 
-    /// Standalone prepared reference-point geometry and its six-coordinate calculation layout.
+    /// Prepared reference-point geometry and its six-coordinate calculation layout.
     class ReferencePointRuntime final : public ComponentRuntime
     {
     public:
         using Model = ReferencePoint; ///< Model preparing this snapshot.
 
         torch::Tensor m_node;  ///< Independent float64 reference position [3], retaining its input graph.
-
-        /// Captures the input position before the reference point is numbered.
-        ///
-        /// @param[in] p_device Calculation device.
-        /// @param[in] p_parameters Reference point inputs copied with their design graph.
-        ReferencePointRuntime(torch::Device p_device, const ReferencePointParameters &p_parameters)
-            : m_parameters(p_parameters.clone())
-        {
-            this->m_device = resolve_device(p_device);
-        }
-
-        /// Places the captured reference position on the calculation device.
-        void prepare_geometry();
 
         /// Reserves a full block even when only some components will be active.
         ///
@@ -120,6 +107,22 @@ namespace torchfea
 
     private:
         ReferencePointParameters m_parameters; ///< Input position retained until geometry preparation.
+
+        /// Captures the input position before the reference point is numbered.
+        ///
+        /// @param[in] p_device Calculation device.
+        /// @param[in] p_parameters Reference point inputs copied with their design graph.
+        ReferencePointRuntime(torch::Device p_device, const ReferencePointParameters &p_parameters)
+            : m_parameters(p_parameters.clone())
+        {
+            this->m_device = p_device;
+        }
+
+        /// Places the captured reference position on the calculation device.
+        void initialize() override;
+
+        friend class AssemblyRuntime;
+        friend class ReferencePoint;
     };
 
     /// Reference-point position inputs preparing independent calculation geometry.
@@ -176,6 +179,19 @@ namespace torchfea
         /// @return Weak parent reference, empty before binding or expired after the owner is released.
         std::weak_ptr<const Assembly> get_parent() const noexcept { return this->m_parent; }
 
+    private:
+        std::shared_ptr<const ReferencePointDefinition> m_definiition; ///< Retained topology.
+        ReferencePointParameters m_parameters; ///< Independent working inputs.
+        std::unordered_map<torch::Device, std::shared_ptr<ReferencePointRuntime>> m_runtimes; ///< Snapshots by device.
+        std::weak_ptr<const Assembly> m_parent; ///< Direct model owner.
+
+        /// Retains the definition and initializes the reference point position from detached parameter copies.
+        ///
+        /// @param[in] p_definition Immutable inputs retained by the factory.
+        explicit ReferencePoint(std::shared_ptr<const ReferencePointDefinition> p_definition)
+            : m_definiition(std::move(p_definition)),
+              m_parameters(this->m_definiition->m_parameters.detached()) {}
+
         /// Records a weak link to the owning assembly after the model tree is complete.
         ///
         /// @param[in] p_parent Direct owner in the completed model tree.
@@ -190,30 +206,12 @@ namespace torchfea
         /// @return Lightweight reference point runtime.
         std::shared_ptr<ReferencePointRuntime> create_runtime(torch::Device p_device)
         {
-            const auto runtime = std::make_shared<Runtime>(p_device, this->m_parameters);
+            const auto runtime = std::shared_ptr<Runtime>(new Runtime(p_device, this->m_parameters));
             this->m_runtimes.insert_or_assign(runtime->get_device(), runtime);
             return runtime;
         }
 
-        /// Prepares a standalone reference position without requiring an assembly.
-        ///
-        /// @param[in] p_device Calculation device, CPU by default.
-        /// @return Prepared reference position shared with this model.
-        std::shared_ptr<const ReferencePointRuntime> build_runtimes(torch::Device p_device = torch::kCPU);
-
-    private:
-        std::shared_ptr<const ReferencePointDefinition> m_definiition; ///< Retained topology.
-        ReferencePointParameters m_parameters; ///< Independent working inputs.
-        std::unordered_map<torch::Device, std::shared_ptr<ReferencePointRuntime>> m_runtimes; ///< Snapshots by device.
-        std::weak_ptr<const Assembly> m_parent; ///< Direct model owner.
-
-        /// Retains the definition and initializes the reference point position from detached parameter copies.
-        ///
-        /// @param[in] p_definition Immutable inputs retained by the factory.
-        explicit ReferencePoint(std::shared_ptr<const ReferencePointDefinition> p_definition)
-            : m_definiition(std::move(p_definition)),
-              m_parameters(this->m_definiition->m_parameters.detached()) {}
-
         friend struct ReferencePointDefinition;
+        friend class Assembly;
     };
 }  // namespace torchfea

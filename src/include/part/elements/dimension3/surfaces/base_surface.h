@@ -47,7 +47,7 @@ namespace torchfea
         torch::Tensor m_weights;  ///< Natural integration weights [q], CPU float64.
     };
 
-    /// Standalone reference integration geometry shared by consumers of one part surface block.
+    /// Reference integration geometry shared by consumers of one part surface block.
     class SurfaceRuntime : public Runtime
     {
     public:
@@ -64,18 +64,22 @@ namespace torchfea
         torch::Tensor m_normals;          ///< Reference oriented area normals [face,q,xyz].
         torch::Tensor m_indices;          ///< Part-local displacement indices [face,node,xyz], int64.
 
+    protected:
         /// Saves the local face topology for surface activation before integration.
         ///
         /// @param[in] p_definition Part-local face rows.
-        /// @param[in] p_device Calculation device.
+        /// @param[in] p_nodes Complete part coordinates on the calculation device.
         /// @param[in] p_quadrature Fixed shape values, natural derivatives and integration weights.
-        SurfaceRuntime(const SurfaceDefinition &p_definition, torch::Device p_device,
+        SurfaceRuntime(const SurfaceDefinition &p_definition, const torch::Tensor &p_nodes,
                        const SurfaceQuadrature &p_quadrature);
 
+    private:
+        torch::Tensor m_reference_nodes; ///< Input tensor handle consumed when reference faces are gathered.
+
         /// Computes surface integration data from the same faces used during numbering.
-        ///
-        /// @param[in] p_nodes Part-reference coordinates retaining their geometry graph.
-        void prepare_geometry(const torch::Tensor &p_nodes);
+        void initialize() override;
+
+        friend class PartRuntime;
     };
 
     /// Base of the original T3, T6, Q4 and Q8 surface interpolation types.
@@ -94,14 +98,6 @@ namespace torchfea
         ///
         /// @return Weak parent reference, empty before binding or expired after the owner is released.
         std::weak_ptr<const Part> get_parent() const noexcept { return this->m_parent; }
-
-        /// Records a weak link to the owning part after the model tree is complete.
-        ///
-        /// @param[in] p_parent Direct owner in the completed model tree.
-        virtual void bind_parent(std::weak_ptr<const Part> p_parent)
-        {
-            this->m_parent = std::move(p_parent);
-        }
 
         /// Borrows the persistent definition of this face connectivity without copying working parameters.
         ///
@@ -133,18 +129,6 @@ namespace torchfea
         ///
         /// @return Shared read-only CPU float64 shape data and natural weights.
         virtual const SurfaceQuadrature &quadrature() const = 0;
-
-        /// Registers the face topology before resolving surface loads.
-        ///
-        /// @param[in] p_device Calculation device.
-        /// @return Shared face runtime awaiting geometry preparation.
-        virtual std::shared_ptr<SurfaceRuntime> create_runtime(torch::Device p_device) = 0;
-
-        /// Refreshes this block's reference geometry in part-local coordinates.
-        ///
-        /// @param[in] p_nodes Part-reference coordinates [node,3]; caches retain the geometry graph.
-        /// @return Shared face integration geometry.
-        std::shared_ptr<const SurfaceRuntime> build_runtimes(const torch::Tensor &p_nodes);
 
     protected:
         /// Evaluates the original surface shape values and derivatives at fixed natural integration points.
@@ -203,6 +187,21 @@ namespace torchfea
 
     private:
         std::weak_ptr<const Part> m_parent; ///< Direct model owner.
-    };
 
+        /// Records a weak link to the owning part after the model tree is complete.
+        ///
+        /// @param[in] p_parent Direct owner in the completed model tree.
+        virtual void bind_parent(std::weak_ptr<const Part> p_parent)
+        {
+            this->m_parent = std::move(p_parent);
+        }
+
+        /// Registers the face topology before resolving surface loads.
+        ///
+        /// @param[in] p_nodes Complete part coordinates on the calculation device.
+        /// @return Shared face runtime awaiting geometry preparation.
+        virtual std::shared_ptr<SurfaceRuntime> create_runtime(const torch::Tensor &p_nodes) = 0;
+
+        friend class Part;
+    };
 }  // namespace torchfea

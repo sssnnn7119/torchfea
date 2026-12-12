@@ -11,14 +11,15 @@
 namespace torchfea
 {
 
-    SurfaceRuntime::SurfaceRuntime(const SurfaceDefinition &p_definition, const torch::Device p_device,
+    SurfaceRuntime::SurfaceRuntime(const SurfaceDefinition &p_definition, const torch::Tensor &p_nodes,
                                    const SurfaceQuadrature &p_quadrature)
-        : m_elems(p_definition.m_elems), m_shape(p_quadrature.m_shape), m_weights(p_quadrature.m_weights)
+        : m_elems(p_definition.m_elems), m_shape(p_quadrature.m_shape), m_weights(p_quadrature.m_weights),
+          m_reference_nodes(p_nodes)
     {
-        this->m_device = resolve_device(p_device);
+        this->m_device = p_nodes.device();
     }
 
-    void SurfaceRuntime::prepare_geometry(const torch::Tensor &p_nodes)
+    void SurfaceRuntime::initialize()
     {
         const auto node_count = this->m_shape.size(2);
         std::vector<int64_t> connectivity;
@@ -29,7 +30,8 @@ namespace torchfea
                         "Surface connectivity row width must match its interpolation type.");
             connectivity.insert(connectivity.end(), face.begin(), face.end());
         }
-        const auto nodes = p_nodes.to(torch::kDouble);
+        const auto reference_nodes = std::move(this->m_reference_nodes);
+        const auto nodes = reference_nodes.to(torch::kDouble);
         const auto faces =
             torch::tensor(connectivity, torch::TensorOptions().dtype(torch::kLong).device(nodes.device()))
                 .reshape({static_cast<int64_t>(this->m_elems.size()), node_count});
@@ -49,14 +51,6 @@ namespace torchfea
         this->m_points = points;
         this->m_normals = normals;
         this->m_indices = indices;
-    }
-
-    std::shared_ptr<const SurfaceRuntime> BaseSurface::build_runtimes(const torch::Tensor &p_nodes)
-    {
-        const auto runtime = this->create_runtime(p_nodes.device());
-        TORCH_CHECK(runtime, "Cannot prepare an empty runtime.");
-        runtime->prepare_geometry(p_nodes);
-        return runtime;
     }
 
     SurfaceQuadrature BaseSurface::make_rule(const std::span<const double> p_shape,

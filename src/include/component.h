@@ -98,6 +98,13 @@ namespace torchfea
 
     protected:
         torch::Device m_device{torch::kCPU}; ///< Device of the prepared tensors.
+
+    private:
+        /// Prepares geometry and calculation caches once after numbering. Data-only snapshots need no work.
+        virtual void initialize() {}
+
+        friend class AssemblyRuntime;
+        friend class PartRuntime;
     };
 
     /// Calculation protocol independent of model definitions and parameter records.
@@ -115,9 +122,8 @@ namespace torchfea
         /// Updates the assembly's selection of independent coordinates after RGC ranges have been assigned. The
         /// default leaves the mask unchanged.
         ///
-        /// @param[in] p_runtime Device snapshot with assigned coordinate ranges.
         /// @param[in,out] p_mask CPU boolean mask. True keeps a coordinate in GC, false eliminates it.
-        virtual void set_required_DoFs(const AssemblyRuntime &p_runtime, torch::Tensor &p_mask) const {}
+        virtual void set_required_DoFs(torch::Tensor &p_mask) const {}
 
         /// Locates the component's own block when slicing a full displacement vector.
         ///
@@ -127,10 +133,32 @@ namespace torchfea
             return this->m_rgc_slice;
         }
 
+    protected:
+        /// Locks the owner while resolving sibling components during numbering or initialization.
+        ///
+        /// @return Assembly snapshot kept alive for the duration of this lookup.
+        /// @throws c10::Error If no live assembly owns this component.
+        std::shared_ptr<const AssemblyRuntime> get_assembly_runtime() const
+        {
+            const auto assembly = this->m_assembly_runtime.lock();
+            TORCH_CHECK(assembly, "The assembly runtime is unbound or has expired.");
+            return assembly;
+        }
+
     private:
+        std::weak_ptr<const AssemblyRuntime> m_assembly_runtime; ///< Non-owning link for sibling lookups.
         std::pair<int64_t, int64_t> m_rgc_slice{0, 0}; ///< Assigned offsets in the assembly RGC tensor.
 
+        /// Links a direct assembly child to its owning device tree before coordinate numbering.
+        ///
+        /// @param[in] p_assembly_runtime Weak link to the assembly that owns this component.
+        void bind_assembly(std::weak_ptr<const AssemblyRuntime> p_assembly_runtime)
+        {
+            this->m_assembly_runtime = std::move(p_assembly_runtime);
+        }
+
         friend class AssemblyRuntime;
+        friend class Assembly;
     };
 
     /// Common base for persistent model definitions.

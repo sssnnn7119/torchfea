@@ -245,42 +245,55 @@ namespace torchfea
     {
         auto &state = this->m_state;
         int64_t offset = 0;
-        const auto assign = [&](const auto &p_runtimes, const auto *p_previous_runtimes)
+        // Assign one contiguous range and verify the same component has the same offsets on every device.
+        const auto assign_range = [&offset](const std::string &p_name, ComponentRuntime &p_runtime,
+                                            const ComponentRuntime *p_previous_runtime)
         {
-            for (const auto &[name, runtime] : p_runtimes)
+            const auto count = p_runtime.get_num_rgc_dofs();
+            TORCH_CHECK(count <= static_cast<uint64_t>(std::numeric_limits<int64_t>::max() - offset),
+                        "RGC range exceeds the LibTorch index limit for ", p_name);
+            const auto end = offset + static_cast<int64_t>(count);
+            p_runtime.m_rgc_slice = {offset, end};
+            if (p_previous_runtime)
             {
-                const auto count = runtime->get_num_rgc_dofs();
-                TORCH_CHECK(count <= static_cast<uint64_t>(std::numeric_limits<int64_t>::max() - offset),
-                            "RGC range exceeds the LibTorch index limit for ", name);
-                const auto end = offset + static_cast<int64_t>(count);
-                runtime->m_rgc_slice = {offset, end};
-                if (p_previous_runtimes)
-                {
-                    TORCH_CHECK(p_previous_runtimes->at(name)->get_rgc_slice() == runtime->m_rgc_slice,
-                                "Inconsistent RGC ranges across devices for ", name);
-                }
-                offset = end;
+                TORCH_CHECK(p_previous_runtime->get_rgc_slice() == p_runtime.m_rgc_slice,
+                            "Inconsistent RGC ranges across devices for ", p_name);
             }
+            offset = end;
         };
-        const auto *prior = p_previous ? &p_previous->m_state : nullptr;
-        assign(state.m_instances_runtime, prior ? &prior->m_instances_runtime : nullptr);
-        assign(state.m_reference_points_runtime, prior ? &prior->m_reference_points_runtime : nullptr);
-        assign(this->m_loads_runtime, p_previous ? &p_previous->m_loads_runtime : nullptr);
-        assign(state.m_constraints_runtime, prior ? &prior->m_constraints_runtime : nullptr);
-        assign(state.m_boundaries_runtime, prior ? &prior->m_boundaries_runtime : nullptr);
+        for (const auto &[name, instance] : state.m_instances_runtime)
+        {
+            assign_range(name, *instance, p_previous ? &p_previous->get_instance(name) : nullptr);
+        }
+        for (const auto &[name, reference_point] : state.m_reference_points_runtime)
+        {
+            assign_range(name, *reference_point, p_previous ? &p_previous->get_reference_point(name) : nullptr);
+        }
+        for (const auto &[name, load] : this->m_loads_runtime)
+        {
+            assign_range(name, *load, p_previous ? &p_previous->get_load(name) : nullptr);
+        }
+        for (const auto &[name, constraint] : state.m_constraints_runtime)
+        {
+            assign_range(name, *constraint, p_previous ? &p_previous->get_constraint(name) : nullptr);
+        }
+        for (const auto &[name, boundary] : state.m_boundaries_runtime)
+        {
+            assign_range(name, *boundary, p_previous ? &p_previous->get_boundary(name) : nullptr);
+        }
 
         auto mask = torch::zeros({offset}, torch::kBool);
         for (const auto &[name, instance] : state.m_instances_runtime)
         {
-            instance->set_required_DoFs(*this, mask);
+            instance->set_required_DoFs(mask);
         }
         for (const auto &[name, point] : state.m_reference_points_runtime)
         {
-            point->set_required_DoFs(*this, mask);
+            point->set_required_DoFs(mask);
         }
         for (const auto &[name, load] : this->m_loads_runtime)
         {
-            load->set_required_DoFs(*this, mask);
+            load->set_required_DoFs(mask);
         }
 
         // Sort by dependency before removing the dependent coordinates in reverse order.
@@ -288,7 +301,7 @@ namespace torchfea
         auto written = torch::zeros_like(mask);
         for (const auto &[name, constraint] : state.m_constraints_runtime)
         {
-            constraint->build_dofs(*this);
+            constraint->build_dofs();
             const auto &outputs = constraint->get_output_dofs();
             TORCH_CHECK(!written.index_select(0, outputs).any().item<bool>() &&
                             std::get<0>(torch::_unique(outputs)).numel() == outputs.numel(),
@@ -312,14 +325,14 @@ namespace torchfea
         for (auto it = state.m_ordered_constraints_runtime.rbegin();
              it != state.m_ordered_constraints_runtime.rend(); ++it)
         {
-            it->get().set_required_DoFs(*this, mask);
+            it->get().set_required_DoFs(mask);
         }
 
         auto fixed = torch::zeros_like(mask);
         for (const auto &[name, boundary] : state.m_boundaries_runtime)
         {
-            boundary->build_dofs(*this);
-            boundary->set_required_DoFs(*this, mask);
+            boundary->build_dofs();
+            boundary->set_required_DoFs(mask);
             fixed.index_fill_(0, boundary->get_output_dofs(), true);
         }
         state.m_fixed = fixed.to(this->m_device);
@@ -328,27 +341,31 @@ namespace torchfea
         this->m_rgc = torch::zeros({offset}, state.m_free.options().dtype(torch::kDouble));
     }
 
-    void AssemblyRuntime::_prepare_geometry()
+    void AssemblyRuntime::initialize()
     {
         for (const auto &[name, part] : this->m_state.m_parts_runtime)
         {
-            part->prepare_geometry();
+            part->initialize();
         }
         for (const auto &[name, instance] : this->m_state.m_instances_runtime)
         {
-            instance->prepare_geometry();
+            instance->initialize();
         }
         for (const auto &[name, point] : this->m_state.m_reference_points_runtime)
         {
-            point->prepare_geometry();
+            point->initialize();
         }
         for (const auto &[name, load] : this->m_loads_runtime)
         {
-            load->prepare_geometry(*this);
+            load->initialize();
         }
         for (const auto &[name, constraint] : this->m_state.m_constraints_runtime)
         {
-            constraint->prepare_geometry(*this);
+            constraint->initialize();
+        }
+        for (const auto &[name, boundary] : this->m_state.m_boundaries_runtime)
+        {
+            boundary->initialize();
         }
     }
 
@@ -359,7 +376,7 @@ namespace torchfea
         this->m_parameters = parameters->clone();
     }
 
-    std::shared_ptr<const AssemblyRuntime> Assembly::get_shared_runtime(torch::Device p_device) const
+    std::shared_ptr<const AssemblyRuntime> Assembly::get_shared_runtime(const torch::Device p_device) const
     {
         return this->m_runtimes.at(resolve_device(p_device));
     }
@@ -367,32 +384,53 @@ namespace torchfea
     Assembly::Assembly(std::shared_ptr<const AssemblyDefinition> p_definition) : m_definiition(std::move(p_definition)),
           m_parameters(this->m_definiition->m_parameters.detached())
     {
-        const auto create = [](const auto &p_definitions, auto &p_models, const char *p_kind)
+        for (const auto &[name, part_def] : this->m_definiition->m_parts_def)
         {
-            for (const auto &[name, definition] : p_definitions)
-            {
-                TORCH_CHECK(definition, "Missing ", p_kind, " definition: ", name);
-                auto model = definition->create_component();
-                TORCH_CHECK(model, "Missing ", p_kind, " model: ", name);
-                p_models.emplace(name, std::move(model));
-            }
-        };
-        const auto &definition = *this->m_definiition;
-        create(definition.m_parts_def, this->m_parts, "Part");
-        create(definition.m_instances_def, this->m_instances, "Instance");
-        create(definition.m_reference_points_def, this->m_reference_points, "ReferencePoint");
-        for (const auto &[name, instance] : this->m_instances)
-        {
-            const auto &part = instance->get_definition().m_part_name;
-            if (!this->m_parts.contains(part))
-            {
-                throw std::out_of_range("Unknown part for instance " + name + ": " + part);
-            }
-            TORCH_CHECK(!this->m_reference_points.contains(name), "Duplicate coordinate owner: ", name);
+            TORCH_CHECK(part_def, "Missing Part definition: ", name);
+            auto part = part_def->create_component();
+            TORCH_CHECK(part, "Missing Part model: ", name);
+            this->m_parts.emplace(name, std::move(part));
         }
-        create(definition.m_loads_def, this->m_loads, "load");
-        create(definition.m_constraints_def, this->m_constraints, "constraint");
-        create(definition.m_boundaries_def, this->m_boundaries, "boundary");
+        for (const auto &[name, instance_def] : this->m_definiition->m_instances_def)
+        {
+            TORCH_CHECK(instance_def, "Missing Instance definition: ", name);
+            if (!this->m_parts.contains(instance_def->m_part_name))
+            {
+                throw std::out_of_range("Unknown part for instance " + name + ": " + instance_def->m_part_name);
+            }
+            auto instance = instance_def->create_component();
+            TORCH_CHECK(instance, "Missing Instance model: ", name);
+            this->m_instances.emplace(name, std::move(instance));
+        }
+        for (const auto &[name, reference_point_def] : this->m_definiition->m_reference_points_def)
+        {
+            TORCH_CHECK(reference_point_def, "Missing ReferencePoint definition: ", name);
+            TORCH_CHECK(!this->m_instances.contains(name), "Duplicate coordinate owner: ", name);
+            auto reference_point = reference_point_def->create_component();
+            TORCH_CHECK(reference_point, "Missing ReferencePoint model: ", name);
+            this->m_reference_points.emplace(name, std::move(reference_point));
+        }
+        for (const auto &[name, load_def] : this->m_definiition->m_loads_def)
+        {
+            TORCH_CHECK(load_def, "Missing load definition: ", name);
+            auto load = load_def->create_component();
+            TORCH_CHECK(load, "Missing load model: ", name);
+            this->m_loads.emplace(name, std::move(load));
+        }
+        for (const auto &[name, constraint_def] : this->m_definiition->m_constraints_def)
+        {
+            TORCH_CHECK(constraint_def, "Missing constraint definition: ", name);
+            auto constraint = constraint_def->create_component();
+            TORCH_CHECK(constraint, "Missing constraint model: ", name);
+            this->m_constraints.emplace(name, std::move(constraint));
+        }
+        for (const auto &[name, boundary_def] : this->m_definiition->m_boundaries_def)
+        {
+            TORCH_CHECK(boundary_def, "Missing boundary definition: ", name);
+            auto boundary = boundary_def->create_component();
+            TORCH_CHECK(boundary, "Missing boundary model: ", name);
+            this->m_boundaries.emplace(name, std::move(boundary));
+        }
     }
 
     Assembly::~Assembly() = default;
@@ -459,9 +497,7 @@ namespace torchfea
 
     AssemblyRuntime &Assembly::get_runtime(const torch::Device p_device)
     {
-        const auto device = resolve_device(p_device);
-        const auto existing = this->m_runtimes.find(device);
-        return existing == this->m_runtimes.end() ? this->_prepare_device(device) : *existing->second;
+        return *this->m_runtimes.at(resolve_device(p_device));
     }
 
     const AssemblyRuntime &Assembly::get_runtime(const torch::Device p_device) const
@@ -472,76 +508,127 @@ namespace torchfea
     void Assembly::build_runtimes(const std::vector<torch::Device> &p_devices)
     {
         this->clear_runtimes();
-        for (const auto device : p_devices)
+        for (const auto requested : p_devices)
         {
-            this->get_runtime(device);
+            const auto device = resolve_device(requested);
+            if (this->m_runtimes.contains(device))
+            {
+                continue;
+            }
+
+            const auto runtime = std::shared_ptr<Runtime>(new Runtime(device));
+            auto &state = runtime->m_state;
+            for (const auto &[name, part] : this->m_parts)
+            {
+                auto part_runtime = part->create_runtime(device);
+                TORCH_CHECK(part_runtime && part_runtime->get_device() == device,
+                            "Invalid Part runtime: ", name);
+                state.m_parts_runtime.emplace(name, std::move(part_runtime));
+            }
+            for (const auto &[name, instance] : this->m_instances)
+            {
+                const auto &part_runtime = state.m_parts_runtime.at(instance->get_definition().m_part_name);
+                auto instance_runtime = instance->create_runtime(part_runtime);
+                TORCH_CHECK(instance_runtime && instance_runtime->get_device() == device,
+                            "Invalid Instance runtime: ", name);
+                instance_runtime->bind_assembly(runtime);
+                state.m_instances_runtime.emplace(name, std::move(instance_runtime));
+            }
+            for (const auto &[name, reference_point] : this->m_reference_points)
+            {
+                auto reference_point_runtime = reference_point->create_runtime(device);
+                TORCH_CHECK(reference_point_runtime && reference_point_runtime->get_device() == device,
+                            "Invalid ReferencePoint runtime: ", name);
+                reference_point_runtime->bind_assembly(runtime);
+                state.m_reference_points_runtime.emplace(name, std::move(reference_point_runtime));
+            }
+            for (const auto &[name, load] : this->m_loads)
+            {
+                auto load_runtime = load->create_runtime(device);
+                TORCH_CHECK(load_runtime && load_runtime->get_device() == device,
+                            "Invalid load runtime: ", name);
+                load_runtime->bind_assembly(runtime);
+                runtime->m_loads_runtime.emplace(name, std::move(load_runtime));
+            }
+            for (const auto &[name, constraint] : this->m_constraints)
+            {
+                auto constraint_runtime = constraint->create_runtime(device);
+                TORCH_CHECK(constraint_runtime && constraint_runtime->get_device() == device,
+                            "Invalid constraint runtime: ", name);
+                constraint_runtime->bind_assembly(runtime);
+                state.m_constraints_runtime.emplace(name, std::move(constraint_runtime));
+            }
+            for (const auto &[name, boundary] : this->m_boundaries)
+            {
+                auto boundary_runtime = boundary->create_runtime(device);
+                TORCH_CHECK(boundary_runtime && boundary_runtime->get_device() == device,
+                            "Invalid boundary runtime: ", name);
+                boundary_runtime->bind_assembly(runtime);
+                state.m_boundaries_runtime.emplace(name, std::move(boundary_runtime));
+            }
+
+            runtime->_build_dofs(this->m_runtimes.empty() ? nullptr : this->m_runtimes.begin()->second.get());
+            runtime->initialize();
+            runtime->m_revision = this->m_next_revision++;
+            this->m_runtimes.insert_or_assign(runtime->get_device(), runtime);
         }
     }
 
     void Assembly::bind_parents()
     {
         const std::weak_ptr<const Assembly> owner = this->weak_from_this();
-        const auto bind = [&owner](const auto &p_components)
+        for (const auto &[name, part] : this->m_parts)
         {
-            for (const auto &[name, model] : p_components)
-            {
-                model->bind_parent(owner);
-            }
-        };
-        bind(this->m_parts);
-        bind(this->m_instances);
-        bind(this->m_reference_points);
-        bind(this->m_loads);
-        bind(this->m_constraints);
-        bind(this->m_boundaries);
+            part->bind_parent(owner);
+        }
+        for (const auto &[name, instance] : this->m_instances)
+        {
+            instance->bind_parent(owner);
+        }
+        for (const auto &[name, reference_point] : this->m_reference_points)
+        {
+            reference_point->bind_parent(owner);
+        }
+        for (const auto &[name, load] : this->m_loads)
+        {
+            load->bind_parent(owner);
+        }
+        for (const auto &[name, constraint] : this->m_constraints)
+        {
+            constraint->bind_parent(owner);
+        }
+        for (const auto &[name, boundary] : this->m_boundaries)
+        {
+            boundary->bind_parent(owner);
+        }
     }
 
     void Assembly::clear_runtimes()
     {
         this->m_runtimes.clear();
-        const auto clear = [](const auto &p_components)
+        for (const auto &[name, part] : this->m_parts)
         {
-            for (const auto &[name, model] : p_components)
-            {
-                model->clear_runtimes();
-            }
-        };
-        clear(this->m_parts);
-        clear(this->m_instances);
-        clear(this->m_reference_points);
-        clear(this->m_loads);
-        clear(this->m_constraints);
-        clear(this->m_boundaries);
-    }
-
-    AssemblyRuntime &Assembly::_prepare_device(const torch::Device p_device)
-    {
-        const auto runtime = std::shared_ptr<Runtime>(new Runtime(p_device));
-        auto &state = runtime->m_state;
-        const auto create = [p_device](const auto &p_models, auto &p_runtimes, const char *p_kind)
-        {
-            for (const auto &[name, model] : p_models)
-            {
-                auto child = model->create_runtime(p_device);
-                TORCH_CHECK(child && child->get_device() == p_device, "Invalid ", p_kind, " runtime: ", name);
-                p_runtimes.emplace(name, std::move(child));
-            }
-        };
-        create(this->m_parts, state.m_parts_runtime, "Part");
+            part->clear_runtimes();
+        }
         for (const auto &[name, instance] : this->m_instances)
         {
-            const auto &part = state.m_parts_runtime.at(instance->get_definition().m_part_name);
-            state.m_instances_runtime.emplace(name, instance->create_runtime(part));
+            instance->clear_runtimes();
         }
-        create(this->m_reference_points, state.m_reference_points_runtime, "ReferencePoint");
-        create(this->m_loads, runtime->m_loads_runtime, "load");
-        create(this->m_constraints, state.m_constraints_runtime, "constraint");
-        create(this->m_boundaries, state.m_boundaries_runtime, "boundary");
-
-        runtime->_build_dofs(this->m_runtimes.empty() ? nullptr : this->m_runtimes.begin()->second.get());
-        runtime->_prepare_geometry();
-        runtime->m_revision = this->m_next_revision++;
-        this->m_runtimes.insert_or_assign(runtime->get_device(), runtime);
-        return *runtime;
+        for (const auto &[name, reference_point] : this->m_reference_points)
+        {
+            reference_point->clear_runtimes();
+        }
+        for (const auto &[name, load] : this->m_loads)
+        {
+            load->clear_runtimes();
+        }
+        for (const auto &[name, constraint] : this->m_constraints)
+        {
+            constraint->clear_runtimes();
+        }
+        for (const auto &[name, boundary] : this->m_boundaries)
+        {
+            boundary->clear_runtimes();
+        }
     }
 } // namespace torchfea

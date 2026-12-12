@@ -34,16 +34,16 @@ namespace torchfea
     {
         using Model = BoundaryConditionRp; ///< Model created by this definition.
 
-        std::string m_rp;                   ///< Registered reference point.
-        std::vector<int64_t> m_components;  ///< Selected local components.
+        std::string m_rp_name; ///< Registered reference point.
+        std::vector<int64_t> m_components; ///< Selected local components.
         BoundaryConditionRpParameters m_parameters; ///< Initial component inputs.
 
         /// Selects reference-point components fixed at zero.
         ///
-        /// @param[in] p_rp Reference point name.
+        /// @param[in] p_rp_name Reference point name.
         /// @param[in] p_components Components in [0,6), translations followed by rotations.
-        BoundaryConditionRpDefinition(std::string p_rp, std::vector<int64_t> p_components = {0, 1, 2, 3, 4, 5})
-            : m_rp(std::move(p_rp)), m_components(std::move(p_components))
+        BoundaryConditionRpDefinition(std::string p_rp_name, std::vector<int64_t> p_components = {0, 1, 2, 3, 4, 5})
+            : m_rp_name(std::move(p_rp_name)), m_components(std::move(p_components))
         {
         }
 
@@ -59,6 +59,9 @@ namespace torchfea
     public:
         using Model = BoundaryConditionRp; ///< Model preparing this snapshot.
 
+    private:
+        std::shared_ptr<const BoundaryConditionRpDefinition> m_boundary_def; ///< Immutable targets for numbering.
+
         /// Retains the prescribed target and components for numbering.
         ///
         /// @param[in] p_device Calculation device for the unnumbered snapshot.
@@ -71,12 +74,9 @@ namespace torchfea
         }
 
         /// Expands the prescribed components into full-coordinate indices for the fixed mask.
-        ///
-        /// @param[in] p_runtime Assembly with all full-coordinate ranges assigned.
-        void build_dofs(const AssemblyRuntime &p_runtime) override;
+        void build_dofs() override;
 
-    private:
-        std::shared_ptr<const BoundaryConditionRpDefinition> m_boundary_def; ///< Immutable targets for numbering.
+        friend class BoundaryConditionRp;
     };
 
     /// Reference-point boundary inputs preparing independent prescribed-coordinate calculations.
@@ -128,17 +128,6 @@ namespace torchfea
         /// Releases the prepared snapshots of this model.
         void clear_runtimes() override { this->m_runtimes.clear(); }
 
-        /// Registers the reference point boundary runtime before resolving its components.
-        ///
-        /// @param[in] p_device Calculation device for the unnumbered snapshot.
-        /// @return Snapshot shared with the assembly.
-        std::shared_ptr<BoundaryRuntime> create_runtime(torch::Device p_device) override
-        {
-            const auto runtime = std::make_shared<Runtime>(p_device, this->m_definiition);
-            this->m_runtimes.insert_or_assign(runtime->get_device(), runtime);
-            return runtime;
-        }
-
     private:
         std::shared_ptr<const BoundaryConditionRpDefinition> m_definiition; ///< Retained topology.
         BoundaryConditionRpParameters m_parameters; ///< Independent working inputs.
@@ -150,6 +139,17 @@ namespace torchfea
         explicit BoundaryConditionRp(std::shared_ptr<const BoundaryConditionRpDefinition> p_definition)
             : m_definiition(std::move(p_definition)),
               m_parameters(this->m_definiition->m_parameters.detached()) {}
+
+        /// Registers the reference point boundary runtime before resolving its components.
+        ///
+        /// @param[in] p_device Calculation device for the unnumbered snapshot.
+        /// @return Snapshot shared with the assembly.
+        std::shared_ptr<BoundaryRuntime> create_runtime(torch::Device p_device) override
+        {
+            const auto runtime = std::shared_ptr<Runtime>(new Runtime(p_device, this->m_definiition));
+            this->m_runtimes.insert_or_assign(runtime->get_device(), runtime);
+            return runtime;
+        }
 
         friend struct BoundaryConditionRpDefinition;
     };

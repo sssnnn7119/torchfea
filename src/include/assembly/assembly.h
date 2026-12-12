@@ -271,7 +271,7 @@ namespace torchfea
         void _build_dofs(const AssemblyRuntime *p_previous);
 
         /// Prepares shared integration data, placements and all geometry-dependent component caches.
-        void _prepare_geometry();
+        void initialize() override;
 
         friend class Assembly;
     };
@@ -414,19 +414,21 @@ namespace torchfea
         /// @throws std::out_of_range If the name is unknown.
         const BaseBoundary &get_boundary(const std::string &p_name) const;
 
-        /// Obtains the runtime for a device, creating its slot on first access.
+        /// Accesses an existing device runtime without building or replacing any snapshot.
         ///
         /// @param[in] p_device Requested calculation device, CPU by default.
         /// @return Borrowed runtime, valid until its next rebuild or assembly destruction.
+        /// @throws std::out_of_range If this device has no prepared runtime.
         AssemblyRuntime &get_runtime(torch::Device p_device = torch::kCPU) override;
 
         /// Reads an existing device runtime.
         ///
         /// @param[in] p_device Previously registered device, CPU by default.
         /// @return Borrowed runtime, valid until its next rebuild or assembly destruction.
+        /// @throws std::out_of_range If this device has no prepared runtime.
         const AssemblyRuntime &get_runtime(torch::Device p_device = torch::kCPU) const override;
 
-        /// Creates each device tree, assigns its coordinate ranges, then prepares geometry.
+        /// Clears existing snapshots, then builds, numbers and prepares each distinct device tree.
         ///
         /// @param[in] p_devices Requested devices, defaulting to CPU. Aliases and repeated entries share one tree.
         void build_runtimes(const std::vector<torch::Device> &p_devices = {torch::kCPU});
@@ -454,12 +456,6 @@ namespace torchfea
         ///
         /// @param[in] p_definition Shared ownership of the immutable definition tree.
         explicit Assembly(std::shared_ptr<const AssemblyDefinition> p_definition);
-
-        /// Prepares one device while retaining the other registered device trees.
-        ///
-        /// @param[in] p_device Concrete calculation device.
-        /// @return Newly registered runtime.
-        AssemblyRuntime &_prepare_device(torch::Device p_device);
 
         friend class inp::FeaInp;
 

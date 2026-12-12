@@ -27,6 +27,29 @@ namespace torchfea
             this->m_target = _clone_tensor(p_target);
         }
 
+        /// Copies each field into independent CPU storage while preserving its graph.
+        ///
+        /// @param[in] p_source Load inputs to copy.
+        PenaltyDofParameters(const PenaltyDofParameters &p_source)
+            : PenaltyDofParameters(p_source.clone()) {}
+
+        /// Transfers the source tensor handles without copying data.
+        PenaltyDofParameters(PenaltyDofParameters &&) noexcept = default;
+
+        /// Transfers the source tensor handles into this record.
+        ///
+        /// @return This updated parameter record.
+        PenaltyDofParameters &operator=(PenaltyDofParameters &&) noexcept = default;
+
+        /// Replaces the fields with independent copies retaining their autograd history.
+        ///
+        /// @param[in] p_source Load inputs to copy.
+        /// @return This updated parameter record.
+        PenaltyDofParameters &operator=(const PenaltyDofParameters &p_source)
+        {
+            return *this = p_source.clone();
+        }
+
         /// Freezes the coordinate penalty targets for a saved work condition without retaining the analysis graph.
         ///
         /// @return Independent CPU targets for a result snapshot.
@@ -48,28 +71,20 @@ namespace torchfea
         using Model = PenaltyDof; ///< Model created by this definition.
 
         std::string m_obj_name; ///< Instance or reference point name.
-        int64_t m_s; ///< Zero-based local full coordinate.
+        int64_t m_local_dof; ///< Zero-based local full coordinate.
         std::string m_obj_type; ///< Target kind: auto, instance or rp.
 
         /// Selects one local displacement or rotation for a scalar penalty.
         ///
         /// @param[in] p_obj_name Instance or reference point name.
-        /// @param[in] p_s Zero-based local full coordinate.
+        /// @param[in] p_local_dof Zero-based local full coordinate.
         /// @param[in] p_obj_type Target kind: auto, instance or rp.
-        explicit PenaltyDofDefinition(std::string p_obj_name, int64_t p_s, std::string p_obj_type = "auto")
+        explicit PenaltyDofDefinition(std::string p_obj_name, int64_t p_local_dof, std::string p_obj_type = "auto")
         {
             this->m_obj_name = std::move(p_obj_name);
-            this->m_s = p_s;
+            this->m_local_dof = p_local_dof;
             this->m_obj_type = std::move(p_obj_type);
         }
-
-        using LoadDefinition::create_component;
-
-        /// Validates the target kind and converts the local penalty coordinate to an assembly RGC index.
-        ///
-        /// @param[in] p_runtime Numbered assembly models.
-        /// @return Full-coordinate index of this target.
-        int64_t get_index(const AssemblyRuntime &p_runtime) const;
 
         /// Creates the coordinate penalty model for this selection. Work conditions supply the load values.
         ///
@@ -83,37 +98,10 @@ namespace torchfea
     public:
         using Model = PenaltyDof; ///< Owner of this runtime.
 
-        /// Retains the load targets for coordinate activation before geometry preparation.
-        ///
-        /// @param[in] p_device Calculation device.
-        /// @param[in] p_definition Immutable selection shared with the model.
-        /// @param[in] p_parameters Initial inputs copied with their design graph.
-        PenaltyDofRuntime(torch::Device p_device, std::shared_ptr<const PenaltyDofDefinition> p_definition,
-                          const PenaltyDofParameters &p_parameters)
-            : BaseLoadRuntime(p_device), m_load_def(std::move(p_definition)),
-              m_parameters(p_parameters.clone())
-        {
-            TORCH_CHECK(this->m_load_def, "Missing PenaltyDof definition.");
-        }
-
         /// Activates the single local component selected by the penalty after mapping it to the assembly mask.
         ///
-        /// @param[in] p_runtime Assembly snapshot with assigned full-coordinate ranges.
         /// @param[in,out] p_mask CPU mask of independent coordinates.
-        void set_required_DoFs(const AssemblyRuntime &p_runtime, torch::Tensor &p_mask) const override;
-
-        /// Resolves the target into a full displacement index and a diagonal tangent entry.
-        ///
-        /// @param[in] p_runtime Prepared assembly and coordinate numbering.
-        void prepare_geometry(const AssemblyRuntime &p_runtime) override;
-
-        /// Shares the prepared coordinate penalty geometry while isolating subsequent work-condition updates.
-        ///
-        /// @return Worker snapshot sharing immutable geometry.
-        std::unique_ptr<BaseLoadRuntime> create_worker_runtime() const override
-        {
-            return std::make_unique<PenaltyDofRuntime>(*this);
-        }
+        void set_required_DoFs(torch::Tensor &p_mask) const override;
 
         /// Stores the current stiffness and target in load-Jacobian column order.
         ///
@@ -152,7 +140,38 @@ namespace torchfea
     private:
         std::shared_ptr<const PenaltyDofDefinition> m_load_def; ///< Target selection shared by numbering and geometry.
         PenaltyDofParameters m_parameters; ///< Initial inputs consumed during geometry preparation.
-        torch::Tensor m_indices; ///< Active full coordinates.
+
+        /// Retains the load targets for coordinate activation before geometry preparation.
+        ///
+        /// @param[in] p_device Calculation device.
+        /// @param[in] p_definition Immutable selection shared with the model.
+        /// @param[in] p_parameters Initial inputs copied with their design graph.
+        PenaltyDofRuntime(torch::Device p_device, std::shared_ptr<const PenaltyDofDefinition> p_definition,
+                          const PenaltyDofParameters &p_parameters)
+            : BaseLoadRuntime(p_device), m_load_def(std::move(p_definition)),
+              m_parameters(p_parameters.clone())
+        {
+            TORCH_CHECK(this->m_load_def, "Missing PenaltyDof definition.");
+        }
+
+        /// Resolves the selected local coordinate in the owning assembly.
+        ///
+        /// @return Validated full-coordinate index of the penalty target.
+        int64_t _get_index() const;
+        torch::Tensor m_force_indices; ///< Active full coordinates.
+
+        /// Resolves the target into a full displacement index and a diagonal tangent entry.
+        void initialize() override;
+
+        /// Shares the prepared coordinate penalty geometry while isolating subsequent work-condition updates.
+        ///
+        /// @return Worker snapshot sharing immutable geometry.
+        std::unique_ptr<BaseLoadRuntime> create_worker_runtime() const override
+        {
+            return std::make_unique<PenaltyDofRuntime>(*this);
+        }
+
+        friend class PenaltyDof;
     };
 
     /// Scalar penalty on one local full coordinate.
@@ -204,17 +223,6 @@ namespace torchfea
         /// Releases the prepared snapshots of this model.
         void clear_runtimes() override { this->m_runtimes.clear(); }
 
-        /// Registers the load on this device before any global coordinates are assigned.
-        ///
-        /// @param[in] p_device Calculation device.
-        /// @return Lightweight load runtime.
-        std::shared_ptr<BaseLoadRuntime> create_runtime(torch::Device p_device) override
-        {
-            const auto runtime = std::make_shared<Runtime>(p_device, this->m_definiition, this->m_parameters);
-            this->m_runtimes.insert_or_assign(runtime->get_device(), runtime);
-            return runtime;
-        }
-
     private:
         std::shared_ptr<const PenaltyDofDefinition> m_definiition; ///< Retained topology.
         PenaltyDofParameters m_parameters; ///< Independent working inputs.
@@ -226,6 +234,18 @@ namespace torchfea
         explicit PenaltyDof(std::shared_ptr<const PenaltyDofDefinition> p_definition)
             : m_definiition(std::move(p_definition))
         {
+        }
+
+        /// Registers the load on this device before any global coordinates are assigned.
+        ///
+        /// @param[in] p_device Calculation device.
+        /// @return Lightweight load runtime.
+        std::shared_ptr<BaseLoadRuntime> create_runtime(torch::Device p_device) override
+        {
+            const auto runtime = std::shared_ptr<Runtime>(
+                new Runtime(p_device, this->m_definiition, this->m_parameters));
+            this->m_runtimes.insert_or_assign(runtime->get_device(), runtime);
+            return runtime;
         }
 
         friend struct PenaltyDofDefinition;

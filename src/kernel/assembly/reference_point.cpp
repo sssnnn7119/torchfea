@@ -13,7 +13,7 @@ namespace torchfea
         return std::shared_ptr<ReferencePoint>(new ReferencePoint(std::move(definition)));
     }
 
-    void ReferencePointRuntime::prepare_geometry()
+    void ReferencePointRuntime::initialize()
     {
         const auto node = std::move(this->m_parameters.m_node);
         TORCH_CHECK(node.defined() && node.is_floating_point() && node.sizes() == at::IntArrayRef{3},
@@ -35,25 +35,18 @@ namespace torchfea
         this->m_parameters = parameters->clone();
     }
 
-    ReferencePointRuntime &ReferencePoint::get_runtime(torch::Device p_device)
+    ReferencePointRuntime &ReferencePoint::get_runtime(const torch::Device p_device)
     {
         return *this->m_runtimes.at(resolve_device(p_device));
     }
 
-    const ReferencePointRuntime &ReferencePoint::get_runtime(torch::Device p_device) const
+    const ReferencePointRuntime &ReferencePoint::get_runtime(const torch::Device p_device) const
     {
         return *this->m_runtimes.at(resolve_device(p_device));
     }
 
-    std::shared_ptr<const ReferencePointRuntime> ReferencePoint::get_shared_runtime(torch::Device p_device) const
+    std::shared_ptr<const ReferencePointRuntime> ReferencePoint::get_shared_runtime(const torch::Device p_device) const
     {
         return this->m_runtimes.at(resolve_device(p_device));
-    }
-
-    std::shared_ptr<const ReferencePointRuntime> ReferencePoint::build_runtimes(const torch::Device p_device)
-    {
-        const auto runtime = this->create_runtime(p_device);
-        runtime->prepare_geometry();
-        return runtime;
     }
 }  // namespace torchfea

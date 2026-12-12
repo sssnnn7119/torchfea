@@ -23,16 +23,6 @@ namespace torchfea
 
     FEAController::~FEAController() = default;
 
-    Part &FEAController::get_part(const std::string &p_name)
-    {
-        return this->get_assembly().get_part(p_name);
-    }
-
-    const Part &FEAController::get_part(const std::string &p_name) const
-    {
-        return this->get_assembly().get_part(p_name);
-    }
-
     Assembly &FEAController::get_assembly()
     {
         TORCH_CHECK(this->m_assembly, "Build the assembly or solve before accessing the model.");

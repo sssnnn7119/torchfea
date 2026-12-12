@@ -49,6 +49,8 @@ namespace torchfea
         using Model = C3D8; ///< Model preparing this snapshot.
 
         using Element3DRuntime::Element3DRuntime;
+
+        friend class C3D8;
     };
 
     /// Isoparametric 8-node solid with the TorchFEA reference quadrature.
@@ -119,21 +121,6 @@ namespace torchfea
             return m_surface_nodes;
         }
 
-        /// Registers the solid connectivity before computing material and integration data.
-        ///
-        /// @param[in] p_nodes Reference coordinates selecting the device.
-        /// @param[in] p_offset First coordinate of the owner.
-        /// @return Lightweight block shared with the part runtime.
-        std::shared_ptr<BaseElementRuntime> create_runtime(const torch::Tensor &p_nodes,
-                                                           int64_t p_offset) override
-        {
-            const auto runtime = std::make_shared<Runtime>(
-                this->m_definiition, p_nodes.device(), p_offset, this->quadrature(),
-                this->get_material().build_runtimes(p_nodes.device()));
-            this->m_runtimes.insert_or_assign(runtime->get_device(), runtime);
-            return runtime;
-        }
-
         /// Provides the natural-coordinate integration rule for this solid type.
         ///
         /// @return Read-only natural shape derivatives [q,node,3] and weights [q].
@@ -150,6 +137,18 @@ namespace torchfea
         explicit C3D8(std::shared_ptr<const C3D8Definition> p_definition)
             : Element3D(*p_definition), m_definiition(std::move(p_definition)),
               m_parameters(this->m_definiition->m_parameters.detached()) {}
+
+        /// Registers the solid connectivity before computing material and integration data.
+        ///
+        /// @param[in] p_nodes Reference coordinates selecting the device.
+        /// @return Lightweight block shared with the part runtime.
+        std::shared_ptr<BaseElementRuntime> create_runtime(const torch::Tensor &p_nodes) override
+        {
+            const auto runtime = std::shared_ptr<Runtime>(new Runtime(
+                this->m_definiition, p_nodes, this->quadrature(), this->_create_material_runtime(p_nodes.device())));
+            this->m_runtimes.insert_or_assign(runtime->get_device(), runtime);
+            return runtime;
+        }
 
         friend struct C3D8Definition;
     };

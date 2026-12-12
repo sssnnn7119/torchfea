@@ -15,10 +15,11 @@ namespace torchfea
         return std::shared_ptr<BoundaryConditionRp>(new BoundaryConditionRp(std::move(definition)));
     }
 
-    void BoundaryConditionRpRuntime::build_dofs(const AssemblyRuntime &p_runtime)
+    void BoundaryConditionRpRuntime::build_dofs()
     {
+        const auto assembly = this->get_assembly_runtime();
         const auto &def = *this->m_boundary_def;
-        const auto &rp = p_runtime.get_reference_point(def.m_rp);
+        const auto &rp = assembly->get_reference_point(def.m_rp_name);
         for (const auto dof : def.m_components)
         {
             TORCH_CHECK(dof >= 0 && static_cast<uint64_t>(dof) < rp.get_num_rgc_dofs(), "Invalid reference component.");
@@ -33,17 +34,17 @@ namespace torchfea
         this->m_parameters = parameters->clone();
     }
 
-    BoundaryConditionRpRuntime &BoundaryConditionRp::get_runtime(torch::Device p_device)
+    BoundaryConditionRpRuntime &BoundaryConditionRp::get_runtime(const torch::Device p_device)
     {
         return *this->m_runtimes.at(resolve_device(p_device));
     }
 
-    const BoundaryConditionRpRuntime &BoundaryConditionRp::get_runtime(torch::Device p_device) const
+    const BoundaryConditionRpRuntime &BoundaryConditionRp::get_runtime(const torch::Device p_device) const
     {
         return *this->m_runtimes.at(resolve_device(p_device));
     }
 
-    std::shared_ptr<const BoundaryConditionRpRuntime> BoundaryConditionRp::get_shared_runtime(torch::Device p_device) const
+    std::shared_ptr<const BoundaryConditionRpRuntime> BoundaryConditionRp::get_shared_runtime(const torch::Device p_device) const
     {
         return this->m_runtimes.at(resolve_device(p_device));
     }

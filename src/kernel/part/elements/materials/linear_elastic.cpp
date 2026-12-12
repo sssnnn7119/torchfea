@@ -31,15 +31,14 @@ namespace torchfea
     }
 
     LinearElasticRuntime::LinearElasticRuntime(const LinearElasticParameters &p_parameters,
-                                      const std::optional<torch::Device> p_device)
+                                               const torch::Device p_device)
     {
         const auto &parameters = p_parameters;
         TORCH_CHECK(parameters.m_E.defined() && parameters.m_E.is_floating_point() &&
                         parameters.m_nu.defined() && parameters.m_nu.is_floating_point(),
                     "Elastic constants must be floating tensors.");
-        const auto device = p_device.value_or(torch::Device(torch::kCPU));
-        this->m_E = parameters.m_E.to(device).clone();
-        this->m_nu = parameters.m_nu.to(device).clone();
+        this->m_E = parameters.m_E.to(p_device).clone();
+        this->m_nu = parameters.m_nu.to(p_device).clone();
         this->m_device = this->m_E.device();
     }
 
@@ -87,17 +86,17 @@ namespace torchfea
         this->m_parameters = parameters->clone();
     }
 
-    LinearElasticRuntime &LinearElastic::get_runtime(torch::Device p_device)
+    LinearElasticRuntime &LinearElastic::get_runtime(const torch::Device p_device)
     {
         return *this->m_runtimes.at(resolve_device(p_device));
     }
 
-    const LinearElasticRuntime &LinearElastic::get_runtime(torch::Device p_device) const
+    const LinearElasticRuntime &LinearElastic::get_runtime(const torch::Device p_device) const
     {
         return *this->m_runtimes.at(resolve_device(p_device));
     }
 
-    std::shared_ptr<const LinearElasticRuntime> LinearElastic::get_shared_runtime(torch::Device p_device) const
+    std::shared_ptr<const LinearElasticRuntime> LinearElastic::get_shared_runtime(const torch::Device p_device) const
     {
         return this->m_runtimes.at(resolve_device(p_device));
     }

@@ -39,7 +39,7 @@ namespace torchfea::archive
         {
             p_out.text("PenaltyDof");
             p_out.text(value->m_obj_name);
-            p_out.integer(value->m_s);
+            p_out.integer(value->m_local_dof);
             p_out.text(value->m_obj_type);
             return;
         }
@@ -88,7 +88,7 @@ namespace torchfea::archive
             p_out.text(value->m_surface_name);
             p_out.real(value->m_ignore_min_normal);
             p_out.real(value->m_ignore_max_normal);
-            p_out.real(value->m_initial_detact_ratio);
+            p_out.real(value->m_initial_detect_ratio);
             p_out.real(value->m_mesh_size);
             p_out.integer(value->m_pair_batch_size);
             return;
@@ -169,11 +169,11 @@ namespace torchfea::archive
             const auto surface_name = p_in.text();
             const auto ignore_min_normal = p_in.real();
             const auto ignore_max_normal = p_in.real();
-            const auto initial_detact_ratio = p_in.real();
+            const auto initial_detect_ratio = p_in.real();
             const auto mesh_size = p_in.real();
             const auto pair_batch_size = p_in.integer();
             return std::make_shared<ContactSelfDefinition>(instance_name, surface_name, ignore_min_normal,
-                                                           ignore_max_normal, initial_detact_ratio, mesh_size,
+                                                           ignore_max_normal, initial_detect_ratio, mesh_size,
                                                            pair_batch_size);
         }
         if (type == "Pressure")

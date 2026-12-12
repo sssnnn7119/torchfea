@@ -25,6 +25,29 @@ namespace torchfea
             this->m_force_density = _clone_tensor(p_force_density);
         }
 
+        /// Copies each field into independent CPU storage while preserving its graph.
+        ///
+        /// @param[in] p_source Load inputs to copy.
+        BodyForceParameters(const BodyForceParameters &p_source)
+            : BodyForceParameters(p_source.clone()) {}
+
+        /// Transfers the source tensor handles without copying data.
+        BodyForceParameters(BodyForceParameters &&) noexcept = default;
+
+        /// Transfers the source tensor handles into this record.
+        ///
+        /// @return This updated parameter record.
+        BodyForceParameters &operator=(BodyForceParameters &&) noexcept = default;
+
+        /// Replaces the fields with independent copies retaining their autograd history.
+        ///
+        /// @param[in] p_source Load inputs to copy.
+        /// @return This updated parameter record.
+        BodyForceParameters &operator=(const BodyForceParameters &p_source)
+        {
+            return *this = p_source.clone();
+        }
+
         /// Freezes the body force targets for a saved work condition without retaining the analysis graph.
         ///
         /// @return Independent CPU targets for a result snapshot.
@@ -57,8 +80,6 @@ namespace torchfea
             this->m_element_name = std::move(p_element_name);
         }
 
-        using LoadDefinition::create_component;
-
         /// Creates the body force model for this selection. Work conditions supply the load values.
         ///
         /// @return Model retaining this definition or an independent copy.
@@ -71,37 +92,10 @@ namespace torchfea
     public:
         using Model = BodyForce; ///< Owner of this runtime.
 
-        /// Retains the load targets for coordinate activation before geometry preparation.
-        ///
-        /// @param[in] p_device Calculation device.
-        /// @param[in] p_definition Immutable selection shared with the model.
-        /// @param[in] p_parameters Initial inputs copied with their design graph.
-        BodyForceRuntime(torch::Device p_device, std::shared_ptr<const BodyForceDefinition> p_definition,
-                         const BodyForceParameters &p_parameters)
-            : BaseLoadRuntime(p_device), m_load_def(std::move(p_definition)),
-              m_parameters(p_parameters.clone())
-        {
-            TORCH_CHECK(this->m_load_def, "Missing BodyForce definition.");
-        }
-
         /// Activates the translations used by the selected volume element block on its target instance.
         ///
-        /// @param[in] p_runtime Assembly snapshot with assigned full-coordinate ranges.
         /// @param[in,out] p_mask CPU mask of independent coordinates.
-        void set_required_DoFs(const AssemblyRuntime &p_runtime, torch::Tensor &p_mask) const override;
-
-        /// Integrates shape functions over the reference volume and combines the weights at shared nodes.
-        ///
-        /// @param[in] p_runtime Prepared assembly and coordinate numbering.
-        void prepare_geometry(const AssemblyRuntime &p_runtime) override;
-
-        /// Shares the prepared body force geometry while isolating subsequent work-condition updates.
-        ///
-        /// @return Worker snapshot sharing immutable geometry.
-        std::unique_ptr<BaseLoadRuntime> create_worker_runtime() const override
-        {
-            return std::make_unique<BodyForceRuntime>(*this);
-        }
+        void set_required_DoFs(torch::Tensor &p_mask) const override;
 
         /// Sets the global force density used with the cached reference-volume weights.
         ///
@@ -139,9 +133,35 @@ namespace torchfea
     private:
         std::shared_ptr<const BodyForceDefinition> m_load_def; ///< Target selection shared by numbering and geometry.
         BodyForceParameters m_parameters; ///< Initial inputs consumed during geometry preparation.
-        torch::Tensor m_indices; ///< Active full coordinates.
+        torch::Tensor m_force_indices; ///< Active full coordinates.
         torch::Tensor m_volume; ///< Integrated shape function for each distinct loaded node.
         torch::Tensor m_reference; ///< Global reference positions in force order.
+
+        /// Retains the load targets for coordinate activation before geometry preparation.
+        ///
+        /// @param[in] p_device Calculation device.
+        /// @param[in] p_definition Immutable selection shared with the model.
+        /// @param[in] p_parameters Initial inputs copied with their design graph.
+        BodyForceRuntime(torch::Device p_device, std::shared_ptr<const BodyForceDefinition> p_definition,
+                         const BodyForceParameters &p_parameters)
+            : BaseLoadRuntime(p_device), m_load_def(std::move(p_definition)),
+              m_parameters(p_parameters.clone())
+        {
+            TORCH_CHECK(this->m_load_def, "Missing BodyForce definition.");
+        }
+
+        /// Integrates shape functions over the reference volume and combines the weights at shared nodes.
+        void initialize() override;
+
+        /// Shares the prepared body force geometry while isolating subsequent work-condition updates.
+        ///
+        /// @return Worker snapshot sharing immutable geometry.
+        std::unique_ptr<BaseLoadRuntime> create_worker_runtime() const override
+        {
+            return std::make_unique<BodyForceRuntime>(*this);
+        }
+
+        friend class BodyForce;
     };
 
     /// Uniform volume force in global coordinates.
@@ -193,17 +213,6 @@ namespace torchfea
         /// Releases the prepared snapshots of this model.
         void clear_runtimes() override { this->m_runtimes.clear(); }
 
-        /// Registers the load on this device before any global coordinates are assigned.
-        ///
-        /// @param[in] p_device Calculation device.
-        /// @return Lightweight load runtime.
-        std::shared_ptr<BaseLoadRuntime> create_runtime(torch::Device p_device) override
-        {
-            const auto runtime = std::make_shared<Runtime>(p_device, this->m_definiition, this->m_parameters);
-            this->m_runtimes.insert_or_assign(runtime->get_device(), runtime);
-            return runtime;
-        }
-
     private:
         std::shared_ptr<const BodyForceDefinition> m_definiition; ///< Retained topology.
         BodyForceParameters m_parameters; ///< Independent working inputs.
@@ -215,6 +224,18 @@ namespace torchfea
         explicit BodyForce(std::shared_ptr<const BodyForceDefinition> p_definition)
             : m_definiition(std::move(p_definition))
         {
+        }
+
+        /// Registers the load on this device before any global coordinates are assigned.
+        ///
+        /// @param[in] p_device Calculation device.
+        /// @return Lightweight load runtime.
+        std::shared_ptr<BaseLoadRuntime> create_runtime(torch::Device p_device) override
+        {
+            const auto runtime = std::shared_ptr<Runtime>(
+                new Runtime(p_device, this->m_definiition, this->m_parameters));
+            this->m_runtimes.insert_or_assign(runtime->get_device(), runtime);
+            return runtime;
         }
 
         friend struct BodyForceDefinition;

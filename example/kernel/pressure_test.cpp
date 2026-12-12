@@ -142,7 +142,7 @@ int main(const int p_argc, char **p_argv)
                   << reference_rotation(runtime, gc).item<double>() << " rad" << std::endl;
         write_displacements(output / "pressure_displacements.csv", runtime, gc);
         std::cout << "Computing rotation sensitivity to all node coordinates..." << std::endl;
-        auto &part = controller->get_part("final_model");
+        auto &part = controller->get_assembly().get_part("final_model");
         const auto design = part.get_parameters().m_nodes;
         /// @param[in,out] p_assembly Independent assembly used for the design graph.
         /// @param[in] p_nodes Coordinates of the source mesh before interpolation.

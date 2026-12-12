@@ -34,9 +34,8 @@ namespace torchfea
 
         /// Removes the prescribed coordinates after load activation and constraint elimination.
         ///
-        /// @param[in] p_runtime Numbered assembly containing this boundary.
         /// @param[in,out] p_mask CPU mask of independent coordinates.
-        void set_required_DoFs(const AssemblyRuntime &p_runtime, torch::Tensor &p_mask) const override
+        void set_required_DoFs(torch::Tensor &p_mask) const override
         {
             p_mask.index_fill_(0, this->m_output_dofs, false);
         }
@@ -46,11 +45,6 @@ namespace torchfea
         /// @return CPU int64 indices in the full displacement vector.
         const torch::Tensor &get_output_dofs() const { return this->m_output_dofs; }
 
-        /// Resolves the prescribed coordinates on CPU so AssemblyRuntime can eliminate them.
-        ///
-        /// @param[in] p_runtime Assembly with all full-coordinate ranges assigned.
-        virtual void build_dofs(const AssemblyRuntime &p_runtime) = 0;
-
     protected:
         torch::Tensor m_output_dofs; ///< Prescribed full-coordinate indices on CPU, shared by both masks.
 
@@ -58,6 +52,12 @@ namespace torchfea
         ///
         /// @param[in] p_device Calculation device for the unnumbered snapshot.
         explicit BoundaryRuntime(torch::Device p_device);
+
+    private:
+        /// Resolves the prescribed coordinates on CPU so AssemblyRuntime can eliminate them.
+        virtual void build_dofs() = 0;
+
+        friend class AssemblyRuntime;
     };
 
     /// Selects full coordinates fixed at zero in this analysis.
@@ -82,14 +82,6 @@ namespace torchfea
         /// @return Weak parent reference, empty before binding or expired after the owner is released.
         std::weak_ptr<const Assembly> get_parent() const noexcept { return this->m_parent; }
 
-        /// Records a weak link to the owning assembly after the model tree is complete.
-        ///
-        /// @param[in] p_parent Direct owner in the completed model tree.
-        virtual void bind_parent(std::weak_ptr<const Assembly> p_parent)
-        {
-            this->m_parent = std::move(p_parent);
-        }
-
         /// Borrows the prepared boundary prescription for runtime ownership transfer.
         ///
         /// @param[in] p_device Calculation device, CPU by default.
@@ -102,14 +94,23 @@ namespace torchfea
         /// @return Read-only runtime borrowed until the next build on this device or model destruction.
         virtual const BoundaryRuntime &get_runtime(torch::Device p_device = torch::kCPU) const override = 0;
 
+    private:
+        std::weak_ptr<const Assembly> m_parent; ///< Direct model owner.
+
+        /// Records a weak link to the owning assembly after the model tree is complete.
+        ///
+        /// @param[in] p_parent Direct owner in the completed model tree.
+        virtual void bind_parent(std::weak_ptr<const Assembly> p_parent)
+        {
+            this->m_parent = std::move(p_parent);
+        }
+
         /// Creates a boundary runtime before resolving its prescribed coordinates.
         ///
         /// @param[in] p_device Calculation device for the unnumbered snapshot.
         /// @return Lightweight runtime awaiting coordinate numbering.
         virtual std::shared_ptr<BoundaryRuntime> create_runtime(torch::Device p_device) = 0;
 
-    private:
-        std::weak_ptr<const Assembly> m_parent; ///< Direct model owner.
+        friend class Assembly;
     };
-
 }  // namespace torchfea

@@ -38,6 +38,29 @@ namespace torchfea
             this->m_penalty_ratio_h = _clone_tensor(p_penalty_ratio_h);
         }
 
+        /// Copies each field into independent CPU storage while preserving its graph.
+        ///
+        /// @param[in] p_source Load inputs to copy.
+        ContactSelfParameters(const ContactSelfParameters &p_source)
+            : ContactSelfParameters(p_source.clone()) {}
+
+        /// Transfers the source tensor handles without copying data.
+        ContactSelfParameters(ContactSelfParameters &&) noexcept = default;
+
+        /// Transfers the source tensor handles into this record.
+        ///
+        /// @return This updated parameter record.
+        ContactSelfParameters &operator=(ContactSelfParameters &&) noexcept = default;
+
+        /// Replaces the fields with independent copies retaining their autograd history.
+        ///
+        /// @param[in] p_source Load inputs to copy.
+        /// @return This updated parameter record.
+        ContactSelfParameters &operator=(const ContactSelfParameters &p_source)
+        {
+            return *this = p_source.clone();
+        }
+
         /// Freezes the self-contact targets for a saved work condition without retaining the analysis graph.
         ///
         /// @return Independent CPU targets for a result snapshot.
@@ -69,7 +92,7 @@ namespace torchfea
         std::string m_surface_name; ///< Named part surface.
         double m_ignore_min_normal; ///< Lower initial normal separation cutoff.
         double m_ignore_max_normal; ///< Upper initial normal separation cutoff.
-        double m_initial_detact_ratio; ///< Self-contact search distance multiplier.
+        double m_initial_detect_ratio; ///< Self-contact search distance multiplier.
 
         /// Selects one surface and the rules for excluding initially adjacent faces.
         ///
@@ -77,24 +100,22 @@ namespace torchfea
         /// @param[in] p_surface_name Named part surface.
         /// @param[in] p_ignore_min_normal Lower initial normal separation cutoff.
         /// @param[in] p_ignore_max_normal Upper initial normal separation cutoff.
-        /// @param[in] p_initial_detact_ratio Self-contact search distance multiplier.
+        /// @param[in] p_initial_detect_ratio Self-contact search distance multiplier.
         /// @param[in] p_mesh_size Search radius padding.
         /// @param[in] p_pair_batch_size Maximum active pairs per batch.
         explicit ContactSelfDefinition(std::string p_instance_name, std::string p_surface_name,
                                        double p_ignore_min_normal = .5, double p_ignore_max_normal = 1.5,
-                                       double p_initial_detact_ratio = 1.5, double p_mesh_size = 1.,
+                                       double p_initial_detect_ratio = 1.5, double p_mesh_size = 1.,
                                        int64_t p_pair_batch_size = 256)
         {
             this->m_instance_name = std::move(p_instance_name);
             this->m_surface_name = std::move(p_surface_name);
             this->m_ignore_min_normal = p_ignore_min_normal;
             this->m_ignore_max_normal = p_ignore_max_normal;
-            this->m_initial_detact_ratio = p_initial_detact_ratio;
+            this->m_initial_detect_ratio = p_initial_detect_ratio;
             this->m_mesh_size = p_mesh_size;
             this->m_pair_batch_size = p_pair_batch_size;
         }
-
-        using LoadDefinition::create_component;
 
         /// Creates the self-contact model for this selection. Work conditions supply the load values.
         ///
@@ -108,36 +129,10 @@ namespace torchfea
     public:
         using Model = ContactSelf; ///< Owner of this runtime.
 
-        /// Retains the load targets for coordinate activation before geometry preparation.
-        ///
-        /// @param[in] p_device Calculation device.
-        /// @param[in] p_definition Immutable selection shared with the model.
-        /// @param[in] p_parameters Initial inputs copied with their design graph.
-        ContactSelfRuntime(torch::Device p_device, std::shared_ptr<const ContactSelfDefinition> p_definition,
-                           const ContactSelfParameters &p_parameters)
-            : ContactBaseRuntime(p_device, p_definition), m_load_def(std::move(p_definition)),
-              m_parameters(p_parameters.clone())
-        {
-        }
-
         /// Activates translations on the entire self-contact surface, independently of the current contact pairs.
         ///
-        /// @param[in] p_runtime Assembly snapshot with assigned full-coordinate ranges.
         /// @param[in,out] p_mask CPU mask of independent coordinates.
-        void set_required_DoFs(const AssemblyRuntime &p_runtime, torch::Tensor &p_mask) const override;
-
-        /// Prepares both sides of the same surface and the initial proximity filter.
-        ///
-        /// @param[in] p_runtime Prepared assembly and coordinate numbering.
-        void prepare_geometry(const AssemblyRuntime &p_runtime) override;
-
-        /// Shares the prepared self-contact geometry while isolating subsequent work-condition updates.
-        ///
-        /// @return Worker snapshot sharing immutable geometry.
-        std::unique_ptr<BaseLoadRuntime> create_worker_runtime() const override
-        {
-            return std::make_unique<ContactSelfRuntime>(*this);
-        }
+        void set_required_DoFs(torch::Tensor &p_mask) const override;
 
         /// Installs the penalty parameters used to evaluate admissible pairs on the same surface.
         ///
@@ -157,6 +152,31 @@ namespace torchfea
     private:
         std::shared_ptr<const ContactSelfDefinition> m_load_def; ///< Target selection shared by numbering and geometry.
         ContactSelfParameters m_parameters; ///< Initial inputs consumed during geometry preparation.
+
+        /// Retains the load targets for coordinate activation before geometry preparation.
+        ///
+        /// @param[in] p_device Calculation device.
+        /// @param[in] p_definition Immutable selection shared with the model.
+        /// @param[in] p_parameters Initial inputs copied with their design graph.
+        ContactSelfRuntime(torch::Device p_device, std::shared_ptr<const ContactSelfDefinition> p_definition,
+                           const ContactSelfParameters &p_parameters)
+            : ContactBaseRuntime(p_device, p_definition), m_load_def(std::move(p_definition)),
+              m_parameters(p_parameters.clone())
+        {
+        }
+
+        /// Prepares both sides of the same surface and the initial proximity filter.
+        void initialize() override;
+
+        /// Shares the prepared self-contact geometry while isolating subsequent work-condition updates.
+        ///
+        /// @return Worker snapshot sharing immutable geometry.
+        std::unique_ptr<BaseLoadRuntime> create_worker_runtime() const override
+        {
+            return std::make_unique<ContactSelfRuntime>(*this);
+        }
+
+        friend class ContactSelf;
     };
 
     /// Self-contact excluding initially adjacent faces.
@@ -208,17 +228,6 @@ namespace torchfea
         /// Releases the prepared snapshots of this model.
         void clear_runtimes() override { this->m_runtimes.clear(); }
 
-        /// Registers the load on this device before any global coordinates are assigned.
-        ///
-        /// @param[in] p_device Calculation device.
-        /// @return Lightweight load runtime.
-        std::shared_ptr<BaseLoadRuntime> create_runtime(torch::Device p_device) override
-        {
-            const auto runtime = std::make_shared<Runtime>(p_device, this->m_definiition, this->m_parameters);
-            this->m_runtimes.insert_or_assign(runtime->get_device(), runtime);
-            return runtime;
-        }
-
     private:
         std::shared_ptr<const ContactSelfDefinition> m_definiition; ///< Retained topology.
         ContactSelfParameters m_parameters; ///< Independent working inputs.
@@ -231,6 +240,18 @@ namespace torchfea
         explicit ContactSelf(std::shared_ptr<const ContactSelfDefinition> p_definition)
             : m_definiition(std::move(p_definition))
         {
+        }
+
+        /// Registers the load on this device before any global coordinates are assigned.
+        ///
+        /// @param[in] p_device Calculation device.
+        /// @return Lightweight load runtime.
+        std::shared_ptr<BaseLoadRuntime> create_runtime(torch::Device p_device) override
+        {
+            const auto runtime = std::shared_ptr<Runtime>(
+                new Runtime(p_device, this->m_definiition, this->m_parameters));
+            this->m_runtimes.insert_or_assign(runtime->get_device(), runtime);
+            return runtime;
         }
 
         friend struct ContactSelfDefinition;

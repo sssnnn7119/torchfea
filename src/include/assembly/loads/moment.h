@@ -21,6 +21,29 @@ namespace torchfea
         /// @param[in] p_moment Generalized moment [3].
         explicit MomentParameters(const torch::Tensor &p_moment = {}) { this->m_moment = _clone_tensor(p_moment); }
 
+        /// Copies each field into independent CPU storage while preserving its graph.
+        ///
+        /// @param[in] p_source Load inputs to copy.
+        MomentParameters(const MomentParameters &p_source)
+            : MomentParameters(p_source.clone()) {}
+
+        /// Transfers the source tensor handles without copying data.
+        MomentParameters(MomentParameters &&) noexcept = default;
+
+        /// Transfers the source tensor handles into this record.
+        ///
+        /// @return This updated parameter record.
+        MomentParameters &operator=(MomentParameters &&) noexcept = default;
+
+        /// Replaces the fields with independent copies retaining their autograd history.
+        ///
+        /// @param[in] p_source Load inputs to copy.
+        /// @return This updated parameter record.
+        MomentParameters &operator=(const MomentParameters &p_source)
+        {
+            return *this = p_source.clone();
+        }
+
         /// Freezes the applied moment targets for a saved work condition without retaining the analysis graph.
         ///
         /// @return Independent CPU targets for a result snapshot.
@@ -47,8 +70,6 @@ namespace torchfea
         /// @param[in] p_rp_name Reference point name.
         explicit MomentDefinition(std::string p_rp_name) { this->m_rp_name = std::move(p_rp_name); }
 
-        using LoadDefinition::create_component;
-
         /// Creates the applied moment model for this selection. Work conditions supply the load values.
         ///
         /// @return Model retaining this definition or an independent copy.
@@ -61,37 +82,10 @@ namespace torchfea
     public:
         using Model = Moment; ///< Owner of this runtime.
 
-        /// Retains the load targets for coordinate activation before geometry preparation.
-        ///
-        /// @param[in] p_device Calculation device.
-        /// @param[in] p_definition Immutable selection shared with the model.
-        /// @param[in] p_parameters Initial inputs copied with their design graph.
-        MomentRuntime(torch::Device p_device, std::shared_ptr<const MomentDefinition> p_definition,
-                      const MomentParameters &p_parameters)
-            : BaseLoadRuntime(p_device), m_load_def(std::move(p_definition)),
-              m_parameters(p_parameters.clone())
-        {
-            TORCH_CHECK(this->m_load_def, "Missing Moment definition.");
-        }
-
         /// Activates only the three rotation components of the loaded reference point.
         ///
-        /// @param[in] p_runtime Assembly snapshot with assigned full-coordinate ranges.
         /// @param[in,out] p_mask CPU mask of independent coordinates.
-        void set_required_DoFs(const AssemblyRuntime &p_runtime, torch::Tensor &p_mask) const override;
-
-        /// Locates the three rotation rows that receive the moment.
-        ///
-        /// @param[in] p_runtime Prepared assembly and coordinate numbering.
-        void prepare_geometry(const AssemblyRuntime &p_runtime) override;
-
-        /// Shares the prepared applied moment geometry while isolating subsequent work-condition updates.
-        ///
-        /// @return Worker snapshot sharing immutable geometry.
-        std::unique_ptr<BaseLoadRuntime> create_worker_runtime() const override
-        {
-            return std::make_unique<MomentRuntime>(*this);
-        }
+        void set_required_DoFs(torch::Tensor &p_mask) const override;
 
         /// Sets the three moment components acting on the reference point rotations for the current trial.
         ///
@@ -129,7 +123,33 @@ namespace torchfea
     private:
         std::shared_ptr<const MomentDefinition> m_load_def; ///< Target selection shared by numbering and geometry.
         MomentParameters m_parameters; ///< Initial inputs consumed during geometry preparation.
-        torch::Tensor m_indices; ///< Active full coordinates.
+        torch::Tensor m_force_indices; ///< Active full coordinates.
+
+        /// Retains the load targets for coordinate activation before geometry preparation.
+        ///
+        /// @param[in] p_device Calculation device.
+        /// @param[in] p_definition Immutable selection shared with the model.
+        /// @param[in] p_parameters Initial inputs copied with their design graph.
+        MomentRuntime(torch::Device p_device, std::shared_ptr<const MomentDefinition> p_definition,
+                      const MomentParameters &p_parameters)
+            : BaseLoadRuntime(p_device), m_load_def(std::move(p_definition)),
+              m_parameters(p_parameters.clone())
+        {
+            TORCH_CHECK(this->m_load_def, "Missing Moment definition.");
+        }
+
+        /// Locates the three rotation rows that receive the moment.
+        void initialize() override;
+
+        /// Shares the prepared applied moment geometry while isolating subsequent work-condition updates.
+        ///
+        /// @return Worker snapshot sharing immutable geometry.
+        std::unique_ptr<BaseLoadRuntime> create_worker_runtime() const override
+        {
+            return std::make_unique<MomentRuntime>(*this);
+        }
+
+        friend class Moment;
     };
 
     /// Moment conjugate to a reference point rotation vector.
@@ -181,17 +201,6 @@ namespace torchfea
         /// Releases the prepared snapshots of this model.
         void clear_runtimes() override { this->m_runtimes.clear(); }
 
-        /// Registers the load on this device before any global coordinates are assigned.
-        ///
-        /// @param[in] p_device Calculation device.
-        /// @return Lightweight load runtime.
-        std::shared_ptr<BaseLoadRuntime> create_runtime(torch::Device p_device) override
-        {
-            const auto runtime = std::make_shared<Runtime>(p_device, this->m_definiition, this->m_parameters);
-            this->m_runtimes.insert_or_assign(runtime->get_device(), runtime);
-            return runtime;
-        }
-
     private:
         std::shared_ptr<const MomentDefinition> m_definiition; ///< Retained topology.
         MomentParameters m_parameters; ///< Independent working inputs.
@@ -203,6 +212,18 @@ namespace torchfea
         explicit Moment(std::shared_ptr<const MomentDefinition> p_definition)
             : m_definiition(std::move(p_definition))
         {
+        }
+
+        /// Registers the load on this device before any global coordinates are assigned.
+        ///
+        /// @param[in] p_device Calculation device.
+        /// @return Lightweight load runtime.
+        std::shared_ptr<BaseLoadRuntime> create_runtime(torch::Device p_device) override
+        {
+            const auto runtime = std::shared_ptr<Runtime>(
+                new Runtime(p_device, this->m_definiition, this->m_parameters));
+            this->m_runtimes.insert_or_assign(runtime->get_device(), runtime);
+            return runtime;
         }
 
         friend struct MomentDefinition;

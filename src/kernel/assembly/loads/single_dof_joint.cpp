@@ -14,10 +14,10 @@ namespace torchfea
         return std::shared_ptr<SingleDoFJoint>(new SingleDoFJoint(std::move(definition)));
     }
 
-    void SingleDoFJointRuntime::prepare_geometry(const AssemblyRuntime &p_runtime)
+    void SingleDoFJointRuntime::initialize()
     {
         const auto parameters = std::move(this->m_parameters);
-        this->PenaltyJointRuntime::prepare_geometry(p_runtime);
+        this->PenaltyJointRuntime::initialize();
         if (parameters.m_k.defined())
         {
             this->set_work_condition(parameters);
@@ -26,24 +26,26 @@ namespace torchfea
 
     void SingleDoFJointRuntime::set_work_condition(const LoadParameters &p_parameters)
     {
-        const auto &values = dynamic_cast<const SingleDoFJointParameters &>(p_parameters);
-        TORCH_CHECK(values.m_k.numel() == 1 && values.m_k.isfinite().all().item<bool>() &&
-                        values.m_k.item<double>() > 0. && values.m_connection_point.isfinite().all().item<bool>(),
+        const auto *parameters = dynamic_cast<const SingleDoFJointParameters *>(&p_parameters);
+        TORCH_CHECK(parameters, "Expected SingleDoFJointParameters.");
+        TORCH_CHECK(parameters->m_k.numel() == 1 && parameters->m_k.isfinite().all().item<bool>() &&
+                        parameters->m_k.item<double>() > 0. && parameters->m_connection_point.isfinite().all().item<bool>(),
                     "Expected positive joint stiffness and a finite connection point.");
-        TORCH_CHECK(values.m_free_direction.isfinite().all().item<bool>() &&
-                        values.m_free_direction.norm().item<double>() > 0.,
+        TORCH_CHECK(parameters->m_free_direction.isfinite().all().item<bool>() &&
+                        parameters->m_free_direction.norm().item<double>() > 0.,
                     "Expected a finite, nonzero joint direction.");
         this->m_parameter_values =
-            torch::cat({this->_field(values.m_k, 1), this->_field(values.m_connection_point, 3),
-                        this->_field(values.m_free_direction, 6)});
+            torch::cat({this->_field(parameters->m_k, 1), this->_field(parameters->m_connection_point, 3),
+                        this->_field(parameters->m_free_direction, 6)});
     }
 
     std::shared_ptr<const LoadParameters> SingleDoFJointRuntime::interpolate_parameters(
         const LoadParameters *, const LoadParameters &p_target, const double) const
     {
-        const auto &target = dynamic_cast<const SingleDoFJointParameters &>(p_target);
+        const auto *target = dynamic_cast<const SingleDoFJointParameters *>(&p_target);
+        TORCH_CHECK(target, "Expected SingleDoFJointParameters.");
         // Passive interactions are fully active throughout each step, as in Python BaseLoad.
-        return std::make_shared<SingleDoFJointParameters>(target);
+        return std::make_shared<SingleDoFJointParameters>(*target);
     }
 
     torch::Tensor SingleDoFJointRuntime::_projector() const
@@ -59,17 +61,17 @@ namespace torchfea
         this->m_parameters = parameters->clone();
     }
 
-    SingleDoFJointRuntime &SingleDoFJoint::get_runtime(torch::Device p_device)
+    SingleDoFJointRuntime &SingleDoFJoint::get_runtime(const torch::Device p_device)
     {
         return *this->m_runtimes.at(resolve_device(p_device));
     }
 
-    const SingleDoFJointRuntime &SingleDoFJoint::get_runtime(torch::Device p_device) const
+    const SingleDoFJointRuntime &SingleDoFJoint::get_runtime(const torch::Device p_device) const
     {
         return *this->m_runtimes.at(resolve_device(p_device));
     }
 
-    std::shared_ptr<const SingleDoFJointRuntime> SingleDoFJoint::get_shared_runtime(torch::Device p_device) const
+    std::shared_ptr<const SingleDoFJointRuntime> SingleDoFJoint::get_shared_runtime(const torch::Device p_device) const
     {
         return this->m_runtimes.at(resolve_device(p_device));
     }

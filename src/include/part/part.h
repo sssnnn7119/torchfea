@@ -111,12 +111,6 @@ namespace torchfea
         std::map<std::string, std::vector<std::shared_ptr<SurfaceRuntime>>>
             m_surfaces_runtime; ///< Named T3, T6, Q4 and Q8 reference calculations.
 
-        /// Creates the node table, including shared edge midpoints, before numbering any instances.
-        ///
-        /// @param[in] p_part Source geometry and shared edge numbering, read only during construction.
-        /// @param[in] p_device Calculation device; omission uses CPU.
-        explicit PartRuntime(const Part &p_part, torch::Device p_device = torch::kCPU);
-
         /// Activates translations for every face group in the named surface using the part's local numbering.
         ///
         /// @param[in] p_name Surface selection from this part.
@@ -135,8 +129,18 @@ namespace torchfea
         /// @return Read-only face blocks shared with the load runtimes.
         std::vector<std::shared_ptr<const SurfaceRuntime>> get_surfaces(const std::string &p_name) const;
 
+    private:
+        /// Creates the node table, including shared edge midpoints, before numbering any instances.
+        ///
+        /// @param[in] p_part Source geometry and shared edge numbering, read only during construction.
+        /// @param[in] p_device Calculation device selected by the assembly.
+        explicit PartRuntime(const Part &p_part, torch::Device p_device);
+
         /// Evaluates reference element and face geometry once per shared part after numbering.
-        void prepare_geometry();
+        void initialize() override;
+
+        friend class AssemblyRuntime;
+        friend class Part;
     };
 
     /// Shared reference mesh with element-owned materials.
@@ -164,6 +168,13 @@ namespace torchfea
         /// @throws c10::Error If the record does not match this model's Parameters type.
         void set_parameters(const ComponentParameters &p_parameters) override;
 
+        /// Computes reference coordinates and selections from current inputs without creating a runtime.
+        ///
+        /// @param[in] p_device Device for the coordinates.
+        /// @return Float64 nodes and node sets including any midside nodes, for assembly or INP export.
+        std::pair<torch::Tensor, std::map<std::string, std::vector<int64_t>>>
+        get_reference_mesh(torch::Device p_device) const;
+
         /// Accesses the existing reference mesh runtime for updates on the requested device.
         ///
         /// @param[in] p_device Prepared calculation device.
@@ -189,11 +200,6 @@ namespace torchfea
         ///
         /// @return Weak parent reference, empty before binding or expired after the owner is released.
         std::weak_ptr<const Assembly> get_parent() const noexcept { return this->m_parent; }
-
-        /// Binds this part and its elements, materials and surfaces.
-        ///
-        /// @param[in] p_parent Owning assembly, empty for a standalone part.
-        void bind_parent(std::weak_ptr<const Assembly> p_parent = {});
 
         /// Keeps the model identity stable by disabling copy construction.
         Part(const Part &) = delete;
@@ -230,18 +236,6 @@ namespace torchfea
         /// @return Independent local node rows, retaining triangular, quadrilateral and midside nodes.
         std::vector<std::vector<int64_t>> get_surface_connectivity(const std::string &p_name) const;
 
-        /// Registers the mesh nodes and node sets needed to number instances, deferring integration data.
-        ///
-        /// @param[in] p_device Device on which to create the node table.
-        /// @return Unnumbered part runtime shared by all placements on this device.
-        std::shared_ptr<PartRuntime> create_runtime(torch::Device p_device);
-
-        /// Refreshes the shared part-reference element and surface calculation snapshot.
-        ///
-        /// @param[in] p_device Runtime calculation device; omission uses CPU.
-        /// @return Shared part snapshot on the requested device.
-        std::shared_ptr<const PartRuntime> build_runtimes(torch::Device p_device = torch::kCPU);
-
         /// Releases the snapshots of this model and its children.
         void clear_runtimes() override;
 
@@ -265,7 +259,18 @@ namespace torchfea
         /// Builds quadratic connectivity and records shared edges before extracting surfaces.
         void _convert_linear_to_quadratic_elements();
 
+        /// Binds this part and its elements, materials and surfaces.
+        ///
+        /// @param[in] p_parent Assembly that owns this part.
+        void bind_parent(std::weak_ptr<const Assembly> p_parent);
+
+        /// Registers the mesh nodes and node sets needed to number instances, deferring integration data.
+        ///
+        /// @param[in] p_device Device on which to create the node table.
+        /// @return Unnumbered part runtime shared by all placements on this device.
+        std::shared_ptr<PartRuntime> create_runtime(torch::Device p_device);
+
         friend struct PartDefinition;
-        friend class PartRuntime;
+        friend class Assembly;
     };
 } // namespace torchfea

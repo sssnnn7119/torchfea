@@ -45,19 +45,6 @@ namespace torchfea
         /// @return Whether a model has been explicitly built or prepared for a solve.
         bool has_assembly() const noexcept { return static_cast<bool>(this->m_assembly); }
 
-        /// Looks up a named part model.
-        ///
-        /// @param[in] p_name Registered name; unknown names raise std::out_of_range.
-        /// @return Model borrowed until the next build or solve.
-        Part &get_part(const std::string &p_name);
-
-        /// Inspects a named part in the current assembly without creating a model.
-        ///
-        /// @param[in] p_name Registered part name.
-        /// @return Read-only model borrowed from the current assembly.
-        /// @throws std::out_of_range If the name is unknown.
-        const Part &get_part(const std::string &p_name) const;
-
         /// Provides access to the current assembly for this analysis.
         ///
         /// @return Current assembly, borrowed until the next build or solve.

@@ -215,23 +215,23 @@ namespace torchfea::archive
             const auto *couple = dynamic_cast<const CoupleDefinition *>(&p_constraint);
             TORCH_CHECK(couple, "Unsupported constraint definition.");
             out.text("Couple");
-            out.text(couple->m_instance);
-            out.text(couple->m_set);
-            out.text(couple->m_rp);
+            out.text(couple->m_instance_name);
+            out.text(couple->m_node_set_name);
+            out.text(couple->m_rp_name);
         });
         write_named(out, p_definition.m_boundaries_def, [&](const BoundaryDefinition &p_boundary)
         {
             if (const auto *bc = dynamic_cast<const BoundaryConditionDefinition *>(&p_boundary))
             {
                 out.text("BoundaryCondition");
-                out.text(bc->m_instance);
-                out.text(bc->m_set);
+                out.text(bc->m_instance_name);
+                out.text(bc->m_node_set_name);
                 out.indices(bc->m_components);
             }
             else if (const auto *rp = dynamic_cast<const BoundaryConditionRpDefinition *>(&p_boundary))
             {
                 out.text("BoundaryConditionRp");
-                out.text(rp->m_rp);
+                out.text(rp->m_rp_name);
                 out.indices(rp->m_components);
             }
             else

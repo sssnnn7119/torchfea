@@ -1,3 +1,4 @@
+#include "assembly_fixture.h"
 #include "part/elements/dimension3/c3d10.h"
 #include "part/elements/dimension3/c3d15.h"
 #include "part/elements/dimension3/c3d20.h"
@@ -44,7 +45,17 @@ namespace
             LinearElasticParameters(torch::tensor(10., torch::kDouble), torch::tensor(.25, torch::kDouble)));
         const C3D4Definition definition({1, 2}, {{0, 1, 2, 3}, {0, 2, 1, 4}}, material);
         constexpr int64_t offset = 6;
-        const auto runtime = definition.create_component()->build_runtimes(nodes, offset);
+        AssemblyDefinition model;
+        model.m_parts_def.emplace("prefix", std::make_shared<PartDefinition>(
+            PartParameters(torch::zeros({2, 3}, nodes.options()))));
+        model.m_parts_def.emplace("part", std::make_shared<PartDefinition>(
+            test::solid_mesh(nodes, std::make_shared<C3D4Definition>(definition))));
+        model.m_instances_def.emplace("a", std::make_shared<InstanceDefinition>("prefix"));
+        model.m_instances_def.emplace("b", std::make_shared<InstanceDefinition>("part"));
+        const auto assembly = model.create_component();
+        assembly->bind_parents();
+        assembly->build_runtimes();
+        const auto *runtime = &assembly->get_runtime().get_instance("b");
         const auto direction = torch::arange(offset + nodes.numel(), nodes.options()).cos();
         const auto displacement = (direction.sin() * .02).requires_grad_(true);
         const auto response = runtime->get_force_and_tangent(displacement);
@@ -86,12 +97,14 @@ namespace
         std::vector<int64_t> connectivity(static_cast<std::size_t>(X.size(0)));
         std::iota(connectivity.begin(), connectivity.end(), int64_t{0});
         const D element_def({17}, {connectivity}, mat);
-        const auto element = std::dynamic_pointer_cast<typename D::Model>(element_def.create_component());
-        TORCH_CHECK(element);
+        const auto element_assembly = torchfea::test::mesh_assembly(
+            torchfea::test::solid_mesh(X, std::make_shared<D>(element_def)));
+        auto *const element = &dynamic_cast<T &>(element_assembly->get_part("part").get_element("block"));
         static_assert(std::is_same_v<decltype(element->get_parameters()), decltype(element_def.m_parameters)>);
         static_assert(std::is_base_of_v<torchfea::EmptyParameters, decltype(element_def.m_parameters)>);
         element->set_parameters(element->get_parameters());
-        const auto runtime = element->build_runtimes(X, 0);
+        element_assembly->build_runtimes();
+        const auto runtime = element->get_shared_runtime();
         TORCH_CHECK(runtime.get() == &element->get_runtime());
         TORCH_CHECK(std::abs(element->get_runtime().get_weights().sum().template item<double>() - p_volume) <
                     1e-6);
@@ -109,10 +122,11 @@ namespace
             node += X.size(0);
         }
         const D batched_def({17, 29}, {connectivity, second_connectivity}, mat);
-        const auto batched = std::dynamic_pointer_cast<typename D::Model>(batched_def.create_component());
-        TORCH_CHECK(batched);
         const auto combined_nodes = torch::cat({X, X + 2.});
-        batched->build_runtimes(combined_nodes, 0);
+        const auto batched_assembly = torchfea::test::mesh_assembly(
+            torchfea::test::solid_mesh(combined_nodes, std::make_shared<D>(batched_def)));
+        auto *const batched = &dynamic_cast<T &>(batched_assembly->get_part("part").get_element("block"));
+        batched_assembly->build_runtimes();
         TORCH_CHECK(std::abs(batched->get_runtime().get_weights().sum().template item<double>() -
                              2. * p_volume) < 1e-6);
         auto displacement = torch::zeros({combined_nodes.numel()}, X.options());
@@ -123,9 +137,10 @@ namespace
         TORCH_CHECK(force.m_values.slice(0, X.numel()).abs().max().template item<double>() > 0.);
 
         const D empty_def({}, {}, mat);
-        const auto empty = std::dynamic_pointer_cast<typename D::Model>(empty_def.create_component());
-        TORCH_CHECK(empty);
-        empty->build_runtimes(X, 0);
+        const auto empty_assembly = torchfea::test::mesh_assembly(
+            torchfea::test::solid_mesh(X, std::make_shared<D>(empty_def)));
+        auto *const empty = &dynamic_cast<T &>(empty_assembly->get_part("part").get_element("block"));
+        empty_assembly->build_runtimes();
         TORCH_CHECK(empty->get_runtime().get_weights().numel() == 0);
         TORCH_CHECK(empty->get_runtime()
                         .get_potential_energy(torch::zeros({X.numel()}, X.options()))
@@ -134,12 +149,12 @@ namespace
         auto short_connectivity = connectivity;
         short_connectivity.pop_back();
         const D invalid_def({17, 29}, {connectivity, short_connectivity}, mat);
-        const auto invalid = invalid_def.create_component();
-        TORCH_CHECK(invalid);
         bool rejected = false;
         try
         {
-            invalid->build_runtimes(combined_nodes, 0);
+            const auto invalid = torchfea::test::mesh_assembly(
+                torchfea::test::solid_mesh(combined_nodes, std::make_shared<D>(invalid_def)));
+            invalid->build_runtimes();
         }
         catch (const c10::Error &)
         {

@@ -42,14 +42,8 @@ namespace torchfea
 
         /// Activates translations and rotations at both ends so the joint can evaluate relative motion.
         ///
-        /// @param[in] p_runtime Assembly snapshot with assigned full-coordinate ranges.
         /// @param[in,out] p_mask CPU mask of independent coordinates.
-        void set_required_DoFs(const AssemblyRuntime &p_runtime, torch::Tensor &p_mask) const override;
-
-        /// Caches both endpoint positions and the full force and tangent indices common to penalty joints.
-        ///
-        /// @param[in] p_runtime Assembly containing the two reference points.
-        void prepare_geometry(const AssemblyRuntime &p_runtime) override;
+        void set_required_DoFs(torch::Tensor &p_mask) const override;
 
         /// Computes the negative penalty energy of the constrained relative motion at the connection point.
         ///
@@ -69,12 +63,16 @@ namespace torchfea
         /// @return Endpoint forces and consistent tangent.
         ForceAndTangent get_force_and_tangent(const torch::Tensor &p_rgc) const override;
 
+    protected:
+        /// Caches both endpoint positions and the full force and tangent indices common to penalty joints.
+        void initialize() override;
+
     private:
         std::shared_ptr<const PenaltyJointDefinition> m_load_def; ///< Target selection shared by numbering and geometry.
         torch::Tensor m_node1; ///< First reference position.
         torch::Tensor m_node2; ///< Second reference position.
-        torch::Tensor m_indices_force; ///< Twelve global endpoint coordinates.
-        torch::Tensor m_indices_tangent; ///< Global 12 by 12 tangent scatter.
+        torch::Tensor m_force_indices; ///< Twelve global endpoint coordinates.
+        torch::Tensor m_tangent_indices; ///< Global 12 by 12 tangent scatter.
 
         /// Expresses the relative translation and rotation of the joint in the first endpoint's frame.
         ///

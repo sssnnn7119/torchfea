@@ -34,7 +34,7 @@ namespace torchfea
         using ElementDefinition::ElementDefinition;
     };
 
-    /// Standalone three-dimensional integration geometry, energy, force and tangent calculations.
+    /// Three-dimensional integration geometry, energy, force and tangent calculations.
     class Element3DRuntime : public BaseElementRuntime
     {
     public:
@@ -42,34 +42,17 @@ namespace torchfea
 
         SolidQuadrature m_quadrature;     ///< Natural-coordinate integration rule for this block.
         torch::Tensor m_jacobian;         ///< Reference maps [element,q,3,3].
-        torch::Tensor m_indices;          ///< Global displacement indices [element,node,3].
+        torch::Tensor m_force_indices;          ///< Part-local displacement indices [element,node,3].
         torch::Tensor m_tangent_indices;  ///< One 3x3 COO block per connected node pair.
         torch::Tensor m_index_matrix_coalesce; ///< Local [element,a,b] to unique node-pair block.
         torch::Tensor m_gradients;        ///< Spatial shape gradients [element,q,node,3].
         torch::Tensor m_weights;          ///< Reference-volume weights [element,q].
         std::shared_ptr<const MaterialsBaseRuntime> m_material_runtime;  ///< Independent constitutive calculations.
 
-        /// Retains the immutable connectivity used for both activation and integration.
-        ///
-        /// @param[in] p_definition Solid topology including any promoted midside nodes.
-        /// @param[in] p_device Calculation device.
-        /// @param[in] p_offset First coordinate of the owner.
-        /// @param[in] p_rule Natural-coordinate derivatives and weights for this element type.
-        /// @param[in] p_material Constitutive snapshot shared on this device.
-        Element3DRuntime(std::shared_ptr<const Element3DDefinition> p_definition, torch::Device p_device,
-                         int64_t p_offset, const SolidQuadrature &p_rule,
-                         std::shared_ptr<const MaterialsBaseRuntime> p_material);
-
         /// Activates all three translations of each node in the solid connectivity, including midside nodes.
         ///
-        /// @param[in] p_runtime Numbered assembly containing the placement.
         /// @param[in,out] p_mask Instance-local CPU mask in node-major XYZ order.
-        void set_required_DoFs(const AssemblyRuntime &p_runtime, torch::Tensor &p_mask) const override;
-
-        /// Evaluates integration geometry and scatter indices after numbering.
-        ///
-        /// @param[in] p_nodes Reference coordinates [node,3] on the calculation device.
-        void prepare_geometry(const torch::Tensor &p_nodes) override;
+        void set_required_DoFs(torch::Tensor &p_mask) const override;
 
         /// Counts the prepared elements in this block.
         ///
@@ -98,38 +81,52 @@ namespace torchfea
 
         /// Integrates the material strain energy over the reference volume at the block's quadrature points.
         ///
-        /// @param[in] p_rgc Full displacement vector.
+        /// @param[in] p_rgc Part-local displacement vector.
         /// @return Integrated strain energy of this element block.
         torch::Tensor get_potential_energy(const torch::Tensor &p_rgc) const override;
 
         /// Integrates material stress to obtain the internal nodal forces for this solid block.
         ///
-        /// @param[in] p_rgc Full displacement vector.
+        /// @param[in] p_rgc Part-local displacement vector.
         /// @return Internal force contributions in full coordinates.
         ForceContribution get_force(const torch::Tensor &p_rgc) const override;
 
         /// Integrates internal force and stiffness and merges repeated node pairs within the block.
         ///
-        /// @param[in] p_rgc Full displacement vector.
+        /// @param[in] p_rgc Part-local displacement vector.
         /// @return Internal force and consistent tangent.
         ForceAndTangent get_force_and_tangent(const torch::Tensor &p_rgc) const override;
 
+    protected:
+        /// Retains the immutable connectivity used for both activation and integration.
+        ///
+        /// @param[in] p_definition Solid topology including any promoted midside nodes.
+        /// @param[in] p_nodes Reference coordinates including promoted nodes on the calculation device.
+        /// @param[in] p_rule Natural-coordinate derivatives and weights for this element type.
+        /// @param[in] p_material Constitutive snapshot shared on this device.
+        Element3DRuntime(std::shared_ptr<const Element3DDefinition> p_definition, const torch::Tensor &p_nodes,
+                         const SolidQuadrature &p_rule,
+                         std::shared_ptr<const MaterialsBaseRuntime> p_material);
+
     private:
         std::shared_ptr<const Element3DDefinition> m_element_def; ///< Shared topology for this snapshot.
-        int64_t m_offset; ///< Coordinate offset for standalone block assembly.
+        torch::Tensor m_reference_nodes; ///< Input tensor handle consumed when integration data is built.
 
         /// Evaluates deformation gradients using the current full displacements.
         ///
-        /// @param[in] p_rgc Full displacement vector.
+        /// @param[in] p_rgc Part-local displacement vector.
         /// @return Deformation gradients [element,q,3,3].
         torch::Tensor _deformation(const torch::Tensor &p_rgc) const;
 
         /// Evaluates force and the optional consistent tangent at one configuration.
         ///
-        /// @param[in] p_rgc Full displacement vector.
+        /// @param[in] p_rgc Part-local displacement vector.
         /// @param[in] p_tangent Whether to evaluate the consistent tangent.
         /// @return Internal force and optional tangent from the same state.
         ForceAndTangent _evaluate(const torch::Tensor &p_rgc, bool p_tangent) const;
+
+        /// Evaluates integration geometry and scatter indices after numbering.
+        void initialize() override;
     };
 
     /// Three-dimensional element inputs and fixed interpolation metadata preparing a calculation runtime.
@@ -181,12 +178,13 @@ namespace torchfea
         /// @return Natural-coordinate integration rule.
         virtual const SolidQuadrature &quadrature() const = 0;
 
-        /// Binds this solid to its part and its material to this solid.
-        ///
-        /// @param[in] p_parent Owning part, empty for a standalone solid.
-        void bind_parent(std::weak_ptr<const Part> p_parent) override;
-
     protected:
+        /// Creates and validates the material snapshot for this solid block.
+        ///
+        /// @param[in] p_device Device selected by the owning part.
+        /// @return Constitutive data shared with the block runtime.
+        std::shared_ptr<const MaterialsBaseRuntime> _create_material_runtime(torch::Device p_device);
+
         /// Creates the material model associated with this solid element block.
         ///
         /// @param[in] p_definition Element topology and initial material definition.
@@ -269,5 +267,10 @@ namespace torchfea
 
     private:
         std::shared_ptr<MaterialsBase> m_material; ///< Constitutive model owned by this element block.
+
+        /// Binds this solid to its part and its material to this solid.
+        ///
+        /// @param[in] p_parent Part that owns this solid block.
+        void bind_parent(std::weak_ptr<const Part> p_parent) override;
     };
 }  // namespace torchfea

@@ -91,7 +91,7 @@ namespace torchfea
         std::shared_ptr<MaterialsBase> create_component() const override;
     };
 
-    /// Standalone Saint Venant-Kirchhoff constitutive calculations and their prepared elastic constants.
+    /// Saint Venant-Kirchhoff constitutive calculations and their prepared elastic constants.
     class LinearElasticRuntime final : public MaterialsBaseRuntime
     {
     public:
@@ -99,12 +99,6 @@ namespace torchfea
 
         torch::Tensor m_E;  ///< Floating runtime Young's modulus, scalar or [e,q]-broadcastable, with graph.
         torch::Tensor m_nu; ///< Floating runtime Poisson's ratio, scalar or [e,q]-broadcastable, with graph.
-
-        /// Copies material inputs into independent constitutive calculation storage.
-        ///
-        /// @param[in] p_parameters Elastic input tensors copied with their autograd graphs.
-        /// @param[in] p_device Runtime calculation device; omission uses CPU.
-        LinearElasticRuntime(const LinearElasticParameters &p_parameters, std::optional<torch::Device> p_device = {});
 
         /// Evaluates stored energy density at solid integration points.
         ///
@@ -119,6 +113,15 @@ namespace torchfea
         /// @return First Piola stress [e,q,i,J] and optional derivative [e,q,i,J,k,L].
         std::pair<torch::Tensor, torch::Tensor> material_Constitutive_C3(const torch::Tensor &p_F,
                                                                          bool p_tangent) const override;
+
+    private:
+        /// Copies material inputs into independent constitutive calculation storage.
+        ///
+        /// @param[in] p_parameters Elastic input tensors copied with their autograd graphs.
+        /// @param[in] p_device Device selected by the assembly.
+        LinearElasticRuntime(const LinearElasticParameters &p_parameters, torch::Device p_device);
+
+        friend class LinearElastic;
     };
 
     /// Saint Venant–Kirchhoff solid with Green–Lagrange strain.
@@ -170,17 +173,6 @@ namespace torchfea
         /// Releases the prepared snapshots of this model.
         void clear_runtimes() override { this->m_runtimes.clear(); }
 
-        /// Prepares the elastic constants on the requested device for constitutive evaluation.
-        ///
-        /// @param[in] p_device Calculation device for the material inputs.
-        /// @return Prepared constitutive runtime shared with the owning element.
-        std::shared_ptr<const MaterialsBaseRuntime> build_runtimes(torch::Device p_device = torch::kCPU) override
-        {
-            const auto runtime = std::make_shared<Runtime>(this->m_parameters, resolve_device(p_device));
-            this->m_runtimes.insert_or_assign(runtime->get_device(), runtime);
-            return runtime;
-        }
-
     private:
         std::shared_ptr<const LinearElasticDefinition> m_definiition;                        ///< Retained topology.
         LinearElasticParameters m_parameters;                                                ///< Independent working inputs.
@@ -192,6 +184,17 @@ namespace torchfea
         explicit LinearElastic(std::shared_ptr<const LinearElasticDefinition> p_definition)
             : m_definiition(std::move(p_definition)),
               m_parameters(this->m_definiition->m_parameters.detached()) {}
+
+        /// Prepares the elastic constants on the requested device for constitutive evaluation.
+        ///
+        /// @param[in] p_device Calculation device for the material inputs.
+        /// @return Prepared constitutive runtime shared with the owning element.
+        std::shared_ptr<const MaterialsBaseRuntime> create_runtime(torch::Device p_device) override
+        {
+            const auto runtime = std::shared_ptr<Runtime>(new Runtime(this->m_parameters, p_device));
+            this->m_runtimes.insert_or_assign(runtime->get_device(), runtime);
+            return runtime;
+        }
 
         friend struct LinearElasticDefinition;
     };

@@ -96,7 +96,7 @@ namespace torchfea
         std::shared_ptr<Instance> create_component() const;
     };
 
-    /// Standalone placement, coordinate mapping, strain energy, force and tangent of one part instance.
+    /// Placement, coordinate mapping, strain energy, force and tangent of one part instance.
     class InstanceRuntime final : public EnergyProvider
     {
     public:
@@ -104,16 +104,6 @@ namespace torchfea
 
         torch::Tensor m_rotation_matrix;                   ///< Reference placement rotation [3,3].
         torch::Tensor m_translation;                       ///< Reference placement translation [3].
-        std::shared_ptr<const PartRuntime> m_part_runtime; ///< Shared immutable part calculation snapshot.
-
-        /// Shares the complete node table used to size this placement before integration data exists.
-        ///
-        /// @param[in] p_part_runtime Source mesh on the selected device, including generated midside nodes.
-        /// @param[in] p_parameters Initial placement copied with its design graph.
-        InstanceRuntime(std::shared_ptr<const PartRuntime> p_part_runtime, const InstanceParameters &p_parameters);
-
-        /// Computes the rotation and translation from the captured inputs after numbering.
-        void prepare_geometry();
 
         /// Counts the translations of all prepared nodes, including midside nodes added by promotion.
         ///
@@ -122,9 +112,8 @@ namespace torchfea
 
         /// Lets each element activate its node components within this instance's slice of the assembly mask.
         ///
-        /// @param[in] p_runtime Assembly snapshot with assigned coordinate ranges.
         /// @param[in,out] p_mask CPU mask of independent coordinates.
-        void set_required_DoFs(const AssemblyRuntime &p_runtime, torch::Tensor &p_mask) const override;
+        void set_required_DoFs(torch::Tensor &p_mask) const override;
 
         /// Restricts the global mask to this placement before activating the selected part surface.
         ///
@@ -132,9 +121,10 @@ namespace torchfea
         /// @param[in,out] p_mask Assembly coordinate mask.
         void set_surface_dofs(const std::string &p_name, torch::Tensor &p_mask) const;
 
-        /// Retains the part calculation snapshot used by this instance.
+        /// Locks the part referenced by this placement for the duration of a calculation.
         ///
-        /// @return Shared read-only reference calculations, or null before the first successful update.
+        /// @return Read-only reference calculations.
+        /// @throws c10::Error If the part snapshot has expired.
         std::shared_ptr<const PartRuntime> get_part_runtime() const;
 
         /// Computes placed reference coordinates from the shared part nodes and this placement.
@@ -171,7 +161,14 @@ namespace torchfea
         ForceAndTangent get_force_and_tangent(const torch::Tensor &p_rgc) const override;
 
     private:
+        std::weak_ptr<const PartRuntime> m_part_runtime; ///< Part owned by the same assembly snapshot.
         InstanceParameters m_parameters; ///< Initial placement retained until geometry preparation.
+
+        /// Shares the complete node table used to size this placement before integration data exists.
+        ///
+        /// @param[in] p_part_runtime Source mesh on the selected device, including generated midside nodes.
+        /// @param[in] p_parameters Initial placement copied with its design graph.
+        InstanceRuntime(std::weak_ptr<const PartRuntime> p_part_runtime, const InstanceParameters &p_parameters);
 
         /// Maps this instance's full displacements into the shared part reference frame.
         ///
@@ -185,6 +182,12 @@ namespace torchfea
         /// @param[in] p_tangent Whether to evaluate the consistent tangent along with the force.
         /// @return Force entries and an optional consistent COO tangent.
         ForceAndTangent _evaluate(const torch::Tensor &p_rgc, bool p_tangent) const;
+
+        /// Computes the rotation and translation from the captured inputs after numbering.
+        void initialize() override;
+
+        friend class AssemblyRuntime;
+        friend class Instance;
     };
 
     /// Placement inputs preparing independent calculations for one shared reference mesh.
@@ -241,25 +244,11 @@ namespace torchfea
         /// @return Weak parent reference, empty before binding or expired after the owner is released.
         std::weak_ptr<const Assembly> get_parent() const noexcept { return this->m_parent; }
 
-        /// Records a weak link to the owning assembly after the model tree is complete.
-        ///
-        /// @param[in] p_parent Direct owner in the completed model tree.
-        void bind_parent(std::weak_ptr<const Assembly> p_parent)
-        {
-            this->m_parent = std::move(p_parent);
-        }
-
         /// Borrows the source part resolved by the assembly.
         ///
         /// @return Source model borrowed while the parent assembly is alive.
         /// @throws c10::Error If the assembly has expired or this instance is standalone.
         const Part &get_part() const;
-
-        /// Shares the part node table before Assembly assigns this placement an RGC range.
-        ///
-        /// @param[in] p_part_runtime Source part snapshot including any midside nodes.
-        /// @return Shared placement runtime on the parent device.
-        std::shared_ptr<InstanceRuntime> create_runtime(std::shared_ptr<const PartRuntime> p_part_runtime);
 
     private:
         std::shared_ptr<const InstanceDefinition> m_definiition;                        ///< Retained topology.
@@ -272,6 +261,21 @@ namespace torchfea
         /// @param[in] p_definition Registered part name and initial placement.
         explicit Instance(std::shared_ptr<const InstanceDefinition> p_definition);
 
+        /// Records a weak link to the owning assembly after the model tree is complete.
+        ///
+        /// @param[in] p_parent Direct owner in the completed model tree.
+        void bind_parent(std::weak_ptr<const Assembly> p_parent)
+        {
+            this->m_parent = std::move(p_parent);
+        }
+
+        /// Shares the part node table before Assembly assigns this placement an RGC range.
+        ///
+        /// @param[in] p_part_runtime Source part snapshot including any midside nodes.
+        /// @return Shared placement runtime on the parent device.
+        std::shared_ptr<InstanceRuntime> create_runtime(std::weak_ptr<const PartRuntime> p_part_runtime);
+
         friend struct InstanceDefinition;
+        friend class Assembly;
     };
 } // namespace torchfea

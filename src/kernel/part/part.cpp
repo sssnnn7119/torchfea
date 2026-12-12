@@ -170,22 +170,8 @@ namespace torchfea
 
     PartRuntime::PartRuntime(const Part &p_part, const torch::Device p_device)
     {
-        const auto &nodes = p_part.m_parameters.m_nodes;
-        TORCH_CHECK(nodes.defined() && nodes.is_floating_point() && nodes.dim() == 2 && nodes.size(1) == 3,
-                    "PartParameters requires floating reference coordinates [node,3].");
-        const auto &edges = p_part.m_midpoint_edges;
-        this->m_node_sets = edges.defined() ? p_part.m_node_sets : p_part.get_definition().m_node_sets;
-        const auto source = nodes.to(p_device, torch::kDouble);
-        if (edges.defined() && edges.numel() > 0)
-        {
-            const auto endpoints = source.index_select(0, edges.to(p_device));
-            this->m_nodes = torch::cat({source, endpoints.view({-1, 2, 3}).mean(1)}, 0);
-        }
-        else
-        {
-            this->m_nodes = source.clone();
-        }
-        this->m_device = this->m_nodes.device();
+        std::tie(this->m_nodes, this->m_node_sets) = p_part.get_reference_mesh(p_device);
+        this->m_device = p_device;
     }
 
     void PartRuntime::set_surface_dofs(const std::string &p_name, torch::Tensor &p_mask) const
@@ -217,17 +203,17 @@ namespace torchfea
         return {surfaces.begin(), surfaces.end()};
     }
 
-    void PartRuntime::prepare_geometry()
+    void PartRuntime::initialize()
     {
         for (const auto &[name, element] : this->m_elements_runtime)
         {
-            element->prepare_geometry(this->m_nodes);
+            element->initialize();
         }
         for (const auto &[name, group] : this->m_surfaces_runtime)
         {
             for (const auto &surface : group)
             {
-                surface->prepare_geometry(this->m_nodes);
+                surface->initialize();
             }
         }
     }
@@ -245,17 +231,17 @@ namespace torchfea
         this->m_parameters = parameters->clone();
     }
 
-    PartRuntime &Part::get_runtime(torch::Device p_device)
+    PartRuntime &Part::get_runtime(const torch::Device p_device)
     {
         return *this->m_runtimes.at(resolve_device(p_device));
     }
 
-    const PartRuntime &Part::get_runtime(torch::Device p_device) const
+    const PartRuntime &Part::get_runtime(const torch::Device p_device) const
     {
         return *this->m_runtimes.at(resolve_device(p_device));
     }
 
-    std::shared_ptr<const PartRuntime> Part::get_shared_runtime(torch::Device p_device) const
+    std::shared_ptr<const PartRuntime> Part::get_shared_runtime(const torch::Device p_device) const
     {
         return this->m_runtimes.at(resolve_device(p_device));
     }
@@ -305,6 +291,23 @@ namespace torchfea
         }
     }
 
+    std::pair<torch::Tensor, std::map<std::string, std::vector<int64_t>>>
+    Part::get_reference_mesh(const torch::Device p_device) const
+    {
+        const auto &nodes = this->m_parameters.m_nodes;
+        TORCH_CHECK(nodes.defined() && nodes.is_floating_point() && nodes.dim() == 2 && nodes.size(1) == 3,
+                    "PartParameters requires floating reference coordinates [node,3].");
+        const auto &edges = this->m_midpoint_edges;
+        const auto &sets = edges.defined() ? this->m_node_sets : this->get_definition().m_node_sets;
+        const auto source = nodes.to(p_device, torch::kDouble);
+        if (edges.defined() && edges.numel() > 0)
+        {
+            const auto endpoints = source.index_select(0, edges.to(p_device));
+            return {torch::cat({source, endpoints.view({-1, 2, 3}).mean(1)}, 0), sets};
+        }
+        return {source.clone(), sets};
+    }
+
     torch::Tensor Part::get_nodes() const
     {
         const auto &nodes = this->m_parameters.m_nodes;
@@ -321,10 +324,10 @@ namespace torchfea
 
     std::shared_ptr<PartRuntime> Part::create_runtime(const torch::Device p_device)
     {
-        const auto runtime = std::make_shared<Runtime>(*this, resolve_device(p_device));
+        const auto runtime = std::shared_ptr<Runtime>(new Runtime(*this, p_device));
         for (const auto &[name, element] : this->m_elements)
         {
-            auto block = element->create_runtime(runtime->m_nodes, 0);
+            auto block = element->create_runtime(runtime->m_nodes);
             TORCH_CHECK(block && block->get_device() == runtime->get_device(), "Invalid element runtime: ", name);
             runtime->m_elements_runtime.emplace(name, std::move(block));
         }
@@ -333,30 +336,23 @@ namespace torchfea
             auto &surfaces = runtime->m_surfaces_runtime[name];
             for (const auto &surface : group)
             {
-                surfaces.push_back(surface->create_runtime(runtime->get_device()));
+                surfaces.push_back(surface->create_runtime(runtime->m_nodes));
             }
         }
         this->m_runtimes.insert_or_assign(runtime->get_device(), runtime);
         return runtime;
     }
 
-    std::shared_ptr<const PartRuntime> Part::build_runtimes(const torch::Device p_device)
-    {
-        const auto runtime = this->create_runtime(p_device);
-        runtime->prepare_geometry();
-        return runtime;
-    }
-
     void Part::clear_runtimes()
     {
         this->m_runtimes.clear();
-        for (auto &[name, element] : this->m_elements)
+        for (const auto &[name, element] : this->m_elements)
         {
             element->clear_runtimes();
         }
-        for (auto &[name, surfaces] : this->m_surfaces)
+        for (const auto &[name, surfaces] : this->m_surfaces)
         {
-            for (auto &surface : surfaces)
+            for (const auto &surface : surfaces)
             {
                 surface->clear_runtimes();
             }

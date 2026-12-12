@@ -65,24 +65,27 @@ namespace torchfea
         {
             torch::Tensor m_nodes; ///< Reference coordinates [node,3].
             int64_t m_offset = 0; ///< First global displacement index.
-            std::vector<std::shared_ptr<const SurfaceRuntime>> m_surfaces_runtime; ///< Face groups.
+            std::vector<std::weak_ptr<const SurfaceRuntime>> m_surfaces_runtime; ///< Face groups.
         };
 
         Side m_first; ///< First contact side.
         Side m_second; ///< Second side, shared with the first for self-contact.
         bool m_self = false; ///< Exclude initially adjacent faces and count unordered pairs once.
-        double m_ratio = 1.5; ///< Search radius multiplier.
-        double m_min_normal = .5; ///< Lower normal threshold for self-contact.
-        double m_max_normal = 1.5; ///< Upper normal threshold for self-contact.
+        double m_initial_detect_ratio = 1.5; ///< Search radius multiplier.
+        double m_ignore_min_normal = .5; ///< Lower normal threshold for self-contact.
+        double m_ignore_max_normal = 1.5; ///< Upper normal threshold for self-contact.
+
+        /// Validates and stores the six contact fields in Jacobian column order.
+        ///
+        /// @param[in] p_parameters Contact or self-contact inputs for this step.
+        void _set_contact_parameters(const ContactBaseParameters &p_parameters);
 
         /// Collects the placed nodes, global displacement offset and face groups for one contact surface.
         ///
-        /// @param[in] p_runtime Assembly providing the named instance.
         /// @param[in] p_instance Target instance.
         /// @param[in] p_surface Target surface on this instance.
         /// @return Reference geometry for all interpolation orders on the named surface.
-        static Side _side(const AssemblyRuntime &p_runtime, const std::string &p_instance,
-                          const std::string &p_surface);
+        Side _side(const std::string &p_instance, const std::string &p_surface) const;
 
     private:
         double m_mesh_size = 0.; ///< Search radius padding.

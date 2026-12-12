@@ -1,3 +1,4 @@
+#include "assembly_fixture.h"
 #include "assembly/loads/pressure.h"
 #include "controller.h"
 #include "part/elements/dimension3/c3d10.h"
@@ -125,15 +126,14 @@ namespace
         assembly.m_parts_def.emplace("part", std::make_shared<torchfea::PartDefinition>(definition));
         assembly.m_instances_def.emplace(
             "ins", std::make_shared<torchfea::InstanceDefinition>("part", InstanceParameters()));
+        assembly.m_loads_def.emplace("pressure", std::make_shared<PressureDefinition>("ins", "closed"));
         FEAController controller(std::move(assembly));
         auto *const part = &controller.build_assembly().get_part("part");
         part->set_parameters(PartParameters(coordinates));
         const auto magnitude = torch::tensor(.7, torch::kDouble).requires_grad_(true);
-        const PressureDefinition pressure_def("ins", "closed");
-        const auto pressure =
-            std::dynamic_pointer_cast<Pressure>(pressure_def.create_component(PressureParameters(magnitude)));
-        TORCH_CHECK(pressure);
-        pressure->build_runtimes(controller.get_assembly().get_runtime());
+        auto *const pressure = &dynamic_cast<Pressure &>(controller.get_assembly().get_load("pressure"));
+        pressure->set_parameters(PressureParameters(magnitude));
+        controller.get_assembly().build_runtimes();
         for (const auto &surface : pressure->get_runtime().get_surfaces())
         {
             const auto count = surface->m_shape.size(2);
@@ -141,11 +141,6 @@ namespace
             TORCH_CHECK(definitions.size() == 1);
             const auto source = definitions.front()->create_component();
             TORCH_CHECK(source);
-            const auto prepared = source->build_runtimes(coordinates);
-            TORCH_CHECK(source->get_shared_runtime() == prepared);
-            source->clear_runtimes();
-            const auto rebuilt = source->build_runtimes(coordinates);
-            TORCH_CHECK(rebuilt != prepared && source->get_shared_runtime() == rebuilt);
             TORCH_CHECK((count == 3 && dynamic_cast<const T3 *>(source.get()) &&
                          dynamic_cast<const T3Runtime *>(surface.get())) ||
                         (count == 6 && dynamic_cast<const T6 *>(source.get()) &&
@@ -219,28 +214,23 @@ namespace
             "first", std::make_shared<torchfea::InstanceDefinition>("part", InstanceParameters()));
         assembly.m_instances_def.emplace("second", std::make_shared<torchfea::InstanceDefinition>(
                                                        "part", InstanceParameters(translation, rotation)));
+        assembly.m_loads_def.emplace("p1", std::make_shared<PressureDefinition>("first", "closed"));
+        assembly.m_loads_def.emplace("p2", std::make_shared<PressureDefinition>("second", "closed"));
         FEAController controller(std::move(assembly));
         auto *const part = &controller.build_assembly().get_part("part");
         part->set_parameters(PartParameters(nodes));
         controller.get_assembly().get_instance("second").set_parameters(
             InstanceParameters(translation, rotation));
+        auto *const first = &dynamic_cast<Pressure &>(controller.get_assembly().get_load("p1"));
+        auto *const second = &dynamic_cast<Pressure &>(controller.get_assembly().get_load("p2"));
+        first->set_parameters(PressureParameters(torch::tensor(.7, torch::kDouble)));
+        second->set_parameters(PressureParameters(torch::tensor(.7, torch::kDouble)));
+        controller.get_assembly().build_runtimes();
         auto &runtime = controller.get_assembly().get_runtime();
-        const PressureDefinition first_def("first", "closed");
-        const auto first =
-            std::dynamic_pointer_cast<Pressure>(first_def.create_component(PressureParameters(torch::tensor(.7, torch::kDouble))));
-        TORCH_CHECK(first);
-        const PressureDefinition second_def("second", "closed");
-        const auto second =
-            std::dynamic_pointer_cast<Pressure>(second_def.create_component(PressureParameters(torch::tensor(.7, torch::kDouble))));
-        TORCH_CHECK(second);
-        first->build_runtimes(runtime);
-        second->build_runtimes(runtime);
         const auto shared = part->get_runtime().get_surfaces("closed");
         TORCH_CHECK(shared.size() == 1 && shared.front()->m_shape.size(2) == 3);
         TORCH_CHECK(first->get_runtime().get_surfaces().front() == shared.front());
         TORCH_CHECK(second->get_runtime().get_surfaces().front() == shared.front());
-        part->build_runtimes();
-        TORCH_CHECK(part->get_runtime().get_surfaces("closed").front() != shared.front());
 
         const auto &cache = *shared.front();
         TORCH_CHECK(cache.m_connectivity.size(0) == 4);
@@ -252,9 +242,9 @@ namespace
             "tet", std::make_shared<C3D4Definition>(
                        std::vector<int64_t>{9}, std::vector<std::vector<int64_t>>{{0, 1, 2, 3}}, material));
         independent_definition.m_surfaces = part->get_definition().m_surfaces;
-        const auto independent = independent_definition.create_component();
-        TORCH_CHECK(independent);
-        independent->build_runtimes();
+        const auto independent_assembly = test::mesh_assembly(std::move(independent_definition));
+        independent_assembly->build_runtimes();
+        const auto *independent = &independent_assembly->get_part("part");
         TORCH_CHECK(independent->get_runtime().get_surfaces("closed").front() != shared.front());
 
         const auto zero = runtime.get_initial_gc();
@@ -301,17 +291,14 @@ namespace
         auto queried_rotation = runtime.get_instance("second").get_rotation_matrix();
         queried_rotation.zero_();
         TORCH_CHECK(torch::allclose(runtime.get_instance("second").get_rotation_matrix(), matrix));
+        const auto old_pressure = first->get_shared_runtime();
         part->set_parameters(PartParameters(nodes * 1.1));
         controller.get_assembly().build_runtimes();
         const auto refreshed = part->get_runtime().get_surfaces("closed");
         TORCH_CHECK(refreshed.front() != shared.front());
         TORCH_CHECK(
             torch::allclose(cache.m_nodes, nodes.index_select(0, triangles.flatten()).reshape({4, 3, 3})));
-        TORCH_CHECK(std::abs(first->get_runtime().get_potential_energy(zero).item<double>() + .7 / 6.) <
-                    1e-12);
-        const auto &rebuilt = controller.get_assembly().get_runtime();
-        first->build_runtimes(rebuilt);
-        second->build_runtimes(rebuilt);
+        TORCH_CHECK(std::abs(old_pressure->get_potential_energy(zero).item<double>() + .7 / 6.) < 1e-12);
         TORCH_CHECK(first->get_runtime().get_surfaces().front() == refreshed.front());
         TORCH_CHECK(second->get_runtime().get_surfaces().front() == refreshed.front());
         TORCH_CHECK(std::abs(first->get_runtime().get_potential_energy(zero).item<double>() +
@@ -322,9 +309,9 @@ namespace
             "tet", std::make_shared<C3D4Definition>(
                        std::vector<int64_t>{9}, std::vector<std::vector<int64_t>>{{0, 1, 2, 3}}, material));
         changed_definition.m_surfaces["closed"] = {{{9}, 2}};
-        const auto changed_part = changed_definition.create_component();
-        TORCH_CHECK(changed_part);
-        changed_part->build_runtimes();
+        const auto changed_assembly = test::mesh_assembly(std::move(changed_definition));
+        changed_assembly->build_runtimes();
+        const auto *changed_part = &changed_assembly->get_part("part");
         TORCH_CHECK(changed_part->get_runtime().get_surfaces("closed").front() != refreshed.front());
         TORCH_CHECK(changed_part->get_runtime().get_surfaces("closed").front()->m_nodes.size(0) == 1);
         TORCH_CHECK(refreshed.front()->m_nodes.size(0) == 4);

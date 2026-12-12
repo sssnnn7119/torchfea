@@ -70,14 +70,6 @@ namespace torchfea
         /// @return Weak parent reference, empty before binding or expired after the owner is released.
         std::weak_ptr<const BaseElement> get_parent() const noexcept { return this->m_parent; }
 
-        /// Records a weak link to the owning element block after the model tree is complete.
-        ///
-        /// @param[in] p_parent Direct owner in the completed model tree.
-        virtual void bind_parent(std::weak_ptr<const BaseElement> p_parent)
-        {
-            this->m_parent = std::move(p_parent);
-        }
-
         /// Accesses constitutive data through the material family interface.
         ///
         /// @param[in] p_device Prepared calculation device.
@@ -90,14 +82,23 @@ namespace torchfea
         /// @return Read-only material snapshot borrowed until the device slot is cleared or replaced.
         virtual const MaterialsBaseRuntime &get_runtime(torch::Device p_device = torch::kCPU) const override = 0;
 
+    private:
+        std::weak_ptr<const BaseElement> m_parent; ///< Direct model owner.
+
+        /// Records a weak link to the owning element block after the model tree is complete.
+        ///
+        /// @param[in] p_parent Direct owner in the completed model tree.
+        virtual void bind_parent(std::weak_ptr<const BaseElement> p_parent)
+        {
+            this->m_parent = std::move(p_parent);
+        }
+
         /// Prepares constitutive calculations for one device.
         ///
         /// @param[in] p_device Target calculation device.
         /// @return Material snapshot shared by elements on this device.
-        virtual std::shared_ptr<const MaterialsBaseRuntime> build_runtimes(torch::Device p_device = torch::kCPU) = 0;
+        virtual std::shared_ptr<const MaterialsBaseRuntime> create_runtime(torch::Device p_device) = 0;
 
-    private:
-        std::weak_ptr<const BaseElement> m_parent; ///< Direct model owner.
+        friend class Element3D;
     };
-
 }  // namespace torchfea

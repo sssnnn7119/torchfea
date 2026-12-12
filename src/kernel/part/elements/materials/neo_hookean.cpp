@@ -14,14 +14,13 @@ namespace torchfea
     }
 
     NeoHookeanRuntime::NeoHookeanRuntime(const NeoHookeanParameters &p_parameters,
-                                   const std::optional<torch::Device> p_device)
+                                         const torch::Device p_device)
     {
         TORCH_CHECK(p_parameters.m_mu.defined() && p_parameters.m_mu.is_floating_point() &&
                         p_parameters.m_kappa.defined() && p_parameters.m_kappa.is_floating_point(),
                     "Neo-Hookean moduli must be floating tensors.");
-        const auto device = p_device.value_or(torch::Device(torch::kCPU));
-        this->m_mu = p_parameters.m_mu.to(device).clone();
-        this->m_kappa = p_parameters.m_kappa.to(device).clone();
+        this->m_mu = p_parameters.m_mu.to(p_device).clone();
+        this->m_kappa = p_parameters.m_kappa.to(p_device).clone();
         this->m_device = this->m_mu.device();
     }
 
@@ -84,17 +83,17 @@ namespace torchfea
         this->m_parameters = parameters->clone();
     }
 
-    NeoHookeanRuntime &NeoHookean::get_runtime(torch::Device p_device)
+    NeoHookeanRuntime &NeoHookean::get_runtime(const torch::Device p_device)
     {
         return *this->m_runtimes.at(resolve_device(p_device));
     }
 
-    const NeoHookeanRuntime &NeoHookean::get_runtime(torch::Device p_device) const
+    const NeoHookeanRuntime &NeoHookean::get_runtime(const torch::Device p_device) const
     {
         return *this->m_runtimes.at(resolve_device(p_device));
     }
 
-    std::shared_ptr<const NeoHookeanRuntime> NeoHookean::get_shared_runtime(torch::Device p_device) const
+    std::shared_ptr<const NeoHookeanRuntime> NeoHookean::get_shared_runtime(const torch::Device p_device) const
     {
         return this->m_runtimes.at(resolve_device(p_device));
     }

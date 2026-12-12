@@ -47,6 +47,8 @@ namespace torchfea
         using Model = T6; ///< Model preparing this snapshot.
 
         using SurfaceRuntime::SurfaceRuntime;
+
+        friend class T6;
     };
 
     /// Original 6-node surface interpolation and natural integration rule.
@@ -101,17 +103,6 @@ namespace torchfea
         /// Releases the prepared snapshots of this model.
         void clear_runtimes() override { this->m_runtimes.clear(); }
 
-        /// Registers the local face rows for coordinate activation.
-        ///
-        /// @param[in] p_device Calculation device.
-        /// @return Shared face runtime awaiting integration.
-        std::shared_ptr<SurfaceRuntime> create_runtime(torch::Device p_device) override
-        {
-            const auto runtime = std::make_shared<Runtime>(this->get_definition(), p_device, this->quadrature());
-            this->m_runtimes.insert_or_assign(runtime->get_device(), runtime);
-            return runtime;
-        }
-
         /// Provides this surface type's original shape values, derivatives and integration weights.
         ///
         /// @return Shared read-only CPU float64 shape data and natural weights.
@@ -128,6 +119,18 @@ namespace torchfea
         explicit T6(std::shared_ptr<const T6Definition> p_definition)
             : m_definiition(std::move(p_definition)),
               m_parameters(this->m_definiition->m_parameters.detached()) {}
+
+        /// Registers the local face rows for coordinate activation.
+        ///
+        /// @param[in] p_nodes Complete part coordinates on the calculation device.
+        /// @return Shared face runtime awaiting integration.
+        std::shared_ptr<SurfaceRuntime> create_runtime(const torch::Tensor &p_nodes) override
+        {
+            const auto runtime = std::shared_ptr<Runtime>(
+                new Runtime(this->get_definition(), p_nodes, this->quadrature()));
+            this->m_runtimes.insert_or_assign(runtime->get_device(), runtime);
+            return runtime;
+        }
 
         friend struct T6Definition;
     };

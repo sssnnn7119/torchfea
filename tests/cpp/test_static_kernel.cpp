@@ -99,8 +99,8 @@ namespace
         const auto partial = solve(.06);
         TORCH_CHECK(!partial.m_converged && partial.m_factor == .25 && is_direct(partial));
         check_close(partial.m_gc, scalar(-0.0012523515863749279));
-        const auto &load = dynamic_cast<const PressureRuntime &>(model->get_runtime(p_device).get_load("p"));
-        check_close(load.m_pressure.cpu(), scalar(.015));
+        const auto &load = model->get_runtime(p_device).get_load("p");
+        check_close(load.get_parameter_values()[0].cpu(), scalar(.015));
 
         // A full Newton step leaves enough residual for the second accelerator solve to use loose CG.
         options.m_initial_increment = 1.;
@@ -156,7 +156,7 @@ namespace
         const auto model = make_model(10., 0.);
         const auto &analyzer = model->get_sensitivity_analyzer();
         const auto &runtime = model->get_assembly().get_runtime();
-        const auto &last_load = dynamic_cast<const PressureRuntime &>(runtime.get_load("p"));
+        const auto &last_load = runtime.get_load("p");
         const auto jacobians = analyzer.get_jacobian({"b", "a"});
         // Reference values from the Python StaticImplicitSolver on this same two-load tetrahedron.
         check_close(jacobians.at("a").at("p"), scalar(-0.08417794232319405));
@@ -196,8 +196,8 @@ namespace
                 const auto &a = p_states.at("a");
                 const auto &b = p_states.at("b");
                 TORCH_CHECK(&a.m_runtime.get_part("part") == &b.m_runtime.get_part("part"));
-                check_close(dynamic_cast<const PressureRuntime &>(a.m_runtime.get_load("p")).m_pressure, scalar(.02));
-                check_close(dynamic_cast<const PressureRuntime &>(b.m_runtime.get_load("p")).m_pressure, scalar(.05));
+                check_close(a.m_runtime.get_load("p").get_parameter_values()[0], scalar(.02));
+                check_close(b.m_runtime.get_load("p").get_parameter_values()[0], scalar(.05));
                 return (a.m_jacobian.at("p") * b.m_jacobian.at("q")).sum() + a.m_gc.sum() - b.m_gc.sum();
             });
         TORCH_CHECK(applications == 1 && !gradient.requires_grad() && !design.grad().defined());
@@ -268,8 +268,8 @@ namespace
             failed = true;
         }
         TORCH_CHECK(failed && &runtime == &model->get_assembly().get_runtime());
-        check_close(last_load.m_pressure, scalar(.05));
-        TORCH_CHECK(!last_load.m_pressure.requires_grad());
+        check_close(last_load.get_parameter_values()[0], scalar(.05));
+        TORCH_CHECK(!last_load.get_parameter_values()[0].requires_grad());
         check_close(analyzer.get_jacobian({"a"}).at("a").at("p"), jacobians.at("a").at("p"));
         const auto expect_rejected = [&](const std::vector<std::string> &p_steps,
                                          const std::vector<std::string> &p_loads)
@@ -333,10 +333,12 @@ int main()
             std::make_shared<C3D4Definition>(
                 std::vector<int64_t>{label}, std::vector<std::vector<int64_t>>{{0, 1, 2, 3}}, material));
     }
-    const auto shared_material = blocks.create_component();
-    TORCH_CHECK(shared_material);
+    AssemblyDefinition block_assembly;
+    block_assembly.m_parts_def.emplace("blocks", std::make_shared<PartDefinition>(std::move(blocks)));
+    const auto shared_material = block_assembly.create_component();
+    shared_material->bind_parents();
     shared_material->build_runtimes();
-    const auto &elements = shared_material->get_runtime(torch::kCPU).m_elements_runtime;
+    const auto &elements = shared_material->get_runtime().get_part("blocks").m_elements_runtime;
     const auto &first = dynamic_cast<const Element3DRuntime &>(*elements.at("0"));
     const auto &second = dynamic_cast<const Element3DRuntime &>(*elements.at("1"));
     TORCH_CHECK(first.m_material_runtime != second.m_material_runtime);
@@ -347,8 +349,8 @@ int main()
     check_sensitivity_analyzer(mesh, options);
     FEAController controller(make_definition(mesh), options);
     FEAController comparison_controller(make_definition(mesh), options);
-    auto *const runtime = &controller.build_assembly().get_runtime();
-    auto &assembly = comparison_controller.build_assembly();
+    auto *const runtime = &controller.initialize().get_runtime();
+    auto &assembly = comparison_controller.initialize();
     auto *const part = &assembly.get_part("part");
     auto &comparison_material =
         dynamic_cast<LinearElastic &>(dynamic_cast<C3D4 &>(part->get_element("block")).get_material());

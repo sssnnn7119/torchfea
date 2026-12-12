@@ -484,12 +484,27 @@ namespace torchfea
         return this->_evaluate(p_rgc, true, nullptr);
     }
 
-    ContactBaseRuntime::Side ContactBaseRuntime::_side(const AssemblyRuntime &p_runtime,
-                                                       const std::string &p_instance, const std::string &p_surface)
+    void ContactBaseRuntime::_set_contact_parameters(const ContactBaseParameters &p_parameters)
     {
-        const auto &instance = p_runtime.get_instance(p_instance);
-        return {instance.get_nodes(), p_runtime.get_rgc_slice(p_instance).first,
-                instance.get_part_runtime()->get_surfaces(p_surface)};
+        auto values = torch::cat({this->_field(p_parameters.m_penalty_distance_f, 1),
+                                  this->_field(p_parameters.m_penalty_factor_f, 1),
+                                  this->_field(p_parameters.m_penalty_start_g, 1),
+                                  this->_field(p_parameters.m_penalty_end_g, 1),
+                                  this->_field(p_parameters.m_penalty_threshold_h, 1),
+                                  this->_field(p_parameters.m_penalty_ratio_h, 1)});
+        TORCH_CHECK((values.isfinite().all() & (values[2] > values[3]) & (values[4] > 0.) &
+                     (values[5] > 0.)).item<bool>(), "Invalid contact angle interval or cutoff distance.");
+        this->m_parameter_values = std::move(values);
+    }
+
+    ContactBaseRuntime::Side ContactBaseRuntime::_side(const std::string &p_instance,
+                                                       const std::string &p_surface) const
+    {
+        const auto assembly = this->get_assembly_runtime();
+        const auto &instance = assembly->get_instance(p_instance);
+        const auto part = instance.get_part_runtime();
+        const auto &surfaces = part->m_surfaces_runtime.at(p_surface);
+        return {instance.get_nodes(), instance.get_rgc_slice().first, {surfaces.begin(), surfaces.end()}};
     }
 
     ForceAndTangent ContactBaseRuntime::_evaluate(const torch::Tensor &p_rgc, const bool p_tangent,
@@ -506,15 +521,19 @@ namespace torchfea
         {
             *p_energy = zero;
         }
-        const auto radius = (this->m_ratio * parameters[4] + this->m_mesh_size).item<double>();
+        const auto radius = (this->m_initial_detect_ratio * parameters[4] + this->m_mesh_size).item<double>();
         std::vector<torch::Tensor> force_indices, force_values, tangent_indices, tangent_values;
         for (size_t i = 0; i < this->m_first.m_surfaces_runtime.size(); ++i)
         {
-            const auto &a = *this->m_first.m_surfaces_runtime[i];
+            const auto first_surface = this->m_first.m_surfaces_runtime[i].lock();
+            TORCH_CHECK(first_surface, "The first contact surface runtime has expired.");
+            const auto &a = *first_surface;
             const auto first = surface_data(a);
             for (size_t j = this->m_self ? i : 0; j < this->m_second.m_surfaces_runtime.size(); ++j)
             {
-                const auto &b = *this->m_second.m_surfaces_runtime[j];
+                const auto second_surface = this->m_second.m_surfaces_runtime[j].lock();
+                TORCH_CHECK(second_surface, "The second contact surface runtime has expired.");
+                const auto &b = *second_surface;
                 const auto second = surface_data(b);
                 const bool same = this->m_self && i == j;
                 const auto gauss = a.m_weights.numel() * b.m_weights.numel();
@@ -557,8 +576,8 @@ namespace torchfea
                             const auto delta = initial1.m_position.index({Slice(), None, batch[0]}) -
                                                initial2.m_position.index({None, Slice(), batch[1]});
                             const auto direction = delta / delta.norm(2, -1, true).clamp_min(1e-16);
-                            const auto t = (-(dm * direction).sum(-1) - this->m_min_normal) /
-                                           (this->m_max_normal - this->m_min_normal);
+                            const auto t = (-(dm * direction).sum(-1) - this->m_ignore_min_normal) /
+                                           (this->m_ignore_max_normal - this->m_ignore_min_normal);
                             batch = batch.index(
                                 {Slice(), _smooth_step(t.clamp(0., 1.)).sum(at::IntArrayRef{0, 1}) > 0.});
                         }

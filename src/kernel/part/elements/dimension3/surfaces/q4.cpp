@@ -23,17 +23,17 @@ namespace torchfea
         this->m_parameters = parameters->clone();
     }
 
-    Q4Runtime &Q4::get_runtime(torch::Device p_device)
+    Q4Runtime &Q4::get_runtime(const torch::Device p_device)
     {
         return *this->m_runtimes.at(resolve_device(p_device));
     }
 
-    const Q4Runtime &Q4::get_runtime(torch::Device p_device) const
+    const Q4Runtime &Q4::get_runtime(const torch::Device p_device) const
     {
         return *this->m_runtimes.at(resolve_device(p_device));
     }
 
-    std::shared_ptr<const SurfaceRuntime> Q4::get_shared_runtime(torch::Device p_device) const
+    std::shared_ptr<const SurfaceRuntime> Q4::get_shared_runtime(const torch::Device p_device) const
     {
         return this->m_runtimes.at(resolve_device(p_device));
     }

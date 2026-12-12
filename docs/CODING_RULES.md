@@ -8,6 +8,8 @@
 
 每个具体本体在自己的头文件的 private 区依次声明三个成员。只读定义共享指针命名为 `m_definiition`，工作参数值命名为 `m_parameters`，按设备持有具体运行时共享指针的表命名为 `m_runtimes`。子定义沿用 `_def` 后缀，如 `m_elements_def`。运行态引用子快照时沿用 `_runtime` 后缀，如 `m_elements_runtime`。本体的子组件按领域名称命名，如 `m_elements` 和 `m_material`。
 
+组件定义中，按名称引用实例、节点集、曲面、参考点时，分别使用 `m_instance_name`、`m_node_set_name`、`m_surface_name`、`m_rp_name`。多个同类目标在名称末尾编号，例如 `m_rp_name1` 和 `m_rp_name2`。已解析的对象直接用自己的 `get_rgc_slice()` 查询区间。Runtime 缓存的力和切线装配索引分别命名为 `m_force_indices` 和 `m_tangent_indices`。返回结果中的索引由所属记录区分，保留 `ForceContribution::m_indices` 和 `ForceAndTangent::m_indices`。
+
 父定义通过 `std::shared_ptr<const 子定义类型>` 持有子定义。实例用 Part 注册名表达跨分支引用。拓扑和集合使用 STL，初始数值放在具体的 Parameters 值成员中。载荷定义保存作用目标，载荷数值归工况管理。
 
 存储类型和布局的调整保留原有数据语义、选择标识、编号约定、节点顺序及积分规则。例如曲面继续用“单元标签集合 + Abaqus 局部面号”定义，面号在内核中沿用零起始约定，面节点连接关系由运行时按单元类型提取。
@@ -18,19 +20,25 @@
 
 本体初始化时，使用定义中参数的 `detached()` 逐字段复制到独立的 CPU 张量并分离计算图。后续调用 `set_parameters()` 以及 `get_parameters()` 时，使用保留计算图的 `clone()`。具体本体只覆写一个公开的 `set_parameters(const ComponentParameters &)`。写入前检查记录的实际类型，再检查该组件的输入约束。类型不匹配时抛出异常，保留已有参数。Runtime 创建时读取本体当前工作参数。
 
-**Runtime 以外的对象在 CPU 上保存数据。** 模型参数、INP 数据、工况和已发布结果的 Tensor 均在 CPU。执行设备作为结果元数据保存；工作线程按 Runtime 所在设备准备临时计算张量。 Parameters 的构造、设置和查询逐字段执行 CPU 转换与 `clone()`，保留输入计算图。Runtime 在创建和几何准备阶段将计算数据复制到目标设备。同一套 Runtime 的坐标、材料、积分规则、曲面、索引和工况计算值使用同一设备。Runtime 在创建时解析设备别名。本体登记时使用 `runtime->get_device()`，查询时通过 `resolve_device()` 解析传入的设备名。PartRuntime 保存目标设备上的参考计算快照。
+**Runtime 以外的对象在 CPU 上保存数据。** 模型参数、INP 数据、工况和已发布结果的 Tensor 均在 CPU。执行设备作为结果元数据保存；工作线程按 Runtime 所在设备准备临时计算张量。 Parameters 的构造、设置和查询逐字段执行 CPU 转换与 `clone()`，保留输入计算图。Runtime 在创建和几何准备阶段将计算数据复制到目标设备。同一套 Runtime 的坐标、材料、积分规则、曲面、索引和工况计算值使用同一设备。Assembly 在构建前统一解析设备别名。本体登记时使用 `runtime->get_device()`，查询时通过 `resolve_device()` 解析传入的设备名。可写和只读的 `get_runtime()` 都使用设备表的 `at()`，查询不触发构建。PartRuntime 保存目标设备上的参考计算快照。
 
-**Parameters 仅作为模型输入，数值计算统一读取 Runtime。** `set_parameters()` 保存下一次更新的输入，既有运行数据保持原值。先创建轻量 Runtime，再分配自由度，最后准备几何。PartRuntime 创建时就生成升阶中点坐标，InstanceRuntime 以完整节点表计算所需的自由度数。坐标区间、掩码、映射、约束依赖和几何缓存均由 Runtime 持有。自由度激活和消元统一覆写 `ComponentRuntime::set_required_DoFs()`。编号只能依赖轻量 Runtime 已具备的目标定义、连接表和坐标区间。能量、力、切线、本构及约束求值使用已准备的 Runtime 和本次调用的位移。输入查询可返回参数副本；每次重建均使用当前模型输入。运行数据的复制保留自动微分关系，沿输入 → Parameters → Runtime → 计算结果回传梯度。
+**Parameters 仅作为模型输入，数值计算统一读取 Runtime。** `set_parameters()` 保存下一次更新的输入，既有运行数据保持原值。先创建轻量 Runtime，再分配自由度，最后准备几何。PartRuntime 创建时就生成升阶中点坐标，InstanceRuntime 以完整节点表计算所需的自由度数。坐标区间、掩码、映射、约束依赖和几何缓存均由 Runtime 持有。自由度激活和消元统一覆写 `ComponentRuntime::set_required_DoFs(mask)`。编号只能依赖轻量 Runtime 已具备的目标定义、连接表和坐标区间。能量、力、切线、本构及约束求值使用已准备的 Runtime 和本次调用的位移。输入查询可返回参数副本；每次重建均使用当前模型输入。运行数据的复制保留自动微分关系，沿输入 → Parameters → Runtime → 计算结果回传梯度。
 
-载荷的模型参数与当前工况值分别保存。本体通过 `create_runtime(device)` 登记轻量快照，并传入只读目标定义和保留计算图的工作参数副本。自由度编号和几何准备只访问同一棵 Runtime 树。载荷 Runtime 在 `prepare_geometry(assembly_runtime)` 中使用创建时保存的参数准备载荷几何及初始值。载荷 Runtime 的 `set_work_condition(load_parameters)` 复制插值后的当前工况值。工况加载通过 Runtime 更新计算值，模型 Parameters 保持原值；插值沿用已有公式，输入 Tensor 先复制再参与准备过程。
+**仅 `Assembly::build_runtimes(devices)` 公开 Runtime 构建功能。** 组件的 `create_runtime` 由直接上级调用，具体类用私有方法覆写。不得额外提供单个组件的构建接口。测试也通过装配构建运行态。工作线程从已准备的 AssemblyRuntime 复制求解状态。
+
+`Runtime::initialize()` 是编号后的内部无参初始化协议。装配直属组件创建后绑定装配弱引用，`build_dofs()` 和 `initialize()` 从已绑定的运行态解析目标，`set_required_DoFs(mask)` 仅接收待修改的掩码。单元和曲面在创建时接收参考节点张量，初始化时直接使用。
+
+含 Tensor 的具体 Parameters 在复制构造和复制赋值时都要保留计算图并分配独立存储。移动操作转移张量句柄。可选字段在复制前后保持相同的定义状态。复制工况的共享指针只共享只读记录，写入结果时通过 `detached_copy()` 冻结载荷参数。
+
+载荷的模型参数与当前工况值分别保存。本体通过 `create_runtime(device)` 登记轻量快照，并传入只读目标定义和保留计算图的工作参数副本。自由度编号和几何准备只访问同一棵 Runtime 树。载荷 Runtime 在 `initialize()` 中使用创建时保存的参数准备载荷几何及初始值。载荷 Runtime 的 `set_work_condition(load_parameters)` 先检查类型与数值，再将当前工况值按 Jacobian 列顺序写入一维 `m_parameter_values`。单个标量也保留长度为 1 的维度。工况加载通过 Runtime 更新计算值，模型 Parameters 保持原值；插值沿用已有公式，输入 Tensor 先复制再参与准备过程。
 
 **Runtime 类与所属模型类定义在同一个头文件，非内联实现放在同一个源文件。** 例如 `Element3D` 与 `Element3DRuntime` 同属 `element_3d.h/.cpp`，`Assembly` 与 `AssemblyRuntime` 同属 `assembly.h/.cpp`。模型通过 `get_runtime()` 提供明确的计算入口，数值方法直接调用 Runtime。`Component` 描述输入管理与更新协议，`ComponentRuntime` 描述自由度与计算运行协议，`EnergyProvider` 继承后者。
 
 组件体系使用普通继承。本体、定义、参数、运行时分别继承对应的领域基类。例如 `Pressure` 直接继承 `BaseLoad`，另三个类型分别继承 `LoadDefinition`、`LoadParameters` 和 `BaseLoadRuntime`。装配通过 `std::shared_ptr<BaseLoad>` 存放各类载荷。
 
-本体在类内显式声明 `Definition`、`Parameters`、`Runtime`，每个记录通过 `using Model` 声明所属本体。异构组件的定义基类直接声明公共纯虚函数 `create_component()`，具体定义在覆写中创建本体，返回领域基类共享指针。新载荷可用 `using LoadDefinition::create_component;` 公开基类提供的带初始参数重载。通过领域基类访问不同组件时使用虚函数。具体本体的 `get_runtime(device)` 返回具体运行时引用，需要跨重建持有时使用 `get_shared_runtime(device)`。
+本体在类内显式声明 `Definition`、`Parameters`、`Runtime`，每个记录通过 `using Model` 声明所属本体。异构组件的定义基类直接声明公共纯虚函数 `create_component()`，具体定义在覆写中创建本体，返回领域基类共享指针。载荷定义只创建本体，初始工作参数通过 `set_parameters()` 设置。通过领域基类访问不同组件时使用虚函数。具体本体的 `get_runtime(device)` 返回具体运行时引用，需要跨重建持有时使用 `get_shared_runtime(device)`。
 
-共享定义保留原节点，可复制的按值定义在建树时复制到本体持有的存储。自定义的不可复制定义通过共享指针建树。构造函数按定义创建子本体，父节点以 `shared_ptr` 持有子节点，每个本体保活自己的定义。Controller 每次求解都从定义重建完整 Assembly，随后调用一次 `bind_parents()`，从根到叶绑定直接父本体的弱指针。只有根节点 Assembly 提供 `bind_parents()`。子组件在 `bind_parent(p_parent)` 中保存直接父节点的弱指针，再依次绑定自己的子节点。独立创建 Part 后，调用 `part->bind_parent()` 绑定其子树。每个子本体用 `get_parent().lock()` 查询直接父本体，根节点或已销毁的父节点返回空。异构集合使用领域基类指针。父 Runtime 持有子 Runtime 的共享指针，与子本体共享同一设备快照。Runtime 按值保存自己的计算数据。
+共享定义保留原节点，可复制的按值定义在建树时复制到本体持有的存储。自定义的不可复制定义通过共享指针建树。构造函数按定义创建子本体，父节点以 `shared_ptr` 持有子节点，每个本体保活自己的定义。Controller 每次求解都从定义重建完整 Assembly，随后调用一次 `bind_parents()`，从根到叶绑定直接父本体的弱指针。只有根节点 Assembly 提供 `bind_parents()`。子组件在 `bind_parent(p_parent)` 中保存直接父节点的弱指针，再依次绑定自己的子节点。每个子本体用 `get_parent().lock()` 查询直接父本体，根节点或已销毁的父节点返回空。异构集合使用领域基类指针。父 Runtime 持有直接子 Runtime 的共享指针，与子本体共享同一设备快照。组件之间的父向引用及跨分支引用只保存 `weak_ptr`，例如实例到 Part、压力到曲面。使用前调用 `lock()` 并检查结果，在整个访问期间保持强引用有效。禁止从临时强引用中取出裸引用后跨语句访问。Runtime 按值保存自己的计算数据。
 
 ## 第一版的适用范围
 
@@ -81,7 +89,7 @@
 - 目录按组件归属组织，并在 `src/include/` 与 `src/kernel/` 中保持对应。`part/` 保存 Part、单元、面单元和材料，`assembly/` 保存 Assembly、AssemblyRuntime、实例、参考点和装配条件。实体单元放在 `part/elements/dimension3/`，面单元在其 `surfaces/` 子目录，本构材料在 `part/elements/materials/`。载荷、约束和边界条件分别使用 `assembly/loads/`、`assembly/constraints/` 和 `assembly/boundarys/`。同一类别的公开基类放在该目录的 `base.h`，每个具体类型使用独立的同名头文件和源文件。
 - Part 与 Assembly 共用的 `Component` 和 `EnergyProvider` 协议分别位于 `src/include/component.h`、`src/include/energy_provider.h`，对应的非内联实现放在 `src/kernel/`。
 - 单元公共基类保留维度无关的抽象协议。运动学、几何映射、积分、本构调用及其 Runtime 按单元维度归属；三维实体的共享计算放在 `Element3D` 和 `Element3DRuntime` 中。
-- 参考面单元沿用 `BaseSurface`、`T3`、`T6`、`Q4`、`Q8` 分层，由 PartRuntime 持有并通过 `shared_ptr<const SurfaceRuntime>` 向载荷只读共享。通用参考几何和积分缓存归入 `SurfaceRuntime`，实例放置、全局索引偏移及接触求解状态按各自上下文维护。内部共享缓存的只读借用与外部 Tensor 查询的副本隔离分别遵循各自接口契约。
+- 参考面单元沿用 `BaseSurface`、`T3`、`T6`、`Q4`、`Q8` 分层，由 PartRuntime 持有，载荷通过 `weak_ptr<const SurfaceRuntime>` 只读访问。通用参考几何和积分缓存归入 `SurfaceRuntime`，实例放置、全局索引偏移及接触求解状态按各自上下文维护。内部共享缓存的只读借用与外部 Tensor 查询的副本隔离分别遵循各自接口契约。
 - 模型类与共享协议按类型组织头文件，Runtime 遵循与所属模型同文件的约定。例如，`src/include/part/part.h` 的非内联实现放在 `src/kernel/part/part.cpp`。只服务于一个类的辅助类型可放在该类的 `private` 区。
 - 每个实现文件首先包含自身对应的头文件。随后依次包含项目内头文件、LibTorch 等第三方头文件和标准库头文件，各组之间留一空行。私有头文件从 `src/include/` 根目录引用，如 `#include "part/part.h"`。
 - 头文件直接包含其声明所需的依赖。仅在实现中使用的依赖放进 `.cpp`。私有头文件使用 `#pragma once`，公开 C 头文件使用 `TORCHFEA_H` 宏保护。
@@ -98,7 +106,7 @@
 ## 只读与编译期求值
 
 - **能用 `const` 就用 `const`。** 初始化后只读的局部变量声明为 `const` 或 `const auto`。形参只读借用时使用 `const T &` 或 `const T *`。只读的按值形参可在函数定义中加 `const`。只读成员函数声明为 `const`。在保留类原有赋值和移动语义的前提下，构造后固定的数据成员也声明为 `const`。
-- 组件协议由领域基类显式声明。例如，材料通过 `MaterialsBase::get_runtime()` 获取材料运行态，并覆写 `build_runtimes()` 准备本构数据。材料与曲面直接使用 `Runtime` 作为运行态基类。需要声明或激活自由度的组件使用 `ComponentRuntime`。
+- 组件协议由领域基类显式声明。例如，材料通过 `MaterialsBase::get_runtime()` 获取材料运行态，并私有覆写 `create_runtime(device)` 准备本构数据。材料与曲面直接使用 `Runtime` 作为运行态基类。需要声明或激活自由度的组件使用 `ComponentRuntime`。
 - **能在编译期确定的量和选择，就在编译期确定。** 固定维数、索引表和其他常量表达式使用 `constexpr`，类共享常量使用 `static constexpr`。适合常量求值的纯函数声明为 `constexpr`，需要编译期结果时用 `constexpr` 接收。模板中由类型或模板实参决定的分支使用 `if constexpr`，编译期可验证的约束使用 `static_assert`。
 - 单元类型固定的节点数、面数、面节点表、形函数系数和积分表使用 `constexpr` 基础类型及 STL 数组。固定次数的积分表生成循环、积分点处的形函数值及自然坐标导数在编译期求值，并以 `constexpr` 表保存。Tensor 计算入口负责复制预计算表；依赖模型节点坐标的雅可比、物理坐标梯度及积分权重在 Runtime 构造时建立并保留计算图。
 - 第一版移植时，按 Python 基准的赋值、调用和语句顺序应用上述规则。由输入 Tensor 决定的形状、dtype、device 和可微参数在运行时取得。只读 Tensor 可以使用 `const` 并参与自动微分，原地写入的 Tensor 或视图须保留写入语义。

@@ -97,12 +97,6 @@ namespace torchfea
         torch::Tensor m_mu;     ///< Independent prepared shear modulus retaining its input graph.
         torch::Tensor m_kappa;  ///< Independent prepared bulk modulus retaining its input graph.
 
-        /// Copies the material inputs to the calculation device.
-        ///
-        /// @param[in] p_parameters Floating shear and bulk modulus inputs.
-        /// @param[in] p_device Runtime calculation device; omission uses CPU.
-        NeoHookeanRuntime(const NeoHookeanParameters &p_parameters, std::optional<torch::Device> p_device = {});
-
         /// Evaluates the original isochoric and volumetric energy density.
         ///
         /// @param[in] p_F Deformation gradients [element,quadrature,3,3] with positive determinants.
@@ -116,6 +110,15 @@ namespace torchfea
         /// @return First Piola stress [e,q,i,J] and optional derivative [e,q,i,J,k,L].
         std::pair<torch::Tensor, torch::Tensor> material_Constitutive_C3(const torch::Tensor &p_F,
                                                                          bool p_tangent) const override;
+
+    private:
+        /// Copies the material inputs to the calculation device.
+        ///
+        /// @param[in] p_parameters Floating shear and bulk modulus inputs.
+        /// @param[in] p_device Device selected by the assembly.
+        NeoHookeanRuntime(const NeoHookeanParameters &p_parameters, torch::Device p_device);
+
+        friend class NeoHookean;
     };
 
     /// Model inputs for the original compressible Neo-Hookean constitutive law.
@@ -167,17 +170,6 @@ namespace torchfea
         /// Releases the prepared snapshots of this model.
         void clear_runtimes() override { this->m_runtimes.clear(); }
 
-        /// Prepares the hyperelastic constants on the requested device for constitutive evaluation.
-        ///
-        /// @param[in] p_device Calculation device for the material inputs.
-        /// @return Prepared constitutive runtime shared with the owning element.
-        std::shared_ptr<const MaterialsBaseRuntime> build_runtimes(torch::Device p_device = torch::kCPU) override
-        {
-            const auto runtime = std::make_shared<Runtime>(this->m_parameters, resolve_device(p_device));
-            this->m_runtimes.insert_or_assign(runtime->get_device(), runtime);
-            return runtime;
-        }
-
     private:
         std::shared_ptr<const NeoHookeanDefinition> m_definiition; ///< Retained topology.
         NeoHookeanParameters m_parameters; ///< Independent working inputs.
@@ -189,6 +181,17 @@ namespace torchfea
         explicit NeoHookean(std::shared_ptr<const NeoHookeanDefinition> p_definition)
             : m_definiition(std::move(p_definition)),
               m_parameters(this->m_definiition->m_parameters.detached()) {}
+
+        /// Prepares the hyperelastic constants on the requested device for constitutive evaluation.
+        ///
+        /// @param[in] p_device Calculation device for the material inputs.
+        /// @return Prepared constitutive runtime shared with the owning element.
+        std::shared_ptr<const MaterialsBaseRuntime> create_runtime(torch::Device p_device) override
+        {
+            const auto runtime = std::shared_ptr<Runtime>(new Runtime(this->m_parameters, p_device));
+            this->m_runtimes.insert_or_assign(runtime->get_device(), runtime);
+            return runtime;
+        }
 
         friend struct NeoHookeanDefinition;
     };

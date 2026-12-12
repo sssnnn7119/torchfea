@@ -46,12 +46,48 @@ namespace
                     (p_actual - p_expected.to(p_actual)).abs().max().item<double>());
     }
 
+    // Load records must own their data, including fields inherited from a family parameter type.
+    void check_load_parameter_copies()
+    {
+        const auto magnitude = scalar(2.).requires_grad_(true);
+        const PressureParameters source(magnitude);
+        auto copy = source;
+        PressureParameters assigned;
+        {
+            const torch::NoGradGuard guard;
+            assigned = source;
+            copy.m_pressure.zero_();
+        }
+        close(source.m_pressure, scalar(2.), "pressure copy");
+        close(assigned.m_pressure, scalar(2.), "pressure assignment");
+        const auto derivative = torch::autograd::grad({assigned.m_pressure}, {magnitude}).front();
+        close(derivative, scalar(1.), "pressure assignment graph");
+        TORCH_CHECK(assigned.m_pressure.data_ptr() != source.m_pressure.data_ptr());
+
+        const ContactParameters contact;
+        auto other = contact;
+        other.m_penalty_factor_f.zero_();
+        TORCH_CHECK(contact.m_penalty_factor_f.item<double>() > 0.);
+        const SpringRpRpParameters spring(scalar(3.));
+        auto spring_copy = spring;
+        spring_copy.m_k.zero_();
+        TORCH_CHECK(!spring_copy.m_rest_length.defined() && spring.m_k.item<double>() == 3.);
+    }
+
     // Check a component separately so errors cannot cancel between load families.
     void check_load(BaseLoadRuntime &p_load, const std::string &p_name, const torch::Tensor &p_rgc)
     {
         const auto scatter = [&](const ForceContribution &p_force)
         { return torch::zeros_like(p_rgc).index_add_(0, p_force.m_indices, p_force.m_values); };
+        const auto before = p_load.get_parameter_values();
+        auto query = p_load.get_parameter_values();
+        TORCH_CHECK(query.dim() == 1 && query.device() == p_rgc.device() && query.dtype() == torch::kDouble);
+        query.zero_();
         const auto leaf = p_load.enable_parameter_gradients();
+        close(leaf, before, p_name + " isolated parameter query");
+        TORCH_CHECK(leaf.is_leaf() && leaf.requires_grad());
+        close(torch::autograd::grad({p_load.get_parameter_values().sum()}, {leaf}).front(),
+              torch::ones_like(leaf), p_name + " parameter query graph");
         const auto displacement = p_rgc.clone().requires_grad_(true);
         const auto response = p_load.get_force_and_tangent(displacement);
         const auto force = scatter(response.m_force);
@@ -154,7 +190,7 @@ namespace
             if (const auto *penalty = dynamic_cast<const PenaltyDofDefinition *>(load.get()))
             {
                 ++penalties;
-                TORCH_CHECK(penalty->m_s == 4 && (penalty->m_obj_name == "r" || penalty->m_obj_name == "b"));
+                TORCH_CHECK(penalty->m_local_dof == 4 && (penalty->m_obj_name == "r" || penalty->m_obj_name == "b"));
             }
         }
         TORCH_CHECK(spherical == 1 && single == 2 && ground == 1 && pair == 1 && penalties == 2);
@@ -353,7 +389,7 @@ namespace
         auto &runtime = loaded->initialize().get_runtime(p_device);
         // Exercise self-contact alone so solid activation cannot hide a missing surface mask.
         auto active = torch::zeros({static_cast<int64_t>(runtime.get_num_rgc_dofs())}, torch::kBool);
-        runtime.get_load("self").set_required_DoFs(runtime, active);
+        runtime.get_load("self").set_required_DoFs(active);
         TORCH_CHECK(active.sum().item<int64_t>() == (p_order == 1 ? 18 : 36));
         TORCH_CHECK(active.slice(0, 0, 9).all().item<bool>() && !active.slice(0, 9, 12).any().item<bool>());
         TORCH_CHECK(!active.slice(0, runtime.get_rgc_slice("b").first).any().item<bool>());
@@ -372,6 +408,44 @@ namespace
             // One unordered pair, opposite normals, unit area factors and 0.5 quadrature weights.
             close(runtime.get_load("self").get_potential_energy(zero), -.005 * scalar(-.2).exp(), "self penalty");
         }
+        for (const auto &name : {"contact", "self"})
+        {
+            auto &contact = runtime.get_load(name);
+            const auto before = contact.get_parameter_values();
+            bool rejected = false;
+            try
+            {
+                if (std::string(name) == "contact")
+                {
+                    auto invalid = ContactParameters{};
+                    invalid.m_penalty_threshold_h.zero_();
+                    contact.set_work_condition(invalid);
+                }
+                else
+                {
+                    contact.set_work_condition(ContactParameters{});
+                }
+            }
+            catch (const c10::Error &)
+            {
+                rejected = true;
+            }
+            TORCH_CHECK(rejected && torch::equal(before, contact.get_parameter_values()));
+        }
+        // A wrong parameter type must fail during interpolation, before any load is updated.
+        auto invalid_step = restored.m_work_condition;
+        invalid_step.m_load_parameters.at("force") = std::make_shared<MomentParameters>(v);
+        const auto force_before = runtime.get_load("force").get_parameter_values();
+        bool wrong_type = false;
+        try
+        {
+            runtime.apply(nullptr, invalid_step, .5);
+        }
+        catch (const c10::Error &)
+        {
+            wrong_type = true;
+        }
+        TORCH_CHECK(wrong_type && torch::equal(force_before, runtime.get_load("force").get_parameter_values()));
         const auto body = runtime.get_load("body").get_force(zero);
         TORCH_CHECK(body.m_indices.min().item<int64_t>() == runtime.get_rgc_slice("b").first);
         close(body.m_values.reshape({-1, 3}).sum(0), v / 3., "integrated volume");
@@ -447,6 +521,7 @@ int main(int argc, char **argv)
     TORCH_CHECK(argc == 2, "Provide the test output directory.");
     const std::filesystem::path dir(argv[1]);
     std::filesystem::create_directories(dir);
+    check_load_parameter_copies();
     check_solve();
     check_components(dir, torch::kCPU, 1);
     check_components(dir, torch::kCPU, 2);

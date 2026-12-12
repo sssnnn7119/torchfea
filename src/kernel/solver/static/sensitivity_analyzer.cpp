@@ -13,6 +13,25 @@ namespace torchfea
 {
     namespace
     {
+        /// Applies the design once and builds graph-connected snapshots only for the selected steps.
+        std::shared_ptr<Assembly> build_design_assembly(
+            const AssemblyDefinition &p_definition, const std::vector<const StaticResult *> &p_steps,
+            const torch::Tensor &p_design,
+            const std::function<void(Assembly &, const torch::Tensor &)> &p_apply_design)
+        {
+            const auto assembly = p_definition.create_component();
+            assembly->bind_parents();
+            p_apply_design(*assembly, p_design);
+            std::vector<torch::Device> devices;
+            devices.reserve(p_steps.size());
+            for (const auto *step : p_steps)
+            {
+                devices.push_back(step->m_execution_device);
+            }
+            assembly->build_runtimes(devices);
+            return assembly;
+        }
+
         /// Factorize the stiffness matrix at the converged GC of this work condition.
         std::unique_ptr<SparseSolver> factorize_stiffness_matrix(const AssemblyRuntime &p_runtime,
                                                                 const torch::Tensor &p_gc)
@@ -179,9 +198,8 @@ namespace torchfea
         }
 
         // 3. Apply design variables and initialize the differentiable assembly.
-        const auto assembly = this->m_controller.get_assembly().get_definition().create_component();
-        assembly->bind_parents();
-        p_apply_design(*assembly, design_vars_grad);
+        const auto assembly = build_design_assembly(this->m_controller.get_assembly().get_definition(),
+                                                    steps, design_vars_grad, p_apply_design);
         std::map<std::string, StaticSensitivityState> fe_results;
         for (std::size_t idx = 0; idx < steps.size(); ++idx)
         {
@@ -242,9 +260,8 @@ namespace torchfea
         TORCH_CHECK(p_design.defined() && p_design.is_floating_point(), "Expected floating design variables.");
         const at::AutoGradMode enable_grad(true);
         const auto design_vars_grad = p_design.detach().cpu().clone().requires_grad_(true);
-        const auto assembly = this->m_controller.get_assembly().get_definition().create_component();
-        assembly->bind_parents();
-        p_apply_design(*assembly, design_vars_grad);
+        const auto assembly = build_design_assembly(this->m_controller.get_assembly().get_definition(),
+                                                    steps, design_vars_grad, p_apply_design);
 
         // 0. Set gradient tracking for each step's GC and Jacobians.
         std::map<std::string, StaticSensitivityState> fe_results;

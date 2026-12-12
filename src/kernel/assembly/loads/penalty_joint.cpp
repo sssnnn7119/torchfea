@@ -129,33 +129,36 @@ namespace torchfea
         }
     } // namespace
 
-    void PenaltyJointRuntime::set_required_DoFs(const AssemblyRuntime &p_runtime, torch::Tensor &p_mask) const
+    void PenaltyJointRuntime::set_required_DoFs(torch::Tensor &p_mask) const
     {
+        const auto assembly = this->get_assembly_runtime();
         const auto &def = *this->m_load_def;
         for (const auto *name : {&def.m_rp_name1, &def.m_rp_name2})
         {
-            const auto [start, end] = p_runtime.get_reference_point(*name).get_rgc_slice();
+            const auto [start, end] = assembly->get_reference_point(*name).get_rgc_slice();
             p_mask.slice(0, start, end).fill_(true);
         }
     }
 
-    void PenaltyJointRuntime::prepare_geometry(const AssemblyRuntime &p_runtime)
+    void PenaltyJointRuntime::initialize()
     {
-        const auto &first = this->m_load_def->m_rp_name1;
-        const auto &second = this->m_load_def->m_rp_name2;
-        TORCH_CHECK(first != second, "A joint requires two different reference points.");
-        this->m_node1 = p_runtime.get_reference_point(first).get_node();
-        this->m_node2 = p_runtime.get_reference_point(second).get_node();
+        const auto assembly = this->get_assembly_runtime();
+        const auto &def = *this->m_load_def;
+        TORCH_CHECK(def.m_rp_name1 != def.m_rp_name2, "A joint requires two different reference points.");
+        const auto &first = assembly->get_reference_point(def.m_rp_name1);
+        const auto &second = assembly->get_reference_point(def.m_rp_name2);
+        this->m_node1 = first.get_node();
+        this->m_node2 = second.get_node();
         const auto local = torch::arange(6, torch::TensorOptions().dtype(torch::kLong).device(this->m_device));
-        this->m_indices_force = torch::cat(
-            {local + p_runtime.get_rgc_slice(first).first, local + p_runtime.get_rgc_slice(second).first});
-        this->m_indices_tangent =
-            torch::stack({this->m_indices_force.repeat_interleave(12), this->m_indices_force.repeat({12})});
+        this->m_force_indices = torch::cat(
+            {local + first.get_rgc_slice().first, local + second.get_rgc_slice().first});
+        this->m_tangent_indices =
+            torch::stack({this->m_force_indices.repeat_interleave(12), this->m_force_indices.repeat({12})});
     }
 
     torch::Tensor PenaltyJointRuntime::get_potential_energy(const torch::Tensor &p_rgc) const
     {
-        const auto q = p_rgc.index_select(0, this->m_indices_force);
+        const auto q = p_rgc.index_select(0, this->m_force_indices);
         const auto motion = this->_relative_motion(q.slice(0, 0, 6), q.slice(0, 6));
         return -.5 * this->m_parameter_values[0] * this->_projector().matmul(motion).square().sum();
     }
@@ -235,13 +238,13 @@ namespace torchfea
 
     ForceAndTangent PenaltyJointRuntime::_evaluate(const torch::Tensor &p_rgc, const bool p_tangent) const
     {
-        const auto coordinates = p_rgc.index_select(0, this->m_indices_force);
+        const auto coordinates = p_rgc.index_select(0, this->m_force_indices);
         const auto [motion, jacobian, hessian] = this->_motion_derivatives(coordinates);
         const auto projector = this->_projector();
         const auto constrained = projector.matmul(motion);
         const auto j = projector.matmul(jacobian);
         const auto k = this->m_parameter_values[0];
-        const ForceContribution force{this->m_indices_force, -k * j.t().matmul(constrained)};
+        const ForceContribution force{this->m_force_indices, -k * j.t().matmul(constrained)};
         if (!p_tangent)
         {
             return {force, {}, {}};
@@ -249,6 +252,6 @@ namespace torchfea
         // Force derivative is the negative penalty-energy Hessian.
         const auto tangent =
             -k * (j.t().matmul(j) + torch::einsum("a,aij->ij", {projector.t().matmul(constrained), hessian}));
-        return {force, this->m_indices_tangent, tangent.flatten()};
+        return {force, this->m_tangent_indices, tangent.flatten()};
     }
 } // namespace torchfea

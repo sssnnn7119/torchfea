@@ -259,24 +259,24 @@ namespace torchfea::inp
             void _part(const std::string &p_name, const torchfea::Part &p_part)
             {
                 auto &part = this->m_records.emplace<Part>(p_name);
-                const PartRuntime geometry(p_part);
-                const auto nodes = numeric(geometry.m_nodes);
+                const auto [coordinates, node_sets] = p_part.get_reference_mesh(torch::kCPU);
+                const auto nodes = numeric(coordinates);
                 this->m_node_counts.emplace(p_name, nodes.size(0));
                 for (const auto &[name, constraint] : this->m_assembly_def.m_constraints_def)
                 {
                     const auto *couple = dynamic_cast<const CoupleDefinition *>(constraint.get());
-                    if (couple && this->m_assembly_def.m_instances_def.at(couple->m_instance)->m_part_name == p_name)
+                    if (couple && this->m_assembly_def.m_instances_def.at(couple->m_instance_name)->m_part_name == p_name)
                     {
-                        for (const auto row : geometry.m_node_sets.at(couple->m_set))
+                        for (const auto row : node_sets.at(couple->m_node_set_name))
                         {
-                            TORCH_CHECK(this->m_coupled_nodes.emplace(couple->m_instance, row).second,
+                            TORCH_CHECK(this->m_coupled_nodes.emplace(couple->m_instance_name, row).second,
                                         "Multiple kinematic couplings share a dependent node: ", name);
                         }
                     }
                 }
                 const auto &definition = p_part.get_definition();
                 part.m_content.emplace<Nodes>(torch::arange(1, nodes.size(0) + 1, torch::kLong), nodes);
-                for (const auto &[name, rows] : geometry.m_node_sets)
+                for (const auto &[name, rows] : node_sets)
                 {
                     this->m_generated_names.insert(name);
                     part.m_content.emplace<NodeSet>(name, set_members(rows));
@@ -401,9 +401,9 @@ namespace torchfea::inp
                 const auto rp = this->m_point_labels.contains(name);
                 TORCH_CHECK(p_load.m_obj_type == "auto" || p_load.m_obj_type == (rp ? "rp" : "instance"),
                             "Invalid penalty object type for ", name);
-                TORCH_CHECK(p_load.m_s >= 0 && (!rp || p_load.m_s < 6), "Penalty coordinate out of range: ", name);
-                const auto node = rp ? this->m_point_labels.at(name) : p_load.m_s / 3 + 1;
-                const auto dof = rp ? p_load.m_s + 1 : p_load.m_s % 3 + 1;
+                TORCH_CHECK(p_load.m_local_dof >= 0 && (!rp || p_load.m_local_dof < 6), "Penalty coordinate out of range: ", name);
+                const auto node = rp ? this->m_point_labels.at(name) : p_load.m_local_dof / 3 + 1;
+                const auto dof = rp ? p_load.m_local_dof + 1 : p_load.m_local_dof % 3 + 1;
                 if (!rp)
                 {
                     const auto &part = this->m_assembly_def.m_instances_def.at(name)->m_part_name;
@@ -674,8 +674,8 @@ namespace torchfea::inp
                     const auto surface = this->_new_name("CouplingSurface");
                     assembly.m_content.emplace<Surface>(
                         surface, "NODE",
-                        std::vector<SurfaceEntry>{{couple->m_instance + "." + couple->m_set, "1.", {}}});
-                    assembly.m_content.emplace<Coupling>(name, couple->m_rp, surface);
+                        std::vector<SurfaceEntry>{{couple->m_instance_name + "." + couple->m_node_set_name, "1.", {}}});
+                    assembly.m_content.emplace<Coupling>(name, couple->m_rp_name, surface);
                     assembly.m_content.emplace<Kinematic>(1, 3);
                 }
                 for (auto &link : links.m_records)
@@ -689,7 +689,7 @@ namespace torchfea::inp
                     {
                         for (const auto component : boundary->m_components)
                         {
-                            boundaries.push_back({boundary->m_instance + "." + boundary->m_set, component + 1,
+                            boundaries.push_back({boundary->m_instance_name + "." + boundary->m_node_set_name, component + 1,
                                                   component + 1, 0.});
                         }
                     }
@@ -698,7 +698,7 @@ namespace torchfea::inp
                     {
                         for (const auto component : point->m_components)
                         {
-                            boundaries.push_back({point->m_rp, component + 1, component + 1, 0.});
+                            boundaries.push_back({point->m_rp_name, component + 1, component + 1, 0.});
                         }
                     }
                     else

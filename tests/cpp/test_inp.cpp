@@ -97,9 +97,9 @@ namespace
         TORCH_CHECK(exported.m_elements_def.contains(p_order == 1 ? "C3D4" : "C3D10"));
         TORCH_CHECK(exported.m_node_sets.at("base").size() == (p_order == 1 ? 3 : 6));
         const auto results = controller->solve();
-        const auto design = controller->get_part("P").get_parameters().m_nodes;
-        TORCH_CHECK(design.size(0) == 4 && controller->get_part("P").get_nodes().equal(design));
-        TORCH_CHECK(controller->get_part("P").get_runtime().m_nodes.size(0) == (p_order == 1 ? 4 : 10));
+        const auto design = controller->get_assembly().get_part("P").get_parameters().m_nodes;
+        TORCH_CHECK(design.size(0) == 4 && controller->get_assembly().get_part("P").get_nodes().equal(design));
+        TORCH_CHECK(controller->get_assembly().get_part("P").get_runtime().m_nodes.size(0) == (p_order == 1 ? 4 : 10));
         TORCH_CHECK(results.size() == 3);
         for (const auto &result : results)
         {
@@ -159,8 +159,8 @@ namespace
                 const auto &state = p_states.at("pressure");
                 return rotation(state.m_runtime, state.m_gc);
             });
-        TORCH_CHECK(!gradient.requires_grad() && !controller->get_part("P").get_nodes().requires_grad());
-        TORCH_CHECK(torch::equal(controller->get_part("P").get_parameters().m_nodes, design));
+        TORCH_CHECK(!gradient.requires_grad() && !controller->get_assembly().get_part("P").get_nodes().requires_grad());
+        TORCH_CHECK(torch::equal(controller->get_assembly().get_part("P").get_parameters().m_nodes, design));
         TORCH_CHECK(!controller->get_assembly().get_runtime().get_instance("ins").get_nodes().requires_grad());
         TORCH_CHECK(gradient.sizes() == design.sizes() && gradient.isfinite().all().item<bool>());
         TORCH_CHECK(gradient.abs().max().item<double>() > 1e-5);
@@ -244,7 +244,7 @@ namespace
         TORCH_CHECK(definition.m_boundaries_def.size() == 3 &&
                     definition.m_reference_points_def.contains("point"));
         TORCH_CHECK(controller->get_solver().get_step_names().empty());
-        const auto &runtime = controller->build_assembly().get_runtime();
+        const auto &runtime = controller->initialize().get_runtime();
         const auto &assembly = controller->get_assembly();
         TORCH_CHECK(assembly.get_instance("first").get_parent().lock().get() == &assembly);
         TORCH_CHECK(assembly.get_reference_point("point").get_parent().lock().get() == &assembly);
@@ -275,7 +275,7 @@ namespace
         const auto path = p_directory / "placed-job.inp";
         FeaInp::from_controller(*controller).to_inp(path);
         const auto restored = FeaInp::from_inp(path).to_controller();
-        const auto &restored_runtime = restored->build_assembly().get_runtime();
+        const auto &restored_runtime = restored->initialize().get_runtime();
         for (const auto name : {"first", "second"})
         {
             TORCH_CHECK(torch::allclose(runtime.get_instance(name).get_nodes(),
@@ -337,10 +337,10 @@ int main(const int p_argc, char **p_argv)
     TORCH_CHECK(part.get_element_set_labels("solid").equal(torch::tensor({1001, 2001})));
     const auto file_deck = from_source(model_text);
     const auto controller = file_deck.to_controller();
-    const auto &runtime = controller->build_assembly().get_runtime();
+    const auto &runtime = controller->initialize().get_runtime();
     const auto gc = torch::arange(12, torch::kDouble);
     TORCH_CHECK(runtime.gc_to_rgc(gc).equal(gc));
-    const auto &block = controller->get_part("Block").get_definition();
+    const auto &block = controller->get_assembly().get_part("Block").get_definition();
     TORCH_CHECK(block.m_node_sets.at("second") == std::vector<int64_t>({3, 2}));
     TORCH_CHECK(block.m_elements_def.at("C3D4")->m_element_labels.size() == 2);
     TORCH_CHECK(block.m_surfaces.at("face").at(0).first == std::vector<int64_t>({2000}));
@@ -348,11 +348,10 @@ int main(const int p_argc, char **p_argv)
     TORCH_CHECK(block.m_elements_def.at("C3D4")->m_elems.front() ==
                 std::vector<int64_t>({3, 1, 2, 0}));
     const auto unplaced = file_deck.to_controller(false);
-    auto &assembly = unplaced->build_assembly();
+    auto &assembly = unplaced->initialize();
     const auto &unplaced_runtime = assembly.get_runtime();
     const auto &source_assembly = unplaced->get_assembly();
     TORCH_CHECK(&source_assembly == &assembly && source_assembly.get_definition().m_instances_def.empty());
-    TORCH_CHECK(&source_assembly.get_part("Block") == &unplaced->get_part("Block"));
     TORCH_CHECK(source_assembly.get_part("Block").get_nodes().size(0) == 4);
     TORCH_CHECK(&unplaced_runtime.get_part("Block") == &source_assembly.get_part("Block").get_runtime());
     const auto unplaced_path = directory / "unplaced-part.inp";

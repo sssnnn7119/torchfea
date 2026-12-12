@@ -32,18 +32,19 @@ namespace torchfea
     {
         using Model = Couple; ///< Model created by this definition.
 
-        std::string m_instance;  ///< Dependent instance.
-        std::string m_set;       ///< Dependent node set.
-        std::string m_rp;        ///< Driving reference point.
+        std::string m_instance_name; ///< Dependent instance.
+        std::string m_node_set_name; ///< Dependent node set.
+        std::string m_rp_name; ///< Driving reference point.
         CoupleParameters m_parameters; ///< Initial component inputs.
 
         /// Defines a finite-rotation rigid attachment to a reference point.
         ///
-        /// @param[in] p_instance Registered instance name.
-        /// @param[in] p_set Node set on the referenced part.
-        /// @param[in] p_rp Driving reference point.
-        CoupleDefinition(std::string p_instance, std::string p_set, std::string p_rp)
-            : m_instance(std::move(p_instance)), m_set(std::move(p_set)), m_rp(std::move(p_rp))
+        /// @param[in] p_instance_name Registered instance name.
+        /// @param[in] p_node_set_name Node set on the referenced part.
+        /// @param[in] p_rp_name Driving reference point.
+        CoupleDefinition(std::string p_instance_name, std::string p_node_set_name, std::string p_rp_name)
+            : m_instance_name(std::move(p_instance_name)), m_node_set_name(std::move(p_node_set_name)),
+              m_rp_name(std::move(p_rp_name))
         {
         }
 
@@ -53,31 +54,15 @@ namespace torchfea
         std::shared_ptr<BaseConstraint> create_component() const override;
     };
 
-    /// Standalone finite-rotation rigid kinematics and consistent residual and tangent mappings.
+    /// Finite-rotation rigid kinematics and consistent residual and tangent mappings.
     class CoupleRuntime final : public BaseConstraintRuntime
     {
     public:
         using Model = Couple; ///< Model preparing this snapshot.
 
-        torch::Tensor m_offsets;  ///< Reference offsets from the master [node,3].
-        torch::Tensor m_nodes;    ///< Full dependent coordinate indices [node,3].
-        torch::Tensor m_rp;       ///< Master indices [6].
-
-        /// Creates the kinematic runtime on the same device as the prepared geometry.
-        ///
-        /// @param[in] p_device Calculation device for the unnumbered snapshot.
-        /// @param[in] p_definition Driving point and dependent node selection.
-        CoupleRuntime(torch::Device p_device, std::shared_ptr<const CoupleDefinition> p_definition);
-
-        /// Maps the selected nodes and their driving reference point into full coordinates.
-        ///
-        /// @param[in] p_runtime Numbered mesh with resolved node sets.
-        void build_dofs(const AssemblyRuntime &p_runtime) override;
-
-        /// Computes the reference lever arms for the numbered rigid coupling.
-        ///
-        /// @param[in] p_runtime Assembly with placed nodes and reference points.
-        void prepare_geometry(const AssemblyRuntime &p_runtime) override;
+        torch::Tensor m_offsets; ///< Reference offsets from the master [node,3].
+        torch::Tensor m_node_indices; ///< Full dependent coordinate indices [node,3].
+        torch::Tensor m_rp_indices; ///< Master indices [6].
 
         /// Reconstructs dependent displacements from the driving coordinates.
         ///
@@ -95,9 +80,23 @@ namespace torchfea
 
     private:
         std::shared_ptr<const CoupleDefinition> m_constraint_def; ///< Immutable targets for numbering.
+
+        /// Creates the kinematic runtime on the same device as the prepared geometry.
+        ///
+        /// @param[in] p_device Calculation device for the unnumbered snapshot.
+        /// @param[in] p_definition Driving point and dependent node selection.
+        CoupleRuntime(torch::Device p_device, std::shared_ptr<const CoupleDefinition> p_definition);
+
+        /// Computes the reference lever arms for the numbered rigid coupling.
+        void initialize() override;
+
+        /// Maps the selected nodes and their driving reference point into full coordinates.
+        void build_dofs() override;
+
+        friend class Couple;
     };
 
-    /// Rigid-coupling model inputs preparing standalone kinematic calculations.
+    /// Rigid-coupling inputs for assembly numbering and kinematic calculations.
     class Couple final : public BaseConstraint
     {
     public:
@@ -146,17 +145,6 @@ namespace torchfea
         /// Releases the prepared snapshots of this model.
         void clear_runtimes() override { this->m_runtimes.clear(); }
 
-        /// Registers the coupling runtime before resolving the driver and dependent coordinates.
-        ///
-        /// @param[in] p_device Calculation device for the unnumbered snapshot.
-        /// @return Snapshot shared with the assembly.
-        std::shared_ptr<BaseConstraintRuntime> create_runtime(torch::Device p_device) override
-        {
-            const auto runtime = std::make_shared<Runtime>(p_device, this->m_definiition);
-            this->m_runtimes.insert_or_assign(runtime->get_device(), runtime);
-            return runtime;
-        }
-
     private:
         std::shared_ptr<const CoupleDefinition> m_definiition; ///< Retained topology.
         CoupleParameters m_parameters; ///< Independent working inputs.
@@ -168,6 +156,17 @@ namespace torchfea
         explicit Couple(std::shared_ptr<const CoupleDefinition> p_definition)
             : m_definiition(std::move(p_definition)),
               m_parameters(this->m_definiition->m_parameters.detached()) {}
+
+        /// Registers the coupling runtime before resolving the driver and dependent coordinates.
+        ///
+        /// @param[in] p_device Calculation device for the unnumbered snapshot.
+        /// @return Snapshot shared with the assembly.
+        std::shared_ptr<BaseConstraintRuntime> create_runtime(torch::Device p_device) override
+        {
+            const auto runtime = std::shared_ptr<Runtime>(new Runtime(p_device, this->m_definiition));
+            this->m_runtimes.insert_or_assign(runtime->get_device(), runtime);
+            return runtime;
+        }
 
         friend struct CoupleDefinition;
     };

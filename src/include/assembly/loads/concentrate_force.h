@@ -24,6 +24,29 @@ namespace torchfea
             this->m_force = _clone_tensor(p_force);
         }
 
+        /// Copies each field into independent CPU storage while preserving its graph.
+        ///
+        /// @param[in] p_source Load inputs to copy.
+        ConcentrateForceParameters(const ConcentrateForceParameters &p_source)
+            : ConcentrateForceParameters(p_source.clone()) {}
+
+        /// Transfers the source tensor handles without copying data.
+        ConcentrateForceParameters(ConcentrateForceParameters &&) noexcept = default;
+
+        /// Transfers the source tensor handles into this record.
+        ///
+        /// @return This updated parameter record.
+        ConcentrateForceParameters &operator=(ConcentrateForceParameters &&) noexcept = default;
+
+        /// Replaces the fields with independent copies retaining their autograd history.
+        ///
+        /// @param[in] p_source Load inputs to copy.
+        /// @return This updated parameter record.
+        ConcentrateForceParameters &operator=(const ConcentrateForceParameters &p_source)
+        {
+            return *this = p_source.clone();
+        }
+
         /// Freezes the concentrated force targets for a saved work condition without retaining the analysis graph.
         ///
         /// @return Independent CPU targets for a result snapshot.
@@ -51,8 +74,6 @@ namespace torchfea
         /// @param[in] p_rp_name Reference point name.
         explicit ConcentrateForceDefinition(std::string p_rp_name) { this->m_rp_name = std::move(p_rp_name); }
 
-        using LoadDefinition::create_component;
-
         /// Creates the concentrated force model for this selection. Work conditions supply the load values.
         ///
         /// @return Model retaining this definition or an independent copy.
@@ -65,37 +86,10 @@ namespace torchfea
     public:
         using Model = ConcentrateForce; ///< Owner of this runtime.
 
-        /// Retains the load targets for coordinate activation before geometry preparation.
-        ///
-        /// @param[in] p_device Calculation device.
-        /// @param[in] p_definition Immutable selection shared with the model.
-        /// @param[in] p_parameters Initial inputs copied with their design graph.
-        ConcentrateForceRuntime(torch::Device p_device, std::shared_ptr<const ConcentrateForceDefinition> p_definition,
-                                const ConcentrateForceParameters &p_parameters)
-            : BaseLoadRuntime(p_device), m_load_def(std::move(p_definition)),
-              m_parameters(p_parameters.clone())
-        {
-            TORCH_CHECK(this->m_load_def, "Missing ConcentrateForce definition.");
-        }
-
         /// Activates all three translations of the loaded reference point, including axes with zero force.
         ///
-        /// @param[in] p_runtime Assembly snapshot with assigned full-coordinate ranges.
         /// @param[in,out] p_mask CPU mask of independent coordinates.
-        void set_required_DoFs(const AssemblyRuntime &p_runtime, torch::Tensor &p_mask) const override;
-
-        /// Locates the three translation rows that receive the force.
-        ///
-        /// @param[in] p_runtime Prepared assembly and coordinate numbering.
-        void prepare_geometry(const AssemblyRuntime &p_runtime) override;
-
-        /// Shares the prepared concentrated force geometry while isolating subsequent work-condition updates.
-        ///
-        /// @return Worker snapshot sharing immutable geometry.
-        std::unique_ptr<BaseLoadRuntime> create_worker_runtime() const override
-        {
-            return std::make_unique<ConcentrateForceRuntime>(*this);
-        }
+        void set_required_DoFs(torch::Tensor &p_mask) const override;
 
         /// Sets the three global force components on the reference point for the current trial.
         ///
@@ -133,7 +127,33 @@ namespace torchfea
     private:
         std::shared_ptr<const ConcentrateForceDefinition> m_load_def; ///< Target selection shared by numbering and geometry.
         ConcentrateForceParameters m_parameters; ///< Initial inputs consumed during geometry preparation.
-        torch::Tensor m_indices; ///< Active full coordinates.
+        torch::Tensor m_force_indices; ///< Active full coordinates.
+
+        /// Retains the load targets for coordinate activation before geometry preparation.
+        ///
+        /// @param[in] p_device Calculation device.
+        /// @param[in] p_definition Immutable selection shared with the model.
+        /// @param[in] p_parameters Initial inputs copied with their design graph.
+        ConcentrateForceRuntime(torch::Device p_device, std::shared_ptr<const ConcentrateForceDefinition> p_definition,
+                                const ConcentrateForceParameters &p_parameters)
+            : BaseLoadRuntime(p_device), m_load_def(std::move(p_definition)),
+              m_parameters(p_parameters.clone())
+        {
+            TORCH_CHECK(this->m_load_def, "Missing ConcentrateForce definition.");
+        }
+
+        /// Locates the three translation rows that receive the force.
+        void initialize() override;
+
+        /// Shares the prepared concentrated force geometry while isolating subsequent work-condition updates.
+        ///
+        /// @return Worker snapshot sharing immutable geometry.
+        std::unique_ptr<BaseLoadRuntime> create_worker_runtime() const override
+        {
+            return std::make_unique<ConcentrateForceRuntime>(*this);
+        }
+
+        friend class ConcentrateForce;
     };
 
     /// Concentrated force on a reference point.
@@ -185,17 +205,6 @@ namespace torchfea
         /// Releases the prepared snapshots of this model.
         void clear_runtimes() override { this->m_runtimes.clear(); }
 
-        /// Registers the load on this device before any global coordinates are assigned.
-        ///
-        /// @param[in] p_device Calculation device.
-        /// @return Lightweight load runtime.
-        std::shared_ptr<BaseLoadRuntime> create_runtime(torch::Device p_device) override
-        {
-            const auto runtime = std::make_shared<Runtime>(p_device, this->m_definiition, this->m_parameters);
-            this->m_runtimes.insert_or_assign(runtime->get_device(), runtime);
-            return runtime;
-        }
-
     private:
         std::shared_ptr<const ConcentrateForceDefinition> m_definiition; ///< Retained topology.
         ConcentrateForceParameters m_parameters; ///< Independent working inputs.
@@ -208,6 +217,18 @@ namespace torchfea
         explicit ConcentrateForce(std::shared_ptr<const ConcentrateForceDefinition> p_definition)
             : m_definiition(std::move(p_definition))
         {
+        }
+
+        /// Registers the load on this device before any global coordinates are assigned.
+        ///
+        /// @param[in] p_device Calculation device.
+        /// @return Lightweight load runtime.
+        std::shared_ptr<BaseLoadRuntime> create_runtime(torch::Device p_device) override
+        {
+            const auto runtime = std::shared_ptr<Runtime>(
+                new Runtime(p_device, this->m_definiition, this->m_parameters));
+            this->m_runtimes.insert_or_assign(runtime->get_device(), runtime);
+            return runtime;
         }
 
         friend struct ConcentrateForceDefinition;

@@ -34,17 +34,17 @@ namespace torchfea
         this->m_parameters = parameters->clone();
     }
 
-    C3D10Runtime &C3D10::get_runtime(torch::Device p_device)
+    C3D10Runtime &C3D10::get_runtime(const torch::Device p_device)
     {
         return *this->m_runtimes.at(resolve_device(p_device));
     }
 
-    const C3D10Runtime &C3D10::get_runtime(torch::Device p_device) const
+    const C3D10Runtime &C3D10::get_runtime(const torch::Device p_device) const
     {
         return *this->m_runtimes.at(resolve_device(p_device));
     }
 
-    std::shared_ptr<const C3D10Runtime> C3D10::get_shared_runtime(torch::Device p_device) const
+    std::shared_ptr<const C3D10Runtime> C3D10::get_shared_runtime(const torch::Device p_device) const
     {
         return this->m_runtimes.at(resolve_device(p_device));
     }

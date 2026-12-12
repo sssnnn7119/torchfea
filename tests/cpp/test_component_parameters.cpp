@@ -1,3 +1,4 @@
+#include "assembly_fixture.h"
 #include "assembly/assembly.h"
 #include "assembly/boundarys/boundary_condition.h"
 #include "assembly/loads/pressure.h"
@@ -23,6 +24,33 @@
 namespace
 {
     class PointSpring;
+
+    // Only the root may start a build. Prepared child snapshots expose computation and queries.
+    template <class T, class... Args>
+    concept PublicRuntimeBuild = requires(T &model, Args... args) { model.build_runtimes(args...); } ||
+                                 requires(T &model, Args... args) { model.create_runtime(args...); };
+
+    template <class T>
+    concept PublicInitialization = requires(T &runtime) { runtime.initialize(); };
+
+    static_assert(PublicRuntimeBuild<torchfea::Assembly>);
+    static_assert(!PublicRuntimeBuild<torchfea::Part, torch::Device>);
+    static_assert(!PublicRuntimeBuild<torchfea::Instance, std::weak_ptr<const torchfea::PartRuntime>>);
+    static_assert(!PublicRuntimeBuild<torchfea::ReferencePoint, torch::Device>);
+    static_assert(!PublicRuntimeBuild<torchfea::Pressure, torch::Device>);
+    static_assert(!PublicRuntimeBuild<torchfea::BaseConstraint, torch::Device>);
+    static_assert(!PublicRuntimeBuild<torchfea::BaseBoundary, torch::Device>);
+    static_assert(!PublicRuntimeBuild<torchfea::C3D4, torch::Tensor>);
+    static_assert(!PublicRuntimeBuild<torchfea::BaseSurface, torch::Tensor>);
+    static_assert(!PublicRuntimeBuild<torchfea::LinearElastic, torch::Device>);
+    static_assert(!PublicInitialization<torchfea::Runtime>);
+    static_assert(!PublicInitialization<torchfea::ReferencePointRuntime>);
+    static_assert(!PublicInitialization<torchfea::PressureRuntime>);
+    static_assert(!std::is_constructible_v<torchfea::PartRuntime, const torchfea::Part &, torch::Device>);
+    static_assert(!std::is_constructible_v<torchfea::C3D4Runtime,
+                                           std::shared_ptr<const torchfea::Element3DDefinition>,
+                                           const torch::Tensor &, const torchfea::SolidQuadrature &,
+                                           std::shared_ptr<const torchfea::MaterialsBaseRuntime>>);
 
     static_assert(!std::is_copy_assignable_v<torchfea::AssemblyRuntime>);
     static_assert(std::is_same_v<decltype(std::declval<const torchfea::MaterialsBase &>().get_runtime()),
@@ -179,16 +207,6 @@ namespace
         /// A point spring has no boundary faces.
         std::span<const std::span<const int64_t>> get_surface_nodes() const override { return {}; }
 
-        /// Builds a spring on its part-local coordinate and links it into the device tree.
-        std::shared_ptr<torchfea::BaseElementRuntime> create_runtime(
-            const torch::Tensor &p_nodes, int64_t p_offset) override
-        {
-            const auto index = p_offset + 3 * this->get_definition().m_elems.at(0).at(0);
-            auto runtime = std::make_shared<PointSpringRuntime>(p_nodes, index);
-            this->m_runtimes.insert_or_assign(runtime->get_device(), runtime);
-            return runtime;
-        }
-
     private:
         std::shared_ptr<const PointSpringDefinition> m_definiition; ///< Retained topology.
         PointSpringParameters m_parameters; ///< Independent working inputs.
@@ -196,6 +214,16 @@ namespace
 
         explicit PointSpring(std::shared_ptr<const PointSpringDefinition> p_definition) : m_definiition(std::move(p_definition)),
           m_parameters(this->m_definiition->m_parameters.detached()) {}
+
+        /// Builds a spring on its part-local coordinate and links it into the device tree.
+        std::shared_ptr<torchfea::BaseElementRuntime> create_runtime(
+            const torch::Tensor &p_nodes) override
+        {
+            const auto index = 3 * this->get_definition().m_elems.at(0).at(0);
+            auto runtime = std::make_shared<PointSpringRuntime>(p_nodes, index);
+            this->m_runtimes.insert_or_assign(runtime->get_device(), runtime);
+            return runtime;
+        }
 
         friend struct PointSpringDefinition;
     };
@@ -218,11 +246,10 @@ namespace
         definition.m_elements_def.emplace(
             "spring", std::make_shared<PointSpringDefinition>(
                           std::vector<int64_t>{1}, std::vector<std::vector<int64_t>>{{1}}, nullptr));
-        const auto part = definition.create_component();
-        TORCH_CHECK(part);
+        const auto assembly = test::mesh_assembly(std::move(definition));
+        auto *const part = &assembly->get_part("part");
         auto &model = dynamic_cast<PointSpring &>(part->get_element("spring"));
-        part->bind_parent();
-        TORCH_CHECK(model.get_parent().lock() == part);
+        TORCH_CHECK(model.get_parent().lock().get() == part);
         model.set_parameters(model.get_parameters());
         bool rejected = false;
         try
@@ -234,7 +261,8 @@ namespace
             rejected = true;
         }
         TORCH_CHECK(rejected);
-        const auto runtime = part->build_runtimes();
+        assembly->build_runtimes();
+        const auto runtime = part->get_shared_runtime();
         const auto &spring = *runtime->m_elements_runtime.at("spring");
         TORCH_CHECK(spring.get_num_nodes_per_element() == 1);
         TORCH_CHECK(spring.get_potential_energy(torch::arange(6, torch::kDouble)).item<double>() == 4.5);
@@ -268,29 +296,29 @@ namespace
         PartDefinition definition{PartParameters(nodes)};
         definition.m_elements_def.emplace("tet", element);
         const auto &block_def = definition.m_elements_def.at("tet");
-        const auto solid = std::dynamic_pointer_cast<C3D4>(element->create_component());
-        TORCH_CHECK(solid);
-        TORCH_CHECK(&solid->get_definition() == block_def.get());
-        const Element3D &block = *solid;
-        solid->build_runtimes(nodes, 0);
-        const auto &rule = block.quadrature();
-        const SolidQuadrature doubled{rule.m_derivatives, 2. * rule.m_weights};
-        Element3DRuntime custom(element, nodes.device(), 0, doubled, block.get_runtime().m_material_runtime);
-        custom.prepare_geometry(nodes);
-        TORCH_CHECK(torch::equal(custom.m_quadrature.m_weights, doubled.m_weights));
-        TORCH_CHECK(torch::allclose(custom.get_weights(), 2. * block.get_runtime().get_weights()));
+        const auto assembly = test::mesh_assembly(definition);
+        const auto &block = dynamic_cast<const C3D4 &>(assembly->get_part("part").get_element("tet"));
+        TORCH_CHECK(&block.get_definition() == block_def.get());
+        assembly->build_runtimes();
+        const auto original = block.get_shared_runtime();
+        TORCH_CHECK(torch::equal(original->m_quadrature.m_weights, block.quadrature().m_weights));
+        assembly->get_part("part").set_parameters(PartParameters(nodes * torch::tensor({2., 1., 1.})));
+        assembly->build_runtimes();
+        TORCH_CHECK(torch::allclose(block.get_runtime().get_weights(), 2. * original->get_weights()));
         static_assert(std::is_same_v<decltype(element->create_component()), std::shared_ptr<BaseElement>>);
         static_assert(std::is_same_v<decltype(block_def->create_component()), std::shared_ptr<BaseElement>>);
         const ElementDefinition &erased = *block_def;
         const auto from_base = erased.create_component();
         TORCH_CHECK(dynamic_cast<const C3D4 *>(from_base.get()) && &from_base->get_definition() == &erased);
-        const auto part = definition.create_component();
-        TORCH_CHECK(part);
+        AssemblyDefinition tree;
+        tree.m_parts_def.emplace("mesh", std::make_shared<PartDefinition>(definition));
+        const auto model = tree.create_component();
+        auto *const part = &model->get_part("mesh");
         const auto &part_element = dynamic_cast<const C3D4 &>(part->get_element("tet"));
         TORCH_CHECK(part_element.get_parent().expired() && part_element.get_material().get_parent().expired());
-        part->bind_parent();
-        TORCH_CHECK(part->get_parent().expired());
-        TORCH_CHECK(part_element.get_parent().lock() == part);
+        model->bind_parents();
+        TORCH_CHECK(part->get_parent().lock() == model);
+        TORCH_CHECK(part_element.get_parent().lock().get() == part);
         TORCH_CHECK(part_element.get_material().get_parent().lock().get() == &part_element);
         auto copied_def = definition;
         TORCH_CHECK(copied_def.m_elements_def.at("tet") == element);
@@ -339,18 +367,13 @@ namespace
         TORCH_CHECK(prepared.get_instance("body").get_num_rgc_dofs() == 24 * 3);
         TORCH_CHECK(prepared.get_num_gc_dofs() == (24 - 9) * 3);
         TORCH_CHECK(prepared.get_num_rgc_dofs() == 24 * 3);
-        // Replacing the device entry and releasing the model must leave both snapshots independent.
-        auto source = mesh.create_component();
-        const auto first = source->create_runtime(torch::kCPU);
-        const auto second = source->create_runtime(torch::kCPU);
-        source.reset();
-        first->prepare_geometry();
-        TORCH_CHECK(dynamic_cast<const Element3DRuntime &>(*first->m_elements_runtime.at("tet")).m_jacobian.defined());
-        TORCH_CHECK(first->get_surfaces("face").front()->m_jacobian.defined());
-        TORCH_CHECK(!dynamic_cast<const Element3DRuntime &>(*second->m_elements_runtime.at("tet")).m_jacobian.defined());
-        TORCH_CHECK(!second->get_surfaces("face").front()->m_jacobian.defined());
-
-        const auto part = mesh.create_component();
+        auto *const part = &assembly.get_part("mesh");
+        const auto first = part->get_shared_runtime();
+        assembly.build_runtimes();
+        const auto second = part->get_shared_runtime();
+        TORCH_CHECK(first != second);
+        TORCH_CHECK(first->m_elements_runtime.at("tet") != second->m_elements_runtime.at("tet"));
+        TORCH_CHECK(first->get_surfaces("face").front() != second->get_surfaces("face").front());
         const auto &tet = dynamic_cast<const C3D10 &>(part->get_element("tet")).get_definition();
         const auto &wedge = dynamic_cast<const C3D15 &>(part->get_element("wedge")).get_definition();
         const auto &hex = dynamic_cast<const C3D20 &>(part->get_element("hex")).get_definition();
@@ -362,19 +385,18 @@ namespace
         TORCH_CHECK(mesh.m_elements_def.at("tet")->m_elems.front().size() == 4);
         TORCH_CHECK(part->get_parameters().m_nodes.size(0) == 8 && !part->get_nodes().requires_grad());
         part->set_parameters(PartParameters(nodes));
-        const auto runtime = part->create_runtime(torch::kCPU);
+        assembly.build_runtimes();
+        const auto runtime = part->get_shared_runtime();
         TORCH_CHECK(runtime->m_nodes.size(0) == 24 && torch::equal(runtime->m_nodes.slice(0, 0, 8), nodes));
         const auto &early_solid = dynamic_cast<const Element3DRuntime &>(*runtime->m_elements_runtime.at("tet"));
         const auto &early_face = *runtime->m_surfaces_runtime.at("face").front();
-        TORCH_CHECK(!early_solid.m_jacobian.defined() && !early_face.m_jacobian.defined());
         auto active = torch::zeros({72}, torch::kBool);
         for (const auto &[name, element_runtime] : runtime->m_elements_runtime)
         {
-            element_runtime->set_required_DoFs(prepared, active);
+            element_runtime->set_required_DoFs(active);
         }
         TORCH_CHECK(active.all().item<bool>());
-        TORCH_CHECK(InstanceRuntime(runtime, InstanceParameters{}).get_num_rgc_dofs() == 72);
-        runtime->prepare_geometry();
+        TORCH_CHECK(assembly.get_runtime().get_instance("body").get_num_rgc_dofs() == 72);
         TORCH_CHECK(early_solid.m_jacobian.defined() && early_face.m_jacobian.defined());
         TORCH_CHECK(torch::equal(runtime->m_nodes[8], (nodes[0] + nodes[1]) / 2));
         TORCH_CHECK(torch::equal(part->get_nodes(), nodes) && torch::equal(part->get_parameters().m_nodes, nodes));
@@ -385,14 +407,17 @@ namespace
         const auto expected = torch::tensor({3., 3., 2.5, 3.5, 2.5, 4., 2.5, 3.}, torch::kDouble);
         TORCH_CHECK(torch::equal(gradient, expected.unsqueeze(1).expand_as(nodes)));
         part->set_parameters(PartParameters(nodes * 2.));
-        TORCH_CHECK(torch::equal(part->build_runtimes()->m_nodes, runtime->m_nodes * 2.));
+        assembly.build_runtimes();
+        TORCH_CHECK(torch::equal(part->get_runtime().m_nodes, runtime->m_nodes * 2.));
 
         // An adjacent linear block must use the midside nodes supplied by a quadratic block.
         PartDefinition mixed{PartParameters(runtime->m_nodes), 2};
         mixed.m_elements_def.emplace("hex", std::make_shared<C3D20Definition>(hex));
         mixed.m_elements_def.emplace("tet", mesh.m_elements_def.at("tet"));
-        const auto joined = mixed.create_component();
-        TORCH_CHECK(PartRuntime(*joined).m_nodes.size(0) == 27);
+        const auto joined_assembly = test::mesh_assembly(std::move(mixed));
+        joined_assembly->build_runtimes();
+        const auto *joined = &joined_assembly->get_part("part");
+        TORCH_CHECK(joined->get_runtime().m_nodes.size(0) == 27);
         TORCH_CHECK(joined->get_element("tet").get_definition().m_elems.front().at(6) == 8);
     }
 
@@ -413,6 +438,7 @@ namespace
         TORCH_CHECK(root.m_parts_def.at("part").get() == &assembly.get_part("part").get_definition());
         TORCH_CHECK(root.m_instances_def.at("instance").get() == &assembly.get_instance("instance").get_definition());
         TORCH_CHECK(&assembly.get_part("part") == &assembly.get_instance("instance").get_part());
+        assembly.build_runtimes();
         const auto &tree = assembly.get_runtime();
         TORCH_CHECK(&tree.get_part("part") == tree.get_instance("instance").get_part_runtime().get());
         TORCH_CHECK(&assembly.get_instance("other").get_definition() == placement.get());
@@ -440,7 +466,7 @@ namespace
             definition.m_instances_def.emplace("copy", std::make_shared<InstanceDefinition>("mesh"));
             FEAController controller(std::move(definition));
             controller.build_assembly();
-            const auto &mesh_model = controller.get_part("mesh");
+            const auto &mesh_model = controller.get_assembly().get_part("mesh");
             const auto &solid = dynamic_cast<const C3D4 &>(mesh_model.get_element("solid"));
             material_model = solid.get_material().shared_from_this();
             instance_model = controller.get_assembly().get_instance("copy").shared_from_this();
@@ -501,13 +527,15 @@ namespace
         const auto poisson_ratio = torch::tensor(.25, torch::kDouble).requires_grad_(true);
         const torchfea::LinearElasticDefinition material_def{
             torchfea::LinearElasticParameters(young_modulus, poisson_ratio)};
-        const auto material = std::dynamic_pointer_cast<torchfea::LinearElastic>(material_def.create_component());
-        TORCH_CHECK(material);
+        const auto assembly = torchfea::test::mesh_assembly(
+            torchfea::test::material_mesh(std::make_shared<torchfea::LinearElasticDefinition>(material_def)));
+        auto &element = dynamic_cast<torchfea::C3D4 &>(assembly->get_part("part").get_element("block"));
+        auto *const material = &dynamic_cast<torchfea::LinearElastic &>(element.get_material());
         TORCH_CHECK(!material->get_parameters().m_E.requires_grad() &&
                     !material->get_parameters().m_nu.requires_grad());
         TORCH_CHECK(material_def.m_parameters.m_E.data_ptr() != material->get_parameters().m_E.data_ptr());
         material->set_parameters(material_def.m_parameters);
-        material->build_runtimes();
+        assembly->build_runtimes();
         const auto deformation = (torch::eye(3, torch::kDouble) * 1.05).reshape({1, 1, 3, 3});
         const auto energy = material->get_runtime().strain_energy_density_C3(deformation).sum();
         const auto original_response = material->get_runtime().material_Constitutive_C3(deformation, true);
@@ -531,7 +559,7 @@ namespace
         const auto retained_response = material->get_runtime().material_Constitutive_C3(deformation, true);
         TORCH_CHECK(torch::allclose(retained_response.first, original_response.first));
         TORCH_CHECK(torch::allclose(retained_response.second, original_response.second));
-        material->build_runtimes();
+        assembly->build_runtimes();
         const auto updated_energy = material->get_runtime().strain_energy_density_C3(deformation).sum();
         const auto updated_response = material->get_runtime().material_Constitutive_C3(deformation, true);
         const auto updated_gradient = torch::autograd::grad({updated_energy}, {young_modulus}).front();
@@ -558,34 +586,31 @@ namespace
         definition.m_parts_def.emplace("part", std::make_shared<torchfea::PartDefinition>(std::move(mesh)));
         definition.m_instances_def.emplace(
             "instance", std::make_shared<torchfea::InstanceDefinition>("part", InstanceParameters()));
+        const auto position = torch::tensor({.1, .2, .3}, torch::kDouble).requires_grad_(true);
+        definition.m_reference_points_def.emplace("point", std::make_shared<ReferencePointDefinition>(
+            ReferencePointParameters(position)));
+        definition.m_loads_def.emplace("pressure", std::make_shared<PressureDefinition>("instance", "closed"));
         const auto assembly = definition.create_component();
-        TORCH_CHECK(assembly);
         assembly->bind_parents();
+        auto *const pressure = &dynamic_cast<Pressure &>(assembly->get_load("pressure"));
+        pressure->set_parameters(PressureParameters(torch::tensor(.7, torch::kDouble)));
+        assembly->build_runtimes();
         const auto &runtime = assembly->get_runtime();
         const auto coordinates = runtime.gc_to_rgc(runtime.get_initial_gc());
-        const PressureDefinition pressure_def("instance", "closed");
-        const auto pressure =
-            std::dynamic_pointer_cast<Pressure>(pressure_def.create_component(PressureParameters(torch::tensor(.7, torch::kDouble))));
-        TORCH_CHECK(pressure);
-        pressure->build_runtimes(runtime);
         BaseLoad &load_model = *pressure;
         const auto initial_energy = std::as_const(load_model).get_runtime().get_potential_energy(coordinates);
         const auto initial_response = pressure->get_runtime().get_force_and_tangent(coordinates);
-        PressureRuntime direct(runtime.get_device(), std::make_shared<PressureDefinition>(pressure_def),
-                               pressure->get_parameters());
-        direct.prepare_geometry(runtime);
+        AssemblyRuntime copy(runtime);
+        auto &direct = dynamic_cast<PressureRuntime &>(copy.get_load("pressure"));
         TORCH_CHECK(torch::allclose(direct.get_potential_energy(coordinates), initial_energy));
         const auto surface = direct.get_surfaces().front();
         direct.set_work_condition(PressureParameters(torch::tensor(1.4, torch::kDouble)));
         TORCH_CHECK(direct.get_surfaces().front() == surface);
         TORCH_CHECK(torch::allclose(direct.get_potential_energy(coordinates), initial_energy * 2.));
-        const auto staged = pressure->create_runtime(runtime.get_device());
         pressure->set_parameters(PressureParameters(torch::tensor(1.4, torch::kDouble)));
-        staged->prepare_geometry(runtime);
-        TORCH_CHECK(torch::allclose(staged->get_potential_energy(coordinates), initial_energy));
         TORCH_CHECK(
             torch::allclose(pressure->get_runtime().get_potential_energy(coordinates), initial_energy));
-        pressure->build_runtimes(runtime);
+        assembly->build_runtimes();
         TORCH_CHECK(
             torch::allclose(pressure->get_runtime().get_potential_energy(coordinates), initial_energy * 2.));
 
@@ -597,6 +622,9 @@ namespace
             const torch::NoGradGuard guard;
             target.m_pressure.zero_();
         }
+        const auto current = load.get_parameter_values();
+        TORCH_CHECK(current.dim() == 1 && current.numel() == 1 && torch::equal(current[0], magnitude));
+        TORCH_CHECK(torch::autograd::grad({current.sum()}, {magnitude}, {}, true).front().item<double>() == 1.);
         const auto applied_energy = pressure->get_runtime().get_potential_energy(coordinates);
         const auto applied_response = pressure->get_runtime().get_force_and_tangent(coordinates);
         TORCH_CHECK(torch::allclose(applied_energy, initial_energy * 3.));
@@ -607,14 +635,10 @@ namespace
         const auto gradient = torch::autograd::grad({applied_energy}, {magnitude}).front();
         TORCH_CHECK(torch::allclose(gradient, applied_energy / magnitude, 1e-12, 1e-12));
 
-        const auto position = torch::tensor({.1, .2, .3}, torch::kDouble).requires_grad_(true);
-        const ReferencePointDefinition point_def{ReferencePointParameters(position)};
-        const auto point = point_def.create_component();
-        TORCH_CHECK(point);
-        point->build_runtimes(runtime.get_device());
+        auto *const point = &assembly->get_reference_point("point");
         point->set_parameters(ReferencePointParameters(position * 2.));
         TORCH_CHECK(torch::allclose(point->get_runtime().get_node(), position));
-        point->build_runtimes(runtime.get_device());
+        assembly->build_runtimes();
         {
             const torch::NoGradGuard guard;
             auto queried = point->get_runtime().get_node();
@@ -624,24 +648,61 @@ namespace
         const auto position_gradient =
             torch::autograd::grad({point->get_runtime().get_node().sum()}, {position}).front();
         TORCH_CHECK(torch::allclose(position_gradient, torch::full_like(position, 2.)));
+
+        // A complete worker still owns its part tree after the original assembly is released.
+        assembly->build_runtimes();
+        const auto instance = assembly->get_instance("instance").get_shared_runtime();
+        const auto old_load = pressure->get_shared_runtime();
+        const std::weak_ptr<const AssemblyRuntime> owner = assembly->get_shared_runtime();
+        const std::weak_ptr<const PartRuntime> part_link = instance->get_part_runtime();
+        const std::weak_ptr<const SurfaceRuntime> face_link = part_link.lock()->get_surfaces("closed").front();
+        {
+            AssemblyRuntime worker(assembly->get_runtime());
+            assembly->clear_runtimes();
+            TORCH_CHECK(owner.expired() && !part_link.expired() && !face_link.expired());
+            TORCH_CHECK(worker.get_instance("instance").get_nodes().size(0) == 4);
+            TORCH_CHECK(old_load->get_potential_energy(coordinates).defined());
+        }
+        TORCH_CHECK(part_link.expired() && face_link.expired());
+        bool expired_part = false;
+        try
+        {
+            (void)instance->get_nodes();
+        }
+        catch (const c10::Error &)
+        {
+            expired_part = true;
+        }
+        TORCH_CHECK(expired_part);
+        bool expired_surface = false;
+        try
+        {
+            (void)old_load->get_potential_energy(coordinates);
+        }
+        catch (const c10::Error &)
+        {
+            expired_surface = true;
+        }
+        TORCH_CHECK(expired_surface);
     }
 
-    /// Verifies standalone element and material calculations after their source models are destroyed.
-    void check_standalone_runtimes()
+    /// Verifies retained element and material calculations after their source models are destroyed.
+    void check_retained_runtimes()
     {
         using namespace torchfea;
         const auto modulus = torch::tensor(10., torch::kDouble).requires_grad_(true);
         const auto nodes = torch::cat({torch::zeros({1, 3}, torch::kDouble), torch::eye(3, torch::kDouble)});
-        std::unique_ptr<C3D4Runtime> runtime;
+        std::shared_ptr<const C3D4Runtime> runtime;
         {
             const auto material = std::make_shared<LinearElasticDefinition>(
                 LinearElasticParameters(modulus, torch::tensor(.25, torch::kDouble)));
             const C3D4Definition element_def({0}, {{0, 1, 2, 3}}, material);
-            const auto element = std::dynamic_pointer_cast<C3D4>(element_def.create_component());
-            TORCH_CHECK(element);
-            element->get_material().set_parameters(material->m_parameters);
-            element->build_runtimes(nodes, 0);
-            runtime = std::make_unique<C3D4Runtime>(std::move(element->get_runtime()));
+            const auto assembly = test::mesh_assembly(
+                test::solid_mesh(nodes, std::make_shared<C3D4Definition>(element_def)));
+            auto &element = dynamic_cast<C3D4 &>(assembly->get_part("part").get_element("block"));
+            element.get_material().set_parameters(material->m_parameters);
+            assembly->build_runtimes();
+            runtime = element.get_shared_runtime();
         }
         TORCH_CHECK(runtime->get_num_elements() == 1 && runtime->get_num_nodes_per_element() == 4);
         const auto displacement = (torch::arange(12, torch::kDouble).sin() * .02).requires_grad_(true);
@@ -676,6 +737,17 @@ namespace
             TORCH_CHECK(assembly);
             assembly->bind_parents();
             const auto *expected = &assembly->get_part("part");
+            bool missing = false;
+            try
+            {
+                (void)assembly->get_runtime();
+            }
+            catch (const std::out_of_range &)
+            {
+                missing = true;
+            }
+            TORCH_CHECK(missing && missing_runtime(*assembly, torch::kCPU) && missing_runtime(*expected, torch::kCPU));
+            assembly->build_runtimes({torch::kCPU, torch::Device("cpu:0")});
             const auto initial_revision = assembly->get_runtime().get_revision();
             TORCH_CHECK(initial_revision == 0);
             assembly->build_runtimes();
@@ -722,10 +794,11 @@ namespace
             torchfea::FEAController controller(std::move(definition));
             TORCH_CHECK(!controller.has_assembly());
             const auto initial_model = controller.build_assembly().shared_from_this();
-            const auto *expected = &controller.get_part("part");
+            const auto *expected = &controller.get_assembly().get_part("part");
+            controller.get_assembly().build_runtimes();
             auto &runtime = controller.get_assembly().get_runtime();
-            TORCH_CHECK(&controller.get_part("part") == expected);
-            TORCH_CHECK(&std::as_const(controller).get_part("part") == expected);
+            TORCH_CHECK(&controller.get_assembly().get_part("part") == expected);
+            TORCH_CHECK(&std::as_const(controller).get_assembly().get_part("part") == expected);
             TORCH_CHECK(&controller.get_assembly().get_runtime() == &runtime);
             TORCH_CHECK(&std::as_const(controller).get_assembly().get_runtime() == &runtime);
             const auto revision = runtime.get_revision();
@@ -733,7 +806,7 @@ namespace
             const auto &rebuilt = controller.get_assembly().get_runtime();
             TORCH_CHECK(rebuilt.get_revision() == revision + 1);
             TORCH_CHECK(std::as_const(controller).get_assembly().get_definition().m_instances_def.empty());
-            TORCH_CHECK(&controller.get_part("part") == expected);
+            TORCH_CHECK(&controller.get_assembly().get_part("part") == expected);
             controller.get_solver().add_step({"root", {}});
             const auto gc0 = rebuilt.get_initial_gc();
             const auto nodes = torch::ones({1, 3}, torch::kDouble);
@@ -743,8 +816,8 @@ namespace
             const auto &prepared = controller.initialize();
             TORCH_CHECK(&prepared == &controller.get_assembly());
             TORCH_CHECK(&controller.get_assembly() != initial_model.get());
-            TORCH_CHECK(&controller.get_part("part") != expected);
-            TORCH_CHECK(controller.get_part("part").get_parent().lock().get() == &controller.get_assembly());
+            TORCH_CHECK(&controller.get_assembly().get_part("part") != expected);
+            TORCH_CHECK(controller.get_assembly().get_part("part").get_parent().lock().get() == &controller.get_assembly());
             const auto &initialized = prepared.get_runtime();
             TORCH_CHECK(initialized.get_revision() == 0);
             TORCH_CHECK(torch::equal(initialized.get_part("part").m_nodes, nodes));
@@ -805,22 +878,16 @@ namespace
     void check_runtime_devices()
     {
         using namespace torchfea;
-        // A metadata-only material snapshot exercises a second device slot on CPU-only machines.
-        const LinearElasticDefinition slots_def{LinearElasticParameters(torch::tensor(10.), torch::tensor(.25))};
-        const auto material_slots = std::dynamic_pointer_cast<LinearElastic>(slots_def.create_component());
-        TORCH_CHECK(material_slots);
-        material_slots->build_runtimes(torch::kCPU);
-        const auto &cpu_slot = material_slots->get_runtime();
-        material_slots->build_runtimes(torch::kMeta);
-        TORCH_CHECK(&cpu_slot == &material_slots->get_runtime() && cpu_slot.get_device().is_cpu());
-        const auto &meta_slot = material_slots->get_runtime(torch::kMeta);
-        TORCH_CHECK(meta_slot.get_device() == meta_slot.m_E.device() && meta_slot.m_E.is_meta());
-        material_slots->set_parameters(LinearElasticParameters(torch::tensor({20., 30.}), torch::tensor(.25)));
-        material_slots->build_runtimes(torch::kMeta);
-        TORCH_CHECK(material_slots->get_runtime().m_E.numel() == 1);
-        TORCH_CHECK(material_slots->get_runtime(torch::kMeta).m_E.numel() == 2);
-        material_slots->build_runtimes();
-        TORCH_CHECK(material_slots->get_runtime().m_E[1].item<double>() == 30.);
+        const auto slots = test::mesh_assembly(test::material_mesh(std::make_shared<LinearElasticDefinition>(
+            LinearElasticParameters(torch::tensor(10.), torch::tensor(.25)))));
+        auto &block = dynamic_cast<C3D4 &>(slots->get_part("part").get_element("block"));
+        auto &elastic_slots = dynamic_cast<LinearElastic &>(block.get_material());
+        slots->build_runtimes();
+        const auto cpu_slot = elastic_slots.get_shared_runtime();
+        elastic_slots.set_parameters(LinearElasticParameters(torch::tensor({20., 30.}), torch::tensor(.25)));
+        slots->build_runtimes();
+        TORCH_CHECK(cpu_slot->m_E.numel() == 1 && cpu_slot->get_device().is_cpu());
+        TORCH_CHECK(elastic_slots.get_runtime().m_E[1].item<double>() == 30.);
 
         AssemblyDefinition context_def;
         context_def.m_parts_def.try_emplace("part", std::make_shared<torchfea::PartDefinition>(
@@ -863,7 +930,13 @@ namespace
             definition.m_surfaces.emplace("face",
                                           std::vector<std::pair<std::vector<int64_t>, int64_t>>{{{0}, 2}});
             definition.m_node_sets["origin"] = {0};
-            FEAController controller(make_instance_definition(definition));
+            auto inputs = make_instance_definition(definition);
+            inputs.m_reference_points_def.emplace("point", std::make_shared<ReferencePointDefinition>(
+                ReferencePointParameters(nodes[0])));
+            inputs.m_loads_def.emplace("load", std::make_shared<PressureDefinition>("first", "face"));
+            inputs.m_boundaries_def.emplace("fixed", std::make_shared<BoundaryConditionDefinition>(
+                "first", "origin", std::vector<int64_t>{0}));
+            FEAController controller(std::move(inputs));
             auto *part = &controller.build_assembly().get_part("part");
             auto *material =
                 &dynamic_cast<LinearElastic &>(dynamic_cast<C3D4 &>(part->get_element("tet")).get_material());
@@ -879,6 +952,9 @@ namespace
             const PressureParameters target(pressure);
             TORCH_CHECK(placement.m_translation.device().is_cpu() && placement.m_rotation.device().is_cpu());
             TORCH_CHECK(point.m_node.device().is_cpu() && target.m_pressure.device().is_cpu());
+            auto *const load = &dynamic_cast<Pressure &>(controller.get_assembly().get_load("load"));
+            load->set_parameters(target);
+            controller.get_assembly().build_runtimes({requested, torch::kCPU});
             const auto &runtime = controller.get_assembly().get_runtime(requested);
             const auto device = runtime.get_device();
             const auto snapshot = runtime.get_instance("first").get_part_runtime();
@@ -906,41 +982,30 @@ namespace
             const auto &surface = *snapshot->m_surfaces_runtime.at("face").front();
             TORCH_CHECK(surface.get_device() == device && surface.m_nodes.device() == device && surface.m_shape.device() == device);
             TORCH_CHECK(surface.m_weights.device() == device && surface.m_indices.device() == device);
-            const PressureDefinition load_def("first", "face");
-            const auto load = std::dynamic_pointer_cast<Pressure>(load_def.create_component(target));
-            TORCH_CHECK(load);
-            // Direct creation must resolve aliases exactly like assembly construction and lookup.
-            const auto lightweight = load->create_runtime(requested);
-            TORCH_CHECK(lightweight->get_device() == device && &load->get_runtime(device) == lightweight.get());
-            TORCH_CHECK(load->get_shared_runtime(requested) == lightweight);
-            const auto reference = ReferencePointDefinition(point).create_component();
-            const auto point_runtime = reference->build_runtimes(requested);
-            TORCH_CHECK(point_runtime == reference->get_shared_runtime(device));
-            const auto boundary = BoundaryConditionDefinition("first", "origin", {0}).create_component();
-            const auto fixed = boundary->create_runtime(requested);
-            TORCH_CHECK(fixed->get_device() == device && &boundary->get_runtime(device) == fixed.get());
-            fixed->build_dofs(runtime);
+            TORCH_CHECK(load->get_shared_runtime(requested).get() == &runtime.get_load("load"));
+            const auto &reference = controller.get_assembly().get_reference_point("point");
+            TORCH_CHECK(reference.get_shared_runtime(requested).get() == &runtime.get_reference_point("point"));
+            const auto *fixed = &runtime.get_boundary("fixed");
+            TORCH_CHECK(fixed->get_device() == device &&
+                        &controller.get_assembly().get_boundary("fixed").get_runtime(requested) == fixed);
             TORCH_CHECK(fixed->get_output_dofs().device().is_cpu());
             auto mask = torch::ones({static_cast<int64_t>(runtime.get_num_rgc_dofs())}, torch::kBool);
-            fixed->set_required_DoFs(runtime, mask);
+            fixed->set_required_DoFs(mask);
             TORCH_CHECK(!mask[0].item<bool>() && mask.slice(0, 1).all().item<bool>());
-            load->build_runtimes(runtime);
             TORCH_CHECK(load->get_parameters().m_pressure.device().is_cpu());
-            TORCH_CHECK(load->get_runtime(device).get_device() == device && load->get_runtime(device).m_pressure.device() == device);
+            TORCH_CHECK(load->get_runtime(device).get_device() == device &&
+                        load->get_runtime(device).get_parameter_values().device() == device);
             if (requested.is_cuda())
             {
                 auto &cpu_context = controller.get_assembly().get_runtime(torch::kCPU);
-                load->build_runtimes(cpu_context);
-                load->set_parameters(PressureParameters(pressure * 2.));
-                load->build_runtimes(runtime);
-                TORCH_CHECK(torch::allclose(load->get_runtime().m_pressure, pressure.cpu()));
-                TORCH_CHECK(torch::allclose(load->get_runtime(device).m_pressure, pressure * 2.));
+                load->get_runtime(device).set_work_condition(PressureParameters(pressure * 2.));
+                TORCH_CHECK(torch::allclose(load->get_runtime().get_parameter_values()[0], pressure.cpu()));
+                TORCH_CHECK(torch::allclose(load->get_runtime(device).get_parameter_values()[0], pressure * 2.));
                 TORCH_CHECK(load->get_runtime().get_surfaces() == cpu_context.get_instance("first")
                                                                      .get_part_runtime()
                                                                      ->get_surfaces("face"));
                 TORCH_CHECK(load->get_runtime(device).get_surfaces() == snapshot->get_surfaces("face"));
-                load->set_parameters(target);
-                load->build_runtimes(runtime);
+                load->get_runtime(device).set_work_condition(target);
             }
             const auto energy =
                 load->get_runtime(device).get_potential_energy(runtime.gc_to_rgc(runtime.get_initial_gc()));
@@ -1007,6 +1072,7 @@ namespace
         torchfea::FEAController controller(make_instance_definition(mesh));
         auto *part = &controller.build_assembly().get_part("part");
         auto &material = dynamic_cast<torchfea::C3D4 &>(part->get_element("tet")).get_material();
+        controller.get_assembly().build_runtimes();
         auto *const runtime = &controller.get_assembly().get_runtime();
         const auto &first = runtime->get_instance("first");
         const auto &second = runtime->get_instance("second");
@@ -1046,19 +1112,19 @@ namespace
         other_part.set_parameters(part->get_parameters());
         dynamic_cast<torchfea::C3D4 &>(other_part.get_element("tet")).get_material().set_parameters(
             dynamic_cast<const torchfea::LinearElastic &>(material).get_parameters());
+        other_controller.get_assembly().build_runtimes();
         auto *const other = &other_controller.get_assembly().get_runtime();
         TORCH_CHECK(runtime->get_instance("first").get_part_runtime() == reference_snapshot);
         TORCH_CHECK(other->get_instance("first").get_part_runtime() != reference_snapshot);
         TORCH_CHECK(torch::allclose(runtime->assemble_rgc_force(coordinates), system.m_force));
         TORCH_CHECK(!torch::allclose(other->assemble_rgc_force(coordinates), system.m_force));
-        const auto standalone = part->build_runtimes();
         const auto offset = runtime->get_rgc_slice("second").first;
         const auto placement = controller.get_assembly().get_instance("second").get_shared_runtime();
         TORCH_CHECK(static_cast<uint64_t>(offset) == first.get_num_rgc_dofs() &&
                     placement->get_rgc_slice().first == offset);
-        TORCH_CHECK(standalone != reference_snapshot && standalone == part->get_shared_runtime());
-        TORCH_CHECK(placement->get_part_runtime() == reference_snapshot);
         controller.get_assembly().build_runtimes();
+        TORCH_CHECK(reference_snapshot != part->get_shared_runtime());
+        TORCH_CHECK(placement->get_part_runtime() == reference_snapshot);
         const auto &rebuilt = controller.get_assembly().get_runtime();
         TORCH_CHECK(torch::allclose(rebuilt.assemble_rgc_force(coordinates),
                                     other->assemble_rgc_force(coordinates)));
@@ -1095,7 +1161,7 @@ int main()
     check_parameter_isolation();
     check_parameter_gradients();
     check_runtime_parameter_copies();
-    check_standalone_runtimes();
+    check_retained_runtimes();
     check_assembly_lifetime();
     check_runtime_devices();
     check_instance_runtimes();

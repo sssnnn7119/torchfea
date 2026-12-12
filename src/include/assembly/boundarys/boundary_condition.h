@@ -34,19 +34,19 @@ namespace torchfea
     {
         using Model = BoundaryCondition; ///< Model created by this definition.
 
+        std::string m_instance_name; ///< Target instance.
+        std::string m_node_set_name; ///< Target node set.
+        std::vector<int64_t> m_components; ///< Zero-based Cartesian component numbers.
         BoundaryConditionParameters m_parameters; ///< Initial component inputs.
-        std::string m_instance;             ///< Target instance.
-        std::string m_set;                  ///< Target node set.
-        std::vector<int64_t> m_components;  ///< Zero-based Cartesian component numbers.
 
         /// Selects node-set displacement components fixed at zero.
         ///
-        /// @param[in] p_instance Name of target instance.
-        /// @param[in] p_set Name of local node set.
+        /// @param[in] p_instance_name Name of target instance.
+        /// @param[in] p_node_set_name Name of local node set.
         /// @param[in] p_components Cartesian components to eliminate.
-        BoundaryConditionDefinition(std::string p_instance, std::string p_set,
+        BoundaryConditionDefinition(std::string p_instance_name, std::string p_node_set_name,
                                     std::vector<int64_t> p_components = {0, 1, 2})
-            : m_instance(std::move(p_instance)), m_set(std::move(p_set)),
+            : m_instance_name(std::move(p_instance_name)), m_node_set_name(std::move(p_node_set_name)),
               m_components(std::move(p_components))
         {
         }
@@ -63,6 +63,9 @@ namespace torchfea
     public:
         using Model = BoundaryCondition; ///< Model preparing this snapshot.
 
+    private:
+        std::shared_ptr<const BoundaryConditionDefinition> m_boundary_def; ///< Immutable targets for numbering.
+
         /// Retains the prescribed target and components for numbering.
         ///
         /// @param[in] p_device Calculation device for the unnumbered snapshot.
@@ -75,12 +78,9 @@ namespace torchfea
         }
 
         /// Expands the prescribed components into full-coordinate indices for the fixed mask.
-        ///
-        /// @param[in] p_runtime Assembly with all full-coordinate ranges assigned.
-        void build_dofs(const AssemblyRuntime &p_runtime) override;
+        void build_dofs() override;
 
-    private:
-        std::shared_ptr<const BoundaryConditionDefinition> m_boundary_def; ///< Immutable targets for numbering.
+        friend class BoundaryCondition;
     };
 
     /// Node-set boundary inputs preparing independent prescribed-coordinate calculations.
@@ -132,17 +132,6 @@ namespace torchfea
         /// Releases the prepared snapshots of this model.
         void clear_runtimes() override { this->m_runtimes.clear(); }
 
-        /// Registers the nodal boundary runtime before resolving its node set.
-        ///
-        /// @param[in] p_device Calculation device for the unnumbered snapshot.
-        /// @return Snapshot shared with the assembly.
-        std::shared_ptr<BoundaryRuntime> create_runtime(torch::Device p_device) override
-        {
-            const auto runtime = std::make_shared<Runtime>(p_device, this->m_definiition);
-            this->m_runtimes.insert_or_assign(runtime->get_device(), runtime);
-            return runtime;
-        }
-
     private:
         std::shared_ptr<const BoundaryConditionDefinition> m_definiition; ///< Retained topology.
         BoundaryConditionParameters m_parameters; ///< Independent working inputs.
@@ -154,6 +143,17 @@ namespace torchfea
         explicit BoundaryCondition(std::shared_ptr<const BoundaryConditionDefinition> p_definition)
             : m_definiition(std::move(p_definition)),
               m_parameters(this->m_definiition->m_parameters.detached()) {}
+
+        /// Registers the nodal boundary runtime before resolving its node set.
+        ///
+        /// @param[in] p_device Calculation device for the unnumbered snapshot.
+        /// @return Snapshot shared with the assembly.
+        std::shared_ptr<BoundaryRuntime> create_runtime(torch::Device p_device) override
+        {
+            const auto runtime = std::shared_ptr<Runtime>(new Runtime(p_device, this->m_definiition));
+            this->m_runtimes.insert_or_assign(runtime->get_device(), runtime);
+            return runtime;
+        }
 
         friend struct BoundaryConditionDefinition;
     };

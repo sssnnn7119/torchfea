@@ -36,23 +36,6 @@ namespace
 
         uint64_t get_num_rgc_dofs() const override { return this->m_count; }
 
-        void build_dofs(const AssemblyRuntime &p_runtime) override
-        {
-            const auto &point = p_runtime.get_reference_point("point");
-            TORCH_CHECK(!point.m_node.defined());
-            const auto [start, end] = this->get_rgc_slice();
-            TORCH_CHECK(start == 6 && end == 7);
-            this->m_input_dofs = torch::arange(start, end, torch::kLong);
-            this->m_output_dofs = torch::tensor({point.get_rgc_slice().first}, torch::kLong);
-        }
-
-        void prepare_geometry(const AssemblyRuntime &p_runtime) override
-        {
-            TORCH_CHECK(p_runtime.get_reference_point("point").m_node.defined());
-            TORCH_CHECK(p_runtime.get_num_rgc_dofs() == 7 && p_runtime.get_num_gc_dofs() == 1);
-            this->m_indices = torch::stack({this->m_input_dofs, this->m_input_dofs});
-        }
-
         void modify_RGC(torch::Tensor &p_rgc) const override
         {
             p_rgc.index_copy_(0, this->m_output_dofs, 2 * p_rgc.index_select(0, this->m_input_dofs));
@@ -74,6 +57,25 @@ namespace
     private:
         uint64_t m_count;
         torch::Tensor m_indices;
+
+        void build_dofs() override
+        {
+            const auto assembly = this->get_assembly_runtime();
+            const auto &point = assembly->get_reference_point("point");
+            TORCH_CHECK(!point.m_node.defined());
+            const auto [start, end] = this->get_rgc_slice();
+            TORCH_CHECK(start == 6 && end == 7);
+            this->m_input_dofs = torch::arange(start, end, torch::kLong);
+            this->m_output_dofs = torch::tensor({point.get_rgc_slice().first}, torch::kLong);
+        }
+
+        void initialize() override
+        {
+            const auto assembly = this->get_assembly_runtime();
+            TORCH_CHECK(assembly->get_reference_point("point").m_node.defined());
+            TORCH_CHECK(assembly->get_num_rgc_dofs() == 7 && assembly->get_num_gc_dofs() == 1);
+            this->m_indices = torch::stack({this->m_input_dofs, this->m_input_dofs});
+        }
     };
 
     class Driver final : public BaseConstraint
@@ -88,6 +90,10 @@ namespace
         const BaseConstraintRuntime &get_runtime(torch::Device) const override { return *this->m_runtime; }
         void clear_runtimes() override { this->m_runtime.reset(); }
 
+    private:
+        DriverDefinition m_definition;
+        std::shared_ptr<DriverRuntime> m_runtime;
+
         std::shared_ptr<BaseConstraintRuntime> create_runtime(torch::Device p_device) override
         {
             TORCH_CHECK(!this->get_parent().expired());
@@ -95,10 +101,6 @@ namespace
             TORCH_CHECK(this->m_runtime->get_rgc_slice() == std::make_pair(int64_t{0}, int64_t{0}));
             return this->m_runtime;
         }
-
-    private:
-        DriverDefinition m_definition;
-        std::shared_ptr<DriverRuntime> m_runtime;
     };
 
     std::shared_ptr<BaseConstraint> DriverDefinition::create_component() const
@@ -243,7 +245,7 @@ int main()
     def.m_constraints_def.emplace("rigid", std::make_shared<CoupleDefinition>("ins", "tip", "rp"));
     def.m_loads_def.emplace("p", std::make_shared<PressureDefinition>("ins", "face"));
     FEAController controller(std::move(def));
-    auto *const runtime = &controller.build_assembly().get_runtime();
+    auto *const runtime = &controller.initialize().get_runtime();
     runtime->apply(nullptr, {"p", {{"p", std::make_shared<PressureParameters>(torch::tensor(.2))}}}, 1.);
     const auto q = torch::arange(1, 13, torch::kDouble) * .01;
     const auto d = torch::arange(12, torch::kDouble).cos();

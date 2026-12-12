@@ -14,29 +14,29 @@ namespace torchfea
         return std::shared_ptr<SpringRpRp>(new SpringRpRp(std::move(definition)));
     }
 
-    void SpringRpRpRuntime::set_required_DoFs(const AssemblyRuntime &p_runtime, torch::Tensor &p_mask) const
+    void SpringRpRpRuntime::set_required_DoFs(torch::Tensor &p_mask) const
     {
+        const auto assembly = this->get_assembly_runtime();
         const auto &def = *this->m_load_def;
         for (const auto *name : {&def.m_rp_name1, &def.m_rp_name2})
         {
-            const auto [start, end] = p_runtime.get_reference_point(*name).get_rgc_slice();
+            const auto [start, end] = assembly->get_reference_point(*name).get_rgc_slice();
             p_mask.slice(0, start, end - 3).fill_(true);
         }
     }
 
-    void SpringRpRpRuntime::prepare_geometry(const AssemblyRuntime &p_runtime)
+    void SpringRpRpRuntime::initialize()
     {
+        const auto assembly = this->get_assembly_runtime();
         const auto parameters = std::move(this->m_parameters);
-        const auto &name = this->m_load_def->m_rp_name1;
-        this->m_reference = p_runtime.get_reference_point(name).get_node();
+        const auto &first = assembly->get_reference_point(this->m_load_def->m_rp_name1);
+        const auto &second = assembly->get_reference_point(this->m_load_def->m_rp_name2);
+        this->m_reference = second.get_node() - first.get_node();
         const auto xyz = torch::arange(3, torch::TensorOptions().device(this->m_device).dtype(torch::kLong));
-        this->m_indices = xyz + p_runtime.get_rgc_slice(name).first;
-        const auto &second = this->m_load_def->m_rp_name2;
-        this->m_reference = p_runtime.get_reference_point(second).get_node() - this->m_reference;
-        this->m_indices = torch::cat({this->m_indices, xyz + p_runtime.get_rgc_slice(second).first});
-        const auto size = this->m_indices.numel();
+        this->m_force_indices = torch::cat({xyz + first.get_rgc_slice().first, xyz + second.get_rgc_slice().first});
+        const auto size = this->m_force_indices.numel();
         this->m_tangent_indices =
-            torch::stack({this->m_indices.repeat_interleave(size), this->m_indices.repeat({size})});
+            torch::stack({this->m_force_indices.repeat_interleave(size), this->m_force_indices.repeat({size})});
         if (parameters.m_k.defined())
         {
             this->set_work_condition(parameters);
@@ -45,24 +45,26 @@ namespace torchfea
 
     void SpringRpRpRuntime::set_work_condition(const LoadParameters &p_parameters)
     {
-        const auto &values = dynamic_cast<const SpringRpRpParameters &>(p_parameters);
+        const auto *parameters = dynamic_cast<const SpringRpRpParameters *>(&p_parameters);
+        TORCH_CHECK(parameters, "Expected SpringRpRpParameters.");
         const auto initial = this->m_reference.norm().reshape({1});
         auto length = initial;
-        if (values.m_rest_length.defined())
+        if (parameters->m_rest_length.defined())
         {
-            const auto supplied = this->_field(values.m_rest_length, 1);
+            const auto supplied = this->_field(parameters->m_rest_length, 1);
             length = torch::where(supplied < 0., initial, supplied);
         }
-        this->m_parameter_values = torch::cat({this->_field(values.m_k, 1), length});
+        this->m_parameter_values = torch::cat({this->_field(parameters->m_k, 1), length});
     }
 
     std::shared_ptr<const LoadParameters> SpringRpRpRuntime::interpolate_parameters(const LoadParameters *,
                                                                                     const LoadParameters &p_target,
                                                                                     const double) const
     {
-        const auto &target = dynamic_cast<const SpringRpRpParameters &>(p_target);
+        const auto *target = dynamic_cast<const SpringRpRpParameters *>(&p_target);
+        TORCH_CHECK(target, "Expected SpringRpRpParameters.");
         // Passive interactions are fully active throughout each step, as in Python BaseLoad.
-        return std::make_shared<SpringRpRpParameters>(target);
+        return std::make_shared<SpringRpRpParameters>(*target);
     }
 
     torch::Tensor SpringRpRpRuntime::get_potential_energy(const torch::Tensor &p_rgc) const
@@ -83,7 +85,7 @@ namespace torchfea
 
     torch::Tensor SpringRpRpRuntime::_separation(const torch::Tensor &p_rgc) const
     {
-        const auto u = p_rgc.index_select(0, this->m_indices);
+        const auto u = p_rgc.index_select(0, this->m_force_indices);
         return this->m_reference + u.slice(0, 3) - u.slice(0, 0, 3);
     }
 
@@ -94,14 +96,14 @@ namespace torchfea
         const auto length = d.norm();
         if (length.item<double>() < 1e-16)
         {
-            return {{this->m_indices, p_rgc.new_zeros({this->m_indices.numel()}) + values.sum() * 0.},
-                    this->m_indices.new_empty({2, 0}),
+            return {{this->m_force_indices, p_rgc.new_zeros({this->m_force_indices.numel()}) + values.sum() * 0.},
+                    this->m_force_indices.new_empty({2, 0}),
                     p_rgc.new_empty({0})};
         }
         const auto n = d / length;
         const auto extension = length - values[-1];
         const auto f = values[0] * extension * n;
-        const ForceContribution force{this->m_indices, torch::cat({f, -f})};
+        const ForceContribution force{this->m_force_indices, torch::cat({f, -f})};
         if (!p_tangent)
         {
             return {force, {}, {}};
@@ -119,17 +121,17 @@ namespace torchfea
         this->m_parameters = parameters->clone();
     }
 
-    SpringRpRpRuntime &SpringRpRp::get_runtime(torch::Device p_device)
+    SpringRpRpRuntime &SpringRpRp::get_runtime(const torch::Device p_device)
     {
         return *this->m_runtimes.at(resolve_device(p_device));
     }
 
-    const SpringRpRpRuntime &SpringRpRp::get_runtime(torch::Device p_device) const
+    const SpringRpRpRuntime &SpringRpRp::get_runtime(const torch::Device p_device) const
     {
         return *this->m_runtimes.at(resolve_device(p_device));
     }
 
-    std::shared_ptr<const SpringRpRpRuntime> SpringRpRp::get_shared_runtime(torch::Device p_device) const
+    std::shared_ptr<const SpringRpRpRuntime> SpringRpRp::get_shared_runtime(const torch::Device p_device) const
     {
         return this->m_runtimes.at(resolve_device(p_device));
     }
