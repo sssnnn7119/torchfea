@@ -1,0 +1,25 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "TorchFEA: Select Python for CMake",
+            "type": "process",
+            "command": "${config:cmake.cmakePath}",
+            "args": [
+                "-DTORCHFEA_PYTHON_CACHE:FILEPATH=${workspaceFolder}/build/vscode-python.cmake",
+                "-DTORCHFEA_SELECTED_PYTHON:STRING=${command:python.interpreterPath}",
+                "-P",
+                "${workspaceFolder}/.vscode/select_python.cmake"
+            ],
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "problemMatcher": [],
+            "presentation": {
+                "reveal": "always",
+                "panel": "dedicated",
+                "clear": true
+            }
+        }
+    ]
+}

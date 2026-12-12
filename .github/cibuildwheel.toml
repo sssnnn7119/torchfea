@@ -1,0 +1,22 @@
+[tool.cibuildwheel]
+build = ["cp312-*"]
+skip = ["*-musllinux*", "*-win32", "*-manylinux_i686"]
+build-frontend = { name = "build", args = ["--no-isolation"] }
+environment = { PIP_EXTRA_INDEX_URL = "https://download.pytorch.org/whl/cpu", CMAKE_GENERATOR = "Ninja", CMAKE_BUILD_PARALLEL_LEVEL = "2" }
+test-command = [
+    'python -I "{project}/tests/python/test_pardiso.py"',
+    'python -c "from pathlib import Path; import torchfea as fe; assert Path(fe.load_library()._name).resolve().parent == Path(fe.__file__).resolve().parent; assert fe.StaticOptions().maximum_iteration > 0"',
+    'python -I "{project}/tests/python/test_bindings.py"',
+]
+
+[tool.cibuildwheel.linux]
+manylinux-x86_64-image = "manylinux_2_28"
+manylinux-aarch64-image = "manylinux_2_28"
+repair-wheel-command = "auditwheel repair --exclude 'libtorch*.so*' --exclude 'libc10.so*' --wheel-dir {dest_dir} {wheel}"
+
+[tool.cibuildwheel.macos]
+environment = { PIP_EXTRA_INDEX_URL = "https://download.pytorch.org/whl/cpu", CMAKE_GENERATOR = "Ninja", CMAKE_BUILD_PARALLEL_LEVEL = "2", MACOSX_DEPLOYMENT_TARGET = "15.0" }
+repair-wheel-command = "delocate-wheel --exclude libtorch --exclude libc10 --require-archs {delocate_archs} --wheel-dir {dest_dir} {wheel}"
+
+[tool.cibuildwheel.windows]
+repair-wheel-command = 'delvewheel repair --exclude "torch.dll;torch_cpu.dll;c10.dll;torch_python.dll" --wheel-dir {dest_dir} {wheel}'

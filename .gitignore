@@ -5,19 +5,26 @@ __pycache__/
 
 # C extensions
 *.so
+*.so.*
+*.dylib
+*.dll
+*.pyd
 *.npz
+.old/
 # paper
 latex/*.*
 
 # Distribution / packaging
 .Python
 build/
+/CMakeUserPresets.json
 develop-eggs/
 dist/
 downloads/
 eggs/
 .eggs/
 lib/
+!/thirdparty/libzip/lib/
 lib64/
 parts/
 sdist/

@@ -1,0 +1,155 @@
+#pragma once
+
+#include "part/elements/dimension3/element_3d.h"
+
+#include <array>
+#include <cstdint>
+#include <span>
+#include <unordered_map>
+
+namespace torchfea
+{
+    class C3D20;
+
+    /// Continuous inputs of C3D20, currently empty.
+    struct C3D20Parameters final : Element3DParameters
+    {
+        using Model = C3D20; ///< Model accepting these inputs.
+
+        /// Creates an empty record for a working parameter copy.
+        ///
+        /// @return Independent working parameters.
+        C3D20Parameters clone() const { return *this; }
+
+        /// Creates an empty record for model initialization.
+        ///
+        /// @return Independent initial parameters.
+        C3D20Parameters detached() const { return *this; }
+    };
+
+    /// Connectivity and material inputs for a C3D20 solid block.
+    struct C3D20Definition final : Element3DDefinition, std::enable_shared_from_this<C3D20Definition>
+    {
+        using Model = C3D20; ///< Model created by this definition.
+
+        C3D20Parameters m_parameters; ///< Initial C3D20 inputs.
+
+        using Element3DDefinition::Element3DDefinition;
+
+        /// Creates the C3D20 solid block model and initializes its working parameters from the definition.
+        ///
+        /// @return Model retaining this definition or a copy of a standalone definition.
+        std::shared_ptr<BaseElement> create_component() const override;
+    };
+
+    /// Prepared integration data for C3D20.
+    class C3D20Runtime final : public Element3DRuntime
+    {
+    public:
+        using Model = C3D20; ///< Model preparing this snapshot.
+
+        using Element3DRuntime::Element3DRuntime;
+
+        friend class C3D20;
+    };
+
+    /// Isoparametric 20-node solid with the TorchFEA reference quadrature.
+    class C3D20 final : public Element3D
+    {
+    public:
+        using Model = C3D20; ///< Concrete model.
+        using Definition = C3D20Definition; ///< Persistent inputs.
+        using Parameters = C3D20Parameters; ///< Working inputs.
+        using Runtime = C3D20Runtime; ///< Prepared snapshot.
+
+        static constexpr int64_t m_num_nodes_per_elem = 20;  ///< Fixed nodes per solid element.
+        static constexpr int64_t m_num_gaussian = 27;        ///< Fixed natural integration points.
+        static constexpr int64_t m_num_surfaces = 6;         ///< Fixed number of Abaqus element faces.
+
+        /// Element-local node indices on each face in Abaqus order.
+        static const std::array<std::span<const int64_t>, m_num_surfaces> m_surface_nodes;
+
+        /// Reads this block's element labels, connectivity and assigned material definition.
+        ///
+        /// @return Borrowed persistent inputs retained by the model.
+        const Definition &get_definition() const override { return *this->m_definiition; }
+
+        /// Returns the empty parameter record used by this C3D20 solid block.
+        ///
+        /// @return A separate parameter record with no continuous fields.
+        Parameters get_parameters() const { return this->m_parameters.clone(); }
+
+        /// Accepts the empty input record for this C3D20 solid block without changing its topology.
+        ///
+        /// @param[in] p_parameters Empty parameter record for this component type.
+        /// @throws c10::Error If the record does not match this model's Parameters type.
+        void set_parameters(const ComponentParameters &p_parameters) override;
+
+        /// Accesses the existing C3D20 solid block runtime for updates on the requested device.
+        ///
+        /// @param[in] p_device Prepared calculation device.
+        /// @return Mutable runtime borrowed until the device slot is cleared or replaced.
+        /// @throws std::out_of_range If this device has no prepared runtime.
+        Runtime &get_runtime(torch::Device p_device = torch::kCPU) override;
+
+        /// Reads the prepared C3D20 solid block for the requested device without rebuilding it.
+        ///
+        /// @param[in] p_device Prepared calculation device.
+        /// @return Read-only runtime borrowed until the device slot is cleared or replaced.
+        /// @throws std::out_of_range If this device has no prepared runtime.
+        const Runtime &get_runtime(torch::Device p_device = torch::kCPU) const override;
+
+        /// Keeps this device's C3D20 solid block runtime alive across later rebuilds.
+        ///
+        /// @param[in] p_device Prepared calculation device.
+        /// @return Shared snapshot retained across subsequent builds.
+        /// @throws std::out_of_range If this device has no prepared runtime.
+        std::shared_ptr<const Runtime> get_shared_runtime(torch::Device p_device = torch::kCPU) const;
+
+        /// Releases the solid and its material snapshots.
+        void clear_runtimes() override
+        {
+            this->m_runtimes.clear();
+            this->get_material().clear_runtimes();
+        }
+
+        /// Provides this solid type's original Abaqus face node ordering.
+        ///
+        /// @return Read-only local face-node views with static storage, including any midside nodes.
+        std::span<const std::span<const int64_t>> get_surface_nodes() const override
+        {
+            return m_surface_nodes;
+        }
+
+        /// Provides the natural-coordinate integration rule for this solid type.
+        ///
+        /// @return Read-only natural shape derivatives [q,node,3] and weights [q].
+        const SolidQuadrature &quadrature() const override;
+
+    private:
+        std::shared_ptr<const C3D20Definition> m_definiition; ///< Retained topology.
+        C3D20Parameters m_parameters; ///< Independent working inputs.
+        std::unordered_map<torch::Device, std::shared_ptr<C3D20Runtime>> m_runtimes; ///< Snapshots by device.
+
+        /// Retains the C3D20 solid block definition and initializes its working inputs.
+        ///
+        /// @param[in] p_definition Topology and initial inputs retained by this model.
+        explicit C3D20(std::shared_ptr<const C3D20Definition> p_definition)
+            : Element3D(*p_definition), m_definiition(std::move(p_definition)),
+              m_parameters(this->m_definiition->m_parameters.detached()) {}
+
+        /// Registers the solid connectivity before computing material and integration data.
+        ///
+        /// @param[in] p_nodes Reference coordinates selecting the device.
+        /// @return Lightweight block shared with the part runtime.
+        std::shared_ptr<BaseElementRuntime> create_runtime(const torch::Tensor &p_nodes) override
+        {
+            const auto runtime = std::shared_ptr<Runtime>(new Runtime(
+                this->m_definiition, p_nodes, this->quadrature(), this->_create_material_runtime(p_nodes.device())));
+            this->m_runtimes.insert_or_assign(runtime->get_device(), runtime);
+            return runtime;
+        }
+
+        friend struct C3D20Definition;
+    };
+}  // namespace torchfea
