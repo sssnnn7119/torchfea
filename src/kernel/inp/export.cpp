@@ -2,7 +2,17 @@
 
 #include "assembly/boundarys/boundary_condition_rp.h"
 #include "assembly/constraints/couple.h"
+#include "assembly/loads/body_force.h"
+#include "assembly/loads/concentrate_force.h"
+#include "assembly/loads/moment.h"
 #include "assembly/loads/pressure.h"
+#include "assembly/loads/contact.h"
+#include "assembly/loads/contact_self.h"
+#include "assembly/loads/penalty_dof.h"
+#include "assembly/loads/single_dof_joint.h"
+#include "assembly/loads/spherical_joint.h"
+#include "assembly/loads/spring_rp_point.h"
+#include "assembly/loads/spring_rp_rp.h"
 #include "inp/parse.h"
 #include "part/elements/dimension3/c3d10.h"
 #include "part/elements/dimension3/c3d15.h"
@@ -124,10 +134,13 @@ namespace torchfea::inp
             /// @param[in] p_nlgeom Geometric nonlinearity flag for exported steps.
             /// @param[in] p_defaults Exported continuation settings.
             /// @param[in] p_maximum_increments Accepted increment limit for exported steps.
+            /// @param[in] p_native_interactions Permit replacing penalty joints with ideal connectors.
             ControllerToInp(const FEAController &p_controller, const torchfea::Assembly &p_assembly, const bool p_nlgeom,
-                            const StaticOptions p_defaults, const int64_t p_maximum_increments)
+                            const StaticOptions p_defaults, const int64_t p_maximum_increments,
+                            const bool p_native_interactions)
                 : m_controller(p_controller), m_assembly(p_assembly), m_assembly_def(p_assembly.get_definition()),
-                  m_nlgeom(p_nlgeom), m_maximum_increments(p_maximum_increments), m_defaults(p_defaults)
+                  m_nlgeom(p_nlgeom), m_maximum_increments(p_maximum_increments), m_defaults(p_defaults),
+                  m_native_interactions(p_native_interactions)
             {
             }
 
@@ -148,6 +161,24 @@ namespace torchfea::inp
                     this->m_records.m_records.push_back(std::move(material));
                 }
                 this->_assembly();
+                for (const auto &notice : this->m_notices)
+                {
+                    this->m_records.emplace<RawRecord>("", "** " + notice + "\n");
+                }
+                if (!this->m_contact_pairs.empty())
+                {
+                    const auto property = this->_new_name("CONTACT_PROPERTY");
+                    this->m_records.emplace<SurfaceInteraction>(property);
+                    this->m_records.emplace<SurfaceBehavior>();
+                    this->m_records.emplace<GeneralContact>();
+                    auto &pairs = this->m_records.emplace<ContactInclusions>();
+                    auto &properties = this->m_records.emplace<ContactPropertyAssignment>();
+                    for (const auto &[first, second] : this->m_contact_pairs)
+                    {
+                        pairs.m_pairs.push_back({first, second});
+                        properties.m_assignments.push_back({first, second, property});
+                    }
+                }
                 this->_steps();
                 return std::move(this->m_records);
             }
@@ -159,6 +190,13 @@ namespace torchfea::inp
             const bool m_nlgeom;                     ///< Exported geometric nonlinearity flag.
             const int64_t m_maximum_increments;      ///< Exported accepted increment limit.
             const StaticOptions m_defaults;          ///< Explicit fallback continuation controls.
+            const bool m_native_interactions; ///< Explicit opt-in for ideal Abaqus connectors.
+            int64_t m_link_id = 0; ///< Last assembly-level connector or spring element label.
+            std::map<std::string, int64_t> m_node_counts; ///< Node count of each exported part.
+            std::set<std::pair<std::string, int64_t>> m_coupled_nodes; ///< Dependent instance rows.
+            std::map<std::string, std::pair<std::string, int64_t>> m_penalties; ///< CLOAD targets by penalty.
+            std::set<std::pair<std::string, std::string>> m_contact_pairs; ///< Unordered surface pairs.
+            std::set<std::string> m_notices; ///< Conversion notes included once per job.
             RecordList m_records;                    ///< Owned document under construction.
             int64_t m_name_count = 0;  ///< Counter for generated material, section and coupling names.
             std::map<std::tuple<std::string, double, double>, std::string>
@@ -223,6 +261,19 @@ namespace torchfea::inp
                 auto &part = this->m_records.emplace<Part>(p_name);
                 const PartRuntime geometry(p_part);
                 const auto nodes = numeric(geometry.m_nodes);
+                this->m_node_counts.emplace(p_name, nodes.size(0));
+                for (const auto &[name, constraint] : this->m_assembly_def.m_constraints_def)
+                {
+                    const auto *couple = dynamic_cast<const CoupleDefinition *>(constraint.get());
+                    if (couple && this->m_assembly_def.m_instances_def.at(couple->m_instance)->m_part_name == p_name)
+                    {
+                        for (const auto row : geometry.m_node_sets.at(couple->m_set))
+                        {
+                            TORCH_CHECK(this->m_coupled_nodes.emplace(couple->m_instance, row).second,
+                                        "Multiple kinematic couplings share a dependent node: ", name);
+                        }
+                    }
+                }
                 const auto &definition = p_part.get_definition();
                 part.m_content.emplace<Nodes>(torch::arange(1, nodes.size(0) + 1, torch::kLong), nodes);
                 for (const auto &[name, rows] : geometry.m_node_sets)
@@ -317,6 +368,252 @@ namespace torchfea::inp
                 }
             }
 
+            /// @param[in] p_name Registered interaction.
+            /// @param[in] p_step Solver step containing the absolute inputs.
+            /// @return Concrete targets of this interaction for one step.
+            const LoadParameters &_target(const std::string &p_name, const std::string &p_step) const
+            {
+                const auto &loads = this->m_controller.get_solver().get_step(p_step).m_load_parameters;
+                TORCH_CHECK(loads.contains(p_name) && loads.at(p_name), "Missing parameters for ", p_name,
+                            " in step ", p_step);
+                return *loads.at(p_name);
+            }
+
+            /// @param[in] p_instance Placed part.
+            /// @param[in] p_name Part surface.
+            /// @return Qualified surface name in the Abaqus assembly.
+            std::string _surface(const std::string &p_instance, const std::string &p_name) const
+            {
+                const auto &part = this->m_assembly_def.m_instances_def.at(p_instance)->m_part_name;
+                TORCH_CHECK(this->m_assembly_def.m_parts_def.at(part)->m_surfaces.contains(p_name),
+                            "Unknown contact surface: ", p_instance, ".", p_name);
+                return p_instance + "." + p_name;
+            }
+
+            /// @param[in,out] p_records Assembly-level element and property records.
+            /// @param[in] p_load Penalty definition selecting one full coordinate.
+            /// @param[in] p_name Registered load name.
+            /// @param[in] p_steps All steps sharing the same scalar spring.
+            void _penalty(RecordList &p_records, const PenaltyDofDefinition &p_load, const std::string &p_name,
+                          const std::vector<std::string> &p_steps)
+            {
+                const auto &name = p_load.m_obj_name;
+                const auto rp = this->m_point_labels.contains(name);
+                TORCH_CHECK(p_load.m_obj_type == "auto" || p_load.m_obj_type == (rp ? "rp" : "instance"),
+                            "Invalid penalty object type for ", name);
+                TORCH_CHECK(p_load.m_s >= 0 && (!rp || p_load.m_s < 6), "Penalty coordinate out of range: ", name);
+                const auto node = rp ? this->m_point_labels.at(name) : p_load.m_s / 3 + 1;
+                const auto dof = rp ? p_load.m_s + 1 : p_load.m_s % 3 + 1;
+                if (!rp)
+                {
+                    const auto &part = this->m_assembly_def.m_instances_def.at(name)->m_part_name;
+                    TORCH_CHECK(node <= this->m_node_counts.at(part), "Instance penalty coordinate out of range.");
+                    TORCH_CHECK(!this->m_coupled_nodes.contains({name, node - 1}),
+                                "Apply a coupled node penalty to the reference point instead.");
+                }
+                const auto stiffness = [&](const std::string &p_step)
+                {
+                    const auto &values = dynamic_cast<const PenaltyDofParameters &>(this->_target(p_name, p_step));
+                    return numeric(values.m_k).item<double>();
+                };
+                const auto k = stiffness(p_steps.front());
+                TORCH_CHECK(k > 0., "Penalty stiffness must be positive.");
+                for (const auto &step : p_steps)
+                {
+                    TORCH_CHECK(stiffness(step) == k, "SPRING1 stiffness cannot change between steps: ", p_name);
+                }
+                const auto set = this->_new_name("PENALTY");
+                auto &element =
+                    p_records.emplace<Elements>("SPRING1", torch::tensor({++this->m_link_id}, torch::kLong),
+                                                torch::tensor({node}, torch::kLong).reshape({1, 1}), set);
+                if (!rp)
+                {
+                    element.m_node_instance = name;
+                }
+                p_records.emplace<Spring>(set, k, dof);
+                const auto target = (rp ? "" : name + ".") + std::to_string(node);
+                this->m_penalties.emplace(p_name, std::pair{target, dof});
+                if (dof > 3 && this->m_nlgeom)
+                {
+                    this->m_notices.insert(
+                        "Rotational SPRING1 may differ from a rotation-vector penalty at finite rotations.");
+                }
+            }
+
+            /// @param[in,out] p_records Assembly containing the new axial spring.
+            /// @param[in,out] p_nodes Reference coordinates, including generated fixed endpoints.
+            /// @param[in,out] p_fixed Zero translations for fixed endpoints.
+            /// @param[in] p_load One of the two axial spring definitions.
+            /// @param[in] p_name Registered load name.
+            /// @param[in] p_steps Steps sharing the spring geometry and stiffness.
+            void _axial_spring(RecordList &p_records, std::vector<torch::Tensor> &p_nodes,
+                               std::vector<BoundaryValue> &p_fixed, const LoadDefinition &p_load,
+                               const std::string &p_name, const std::vector<std::string> &p_steps)
+            {
+                const auto *pair = dynamic_cast<const SpringRpRpDefinition *>(&p_load);
+                const auto &first =
+                    pair ? pair->m_rp_name1 : dynamic_cast<const SpringRpPointDefinition &>(p_load).m_rp_name;
+                const auto a = this->m_point_labels.at(first);
+                int64_t b = pair ? this->m_point_labels.at(pair->m_rp_name2) : 0;
+                double k = 0.;
+                for (const auto &step : p_steps)
+                {
+                    const auto &inputs = this->_target(p_name, step);
+                    torch::Tensor rest;
+                    double stiffness;
+                    if (pair)
+                    {
+                        const auto &values = dynamic_cast<const SpringRpRpParameters &>(inputs);
+                        rest = values.m_rest_length;
+                        stiffness = numeric(values.m_k).item<double>();
+                    }
+                    else
+                    {
+                        const auto &values = dynamic_cast<const SpringRpPointParameters &>(inputs);
+                        rest = values.m_rest_length;
+                        stiffness = numeric(values.m_k).item<double>();
+                        const auto point = numeric(values.m_point).reshape({3});
+                        if (!b)
+                        {
+                            p_nodes.push_back(point);
+                            b = static_cast<int64_t>(p_nodes.size());
+                            p_records.emplace<NodeSet>(this->_new_name("FIXED_POINT"),
+                                                       std::vector<std::string>{std::to_string(b)});
+                            p_fixed.push_back({std::to_string(b), 1, 3, 0.});
+                        }
+                        TORCH_CHECK(p_nodes.at(b - 1).equal(point), "Fixed spring endpoint changes: ", p_name);
+                    }
+                    TORCH_CHECK(stiffness > 0. && (k == 0. || k == stiffness),
+                                "SPRINGA needs positive, step-independent stiffness: ", p_name);
+                    k = stiffness;
+                    const auto length = (p_nodes.at(b - 1) - p_nodes.at(a - 1)).norm().item<double>();
+                    const auto relaxed = rest.defined() ? numeric(rest).item<double>() : length;
+                    TORCH_CHECK(length > 0. &&
+                                    (relaxed < 0. || std::abs(relaxed - length) <= 1e-12 + 1e-10 * length),
+                                "SPRINGA requires a nonzero, initially stress-free spring: ", p_name);
+                }
+                const auto set = this->_new_name(pair ? "SPRING" : "SPRING_POINT");
+                p_records.emplace<Elements>("SPRINGA", torch::tensor({++this->m_link_id}, torch::kLong),
+                                            torch::tensor({a, b}, torch::kLong).reshape({1, 2}), set);
+                p_records.emplace<Spring>(set, k);
+            }
+
+            /// @param[in,out] p_records Assembly orientation, anchor MPCs and connector.
+            /// @param[in,out] p_nodes Reference coordinates including generated anchors.
+            /// @param[in] p_load Joint reference points.
+            /// @param[in] p_name Registered joint name.
+            /// @param[in] p_steps Steps using the same joint geometry.
+            void _joint(RecordList &p_records, std::vector<torch::Tensor> &p_nodes,
+                        const PenaltyJointDefinition &p_load, const std::string &p_name,
+                        const std::vector<std::string> &p_steps)
+            {
+                TORCH_CHECK(this->m_native_interactions,
+                            "Ideal joint export requires p_native_interactions=true: ", p_name);
+                TORCH_CHECK(p_load.m_rp_name1 != p_load.m_rp_name2,
+                            "A joint needs two distinct reference points.");
+                const bool single = dynamic_cast<const SingleDoFJointDefinition *>(&p_load);
+                std::string connection = "JOIN";
+                torch::Tensor point, axis;
+                for (const auto &step : p_steps)
+                {
+                    const auto &inputs = this->_target(p_name, step);
+                    const auto *motion = dynamic_cast<const SingleDoFJointParameters *>(&inputs);
+                    const auto *ball = dynamic_cast<const SphericalJointParameters *>(&inputs);
+                    TORCH_CHECK((single && motion) || (!single && ball), "Invalid joint parameters: ", p_name);
+                    const auto current =
+                        numeric(single ? motion->m_connection_point : ball->m_connection_point).reshape({3});
+                    TORCH_CHECK(!point.defined() || point.equal(current), "Joint position changes: ", p_name);
+                    point = current;
+                    if (motion)
+                    {
+                        const auto direction = numeric(motion->m_free_direction).reshape({2, 3});
+                        const bool translation = direction[0].norm().item<double>() > 0.;
+                        const bool rotation = direction[1].norm().item<double>() > 0.;
+                        TORCH_CHECK(translation != rotation,
+                                    "A connector requires a nonzero pure translation or pure rotation: ", p_name);
+                        const auto vector = direction[rotation ? 1 : 0];
+                        const auto unit = vector / vector.norm();
+                        const std::string kind = rotation ? "HINGE" : "TRANSLATOR";
+                        TORCH_CHECK(!axis.defined() ||
+                                        (connection == kind && axis.dot(unit).abs().item<double>() > 1. - 1e-12),
+                                    "Joint direction changes: ", p_name);
+                        connection = kind;
+                        axis = unit;
+                    }
+                }
+                std::optional<std::string> orientation;
+                if (axis.defined())
+                {
+                    const auto basis = torch::eye(3, torch::kDouble)[axis.abs().argmin().item<int64_t>()];
+                    const auto second = basis - basis.dot(axis) * axis;
+                    orientation = this->_new_name("ORIENT");
+                    p_records.emplace<Orientation>(*orientation, vector_values(axis),
+                                                   vector_values(second / second.norm()));
+                }
+                std::vector<int64_t> nodes;
+                for (const auto &name : {p_load.m_rp_name1, p_load.m_rp_name2})
+                {
+                    auto label = this->m_point_labels.at(name);
+                    if (!p_nodes.at(label - 1).equal(point))
+                    {
+                        p_nodes.push_back(point);
+                        const auto anchor = static_cast<int64_t>(p_nodes.size());
+                        p_records.emplace<MultiPointConstraint>(
+                            std::vector<MpcValue>{{"BEAM", {std::to_string(anchor), std::to_string(label)}}});
+                        label = anchor;
+                    }
+                    nodes.push_back(label);
+                }
+                const auto set = this->_new_name("JOINT");
+                p_records.emplace<Elements>("CONN3D2", torch::tensor({++this->m_link_id}, torch::kLong),
+                                            torch::tensor(nodes, torch::kLong).reshape({1, 2}), set);
+                p_records.emplace<ConnectorSection>(set, connection, orientation, orientation);
+                this->m_notices.insert("Ideal JOIN/HINGE/TRANSLATOR connectors omit the joint penalty stiffness.");
+            }
+
+            /// @param[in,out] p_records Assembly-level interaction records.
+            /// @param[in,out] p_nodes Original and auxiliary reference coordinates.
+            /// @param[in,out] p_fixed Extra fixed endpoint translations.
+            void _interactions(RecordList &p_records, std::vector<torch::Tensor> &p_nodes,
+                               std::vector<BoundaryValue> &p_fixed)
+            {
+                const auto steps = this->m_controller.get_solver().get_step_names();
+                TORCH_CHECK(!steps.empty() || this->m_assembly_def.m_loads_def.empty(),
+                            "Define work conditions before exporting loaded analysis.");
+                for (const auto &[name, load] : this->m_assembly_def.m_loads_def)
+                {
+                    if (const auto *penalty = dynamic_cast<const PenaltyDofDefinition *>(load.get()))
+                    {
+                        this->_penalty(p_records, *penalty, name, steps);
+                    }
+                    else if (dynamic_cast<const SpringRpRpDefinition *>(load.get()) ||
+                             dynamic_cast<const SpringRpPointDefinition *>(load.get()))
+                    {
+                        this->_axial_spring(p_records, p_nodes, p_fixed, *load, name, steps);
+                    }
+                    else if (const auto *joint = dynamic_cast<const PenaltyJointDefinition *>(load.get()))
+                    {
+                        this->_joint(p_records, p_nodes, *joint, name, steps);
+                    }
+                    else if (const auto *contact = dynamic_cast<const ContactDefinition *>(load.get()))
+                    {
+                        const auto a = this->_surface(contact->m_instance_name1, contact->m_surface_name1);
+                        const auto b = this->_surface(contact->m_instance_name2, contact->m_surface_name2);
+                        this->m_contact_pairs.emplace(std::min(a, b), std::max(a, b));
+                    }
+                    else if (const auto *self = dynamic_cast<const ContactSelfDefinition *>(load.get()))
+                    {
+                        const auto surface = this->_surface(self->m_instance_name, self->m_surface_name);
+                        this->m_contact_pairs.emplace(surface, surface);
+                    }
+                }
+                if (!this->m_contact_pairs.empty())
+                {
+                    this->m_notices.insert(
+                        "Frictionless hard contact omits penalty parameters and initial self-contact exclusions.");
+                }
+            }
+
             /// Exports placed instances, reference nodes, rigid couplings and fixed zero boundaries.
             void _assembly()
             {
@@ -351,9 +648,14 @@ namespace torchfea::inp
                 for (const auto &[name, inputs] : this->m_assembly_def.m_reference_points_def)
                 {
                     const auto label = static_cast<int64_t>(coordinates.size()) + 1;
+                    this->m_generated_names.insert(name);
                     this->m_point_labels.emplace(name, label);
-                    coordinates.push_back(numeric(this->m_assembly.get_reference_point(name).get_parameters().m_node).reshape({3}));
+                    coordinates.push_back(
+                        numeric(this->m_assembly.get_reference_point(name).get_parameters().m_node).reshape({3}));
                 }
+                RecordList links;
+                std::vector<BoundaryValue> boundaries;
+                this->_interactions(links, coordinates, boundaries);
                 if (!coordinates.empty())
                 {
                     assembly.m_content.emplace<Nodes>(torch::arange(1, coordinates.size() + 1, torch::kLong),
@@ -376,7 +678,10 @@ namespace torchfea::inp
                     assembly.m_content.emplace<Coupling>(name, couple->m_rp, surface);
                     assembly.m_content.emplace<Kinematic>(1, 3);
                 }
-                std::vector<BoundaryValue> boundaries;
+                for (auto &link : links.m_records)
+                {
+                    assembly.m_content.m_records.push_back(std::move(link));
+                }
                 for (const auto &[name, inputs] : this->m_assembly_def.m_boundaries_def)
                 {
                     if (const auto *boundary =
@@ -407,22 +712,19 @@ namespace torchfea::inp
                 }
             }
 
-            /// Exports each static target with its continuation settings and absolute pressures.
+            /// Exports each static target with its continuation settings and absolute load targets.
             void _steps()
             {
                 const auto &solver = this->m_controller.get_solver();
                 auto names = solver.get_step_names();
-                if (names.empty())
+                const bool has_steps = !names.empty();
+                if (!has_steps)
                 {
-                    TORCH_CHECK(this->m_assembly_def.m_loads_def.empty(),
-                                "Define work conditions before exporting loaded analysis.");
                     names.push_back("Static");
                 }
                 for (size_t index = 0; index < names.size(); ++index)
                 {
                     const auto &name = names[index];
-                    const auto has_steps = !solver.get_step_names().empty();
-                    const auto *condition = has_steps ? &solver.get_step(name) : nullptr;
                     if (has_steps)
                     {
                         const auto parent = solver.get_parent(name);
@@ -435,18 +737,95 @@ namespace torchfea::inp
                         this->m_records.emplace<Step>(name, this->m_nlgeom, this->m_maximum_increments);
                     step.m_content.emplace<Static>(options.m_initial_increment, 1.,
                                                    options.m_minimum_increment, options.m_maximum_increment);
+                    std::map<std::pair<std::string, int64_t>, double> concentrated;
+                    std::map<std::pair<std::string, std::string>, double> distributed;
                     std::map<std::string, double> pressures;
                     for (const auto &[load_name, definition] : this->m_assembly_def.m_loads_def)
                     {
+                        const auto *inputs = &this->_target(load_name, name);
+                        if (const auto *penalty = dynamic_cast<const PenaltyDofParameters *>(inputs);
+                            this->m_penalties.contains(load_name))
+                        {
+                            TORCH_CHECK(penalty, "Expected penalty parameters for ", load_name);
+                            concentrated[this->m_penalties.at(load_name)] +=
+                                numeric(penalty->m_k).item<double>() * numeric(penalty->m_target).item<double>();
+                            continue;
+                        }
+                        if (dynamic_cast<const PenaltyJointDefinition *>(definition.get()) ||
+                            dynamic_cast<const SpringRpRpDefinition *>(definition.get()) ||
+                            dynamic_cast<const SpringRpPointDefinition *>(definition.get()))
+                        {
+                            continue;
+                        }
+                        if (dynamic_cast<const ContactBaseDefinition *>(definition.get()))
+                        {
+                            TORCH_CHECK((dynamic_cast<const ContactDefinition *>(definition.get()) &&
+                                         dynamic_cast<const ContactParameters *>(inputs)) ||
+                                            (dynamic_cast<const ContactSelfDefinition *>(definition.get()) &&
+                                             dynamic_cast<const ContactSelfParameters *>(inputs)),
+                                        "Invalid contact inputs for ", load_name);
+                            continue;
+                        }
+                        const auto *force = dynamic_cast<const ConcentrateForceDefinition *>(definition.get());
+                        const auto *moment = dynamic_cast<const MomentDefinition *>(definition.get());
+                        if (force || moment)
+                        {
+                            const auto &point = force ? force->m_rp_name : moment->m_rp_name;
+                            const auto target = std::to_string(this->m_point_labels.at(point));
+                            const auto &vector =
+                                force ? dynamic_cast<const ConcentrateForceParameters &>(*inputs).m_force
+                                      : dynamic_cast<const MomentParameters &>(*inputs).m_moment;
+                            const auto values = numeric(vector).reshape({3});
+                            for (int64_t axis = 0; axis < 3; ++axis)
+                            {
+                                concentrated[{target, axis + (force ? 1 : 4)}] += values[axis].item<double>();
+                            }
+                            continue;
+                        }
+                        if (const auto *body = dynamic_cast<const BodyForceDefinition *>(definition.get()))
+                        {
+                            const auto &instance = *this->m_assembly_def.m_instances_def.at(body->m_instance_name);
+                            const auto &part = this->m_assembly.get_part(instance.m_part_name);
+                            const auto &block = part.get_element(body->m_element_name).get_definition();
+                            const auto &density = dynamic_cast<const BodyForceParameters &>(*inputs).m_force_density;
+                            const auto values = numeric(density).reshape({3});
+                            constexpr std::array kinds = {"BX", "BY", "BZ"};
+                            for (const auto label : block.m_element_labels)
+                            {
+                                const auto target = body->m_instance_name + "." + std::to_string(label + 1);
+                                for (int64_t axis = 0; axis < 3; ++axis)
+                                {
+                                    distributed[{target, kinds[axis]}] += values[axis].item<double>();
+                                }
+                            }
+                            continue;
+                        }
                         const auto *pressure = dynamic_cast<const PressureDefinition *>(definition.get());
-                        TORCH_CHECK(pressure && condition, "Unsupported load in INP export.");
-                        const auto *parameters = dynamic_cast<const PressureParameters *>(
-                            condition->m_load_parameters.at(load_name).get());
+                        TORCH_CHECK(pressure, "Unsupported load in INP export: ", load_name);
+                        const auto *parameters = dynamic_cast<const PressureParameters *>(inputs);
                         TORCH_CHECK(parameters, "Pressure requires PressureParameters.");
                         const auto value = numeric(parameters->m_pressure);
                         TORCH_CHECK(value.numel() == 1, "INP pressure export requires a uniform scalar.");
                         const auto target = pressure->m_instance_name + "." + pressure->m_surface_name;
                         pressures.try_emplace(target, 0.).first->second += value.item<double>();
+                    }
+                    std::vector<NodalForce> nodal;
+                    for (const auto &[key, value] : concentrated)
+                    {
+                        nodal.push_back({key.first, key.second, value});
+                    }
+                    if (!nodal.empty())
+                    {
+                        step.m_content.emplace<ConcentratedLoad>(std::move(nodal));
+                    }
+                    std::vector<DistributedForce> body;
+                    for (const auto &[key, value] : distributed)
+                    {
+                        body.push_back({key.first, key.second, value});
+                    }
+                    if (!body.empty())
+                    {
+                        step.m_content.emplace<DistributedLoad>(std::move(body));
                     }
                     std::vector<DistributedForce> loads;
                     for (const auto &[target, pressure] : pressures)
@@ -470,7 +849,6 @@ namespace torchfea::inp
                                  const double p_maximum_increment, const int64_t p_maximum_increments,
                                  const bool p_native_interactions)
     {
-        (void)p_native_interactions;
         TORCH_CHECK(typeid(p_controller.get_solver()) == typeid(StaticImplicitSolver),
                     "INP export supports static implicit analyses.");
         StaticOptions defaults;
@@ -481,6 +859,7 @@ namespace torchfea::inp
         const StaticImplicitSolver validation(defaults);
         const auto model = p_controller.has_assembly() ? nullptr : p_controller.get_definition().create_component();
         const auto &assembly = model ? dynamic_cast<const torchfea::Assembly &>(*model) : p_controller.get_assembly();
-        return ControllerToInp(p_controller, assembly, p_nlgeom, defaults, p_maximum_increments).build();
+        return ControllerToInp(p_controller, assembly, p_nlgeom, defaults, p_maximum_increments,
+                               p_native_interactions).build();
     }
 }  // namespace torchfea::inp

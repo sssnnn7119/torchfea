@@ -246,6 +246,9 @@ namespace torchfea::inp
         /// Element set for this record.
         std::optional<std::string> m_element_set;
 
+        /// Instance qualifier for a SPRING1 endpoint outside the assembly node table.
+        std::optional<std::string> m_node_instance;
+
         /// Constructs the record from its typed Abaqus fields.
         ///
         /// @param[in] p_element_type Element type for this record.

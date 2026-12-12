@@ -19,8 +19,7 @@ const auto deck = torchfea::inp::FeaInp::from_inp("example/models/C3D4.inp");
 const auto controller = deck.to_controller();
 const auto &loads = controller->get_definition().m_loads_def;
 controller->get_solver().add_step({"pressure",
-    {{loads.begin()->first, std::make_shared<torchfea::PressureParameters>(torch::tensor(.06, torch::kDouble))}},
-    {}});
+    {{loads.begin()->first, std::make_shared<torchfea::PressureParameters>(torch::tensor(.06, torch::kDouble))}}});
 const auto result = controller->solve().front();
 ```
 
@@ -43,6 +42,8 @@ Controller 自带默认 Solver。调用方用 `std::make_unique` 创建求解器
 | Assembly 中的 `*Node` | 参考点，优先使用对应单节点集合的名称 |
 | `*Coupling`、`*Kinematic` | 参考点与节点面或单元面的刚性耦合 |
 | `*Boundary` | 节点或参考点的零位移分量 |
+| `*Cload` | 装配参考点的 1–3 分量映射为 `ConcentrateForce`，4–6 分量映射为 `Moment` |
+| `*Dload` 的 `BX`、`BY`、`BZ` | 按实例和完整单元块映射为 `BodyForce`，每个分量的选择均需覆盖完整单元块 |
 | `*Dsload`、压力形式的 `*Dload` | 实例曲面上的 PressureDefinition，目标幅值由 WorkCondition 提供 |
 
 装配级选择转换为 Part 内的具名集合或曲面，装配条件通过实例引用这些选择。共享 Part 的不同实例保留各自的选择和放置关系。实体节点使用三个平移分量，参考点使用三个平移及三个旋转分量。当前边界布局在模型内固定。
@@ -64,6 +65,30 @@ const auto job = torchfea::inp::FeaInp::from_controller(*controller);
 job.to_inp("build/model.inp");
 ```
 
-导出读取模型输入，写出参考网格、材料分区、实例姿态、参考点、边界与耦合，并将 Solver 中已配置的顺序工况写为静力分析步。增量控制通过 `from_controller()` 的参数指定。材料可按单元变化，每个单元内使用统一的积分点常数；同一目标曲面上的多个压力贡献合并输出。
+导出读取模型输入，写出参考网格、材料分区、实例姿态、参考点、边界与耦合，并将 Solver 中已配置的顺序工况写为静力分析步。增量控制通过 `from_controller()` 的参数指定。材料可按单元变化，每个单元内使用统一的积分点常数；同一目标曲面上的多个压力贡献合并输出。参考点载荷按点及分量合并，体力按实例、单元标签和方向合并。
 
 未知关键字、注释、换行和符号数据由记录层保留，文件读写往返保持未修改记录的原始文本。超出当前内核能力的材料、载荷、约束或边界在模型转换时报告错误。模型与结果持久化继续由独立模块承担。
+
+## 弹簧、罚载荷、关节与接触
+
+弹簧、罚载荷和接触默认可以导出。将罚关节换成理想连接器会改变模型刚度，因此带关节的模型需要显式开启最后一个参数 `p_native_interactions`。
+
+```cpp
+const auto job = torchfea::inp::FeaInp::from_controller(
+    *controller, true, .1, 1e-6, .1, 1000, /*p_native_interactions=*/true);
+job.to_inp("build/interactions.inp");
+```
+
+| TorchFEA 定义 | Abaqus 表达 | 转换规则 |
+| --- | --- | --- |
+| `SpringRpRp`、`SpringRpPoint` | `SPRINGA` | 两端初始距离须大于零且无预拉伸或预压缩。固定端由辅助节点和三个平移约束表示 |
+| `PenaltyDof` | `SPRING1` 和 `*Cload` | 对参考点或未被耦合的实例节点施加刚度 `k`，每步叠加 `k * target`。有限转动下，转动弹簧与旋转向量罚能可能有差异 |
+| `SphericalJoint` | `CONN3D2` 和 `JOIN` | 连接点偏离参考点时，通过 `*MPC` 的 `BEAM` 约束传递运动 |
+| `SingleDoFJoint` | `CONN3D2` 和 `HINGE` 或 `TRANSLATOR` | 按纯转动或纯平移选择连接器，局部第一轴沿自由方向。零向量和混合螺旋方向不支持 |
+| `Contact`、`ContactSelf` | `*Contact`、`*Contact Inclusions` 和 `*Contact Property Assignment` | 使用无摩擦硬接触。反向重复面对合并，自接触使用同一曲面作为两端 |
+
+跨分析步共用同一组连接单元。弹簧和罚载荷刚度必须为正且保持不变，固定端位置、关节连接点与自由轴也须保持不变。关节的有限罚刚度、接触罚参数和初始自接触排除规则不会传给 Abaqus，文件中会写入相应注释。
+
+`to_controller()` 可读回上述装配级连接和显式接触对的定义。它把导出时生成的固定端、偏置锚点还原到对应载荷中，不额外创建用户参考点。同一自由度上的 `SPRING1` 和 `*Cload` 视作一个罚载荷，无法从合力分离原来的独立外力。其他直接作用在实体节点上的 `*Cload` 仍不支持。
+
+读回后需要按导入的载荷名称重新配置 `WorkCondition`，包括弹簧刚度与固定端位置、关节连接点与自由方向、接触参数等。要保留完整工况和原始罚模型，请使用 TorchFEA 原生存档。混合模型与纯参考点两步求解见 [载荷测试](../tests/cpp/test_loads.cpp)。

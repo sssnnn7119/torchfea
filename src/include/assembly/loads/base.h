@@ -54,7 +54,9 @@ namespace torchfea
         /// @return Flat leaf tensor backing this load's parameters in Jacobian column order.
         virtual torch::Tensor enable_parameter_gradients()
         {
-            TORCH_CHECK(false, "This load does not implement parameter gradients for its Jacobian.");
+            TORCH_CHECK(this->m_parameter_values.defined(), "Apply the load parameters before differentiation.");
+            this->m_parameter_values = this->m_parameter_values.detach().clone().requires_grad_(true);
+            return this->m_parameter_values;
         }
 
         /// Interpolates absolute load parameters from the parent to the target condition.
@@ -66,6 +68,14 @@ namespace torchfea
         virtual std::shared_ptr<const LoadParameters> interpolate_parameters(const LoadParameters *p_start,
                                                                              const LoadParameters &p_target,
                                                                              double p_alpha) const = 0;
+
+    protected:
+        torch::Tensor m_parameter_values; ///< Current flattened inputs in Jacobian column order.
+
+        /// @param[in] p_value Floating input field on the model device.
+        /// @param[in] p_size Number of entries in this field.
+        /// @return Flat float64 field on the worker device with autograd history.
+        torch::Tensor _field(const torch::Tensor &p_value, int64_t p_size) const;
     };
 
     /// Load model inputs preparing standalone numerical runtimes.

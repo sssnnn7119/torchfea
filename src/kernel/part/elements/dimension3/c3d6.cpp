@@ -63,8 +63,8 @@ namespace torchfea
         static_assert(points.size() == m_num_gaussian * 3);
         static_assert(weights.size() == m_num_gaussian);
         /// Shape data evaluated at compile time from the original coefficients and integration points.
-        static constexpr auto derivatives = make_derivatives<m_num_nodes_per_elem>(coefficients, points);
-        static const SolidQuadrature rule = make_rule(derivatives, m_num_nodes_per_elem, weights);
+        static constexpr auto shape = make_shape<m_num_nodes_per_elem>(coefficients, points);
+        static const SolidQuadrature rule = make_rule(shape, m_num_nodes_per_elem, weights);
         return rule;
     }
 

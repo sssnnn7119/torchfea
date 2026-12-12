@@ -200,7 +200,8 @@ namespace
         TORCH_CHECK(std::abs(predicted - jacobian_difference) < 1e-6 * (1 + std::abs(jacobian_difference)),
                     "Jacobian sensitivity ", predicted, " vs ", jacobian_difference);
         for (const auto &replacement :
-             {std::string("*Cload\nrp,1,.1\n"), std::string("*Boundary\nins.base,1,1,.1\n")})
+             {std::string("*Cload\nins.tip,1,.1\n"), std::string("*Cload\nrp,7,.1\n"),
+              std::string("*Boundary\nins.base,1,1,.1\n")})
         {
             auto invalid = source;
             invalid.insert(invalid.find("*Dsload\n"), replacement);

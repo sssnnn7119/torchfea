@@ -41,7 +41,7 @@ namespace torchfea
         /// @param[in] p_set Name of local node set.
         /// @param[in] p_components Cartesian components to eliminate.
         BoundaryConditionDefinition(std::string p_instance, std::string p_set,
-                                    std::vector<int64_t> p_components)
+                                    std::vector<int64_t> p_components = {0, 1, 2})
             : m_instance(std::move(p_instance)), m_set(std::move(p_set)),
               m_components(std::move(p_components))
         {

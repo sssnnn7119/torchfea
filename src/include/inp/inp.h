@@ -21,7 +21,7 @@ namespace torchfea::inp
         /// @param[in] p_minimum_increment Minimum increment for exported static steps.
         /// @param[in] p_maximum_increment Maximum increment for exported static steps.
         /// @param[in] p_maximum_increments Accepted increment limit for exported static steps.
-        /// @param[in] p_native_interactions Allows native interaction mappings when available.
+        /// @param[in] p_native_interactions Enables ideal JOIN, HINGE and TRANSLATOR export. Hard contact is always enabled.
         /// @return Owned INP document describing supported model and analysis definitions.
         static FeaInp from_controller(const FEAController &p_controller, bool p_nlgeom = true,
                                       double p_initial_increment = .1, double p_minimum_increment = 1e-6,

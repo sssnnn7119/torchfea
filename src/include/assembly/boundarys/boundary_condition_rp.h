@@ -38,7 +38,7 @@ namespace torchfea
         ///
         /// @param[in] p_rp Reference point name.
         /// @param[in] p_components Components in [0,6), translations followed by rotations.
-        BoundaryConditionRpDefinition(std::string p_rp, std::vector<int64_t> p_components)
+        BoundaryConditionRpDefinition(std::string p_rp, std::vector<int64_t> p_components = {0, 1, 2, 3, 4, 5})
             : m_rp(std::move(p_rp)), m_components(std::move(p_components))
         {
         }

@@ -17,6 +17,7 @@ namespace torchfea
     {
         torch::Tensor m_derivatives;  ///< Shape derivatives [q,node,natural axis].
         torch::Tensor m_weights;      ///< Natural quadrature weights [q].
+        torch::Tensor m_shape;        ///< Interpolation values [q,node] for volume loads.
     };
 
     /// Continuous inputs shared by three-dimensional solid blocks.
@@ -168,17 +169,17 @@ namespace torchfea
         /// @param[in] p_definition Element topology and initial material definition.
         explicit Element3D(const Element3DDefinition &p_definition);
 
-        /// Evaluates the original polynomial derivatives at fixed natural integration points.
+        /// Evaluates the original shape functions and shape at fixed natural integration points.
         ///
         /// @tparam p_node_count Fixed nodes per element.
         /// @tparam p_coefficient_count Number of row-major polynomial coefficients.
         /// @tparam p_coordinate_count Number of flattened natural point coordinates, divisible by three.
         /// @param[in] p_coefficients Row-major shape polynomial coefficients [node,term].
         /// @param[in] p_points Row-major natural integration coordinates [q,3].
-        /// @return Fixed natural-gradient table in row-major [q,node,3] order.
+        /// @return Values and natural gradients in row-major [q,node,4] order.
         template <std::size_t p_node_count, std::size_t p_coefficient_count, std::size_t p_coordinate_count>
-        static constexpr std::array<double, p_coordinate_count * p_node_count>
-        make_derivatives(const std::array<double, p_coefficient_count> &p_coefficients,
+        static constexpr std::array<double, p_coordinate_count / 3 * p_node_count * 4>
+        make_shape(const std::array<double, p_coefficient_count> &p_coefficients,
                          const std::array<double, p_coordinate_count> &p_points)
         {
             static_assert(p_node_count > 0);
@@ -192,17 +193,17 @@ namespace torchfea
             /// Fixed number of polynomial terms per node.
             constexpr std::size_t term_count = p_coefficient_count / p_node_count;
             static_assert(term_count <= powers.size());
-            std::array<double, p_coordinate_count * term_count> monomial_derivatives{};
+            std::array<double, p_coordinate_count / 3 * term_count * 4> monomial_shape{};
             for (std::size_t point_index = 0; point_index < p_coordinate_count / 3; ++point_index)
             {
                 for (std::size_t term = 0; term < term_count; ++term)
                 {
-                    for (std::size_t axis = 0; axis < 3; ++axis)
+                    for (std::size_t axis = 0; axis < 4; ++axis)
                     {
-                        double value = static_cast<double>(powers[term][axis]);
+                        double value = axis == 0 ? 1. : static_cast<double>(powers[term][axis - 1]);
                         for (std::size_t dimension = 0; dimension < 3; ++dimension)
                         {
-                            const int power = powers[term][dimension] - (dimension == axis);
+                            const int power = powers[term][dimension] - (dimension + 1 == axis);
                             double factor = 1.;
                             for (int product = 0; product < power; ++product)
                             {
@@ -210,37 +211,37 @@ namespace torchfea
                             }
                             value *= factor;
                         }
-                        monomial_derivatives[(point_index * term_count + term) * 3 + axis] = value;
+                        monomial_shape[(point_index * term_count + term) * 4 + axis] = value;
                     }
                 }
             }
-            std::array<double, p_coordinate_count * p_node_count> derivatives{};
+            std::array<double, p_coordinate_count / 3 * p_node_count * 4> shape{};
             for (std::size_t point_index = 0; point_index < p_coordinate_count / 3; ++point_index)
             {
                 for (std::size_t node = 0; node < p_node_count; ++node)
                 {
-                    for (std::size_t axis = 0; axis < 3; ++axis)
+                    for (std::size_t axis = 0; axis < 4; ++axis)
                     {
                         double value = 0.;
                         for (std::size_t term = 0; term < term_count; ++term)
                         {
-                            value += monomial_derivatives[(point_index * term_count + term) * 3 + axis] *
+                            value += monomial_shape[(point_index * term_count + term) * 4 + axis] *
                                      p_coefficients[node * term_count + term];
                         }
-                        derivatives[(point_index * p_node_count + node) * 3 + axis] = value;
+                        shape[(point_index * p_node_count + node) * 4 + axis] = value;
                     }
                 }
             }
-            return derivatives;
+            return shape;
         }
 
-        /// Copies a precomputed natural-gradient table and weights into runtime tensor storage.
+        /// Copies a precomputed shape table and weights into runtime tensor storage.
         ///
-        /// @param[in] p_derivatives Row-major fixed natural gradients [q,node,3].
+        /// @param[in] p_shape Row-major fixed values and natural gradients [q,node,4].
         /// @param[in] p_node_count Fixed number of nodes in this solid type.
         /// @param[in] p_weights Natural integration weights [q].
-        /// @return Independently stored CPU float64 derivatives and weights for runtime calculations.
-        static SolidQuadrature make_rule(std::span<const double> p_derivatives, int64_t p_node_count,
+        /// @return Independently stored CPU float64 shape data and weights for runtime calculations.
+        static SolidQuadrature make_rule(std::span<const double> p_shape, int64_t p_node_count,
                                          std::span<const double> p_weights);
 
     private:

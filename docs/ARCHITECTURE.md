@@ -107,7 +107,7 @@ Part 在解析曲面前对所有待升阶单元的无向边去重，按较小端
 
 独立创建 Part 时，`part_def.create_component()` 返回 `std::shared_ptr<Part>`。独立使用时，调用 `part->bind_parent()` 使 Part 保持根节点身份，并绑定下级单元、材料和曲面的父指针。Controller 创建 Assembly 后调用 `assembly.bind_parents()`，由 Assembly 调用各子节点的 `bind_parent(owner)`。共享定义沿用原节点，栈上的定义由本体保存一份副本。Part 在构造时解析命名曲面并创建面单元，非法面号或无匹配单元的选择在此时报告。本体保活自己的定义，根节点的父指针为空。
 
-每个内置实体单元在自己的头文件中声明具体定义，例如 `C3D4Definition`。自定义三维实体单元继承 `Element3D`，通过 `quadrature()` 提供形函数的自然坐标导数和积分权重，通过 `get_surface_nodes()` 提供面节点顺序。自定义积分规则可以保存在具体单元的定义中。点弹簧等其他类型的单元可直接继承 `BaseElement`。
+每个内置实体单元在自己的头文件中声明具体定义，例如 `C3D4Definition`。自定义三维实体单元继承 `Element3D`，通过 `quadrature()` 提供形函数的自然坐标导数和积分权重，支持体力的单元还需提供形函数值，通过 `get_surface_nodes()` 提供面节点顺序。自定义积分规则可以保存在具体单元的定义中。点弹簧等其他类型的单元可直接继承 `BaseElement`。
 
 下面用一个四节点单元构造模型。`nodes` 是形状为 `[4, 3]` 的参考坐标，`E`、`nu` 为标量 Tensor。
 
@@ -132,11 +132,11 @@ assembly.build_runtimes();
 
 面单元沿用 `BaseSurface → T3 / T6 / Q4 / Q8` 的分层。Part 从命名 Abaqus 选择中提取面节点，按 T3、T6、Q4、Q8 顺序组织面单元模型。`Part::build_runtimes` 将设备上的参考节点传给各组面单元，将返回的 `SurfaceRuntime` 链接到该设备的 PartRuntime。定义保存提取后的 STL 连接表；Runtime 保存 Part 参考坐标下的面节点、形函数、积分权重、雅可比、面积因子、积分点、法向及局部自由度索引。
 
-`PartRuntime::m_surfaces_runtime` 按名称持有 `std::vector<std::shared_ptr<const SurfaceRuntime>>`。同一 Part 的所有实例、压力载荷及后续 contact 共享这些参考面单元。每次构造 Runtime 都从当前定义和参数完整准备计算数据。同一次准备过程中，同一设备上的实例和载荷共享新建的参考面。内部计算组件通过只读 Runtime 借用访问缓存，外部 Tensor 查询继续遵循副本隔离约定。
+`PartRuntime::m_surfaces_runtime` 按名称持有 `std::vector<std::shared_ptr<const SurfaceRuntime>>`。同一 Part 的所有实例、压力载荷和接触载荷 共享这些参考面单元。每次构造 Runtime 都从当前定义和参数完整准备计算数据。同一次准备过程中，同一设备上的实例和载荷共享新建的参考面。内部计算组件通过只读 Runtime 借用访问缓存，外部 Tensor 查询继续遵循副本隔离约定。
 
 Part 的运行数据以 `std::shared_ptr<const PartRuntime>` 持有，其中 `m_elements_runtime` 使用 `shared_ptr<const BaseElementRuntime>` 持有准备后的参考单元计算对象。AssemblyRuntime 按 Part 对象去重，在指定 device 上为每个 Part 准备一次计算数据；同一运行代内的各实例共享该 PartRuntime，材料或几何更新后，原运行代仍持有原有计算数据。
 
-实例名由 Assembly 作为注册表的键管理。同一份 InstanceDefinition 可以用多个名称注册。Assembly 为每个实例分配完整坐标区间，并将起始偏移传给 InstanceRuntime。实例的旋转和平移按实例保存，参考节点副本保存在共享的 PartRuntime 中。`InstanceRuntime::get_nodes()` 按需将 Part 参考节点映射到装配坐标系，返回保留计算图的独立结果。`PressureRuntime` 持有 Part 面单元引用、该实例的放置快照与偏移，以及独立的当前压力 Tensor，在计算时将参考面映射到实例并读取 Runtime 压力。后续 contact 复用 Part 参考面数据，当前变形几何、接触对及搜索状态归入对应的求解运行态。
+实例名由 Assembly 作为注册表的键管理。同一份 InstanceDefinition 可以用多个名称注册。Assembly 为每个实例分配完整坐标区间，并将起始偏移传给 InstanceRuntime。实例的旋转和平移按实例保存，参考节点副本保存在共享的 PartRuntime 中。`InstanceRuntime::get_nodes()` 按需将 Part 参考节点映射到装配坐标系，返回保留计算图的独立结果。`PressureRuntime` 持有 Part 面单元引用、该实例的放置快照与偏移，以及独立的当前压力 Tensor，在计算时将参考面映射到实例并读取 Runtime 压力。接触载荷复用 Part 参考面数据，并在各自的工作线程中根据当前位移筛选接触对。
 
 `BaseElement` 是维度无关的模型接口，提供单元定义、边界拓扑和运行态准备入口；`BaseElementRuntime` 提供准备后的单元计算接口。各维度的单元类别分别持有自己的 Parameters 和 Runtime，对应 Runtime 实现该维度的运动学与积分计算。
 
@@ -178,6 +178,38 @@ Part 的运行数据以 `std::shared_ptr<const PartRuntime>` 持有，其中 `m_
 Assembly 按名称提供六个子对象查询：`get_part`、`get_instance`、`get_reference_point`、`get_load`、`get_constraint` 和 `get_boundary`。每个查询返回对应模型的引用，可通过模型接口修改参数。名称不存在时抛出 `std::out_of_range`。Assembly 保存装配定义和运行态，实例借助父节点按定义中的 Part 名查询网格。改变装配拓扑时，通过新定义构造另一个 Assembly。`get_definition()` 返回的只读引用在该 Assembly 的生命周期内有效。
 
 求解后，通过 `controller.get_assembly().get_runtime()` 取得本次装配运行态。求解前可用 `controller.get_definition()` 查看或修改输入，需要单独检查本体时显式调用 `controller.build_assembly()`。Assembly 构造时保存模型定义并初始化 CPU 组件。Controller 读取求解器的工作设备列表，让 Assembly 为每个设备准备 Runtime；也可以通过可写 Assembly 的 `get_runtime(device)` 提前准备指定设备。只读查询访问已准备的设备，`assembly.build_runtimes(devices)` 为新作业重建运行态。AssemblyRuntime 借用所属模型；调用方在每次重建后重新查询运行态。
+
+### 载荷与相互作用
+
+在 `AssemblyDefinition::m_loads_def` 注册作用对象。每个 `WorkCondition::m_load_parameters` 按同名键提供参数。下表按构造函数顺序列出字段，参数张量依次展平后就是载荷 Jacobian 的列顺序。完整用例见 [test_loads.cpp](../tests/cpp/test_loads.cpp)。
+
+| 本体 | Definition 输入 | Parameters 输入 |
+| --- | --- | --- |
+| `Pressure` | 实例名、曲面名 | 压力 |
+| `ConcentrateForce` | 参考点名 | 全局力向量，3 分量 |
+| `Moment` | 参考点名 | 与旋转向量共轭的力矩，3 分量 |
+| `BodyForce` | 实例名、单元块名 | 单位参考体积上的全局力，3 分量 |
+| `PenaltyDof` | 对象名、零起始的局部 RGC 索引、可选对象类别 `auto` / `instance` / `rp` | 刚度、目标位移 |
+| `SpringRpRp` | 两个参考点名 | 刚度、可选原长 |
+| `SpringRpPoint` | 参考点名 | 刚度、固定端全局坐标、可选原长 |
+| `SphericalJoint` | 两个参考点名 | 刚度、连接点全局坐标 |
+| `SingleDoFJoint` | 两个参考点名 | 刚度、连接点全局坐标、局部自由方向，平移和旋转共 6 分量 |
+| `Contact` | 两个实例名、对应的两个曲面名、搜索余量、分批大小 | 指数幅值、指数系数、法向点积过渡起点和终点、距离阈值、距离过渡比例 |
+| `ContactSelf` | 实例名、曲面名、初始法向筛选下限与上限、初始搜索倍率、搜索余量、分批大小 | 同 `Contact`，默认法向点积过渡起点为 −0.8 |
+
+```cpp
+definition.m_loads_def["pull"] = std::make_shared<torchfea::ConcentrateForceDefinition>("tip");
+torchfea::WorkCondition step{"pull_step", {}};
+step.m_load_parameters["pull"] = std::make_shared<torchfea::ConcentrateForceParameters>(
+    torch::tensor({1., 0., 0.}, torch::kDouble));
+```
+
+压力、集中力、力矩和体力从父工况的绝对值线性插值，根工况从零开始。单自由度罚载荷在根工况保持目标值并按进度缩放刚度，后续步骤从父工况分别插值刚度和目标值。弹簧、关节和接触沿用 Python 的被动相互作用规则，在整个加载步骤使用本步的完整参数。固定边界在工况之间保持一致，`BoundaryCondition` 默认固定节点的三个平移分量，`BoundaryConditionRp` 默认固定参考点的全部六个分量。
+
+- 体力在构建 Runtime 时积分各节点的形函数，合并共享节点。每次更新仅需将全局体力密度乘以这些权重。
+- 两种弹簧省略原长时由参考几何推算，双参考点弹簧也接受旧版的负数标记。推算值只存于 Runtime，载荷 Jacobian 的末列对应运行时原长。
+- 关节在第一个参考点的局部坐标系计算相对运动。球关节限制三个平移分量，单自由度关节保留指定的非零六维方向。两者都通过罚能贡献力和切线，`Couple` 继续通过坐标消元施加刚性耦合。
+- 接触使用仓库内的 `thirdparty/ckdtree` 在 CPU 搜索面中点，随后在计算设备上按面组分批积分。自接触利用参考位置和法向排除初始邻接面，每个无序面组合只计一次。搜索与筛选不进入计算图，当前活动面上的力和切线支持自动微分。反向传播重算当前批次的中间量。
 
 ## 3. 运行态与自由度
 
@@ -407,7 +439,7 @@ obj_total = obj_part_x + obj_part_y
 
 | 环节 | 当前实现 | 接续工作 |
 | --- | --- | --- |
-| INP 与模型转换 | Part 与 Assembly 的支持组件已接入导入和导出，包括集合、Abaqus 曲面、材料分区、实例姿态和装配条件；材料支持 LinearElastic 与 NeoHookean，Solver 及工况由调用方配置 | 随内核组件扩展材料与载荷映射 |
+| INP 与模型转换 | Part 与 Assembly 的支持组件已接入导入和导出，包括集合、Abaqus 曲面、材料分区、实例姿态、固定边界、耦合、压力、参考点力与力矩、体力、罚载荷、弹簧、关节与接触。关节与接触的近似规则见 [INP 转换](INP.md)。材料支持 LinearElastic 与 NeoHookean，Solver 及工况由调用方配置 | 随内核组件扩展材料与载荷映射 |
 | 装配与静力求解 | 从 INP 导入原网格、NeoHookean、压力定义、底部固定与顶部参考点耦合，再由调用方配置静力求解器与工况，完整 CPU 算例已收敛 | 后续扩大不同设备与更多载荷的验证范围 |
 | 形状灵敏度 | 通过参考点全坐标切片取得绕 y 轴转角，原算例全部节点的 `[20723,3]` 梯度已导出。支持多工况联合标量目标及载荷 Jacobian 灵敏度 | 扩展至其他载荷类型 |
 | 结果读取与后处理 | 可按工况名查询 StaticResult，Runtime 提供全位移重建和残差组装 | 支持自动恢复载荷状态、实例节点结果和积分点物理量查询 |

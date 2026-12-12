@@ -1,6 +1,6 @@
 #include "archive.h"
 
-#include "assembly/loads/pressure.h"
+#include "load.h"
 
 #include <zip.h>
 
@@ -63,11 +63,9 @@ namespace torchfea::archive
         this->integer(p_step.m_load_parameters.size());
         for (const auto &[name, parameters] : p_step.m_load_parameters)
         {
-            const auto *pressure = dynamic_cast<const PressureParameters *>(parameters.get());
-            TORCH_CHECK(pressure, "Unsupported load parameters: ", name);
+            TORCH_CHECK(parameters, "Missing load parameters: ", name);
             this->text(name);
-            this->text("Pressure");
-            this->tensor(pressure->m_pressure);
+            write_parameters(*this, *parameters);
         }
     }
 
@@ -140,8 +138,7 @@ namespace torchfea::archive
         for (auto n = this->count(); n; --n)
         {
             const auto name = this->text();
-            TORCH_CHECK(this->text() == "Pressure", "Unknown load parameters for ", name);
-            const auto parameters = std::make_shared<PressureParameters>(this->tensor());
+            const auto parameters = read_parameters(*this);
             TORCH_CHECK(step.m_load_parameters.emplace(name, parameters).second, "Duplicate load: ", name);
         }
         return step;

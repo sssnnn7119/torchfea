@@ -98,9 +98,14 @@ See the [multi-step sensitivity example](docs/ARCHITECTURE.md#6-设计变量与�
 | Surface interpolation | T3, T6, Q4, Q8; Part-owned reference surface runtimes |
 | Materials | LinearElastic using Green–Lagrange strain; compressible isochoric NeoHookean |
 | Assembly | Shared-part instances, reference points, rigid coupling, zero node and reference-point boundaries |
-| Loads and solving | Follower pressure, named work-condition tree, Newton iteration, line search and load cutback |
+| Applied loads | Follower pressure, reference-point force and moment, volume force, scalar coordinate penalty |
+| Mechanical interactions | Reference-point and fixed-point springs, spherical and single-DoF joints, surface contact and self-contact |
+| Static solver | Named work-condition tree, Newton iteration, line search and load cutback |
 | Sensitivity | Load Jacobians and adjoint gradients of scalar objectives combining displacements and Jacobians across selected work conditions |
-| INP | Four document/model conversion entry points, part and assembly import, and static job export |
+| INP | Part and assembly import, static job export, springs, scalar penalties, opt-in ideal joint connectors and frictionless hard contact |
+
+See the [load definitions and parameter order](docs/ARCHITECTURE.md#载荷与相互作用)
+and the [load tests](tests/cpp/test_loads.cpp) for examples of mixed work conditions.
 
 Given a root work condition `root`, configure the worker devices and register the step before transferring the solver to the controller:
 
@@ -165,7 +170,7 @@ The following modules remain to be migrated:
 
 - Model identity checks and automatic restart from saved results.
 - Work-condition state restoration and integration-point postprocessing.
-- Additional constitutive laws, loads, constraints and contact.
+- Additional constitutive laws and Abaqus interaction mappings beyond the [supported subset](docs/INP.md).
 - C API, C++ facade and Python ctypes packaging.
 
 The existing Python packaging files describe the previous implementation; the
@@ -174,13 +179,15 @@ for the remaining work around the full example.
 
 ## Tests and layout
 
-CTest covers eight groups: static assembly and branched solving, solid rules,
+CTest covers nine groups: static assembly and branched solving, solid rules,
 surface integration, rigid coupling, parameter/runtime isolation, NeoHookean
-constitutive derivatives, INP round trips and model conversion, and native archives. The imported
+constitutive derivatives, INP round trips and model conversion, native archives, and load and interaction derivatives. The imported
 small pressure model verifies the reference-point rotation and load Jacobian
 sensitivities against coordinate differences for linear and quadratic tetrahedra.
 The static tests also compare a two-step, two-load objective with independent
-perturbed solves. Generated test data stays under the build directory.
+perturbed solves. Load tests check force against the energy gradient, tangent action
+against central differences, and joint and contact response against Python reference values.
+Generated test data stays under the build directory.
 
 ```text
 src/include/             # Native declarations

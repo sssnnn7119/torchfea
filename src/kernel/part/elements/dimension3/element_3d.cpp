@@ -42,7 +42,8 @@ namespace torchfea
         const auto det = torch::linalg_det(jacobian);
         TORCH_CHECK(det.gt(0).all().item<bool>(), "Nonpositive reference volume in solid element.");
         const auto indices = nodes.unsqueeze(-1) * 3 + torch::arange(3, nodes.options()) + p_offset;
-        this->m_quadrature = {derivatives, weights};
+        this->m_quadrature = {derivatives, weights,
+                              p_rule.m_shape.defined() ? p_rule.m_shape.to(p_nodes) : torch::Tensor{}};
         this->m_jacobian = jacobian;
         this->m_indices = indices;
         std::tie(this->m_tangent_indices, this->m_index_matrix_coalesce) =
@@ -142,14 +143,14 @@ namespace torchfea
         this->m_material = p_definition.m_material_def->create_component();
     }
 
-    SolidQuadrature Element3D::make_rule(const std::span<const double> p_derivatives,
+    SolidQuadrature Element3D::make_rule(const std::span<const double> p_shape,
                                          const int64_t p_node_count, const std::span<const double> p_weights)
     {
-        const auto derivatives =
-            torch::tensor(c10::ArrayRef<double>(p_derivatives.data(), p_derivatives.size()), torch::kDouble)
-                .reshape({static_cast<int64_t>(p_weights.size()), p_node_count, 3});
+        const auto shape =
+            torch::tensor(c10::ArrayRef<double>(p_shape.data(), p_shape.size()), torch::kDouble)
+                .reshape({static_cast<int64_t>(p_weights.size()), p_node_count, 4});
         const auto weights =
             torch::tensor(c10::ArrayRef<double>(p_weights.data(), p_weights.size()), torch::kDouble);
-        return {derivatives, weights};
+        return {shape.slice(2, 1).contiguous(), weights, shape.select(2, 0).contiguous()};
     }
 }  // namespace torchfea

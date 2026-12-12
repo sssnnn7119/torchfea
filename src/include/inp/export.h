@@ -13,7 +13,7 @@ namespace torchfea::inp
     /// @param[in] p_minimum_increment Minimum increment for exported static steps.
     /// @param[in] p_maximum_increment Maximum increment for exported static steps.
     /// @param[in] p_maximum_increments Accepted increment limit for exported static steps.
-    /// @param[in] p_native_interactions Allows native interaction mappings when available.
+    /// @param[in] p_native_interactions Enables ideal JOIN, HINGE and TRANSLATOR export. Hard contact is always enabled.
     /// @return Owned part, material, assembly and step records.
     RecordList export_controller(const FEAController &p_controller,
                                  bool p_nlgeom, double p_initial_increment,

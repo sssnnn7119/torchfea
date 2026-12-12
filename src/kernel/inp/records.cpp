@@ -184,7 +184,8 @@ namespace torchfea::inp
             std::vector<std::string> entries{std::to_string(ids[i])};
             for (int64_t j = 0; j < connectivity.size(1); ++j)
             {
-                entries.push_back(std::to_string(nodes[i][j]));
+                const auto node = std::to_string(nodes[i][j]);
+                entries.push_back(this->m_node_instance ? *this->m_node_instance + "." + node : node);
             }
             for (size_t start = 0; start < entries.size(); start += 16)
             {

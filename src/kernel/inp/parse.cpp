@@ -260,10 +260,30 @@ namespace torchfea::inp::text
             {
                 return nullptr;
             }
+            const auto type = upper(p_data.get_option("type"));
+            std::optional<std::string> instance;
             std::vector<std::vector<int64_t>> entries;
+            // An assembly SPRING1 block may refer to nodes of a single instance.
+            if (type == "SPRING1" && rows.front().size() == 2)
+            {
+                const auto &target = rows.front()[1];
+                if (const auto dot = target.rfind('.'); dot != std::string::npos && dot > 0)
+                {
+                    instance = target.substr(0, dot);
+                }
+            }
             std::vector<int64_t> pending;
             for (const auto &row : rows)
             {
+                if (instance)
+                {
+                    if (row.size() != 2 || !row[1].starts_with(*instance + "."))
+                    {
+                        return nullptr;
+                    }
+                    entries.push_back({integer(row[0]), integer(row[1].substr(instance->size() + 1))});
+                    continue;
+                }
                 for (const auto &v : row)
                 {
                     if (!v.empty())
@@ -292,11 +312,13 @@ namespace torchfea::inp::text
                 labels.push_back(row.at(0));
                 connectivity.insert(connectivity.end(), row.begin() + 1, row.end());
             }
-            return std::make_unique<Elements>(
-                upper(p_data.get_option("type")), torch::tensor(labels, torch::kLong),
-                torch::tensor(connectivity, torch::kLong)
-                    .reshape({int64_t(labels.size()), int64_t(entries[0].size() - 1)}),
-                p_data.get_optional("elset"));
+            auto element =
+                std::make_unique<Elements>(type, torch::tensor(labels, torch::kLong),
+                                           torch::tensor(connectivity, torch::kLong)
+                                               .reshape({int64_t(labels.size()), int64_t(entries[0].size() - 1)}),
+                                           p_data.get_optional("elset"));
+            element->m_node_instance = std::move(instance);
+            return element;
         }
 
         /// Decodes the nset keyword into its typed record.

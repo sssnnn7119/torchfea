@@ -14,6 +14,7 @@ add_library(torchfea_kernel STATIC
     src/kernel/controller.cpp
     src/kernel/serialization/archive.cpp
     src/kernel/serialization/definition.cpp
+    src/kernel/serialization/load.cpp
     src/kernel/solver/static/result.cpp
     src/kernel/energy_provider.cpp
     src/kernel/part/part.cpp
@@ -45,6 +46,22 @@ add_library(torchfea_kernel STATIC
     src/kernel/utils/rotation.cpp
     src/kernel/assembly/assembly.cpp
     src/kernel/assembly/instance.cpp
+    src/kernel/assembly/loads/base.cpp
+    src/kernel/assembly/loads/concentrate_force.cpp
+    src/kernel/assembly/loads/moment.cpp
+    src/kernel/assembly/loads/body_force.cpp
+    src/kernel/assembly/loads/penalty_dof.cpp
+    src/kernel/assembly/loads/spring_rp_rp.cpp
+    src/kernel/assembly/loads/spring_rp_point.cpp
+    src/kernel/assembly/loads/penalty_joint.cpp
+    src/kernel/assembly/loads/single_dof_joint.cpp
+    src/kernel/assembly/loads/spherical_joint.cpp
+    src/kernel/assembly/loads/contact_base.cpp
+    src/kernel/assembly/loads/contact.cpp
+    src/kernel/assembly/loads/contact_self.cpp
+    thirdparty/ckdtree/build.cxx
+    thirdparty/ckdtree/query_pairs.cxx
+    thirdparty/ckdtree/sparse_distances.cxx
     src/kernel/assembly/loads/pressure.cpp
     src/kernel/assembly/boundarys/base.cpp
     src/kernel/assembly/boundarys/boundary_condition_rp.cpp
@@ -52,6 +69,8 @@ add_library(torchfea_kernel STATIC
     src/kernel/solver/sparse_solver.cpp
     src/kernel/solver/static/sensitivity_analyzer.cpp
     src/kernel/solver/static/solver.cpp)
+set_source_files_properties(src/kernel/assembly/loads/contact_base.cpp PROPERTIES
+    INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/ckdtree")
 target_compile_features(torchfea_kernel PUBLIC cxx_std_20)
 target_include_directories(torchfea_kernel PUBLIC src/include)
 target_include_directories(torchfea_kernel SYSTEM PRIVATE thirdparty/eigen)
@@ -72,14 +91,14 @@ endif()
 
 include(CTest)
 if(BUILD_TESTING)
-    foreach(test_name IN ITEMS static_kernel solid_elements surfaces couple component_parameters neo_hookean inp archive)
+    foreach(test_name IN ITEMS static_kernel solid_elements surfaces couple component_parameters neo_hookean inp archive loads)
         add_executable(test_${test_name} tests/cpp/test_${test_name}.cpp)
         target_link_libraries(test_${test_name} PRIVATE torchfea_kernel)
         if(test_name STREQUAL "inp")
             add_test(NAME ${test_name} COMMAND test_${test_name}
                 "${CMAKE_CURRENT_BINARY_DIR}/tests/inp" "${CMAKE_CURRENT_SOURCE_DIR}/example/models/C3D4.inp")
-        elseif(test_name STREQUAL "archive")
-            add_test(NAME archive COMMAND test_archive "${CMAKE_CURRENT_BINARY_DIR}/tests/archive")
+        elseif(test_name STREQUAL "archive" OR test_name STREQUAL "loads")
+            add_test(NAME ${test_name} COMMAND test_${test_name} "${CMAKE_CURRENT_BINARY_DIR}/tests/${test_name}")
         else()
             add_test(NAME ${test_name} COMMAND test_${test_name})
         endif()

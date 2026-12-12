@@ -3,7 +3,7 @@
 #include "archive.h"
 #include "assembly/boundarys/boundary_condition_rp.h"
 #include "assembly/constraints/couple.h"
-#include "assembly/loads/pressure.h"
+#include "load.h"
 #include "part/elements/dimension3/c3d10.h"
 #include "part/elements/dimension3/c3d15.h"
 #include "part/elements/dimension3/c3d20.h"
@@ -208,11 +208,7 @@ namespace torchfea::archive
         });
         write_named(out, p_definition.m_loads_def, [&](const LoadDefinition &p_load)
         {
-            const auto *pressure = dynamic_cast<const PressureDefinition *>(&p_load);
-            TORCH_CHECK(pressure, "Unsupported load definition.");
-            out.text("Pressure");
-            out.text(pressure->m_instance_name);
-            out.text(pressure->m_surface_name);
+            write_load(out, p_load);
         });
         write_named(out, p_definition.m_constraints_def, [&](const ConstraintDefinition &p_constraint)
         {
@@ -260,12 +256,7 @@ namespace torchfea::archive
         {
             return std::make_shared<ReferencePointDefinition>(ReferencePointParameters(in.tensor()));
         });
-        read_named(in, definition.m_loads_def, [&]
-        {
-            TORCH_CHECK(in.text() == "Pressure", "Unknown load definition.");
-            const auto instance = in.text();
-            return std::make_shared<PressureDefinition>(instance, in.text());
-        });
+        read_named(in, definition.m_loads_def, [&] { return read_load(in); });
         read_named(in, definition.m_constraints_def, [&]
         {
             TORCH_CHECK(in.text() == "Couple", "Unknown constraint definition.");

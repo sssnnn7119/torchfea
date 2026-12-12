@@ -19,7 +19,7 @@ namespace
     /// Exposes reference-table generation for analytical compile-time checks.
     struct SolidShapeProbe : torchfea::Element3D
     {
-        using Element3D::make_derivatives;
+        using Element3D::make_shape;
     };
 
     /// Coefficients of 2+3x-2y+5z+7xy+11yz+13xz+x^2y+xyz+17x^3+19y^3+23z^3.
@@ -28,11 +28,11 @@ namespace
     /// Natural points including the origin and negative coordinates.
     constexpr auto polynomial_points =
         std::to_array<double>({0., 0., 0., 1., 1., 1., -1., 0., 1., -1., 2., 0.});
-    /// Analytically known gradients in point-major order.
-    constexpr auto polynomial_gradients =
-        std::to_array<double>({3., -2., 5., 77., 75., 99., 67., 2., 61., 64., 220., 12.});
-    static_assert(SolidShapeProbe::make_derivatives<1>(polynomial_coefficients, polynomial_points) ==
-                  polynomial_gradients);
+    /// Analytically known values and gradients in point-major order.
+    constexpr auto polynomial_shape =
+        std::to_array<double>({2., 3., -2., 5., 100., 77., 75., 99., -3., 67., 2., 61., 118., 64., 220., 12.});
+    static_assert(SolidShapeProbe::make_shape<1>(polynomial_coefficients, polynomial_points) ==
+                  polynomial_shape);
 
     /// Two tetrahedra sharing a face contribute once per ordered node pair, including with an offset.
     void check_shared_face()

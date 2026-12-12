@@ -2,7 +2,17 @@
 
 #include "assembly/boundarys/boundary_condition_rp.h"
 #include "assembly/constraints/couple.h"
+#include "assembly/loads/body_force.h"
+#include "assembly/loads/concentrate_force.h"
+#include "assembly/loads/moment.h"
 #include "assembly/loads/pressure.h"
+#include "assembly/loads/contact.h"
+#include "assembly/loads/contact_self.h"
+#include "assembly/loads/penalty_dof.h"
+#include "assembly/loads/single_dof_joint.h"
+#include "assembly/loads/spherical_joint.h"
+#include "assembly/loads/spring_rp_point.h"
+#include "assembly/loads/spring_rp_rp.h"
 #include "inp/mesh.h"
 #include "inp/text.h"
 #include "part/elements/dimension3/c3d10.h"
@@ -369,6 +379,8 @@ namespace torchfea::inp
                 {
                     this->_read_instances();
                     this->_read_reference_points();
+                    this->_read_links();
+                    this->_read_contacts();
                     this->_read_couplings();
                     this->_read_conditions();
                 }
@@ -384,11 +396,38 @@ namespace torchfea::inp
                     parts.emplace(name, import_part(*source, materials,
                                                     this->m_selections.try_emplace(name).first->second));
                 }
-                TORCH_CHECK(!parts.empty(), "The solver importer needs part-based solid meshes.");
+                TORCH_CHECK(!parts.empty() || !this->m_assembly_def.m_reference_points_def.empty(),
+                            "The solver importer needs solid parts or assembly reference points.");
                 for (const auto &[name, placement] : this->m_instances)
                 {
                     this->m_assembly_def.m_instances_def.emplace(
                         name, std::make_shared<InstanceDefinition>(placement.first, placement.second));
+                }
+                // A body-force definition targets one complete solid block.
+                for (const auto &selection : this->m_body_selections)
+                {
+                    for (const auto &[key, selected] : selection)
+                    {
+                        const auto &instance = key.first;
+                        const auto &part = *parts.at(this->m_instances.at(instance).first);
+                        size_t matched = 0;
+                        for (const auto &[name, block] : part.m_elements_def)
+                        {
+                            const auto &ids = block->m_element_labels;
+                            const auto count = std::count_if(ids.begin(), ids.end(),
+                                [&](const auto label) { return selected.contains(label); });
+                            if (count)
+                            {
+                                TORCH_CHECK(static_cast<size_t>(count) == ids.size(),
+                                            "Body force must select complete element blocks: ", name);
+                                matched += count;
+                                this->m_assembly_def.m_loads_def.try_emplace(
+                                    "body:" + instance + ":" + name,
+                                    std::make_shared<BodyForceDefinition>(instance, name));
+                            }
+                        }
+                        TORCH_CHECK(matched == selected.size(), "Unknown body force element on ", instance);
+                    }
                 }
                 auto controller = std::make_unique<FEAController>(
                     std::move(this->m_assembly_def));
@@ -409,6 +448,10 @@ namespace torchfea::inp
             std::map<std::string, PartSelections> m_selections;  ///< Derived part-local selections.
             std::map<std::string, std::vector<std::pair<std::string, std::string>>>
                 m_surface_targets;            ///< Resolved pressure targets.
+            std::set<int64_t> m_fixed_endpoints; ///< Auxiliary fixed nodes generated for point springs.
+            std::set<std::tuple<std::string, int64_t, int64_t>> m_penalty_dofs; ///< SPRING1 targets, one-based DOF.
+            /// Body-force selections grouped by step, instance and axis before material partitioning.
+            std::vector<std::map<std::pair<std::string, std::string>, std::set<int64_t>>> m_body_selections;
             AssemblyDefinition m_assembly_def;  ///< Exclusive native assembly inputs under construction.
 
             /// Resolves the source mesh corresponding to an instance.
@@ -482,8 +525,9 @@ namespace torchfea::inp
                     TORCH_CHECK(!this->m_instances.contains(name),
                                 "Reference point and instance names overlap: ", name);
                     this->m_point_names.emplace(label, name);
-                    this->m_assembly_def.m_reference_points_def.emplace(
-                        name, std::make_shared<ReferencePointDefinition>(ReferencePointParameters(coordinates[row])));
+                    const auto point = std::make_shared<ReferencePointDefinition>(ReferencePointParameters(coordinates[row]));
+                    TORCH_CHECK(this->m_assembly_def.m_reference_points_def.emplace(name, point).second,
+                                "Duplicate reference point name: ", name);
                 }
             }
 
@@ -665,7 +709,7 @@ namespace torchfea::inp
                         }
                     }
                 }
-                TORCH_CHECK(this->m_assembly, "Unknown pressure surface: ", p_target);
+                TORCH_CHECK(this->m_assembly, "Unknown element surface: ", p_target);
                 std::vector<std::pair<std::string, std::string>> result;
                 for (const auto *surface : this->m_assembly->select<Surface>())
                 {
@@ -674,7 +718,7 @@ namespace torchfea::inp
                         continue;
                     }
                     TORCH_CHECK(text::upper(surface->m_surface_type) == "ELEMENT",
-                                "Pressure requires an element surface.");
+                                "Expected an element surface.");
                     for (const auto &entry : surface->m_entries)
                     {
                         const auto face = text::upper(entry.m_face);
@@ -865,6 +909,207 @@ namespace torchfea::inp
                 return groups;
             }
 
+            /// Imports assembly-level springs and ideal connector topology.
+            /// Stiffness, target values, anchor coordinates and free directions remain work-condition inputs.
+            void _read_links()
+            {
+                if (!this->m_assembly)
+                {
+                    return;
+                }
+                std::map<std::string, const Elements *> sets;
+                std::map<int64_t, int64_t> anchors;
+                std::set<int64_t> used_anchors;
+                for (const auto *element : this->m_assembly->select<Elements>())
+                {
+                    TORCH_CHECK(element->m_element_set && sets.emplace(*element->m_element_set, element).second,
+                                "Each assembly link block needs a distinct element set.");
+                }
+                for (const auto *mpc : this->m_assembly->select<MultiPointConstraint>())
+                {
+                    for (const auto &value : mpc->m_values)
+                    {
+                        TORCH_CHECK(text::upper(value.m_constraint_type) == "BEAM" && value.m_nodes.size() == 2,
+                                    "Only BEAM anchors of ideal connectors are supported.");
+                        const auto node = text::integer(value.m_nodes[0]);
+                        const auto master = text::integer(value.m_nodes[1]);
+                        TORCH_CHECK(node != master && this->m_point_names.contains(node) &&
+                                        this->m_point_names.contains(master) &&
+                                        anchors.emplace(node, master).second,
+                                    "Invalid BEAM anchor.");
+                    }
+                }
+                auto &loads = this->m_assembly_def.m_loads_def;
+                for (const auto *spring : this->m_assembly->select<Spring>())
+                {
+                    const auto &set = spring->m_element_set;
+                    TORCH_CHECK(sets.contains(set) && std::isfinite(spring->m_stiffness) &&
+                                    spring->m_stiffness > 0. && !spring->m_second_dof,
+                                "Expected a positive linear SPRINGA or SPRING1: ", set);
+                    const auto &element = *sets.at(set);
+                    sets.erase(set);
+                    const bool axial = element.m_element_type == "SPRINGA";
+                    TORCH_CHECK((axial && !spring->m_first_dof) ||
+                                    (element.m_element_type == "SPRING1" && spring->m_first_dof),
+                                "Inconsistent spring type or component: ", set);
+                    TORCH_CHECK(element.m_connectivity.size(1) == (axial ? 2 : 1), "Invalid spring nodes.");
+                    for (int64_t i = 0; i < element.m_labels.numel(); ++i)
+                    {
+                        const auto nodes = element.m_connectivity[i];
+                        const auto a = nodes[0].item<int64_t>();
+                        const auto name =
+                            "spring:" + set + ":" + std::to_string(element.m_labels[i].item<int64_t>());
+                        if (axial)
+                        {
+                            const auto b = nodes[1].item<int64_t>();
+                            const auto &first = this->m_point_names.at(a);
+                            const auto &second = this->m_point_names.at(b);
+                            TORCH_CHECK(!this->m_point_nodes.at(a).equal(this->m_point_nodes.at(b)),
+                                        "Zero-length SPRINGA: ", set);
+                            if (set.starts_with("TF_SPRING_POINT_") && second.starts_with("TF_FIXED_POINT_"))
+                            {
+                                this->m_fixed_endpoints.insert(b);
+                                loads.emplace(name, std::make_shared<SpringRpPointDefinition>(first));
+                            }
+                            else
+                            {
+                                loads.emplace(name, std::make_shared<SpringRpRpDefinition>(first, second));
+                            }
+                            continue;
+                        }
+                        const auto instance = element.m_node_instance.value_or("");
+                        const auto dof = *spring->m_first_dof;
+                        TORCH_CHECK(dof >= 1 && dof <= (instance.empty() ? 6 : 3), "Invalid SPRING1 component.");
+                        const auto row = instance.empty()
+                                             ? a
+                                             : this->m_node_rows.at(this->m_instances.at(instance).first).at(a);
+                        const auto target = instance.empty() ? this->m_point_names.at(a) : instance;
+                        const auto local = (instance.empty() ? 0 : 3 * row) + dof - 1;
+                        loads.emplace(name, std::make_shared<PenaltyDofDefinition>(
+                                                target, local, instance.empty() ? "rp" : "instance"));
+                        this->m_penalty_dofs.emplace(instance, row, dof);
+                    }
+                }
+                std::set<std::string> orientations;
+                for (const auto *orientation : this->m_assembly->select<Orientation>())
+                {
+                    orientations.insert(orientation->m_name);
+                }
+                for (const auto *section : this->m_assembly->select<ConnectorSection>())
+                {
+                    const auto &set = section->m_element_set;
+                    const auto type = text::upper(section->m_connection_type);
+                    TORCH_CHECK(sets.contains(set) &&
+                                    (type == "JOIN" || type == "HINGE" || type == "TRANSLATOR") &&
+                                    !get_option(*section, "behavior"),
+                                "Unsupported connector: ", set);
+                    for (const auto &orientation : {section->m_first_orientation, section->m_second_orientation})
+                    {
+                        TORCH_CHECK(!orientation || orientation->empty() || orientations.contains(*orientation),
+                                    "Unknown connector orientation: ", set);
+                    }
+                    const auto &element = *sets.at(set);
+                    sets.erase(set);
+                    TORCH_CHECK(element.m_element_type == "CONN3D2" && element.m_connectivity.size(1) == 2,
+                                "Expected a two-node connector: ", set);
+                    const auto owner = [&](const int64_t p_node) -> const std::string &
+                    {
+                        const auto it = anchors.find(p_node);
+                        if (it == anchors.end())
+                        {
+                            return this->m_point_names.at(p_node);
+                        }
+                        TORCH_CHECK(!anchors.contains(it->second), "Chained BEAM anchors are unsupported.");
+                        used_anchors.insert(p_node);
+                        return this->m_point_names.at(it->second);
+                    };
+                    for (int64_t i = 0; i < element.m_labels.numel(); ++i)
+                    {
+                        const auto a = element.m_connectivity[i][0].item<int64_t>();
+                        const auto b = element.m_connectivity[i][1].item<int64_t>();
+                        const auto &first = owner(a);
+                        const auto &second = owner(b);
+                        TORCH_CHECK(first != second && this->m_point_nodes.at(a).equal(this->m_point_nodes.at(b)),
+                                    "Expected coincident connector endpoints with distinct owners: ", set);
+                        const auto name =
+                            "joint:" + set + ":" + std::to_string(element.m_labels[i].item<int64_t>());
+                        if (type == "JOIN")
+                        {
+                            loads.emplace(name, std::make_shared<SphericalJointDefinition>(first, second));
+                        }
+                        else
+                        {
+                            loads.emplace(name, std::make_shared<SingleDoFJointDefinition>(first, second));
+                        }
+                    }
+                }
+                TORCH_CHECK(sets.empty(), "Assembly element without a supported spring or connector section.");
+                TORCH_CHECK(used_anchors.size() == anchors.size(), "BEAM MPC must belong to an ideal connector.");
+                for (const auto node : used_anchors)
+                {
+                    this->m_assembly_def.m_reference_points_def.erase(this->m_point_names.at(node));
+                }
+            }
+
+            /// Restores explicit surface pairs from frictionless hard general contact.
+            void _read_contacts()
+            {
+                const auto contacts = this->m_content.select<GeneralContact>();
+                const auto inclusions = this->m_content.select<ContactInclusions>();
+                if (contacts.empty() && inclusions.empty())
+                {
+                    return;
+                }
+                TORCH_CHECK(contacts.size() == 1 && !inclusions.empty(),
+                            "Expected explicit general contact pairs.");
+                for (const auto *property : this->m_content.select<SurfaceBehavior>())
+                {
+                    TORCH_CHECK(text::upper(property->m_pressure_overclosure) == "HARD",
+                                "Only hard contact is supported.");
+                }
+                std::set<std::string> properties;
+                for (const auto *interaction : this->m_content.select<SurfaceInteraction>())
+                {
+                    properties.insert(interaction->m_name);
+                }
+                for (const auto *assignment : this->m_content.select<ContactPropertyAssignment>())
+                {
+                    for (const auto &entry : assignment->m_assignments)
+                    {
+                        TORCH_CHECK(properties.contains(entry.m_interaction),
+                                    "Unknown contact property: ", entry.m_interaction);
+                    }
+                }
+                for (const auto *group : inclusions)
+                {
+                    TORCH_CHECK(!group->m_pairs.empty() && !get_option(*group, "all exterior"),
+                                "General contact requires named surfaces.");
+                    for (const auto &pair : group->m_pairs)
+                    {
+                        const auto &a = pair.m_first_surface;
+                        const auto &b = pair.m_second_surface.empty() ? a : pair.m_second_surface;
+                        const auto first = this->_get_surface(a);
+                        const auto second = this->_get_surface(b);
+                        TORCH_CHECK(first.size() == 1 && second.size() == 1,
+                                    "Each contact surface must belong to one instance.");
+                        const auto &[instance1, surface1] = first.front();
+                        const auto &[instance2, surface2] = second.front();
+                        const auto name = "contact:" + std::min(a, b) + ":" + std::max(a, b);
+                        if (first == second)
+                        {
+                            this->m_assembly_def.m_loads_def.try_emplace(
+                                name, std::make_shared<ContactSelfDefinition>(instance1, surface1));
+                        }
+                        else
+                        {
+                            this->m_assembly_def.m_loads_def.try_emplace(
+                                name,
+                                std::make_shared<ContactDefinition>(instance1, instance2, surface1, surface2));
+                        }
+                    }
+                }
+            }
+
             /// Reads complete rigid kinematic couplings and their assembly reference nodes.
             void _read_couplings()
             {
@@ -969,17 +1214,67 @@ namespace torchfea::inp
                 }
             }
 
-            /// Imports pressure geometry definitions independently of solver-owned target values.
+            /// Imports load target definitions independently of solver-owned target values.
             ///
-            /// @param[in] p_records Root or step records containing pressure keywords.
+            /// @param[in] p_records Root or step records containing load keywords.
             void _read_loads(const RecordList &p_records)
             {
+                auto &body = this->m_body_selections.emplace_back();
                 for (const auto &record : p_records.m_records)
                 {
                     const auto word = record->get_keyword();
-                    if (word == "CLOAD" || word == "MPC" || word == "SPRING" || word == "CONTACT" ||
-                        word == "CONNECTOR SECTION" || word == "CONTACT PAIR" || word == "TIE" ||
-                        word == "EQUATION" || word == "RIGID BODY" || word == "TRANSFORM")
+                    if (word == "CLOAD")
+                    {
+                        const auto *loads = dynamic_cast<const ConcentratedLoad *>(record.get());
+                        TORCH_CHECK(loads, "Unsupported concentrated load data.");
+                        for (const auto &value : loads->m_values)
+                        {
+                            TORCH_CHECK(value.m_dof >= 1 && value.m_dof <= 6 && std::isfinite(value.m_magnitude),
+                                        "Invalid concentrated load.");
+                            for (const auto &[instance, label] : this->_get_nodes(value.m_target))
+                            {
+                                // The force paired with a scalar spring represents k * target.
+                                if (this->m_penalty_dofs.contains({instance, label, value.m_dof}))
+                                {
+                                    continue;
+                                }
+                                TORCH_CHECK(instance.empty(), "CLOAD requires an assembly reference point.");
+                                const auto &point = this->m_point_names.at(label);
+                                if (value.m_dof <= 3)
+                                {
+                                    this->m_assembly_def.m_loads_def.try_emplace(
+                                        "force:" + point, std::make_shared<ConcentrateForceDefinition>(point));
+                                }
+                                else
+                                {
+                                    this->m_assembly_def.m_loads_def.try_emplace(
+                                        "moment:" + point, std::make_shared<MomentDefinition>(point));
+                                }
+                            }
+                        }
+                        continue;
+                    }
+                    if (&p_records == this->m_assembly &&
+                        (dynamic_cast<const MultiPointConstraint *>(record.get()) ||
+                         dynamic_cast<const Spring *>(record.get()) ||
+                         dynamic_cast<const ConnectorSection *>(record.get())))
+                    {
+                        continue;
+                    }
+                    if (&p_records == &this->m_content && (dynamic_cast<const GeneralContact *>(record.get()) ||
+                                                           dynamic_cast<const ContactInclusions *>(record.get())))
+                    {
+                        continue;
+                    }
+                    if (word == "ELEMENT" && &p_records == this->m_assembly)
+                    {
+                        TORCH_CHECK(dynamic_cast<const Elements *>(record.get()),
+                                    "Invalid assembly element block.");
+                    }
+                    if (word == "MPC" || word == "SPRING" || word == "CONTACT" || word == "CONTACT INCLUSIONS" ||
+                        word == "CONTACT EXCLUSIONS" || word == "FRICTION" || word == "CONNECTOR SECTION" ||
+                        word == "CONTACT PAIR" || word == "TIE" || word == "EQUATION" || word == "RIGID BODY" ||
+                        word == "TRANSFORM")
                     {
                         TORCH_CHECK(false, "Unsupported analysis keyword: ", word);
                     }
@@ -992,7 +1287,7 @@ namespace torchfea::inp
                     const auto prefix = "pressure:" + std::string(word) + ":";
                     for (const auto &value : loads->m_values)
                     {
-                        TORCH_CHECK(std::isfinite(value.m_magnitude), "Pressure magnitude must be finite.");
+                        TORCH_CHECK(std::isfinite(value.m_magnitude), "Load magnitude must be finite.");
                         std::vector<std::pair<std::string, std::string>> targets;
                         if (word == "DSLOAD")
                         {
@@ -1003,8 +1298,16 @@ namespace torchfea::inp
                         else
                         {
                             const auto type = text::upper(value.m_load_type);
+                            if (type == "BX" || type == "BY" || type == "BZ")
+                            {
+                                for (const auto &[instance, members] : this->_get_element_groups(value.m_target))
+                                {
+                                    body[{instance, type}].insert(members.begin(), members.end());
+                                }
+                                continue;
+                            }
                             TORCH_CHECK(type.starts_with('P') && type.size() > 1,
-                                        "Only solid-face pressure DLOAD is supported.");
+                                        "Expected BX, BY, BZ or a solid-face pressure DLOAD.");
                             for (auto &[instance, members] : this->_get_element_groups(value.m_target))
                             {
                                 const auto name = "INP:pressure:" + value.m_target + ":" + type;
@@ -1054,6 +1357,14 @@ namespace torchfea::inp
                     this->_read_loads(step->m_content);
                 }
                 std::map<std::pair<std::string, int64_t>, std::vector<int64_t>> groups;
+                for (const auto node : this->m_fixed_endpoints)
+                {
+                    for (int64_t axis = 0; axis < 3; ++axis)
+                    {
+                        TORCH_CHECK(fixed.erase({"", node, axis}), "Missing fixed spring endpoint translation.");
+                    }
+                    this->m_assembly_def.m_reference_points_def.erase(this->m_point_names.at(node));
+                }
                 std::map<int64_t, std::vector<int64_t>> point_groups;
                 for (const auto &[instance, row, component] : fixed)
                 {
