@@ -6,25 +6,6 @@
 
 namespace torchfea
 {
-    namespace
-    {
-        /// Evaluates the original exponential of the placement rotation-vector skew matrix.
-        ///
-        /// @param[in] p_nodes Floating reference coordinates [node,3].
-        /// @param[in] p_vector Floating rotation vector [3] in radians.
-        /// @return Rotation matrix [3,3], retaining the placement input graph.
-        torch::Tensor rotation_matrix(const torch::Tensor &p_nodes, const torch::Tensor &p_vector)
-        {
-            const auto v = p_vector.to(p_nodes);
-            TORCH_CHECK(v.numel() == 3 && v.dim() == 1 && p_vector.is_floating_point(),
-                        "Expected a floating rotation vector [3].");
-            const auto zero = torch::zeros_like(v[0]);
-            const auto skew =
-                torch::stack({zero, -v[2], v[1], v[2], zero, -v[0], -v[1], v[0], zero}).reshape({3, 3});
-            return torch::linalg_matrix_exp(skew);
-        }
-    } // namespace
-
     std::shared_ptr<Instance> InstanceDefinition::create_component() const
     {
         auto definition = this->weak_from_this().lock();
@@ -48,7 +29,13 @@ namespace torchfea
         if (placement.m_rotation.defined())
         {
             const auto vector = placement.m_rotation.clone();
-            rotation = rotation_matrix(nodes, vector);
+            const auto v = vector.to(nodes);
+            TORCH_CHECK(v.numel() == 3 && v.dim() == 1 && vector.is_floating_point(),
+                        "Expected a floating rotation vector [3].");
+            const auto zero = torch::zeros_like(v[0]);
+            const auto skew =
+                torch::stack({zero, -v[2], v[1], v[2], zero, -v[0], -v[1], v[0], zero}).reshape({3, 3});
+            rotation = torch::linalg_matrix_exp(skew);
         }
         if (placement.m_translation.defined())
         {

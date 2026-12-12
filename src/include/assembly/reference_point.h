@@ -140,7 +140,6 @@ namespace torchfea
         void bind_parent(std::weak_ptr<const Assembly> p_parent)
         {
             this->m_parent = std::move(p_parent);
-            this->bind_parents();
         }
 
         /// Builds and registers this component on the assembly device.

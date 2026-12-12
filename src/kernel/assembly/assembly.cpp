@@ -374,29 +374,30 @@ namespace torchfea
 
     void Assembly::bind_parents()
     {
-        for (auto &[name, model] : this->m_parts)
+        const std::weak_ptr<const Assembly> owner = this->weak_from_this();
+        for (const auto &[name, model] : this->m_parts)
         {
-            model->bind_parent(this->weak_from_this());
+            model->bind_parent(owner);
         }
-        for (auto &[name, model] : this->m_instances)
+        for (const auto &[name, model] : this->m_instances)
         {
-            model->bind_parent(this->weak_from_this());
+            model->bind_parent(owner);
         }
-        for (auto &[name, model] : this->m_reference_points)
+        for (const auto &[name, model] : this->m_reference_points)
         {
-            model->bind_parent(this->weak_from_this());
+            model->bind_parent(owner);
         }
-        for (auto &[name, model] : this->m_loads)
+        for (const auto &[name, model] : this->m_loads)
         {
-            model->bind_parent(this->weak_from_this());
+            model->bind_parent(owner);
         }
-        for (auto &[name, model] : this->m_constraints)
+        for (const auto &[name, model] : this->m_constraints)
         {
-            model->bind_parent(this->weak_from_this());
+            model->bind_parent(owner);
         }
-        for (auto &[name, model] : this->m_boundaries)
+        for (const auto &[name, model] : this->m_boundaries)
         {
-            model->bind_parent(this->weak_from_this());
+            model->bind_parent(owner);
         }
     }
 

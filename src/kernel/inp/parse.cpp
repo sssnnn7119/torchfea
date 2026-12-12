@@ -845,18 +845,6 @@ namespace torchfea::inp::text
             return first != p_line.npos && p_line[first] == '*' && !p_line.substr(first).starts_with("**");
         }
 
-        /// Recognizes a continued keyword header ending at a comma.
-        ///
-        /// @param[in] p_header Header accumulated so far.
-        /// @param[in] p_line Candidate following source line.
-        /// @return True when the following line continues the keyword options.
-        bool is_continuation(const std::string &p_header, const std::string_view p_line)
-        {
-            const auto line = text::trim(p_line);
-            return text::trim(p_header).ends_with(',') && !line.empty() &&
-                   ((line[0] >= 'a' && line[0] <= 'z') || (line[0] >= 'A' && line[0] <= 'Z'));
-        }
-
         /// Attaches a record to its owning keyword block and maintains the open-block stack.
         ///
         /// @param[in,out] p_root Top-level document receiving root records.
@@ -931,8 +919,14 @@ namespace torchfea::inp::text
         {
             std::string header(line);
             line = read_line(p_input);
-            while (!line.empty() && is_continuation(header, line))
+            while (!line.empty() && trim(header).ends_with(','))
             {
+                const auto option = trim(line);
+                if (option.empty() || !((option[0] >= 'a' && option[0] <= 'z') ||
+                                        (option[0] >= 'A' && option[0] <= 'Z')))
+                {
+                    break;
+                }
                 header += line;
                 line = read_line(p_input);
             }

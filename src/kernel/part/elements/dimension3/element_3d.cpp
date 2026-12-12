@@ -123,9 +123,10 @@ namespace torchfea
                           : p_rgc.slice(0, 0, 0)};
     }
 
-    void Element3D::bind_parents()
+    void Element3D::bind_parent(std::weak_ptr<const Part> p_parent)
     {
-        this->get_material().bind_parent(this->weak_from_this());
+        this->BaseElement::bind_parent(std::move(p_parent));
+        this->m_material->bind_parent(this->weak_from_this());
     }
 
     Element3D::Element3D(const Element3DDefinition &p_definition)

@@ -60,7 +60,8 @@ namespace
     /// Verifies model import, caller-configured solving, job export and reference-point differentiation.
     ///
     /// @param[in] p_directory Build-owned output directory for generated input and exported jobs.
-    void check_reference_rotation(const std::filesystem::path &p_directory)
+    /// @param[in] p_order Requested interpolation order of the imported tetrahedron.
+    void check_reference_rotation(const std::filesystem::path &p_directory, const uint8_t p_order)
     {
         using namespace torchfea;
         const std::string source =
@@ -80,6 +81,10 @@ namespace
         StaticOptions options;
         options.m_tolerance = 1e-12;
         const auto controller = read_source(p_directory, source).to_controller();
+        auto &part_def = controller->get_definition().m_parts_def.at("P");
+        auto mesh = std::make_shared<PartDefinition>(*part_def);
+        mesh->m_order = p_order;
+        part_def = std::move(mesh);
         TORCH_CHECK(controller->get_solver().get_step_names().empty());
         configure_solver(*controller, options);
         TORCH_CHECK(!controller->has_assembly());
@@ -88,14 +93,21 @@ namespace
         TORCH_CHECK(!controller->has_assembly());
         const auto unsolved = FeaInp::from_inp(unsolved_path).to_controller();
         TORCH_CHECK(unsolved->get_definition().m_parts_def.contains("P"));
+        const auto &exported = *unsolved->get_definition().m_parts_def.at("P");
+        TORCH_CHECK(exported.m_elements_def.contains(p_order == 1 ? "C3D4" : "C3D10"));
+        TORCH_CHECK(exported.m_node_sets.at("base").size() == (p_order == 1 ? 3 : 6));
         const auto results = controller->solve();
-        const auto design = controller->get_part("P").get_nodes();
+        const auto design = controller->get_part("P").get_parameters().m_nodes;
+        TORCH_CHECK(design.size(0) == 4 && controller->get_part("P").get_nodes().equal(design));
+        TORCH_CHECK(controller->get_part("P").get_runtime().m_nodes.size(0) == (p_order == 1 ? 4 : 10));
         TORCH_CHECK(results.size() == 3);
         for (const auto &result : results)
         {
-            TORCH_CHECK(result.m_converged && result.m_gc.numel() == 1);
+            TORCH_CHECK(result.m_converged && result.m_gc.numel() == (p_order == 1 ? 1 : 10));
         }
-        TORCH_CHECK(torch::allclose(results[0].m_gc, results[1].m_gc, 1e-10, 1e-12));
+        // The quadratic solve can take a final damped Newton step on the hold increment.
+        const double hold_tolerance = p_order == 1 ? 1e-12 : 1e-8;
+        TORCH_CHECK(torch::allclose(results[0].m_gc, results[1].m_gc, 1e-10, hold_tolerance));
         TORCH_CHECK(results[2].m_gc.abs().max().item<double>() < 1e-10);
         const auto exported_path = p_directory / "exported-job.inp";
         FeaInp::from_controller(*controller).to_inp(exported_path);
@@ -119,7 +131,7 @@ namespace
             return p_runtime.gc_to_rgc(p_gc)[p_runtime.get_rgc_slice("rp").first + 4];
         };
         /// Assigns reference coordinates for the adjoint evaluation and subsequent numeric restoration.
-        /// @param[in] p_nodes Coordinates of all part nodes.
+        /// @param[in] p_nodes Original corner coordinates before runtime interpolation.
         const auto set_nodes = [&controller](const torch::Tensor &p_nodes)
         {
             controller->get_part("P").set_parameters(PartParameters(p_nodes));
@@ -127,6 +139,7 @@ namespace
         TORCH_CHECK(!results.front().m_gc.requires_grad() && !design.requires_grad());
         const auto gradient = controller->get_sensitivity("pressure", design, set_nodes, rotation);
         TORCH_CHECK(!gradient.requires_grad() && !controller->get_part("P").get_nodes().requires_grad());
+        TORCH_CHECK(torch::equal(controller->get_part("P").get_parameters().m_nodes, design));
         TORCH_CHECK(!controller->get_assembly().get_runtime().get_instance("ins").get_nodes().requires_grad());
         TORCH_CHECK(gradient.sizes() == design.sizes() && gradient.isfinite().all().item<bool>());
         TORCH_CHECK(gradient.abs().max().item<double>() > 1e-5);
@@ -137,7 +150,6 @@ namespace
         /// @return Reference-point y rotation at the perturbed equilibrium.
         const auto evaluate = [&](const double p_delta)
         {
-            auto &part_def = controller->get_definition().m_parts_def.at("P");
             auto edited = std::make_shared<PartDefinition>(*part_def);
             edited->m_parameters = PartParameters(design.detach() + p_delta * direction);
             part_def = std::move(edited);
@@ -257,7 +269,8 @@ int main(const int p_argc, char **p_argv)
     TORCH_CHECK(p_argc >= 2);
     const auto directory = std::filesystem::path(p_argv[1]);
     std::filesystem::create_directories(directory);
-    check_reference_rotation(directory);
+    check_reference_rotation(directory, 1);
+    check_reference_rotation(directory, 2);
     check_placements(directory);
     /// Reads generated INP text through the public file interface.
     ///

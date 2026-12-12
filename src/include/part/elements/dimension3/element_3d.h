@@ -158,8 +158,10 @@ namespace torchfea
         /// @return Natural-coordinate integration rule.
         virtual const SolidQuadrature &quadrature() const = 0;
 
-        /// Binds weak parent links throughout this subtree.
-        void bind_parents() override;
+        /// Binds this solid to its part and its material to this solid.
+        ///
+        /// @param[in] p_parent Owning part, empty for a standalone solid.
+        void bind_parent(std::weak_ptr<const Part> p_parent) override;
 
     protected:
         /// @param[in] p_definition Element topology and initial material definition.

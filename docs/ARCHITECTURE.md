@@ -86,15 +86,23 @@ flowchart LR
 
 | 数据 | 内容 |
 | --- | --- |
+| `PartDefinition::m_order` | `uint8_t`，默认 1。大于 1 时将支持的一次实体单元升为二次单元 |
 | `PartDefinition::m_elements_def` | 按块名保存 `std::shared_ptr<const ElementDefinition>`，连接表使用局部节点编号 |
 | `ElementDefinition::m_material_def` | 保存指向具体材料定义的只读共享指针，初始参数属于该定义，允许无材料的自定义单元使用空值 |
 | `ElementDefinition::m_element_labels` | `std::vector<int64_t>`，按连接表行序保存 Part 内的单元标签，供集合和曲面引用 |
 | `PartDefinition::m_node_sets` | 按名称保存的 `std::vector<int64_t>`，表示零起始的局部节点索引集合 |
 | `PartDefinition::m_element_sets` | 按名称保存的 `std::vector<int64_t>`，表示 Part 内的单元标签集合 |
 | `PartDefinition::m_surfaces` | 按名称保存的 `std::vector<std::pair<std::vector<int64_t>, int64_t>>`，每项由单元标签集合和局部面号组成，沿用原有 Abaqus 面选择规则 |
-| `PartParameters::m_nodes` | 参考节点坐标 Tensor，形状 `[node, 3]`，保留几何设计变量的计算图 |
+| `PartParameters::m_nodes` | 用户提供的原始参考坐标 Tensor，形状 `[node, 3]`，保留几何设计变量的计算图 |
+| `PartRuntime::m_nodes` | 求解使用的参考坐标，包含升阶生成的边中点 |
 
-独立创建 Part 时，`part_def.create_component()` 返回 `std::shared_ptr<Part>`。独立使用时，需要向上查询父节点就调用一次 `part->bind_parents()`。Controller 管理的树由 Controller 在创建 Assembly 后统一绑定。共享定义沿用原节点，栈上的定义由本体保存一份副本。Part 在构造时解析命名曲面并创建面单元，非法面号或无匹配单元的选择在此时报告。本体保活自己的定义，根节点的父指针为空。
+构造 Part 前设置 `part_def->m_order = 2`，或直接使用 `PartDefinition(PartParameters(nodes), 2)`。大于 1 的值都只升阶一次，支持 C3D4 → C3D10、C3D6 → C3D15、C3D8 → C3D20。已有二次单元和自定义单元保持原样。
+
+Part 在解析曲面前对所有待升阶单元的无向边去重，按较小端点编号、较大端点编号的顺序为新中点编号。相邻单元共用中点，遇到已有二次单元的同一条边时沿用其中点。两个端点都属于同一个节点集时，中点也加入运行时的该节点集。块名、单元标签、材料和局部面号保持不变。
+
+`Part::get_nodes()` 和 `get_parameters().m_nodes` 始终返回原始节点。只有用户调用 `set_parameters()` 才会更新本体参数。每次构建 PartRuntime 时，按当前端点坐标计算中点并追加到 `m_nodes`，梯度通过均值运算回传到原始节点。读取求解结果时用 `part.get_runtime(device).m_nodes` 对齐节点位移。INP 导出会写出完整二次网格，重新导入后其中的中点属于输入节点。
+
+独立创建 Part 时，`part_def.create_component()` 返回 `std::shared_ptr<Part>`。独立使用时，调用 `part->bind_parent()` 使 Part 保持根节点身份，并绑定下级单元、材料和曲面的父指针。Controller 创建 Assembly 后调用 `assembly.bind_parents()`，由 Assembly 调用各子节点的 `bind_parent(owner)`。共享定义沿用原节点，栈上的定义由本体保存一份副本。Part 在构造时解析命名曲面并创建面单元，非法面号或无匹配单元的选择在此时报告。本体保活自己的定义，根节点的父指针为空。
 
 每个内置实体单元在自己的头文件中声明具体定义，例如 `C3D4Definition`。自定义三维实体单元继承 `Element3D`，通过 `quadrature()` 提供形函数的自然坐标导数和积分权重，通过 `get_surface_nodes()` 提供面节点顺序。自定义积分规则可以保存在具体单元的定义中。点弹簧等其他类型的单元可直接继承 `BaseElement`。
 

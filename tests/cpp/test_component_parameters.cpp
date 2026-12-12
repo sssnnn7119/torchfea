@@ -1,7 +1,12 @@
 #include "assembly/assembly.h"
 #include "assembly/loads/pressure.h"
 #include "controller.h"
+#include "part/elements/dimension3/c3d10.h"
+#include "part/elements/dimension3/c3d15.h"
+#include "part/elements/dimension3/c3d20.h"
 #include "part/elements/dimension3/c3d4.h"
+#include "part/elements/dimension3/c3d6.h"
+#include "part/elements/dimension3/c3d8.h"
 #include "part/elements/dimension3/surfaces/base_surface.h"
 #include "part/elements/materials/linear_elastic.h"
 
@@ -214,6 +219,8 @@ namespace
         const auto part = definition.create_component();
         TORCH_CHECK(part);
         auto &model = dynamic_cast<PointSpring &>(part->get_element("spring"));
+        part->bind_parent();
+        TORCH_CHECK(model.get_parent().lock() == part);
         model.set_parameters(model.get_parameters());
         bool rejected = false;
         try
@@ -279,7 +286,8 @@ namespace
         TORCH_CHECK(part);
         const auto &part_element = dynamic_cast<const C3D4 &>(part->get_element("tet"));
         TORCH_CHECK(part_element.get_parent().expired() && part_element.get_material().get_parent().expired());
-        part->bind_parents();
+        part->bind_parent();
+        TORCH_CHECK(part->get_parent().expired());
         TORCH_CHECK(part_element.get_parent().lock() == part);
         TORCH_CHECK(part_element.get_material().get_parent().lock().get() == &part_element);
         auto copied_def = definition;
@@ -296,6 +304,61 @@ namespace
         TORCH_CHECK(&dynamic_cast<C3D4 &>(part->get_element("tet")).get_material().get_definition() ==
                     definition.m_elements_def.at("tet")->m_material_def.get());
         TORCH_CHECK(torch::equal(part->get_nodes(), nodes * 2));
+    }
+
+    /// Compares shared edge numbering, selections and geometry gradients with Python's mixed-block conversion.
+    void check_quadratic_interpolation()
+    {
+        using namespace torchfea;
+        const auto nodes = torch::tensor({{0., 0., 0.}, {1., 0., 0.}, {1., 1., 0.}, {0., 1., 0.},
+                                          {0., 0., 1.}, {1., 0., 1.}, {1., 1., 1.}, {0., 1., 1.}},
+                                         torch::kDouble).requires_grad_(true);
+        const auto material = std::make_shared<LinearElasticDefinition>(
+            LinearElasticParameters(torch::tensor(10.), torch::tensor(.25)));
+        PartDefinition mesh{PartParameters(nodes)};
+        mesh.m_elements_def.emplace("tet", std::make_shared<C3D4Definition>(
+            std::vector<int64_t>{5}, std::vector<std::vector<int64_t>>{{1, 3, 0, 5}}, material));
+        mesh.m_elements_def.emplace("wedge", std::make_shared<C3D6Definition>(
+            std::vector<int64_t>{7}, std::vector<std::vector<int64_t>>{{0, 1, 3, 4, 5, 7}}, material));
+        mesh.m_elements_def.emplace("hex", std::make_shared<C3D8Definition>(
+            std::vector<int64_t>{9}, std::vector<std::vector<int64_t>>{{0, 1, 2, 3, 4, 5, 6, 7}}, material));
+        mesh.m_node_sets["base"] = {3, 2, 1, 0, 1};
+        mesh.m_node_sets["corner"] = {1};
+        mesh.m_surfaces["face"] = {{{5, 9}, 0}};
+        TORCH_CHECK(mesh.m_order == 1 && mesh.create_component()->get_nodes().size(0) == 8);
+        mesh.m_order = 3;
+        const auto part = mesh.create_component();
+        const auto &tet = dynamic_cast<const C3D10 &>(part->get_element("tet")).get_definition();
+        const auto &wedge = dynamic_cast<const C3D15 &>(part->get_element("wedge")).get_definition();
+        const auto &hex = dynamic_cast<const C3D20 &>(part->get_element("hex")).get_definition();
+        TORCH_CHECK(tet.m_material_def == material && tet.m_element_labels.front() == 5);
+        TORCH_CHECK(tet.m_elems.front() == std::vector<int64_t>({1, 3, 0, 5, 13, 9, 8, 14, 17, 11}));
+        TORCH_CHECK(wedge.m_elems.front() == std::vector<int64_t>({0, 1, 3, 4, 5, 7, 8, 13, 9, 19, 22, 20, 10, 14, 18}));
+        TORCH_CHECK(hex.m_elems.front() == std::vector<int64_t>(
+            {0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 15, 9, 19, 21, 23, 20, 10, 14, 16, 18}));
+        TORCH_CHECK(mesh.m_elements_def.at("tet")->m_elems.front().size() == 4);
+        TORCH_CHECK(part->get_parameters().m_nodes.size(0) == 8 && !part->get_nodes().requires_grad());
+        part->set_parameters(PartParameters(nodes));
+        const auto runtime = part->build_runtimes();
+        TORCH_CHECK(runtime->m_nodes.size(0) == 24 && torch::equal(runtime->m_nodes.slice(0, 0, 8), nodes));
+        TORCH_CHECK(torch::equal(runtime->m_nodes[8], (nodes[0] + nodes[1]) / 2));
+        TORCH_CHECK(torch::equal(part->get_nodes(), nodes) && torch::equal(part->get_parameters().m_nodes, nodes));
+        TORCH_CHECK(runtime->m_node_sets.at("base") == std::vector<int64_t>({0, 1, 2, 3, 8, 9, 12, 13, 15}));
+        TORCH_CHECK(runtime->m_node_sets.at("corner") == std::vector<int64_t>({1}));
+        TORCH_CHECK(part->get_surfaces("face").size() == 2);
+        const auto gradient = torch::autograd::grad({runtime->m_nodes.sum()}, {nodes}).front();
+        const auto expected = torch::tensor({3., 3., 2.5, 3.5, 2.5, 4., 2.5, 3.}, torch::kDouble);
+        TORCH_CHECK(torch::equal(gradient, expected.unsqueeze(1).expand_as(nodes)));
+        part->set_parameters(PartParameters(nodes * 2.));
+        TORCH_CHECK(torch::equal(part->build_runtimes()->m_nodes, runtime->m_nodes * 2.));
+
+        // An adjacent linear block must use the midside nodes supplied by a quadratic block.
+        PartDefinition mixed{PartParameters(runtime->m_nodes), 2};
+        mixed.m_elements_def.emplace("hex", std::make_shared<C3D20Definition>(hex));
+        mixed.m_elements_def.emplace("tet", mesh.m_elements_def.at("tet"));
+        const auto joined = mixed.create_component();
+        TORCH_CHECK(PartRuntime(*joined).m_nodes.size(0) == 27);
+        TORCH_CHECK(joined->get_element("tet").get_definition().m_elems.front().at(6) == 8);
     }
 
     /// Checks stable definition identity throughout the controller-owned model.
@@ -941,6 +1004,7 @@ int main()
 {
     check_point_element_dispatch();
     check_definition_ownership();
+    check_quadratic_interpolation();
     check_direct_part_lifetime();
     check_model_parents();
     check_parameter_isolation();

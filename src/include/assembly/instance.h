@@ -204,7 +204,6 @@ namespace torchfea
         void bind_parent(std::weak_ptr<const Assembly> p_parent)
         {
             this->m_parent = std::move(p_parent);
-            this->bind_parents();
         }
 
         /// Borrows the source part resolved by the assembly.

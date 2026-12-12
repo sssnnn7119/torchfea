@@ -70,40 +70,6 @@ namespace torchfea
         const auto SIN_OVER_ANGLE = series_coefficients(1);
         const auto ONE_MINUS_COS = series_coefficients(2);
 
-        /// Returns a scalar-first unit quaternion for a rotation vector.
-        torch::Tensor _quaternion_value(const torch::Tensor &p_z)
-        {
-            const auto angle_squared = p_z.matmul(p_z);
-            if ((angle_squared < 1e-10).item<bool>())
-            {
-                const auto scalar = 1 - angle_squared / 8 + angle_squared.pow(2) / 384;
-                const auto scale = 0.5 - angle_squared / 48 + angle_squared.pow(2) / 3840;
-                return torch::cat({scalar.reshape({1}), scale * p_z});
-            }
-            const auto half_angle = 0.5 * torch::sqrt(angle_squared);
-            return torch::cat({torch::cos(half_angle).reshape({1}),
-                               0.5 * torch::sinc(half_angle / std::numbers::pi) * p_z});
-        }
-
-        /// Returns the principal rotation vector of a scalar-first unit quaternion.
-        torch::Tensor _quaternion_log_value(const torch::Tensor &p_q)
-        {
-            const auto w = p_q[0];
-            const auto v = p_q.slice(0, 1);
-            const auto s2 = v.matmul(v);
-            torch::Tensor factor;
-            if ((s2 < 1.0e-10).item<bool>())
-            {
-                factor = 2 / w - 2 * s2 / (3 * w.pow(3)) + 2 * s2.pow(2) / (5 * w.pow(5));
-            }
-            else
-            {
-                const auto s = torch::sqrt(s2);
-                factor = 2 * torch::atan2(s, w) / s;
-            }
-            return factor * v;
-        }
-
         /// Converts integer inputs to the default floating type and validates shape and finiteness.
         torch::Tensor _vector(const torch::Tensor &p_value, int64_t p_length, const std::string &p_name)
         {
@@ -159,7 +125,16 @@ namespace torchfea
     Rotation Rotation::from_rotvec(const torch::Tensor &p_rotation_vector)
     {
         const auto z = _vector(p_rotation_vector, 3, "rotation_vector");
-        return Rotation(_quaternion_value(z));
+        const auto angle_squared = z.matmul(z);
+        if ((angle_squared < 1e-10).item<bool>())
+        {
+            const auto scalar = 1 - angle_squared / 8 + angle_squared.pow(2) / 384;
+            const auto scale = 0.5 - angle_squared / 48 + angle_squared.pow(2) / 3840;
+            return Rotation(torch::cat({scalar.reshape({1}), scale * z}));
+        }
+        const auto half_angle = 0.5 * torch::sqrt(angle_squared);
+        return Rotation(torch::cat({torch::cos(half_angle).reshape({1}),
+                                    0.5 * torch::sinc(half_angle / std::numbers::pi) * z}));
     }
 
     Rotation Rotation::from_matrix(const torch::Tensor &p_matrix)
@@ -248,7 +223,20 @@ namespace torchfea
 
     torch::Tensor Rotation::as_rotvec() const
     {
-        return _quaternion_log_value(this->m_quaternion);
+        const auto w = this->m_quaternion[0];
+        const auto v = this->m_quaternion.slice(0, 1);
+        const auto s2 = v.matmul(v);
+        torch::Tensor factor;
+        if ((s2 < 1.0e-10).item<bool>())
+        {
+            factor = 2 / w - 2 * s2 / (3 * w.pow(3)) + 2 * s2.pow(2) / (5 * w.pow(5));
+        }
+        else
+        {
+            const auto s = torch::sqrt(s2);
+            factor = 2 * torch::atan2(s, w) / s;
+        }
+        return factor * v;
     }
 
     torch::Tensor Rotation::as_euler(bool p_degrees) const

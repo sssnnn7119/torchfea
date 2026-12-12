@@ -5,6 +5,7 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <iterator>
 #include <mutex>
 #include <sstream>
 #include <stdexcept>
@@ -18,22 +19,6 @@ namespace torchfea
         std::ofstream log_file;
         std::optional<LogLevel> console_level;
         LogLevel file_level = LogLevel::info;
-
-        const char *level_name(const LogLevel p_level)
-        {
-            switch (p_level)
-            {
-                case LogLevel::debug:
-                    return "DEBUG";
-                case LogLevel::info:
-                    return "INFO";
-                case LogLevel::warning:
-                    return "WARNING";
-                case LogLevel::error:
-                    return "ERROR";
-            }
-            return "UNKNOWN";
-        }
     }  // namespace
 
     void enable_logging(const LogLevel p_level,
@@ -71,8 +56,11 @@ namespace torchfea
 #else
         localtime_r(&now, &date);
 #endif
+        static constexpr std::string_view names[]{"DEBUG", "INFO", "WARNING", "ERROR"};
+        const auto index = static_cast<std::size_t>(p_level);
+        const auto level = index < std::size(names) ? names[index] : "UNKNOWN";
         std::ostringstream line;
-        line << std::put_time(&date, "%Y-%m-%d %H:%M:%S") << " | " << level_name(p_level) << " | "
+        line << std::put_time(&date, "%Y-%m-%d %H:%M:%S") << " | " << level << " | "
              << p_message << '\n';
         const auto record = line.str();
         if (to_console)

@@ -65,6 +65,7 @@ namespace torchfea
         using Parent = Assembly; ///< Direct model owner.
 
         PartParameters m_parameters; ///< Initial reference geometry.
+        uint8_t m_order = 1; ///< Values above one promote linear solid blocks to quadratic interpolation.
         std::map<std::string, std::shared_ptr<const ElementDefinition>>
             m_elements_def; ///< Element definitions by block name.
         std::map<std::string, std::vector<int64_t>> m_node_sets;    ///< Zero-based local node indices.
@@ -73,7 +74,9 @@ namespace torchfea
             m_surfaces; ///< Element-label groups paired with zero-based Abaqus face numbers; S1 is 0.
 
         /// @param[in] p_parameters Initial reference coordinates.
-        explicit PartDefinition(PartParameters p_parameters) : m_parameters(std::move(p_parameters)) {}
+        /// @param[in] p_order Requested solid interpolation order, one by default.
+        explicit PartDefinition(PartParameters p_parameters, uint8_t p_order = 1)
+            : m_parameters(std::move(p_parameters)), m_order(p_order) {}
 
         /// @return Model retaining this definition or a copy of a standalone definition.
         std::shared_ptr<Part> create_component() const;
@@ -86,17 +89,17 @@ namespace torchfea
         using Model = Part; ///< Model preparing this snapshot.
 
         std::map<std::string, std::vector<int64_t>> m_node_sets; ///< Resolved local selections.
-        torch::Tensor m_nodes; ///< Independent float64 coordinates [node,3], retaining the input graph.
+        torch::Tensor m_nodes; ///< Float64 coordinates [node,3] including differentiable midside nodes.
         std::map<std::string, std::shared_ptr<const BaseElementRuntime>>
             m_elements_runtime; ///< One read-only runtime per source element block on this device.
         std::map<std::string, std::vector<std::shared_ptr<const SurfaceRuntime>>>
             m_surfaces_runtime; ///< Named T3, T6, Q4 and Q8 reference calculations.
 
-        /// Copies the reference geometry to its calculation device.
+        /// Prepares coordinates and node sets before building element and surface runtimes.
         ///
-        /// @param[in] p_parameters Reference-coordinate inputs copied before numerical preparation.
+        /// @param[in] p_part Source geometry and shared edge numbering, read only during construction.
         /// @param[in] p_device Calculation device; omission uses CPU.
-        PartRuntime(const PartParameters &p_parameters, torch::Device p_device = torch::kCPU);
+        explicit PartRuntime(const Part &p_part, torch::Device p_device = torch::kCPU);
     };
 
     /// Shared reference mesh with element-owned materials.
@@ -111,11 +114,11 @@ namespace torchfea
         /// @return Borrowed persistent inputs retained by the model.
         const Definition &get_definition() const override { return *this->m_definiition; }
 
-        /// @return Independent working inputs retaining autograd history.
+        /// @return Independent source coordinates before midpoint interpolation, retaining autograd history.
         Parameters get_parameters() const { return this->m_parameters.clone(); }
 
-        /// @param[in] p_parameters Working inputs copied with their autograd history.
-        void set_parameters(const Parameters &p_parameters) { this->m_parameters = p_parameters.clone(); }
+        /// @param[in] p_parameters Source coordinates in the original node numbering, retaining autograd history.
+        void set_parameters(const Parameters &p_parameters);
 
         /// @param[in] p_device Prepared calculation device.
         /// @return Mutable concrete snapshot.
@@ -132,12 +135,10 @@ namespace torchfea
         /// @return Direct owner of this model.
         std::weak_ptr<const Assembly> get_parent() const noexcept { return this->m_parent; }
 
-        /// @param[in] p_parent Direct owner in the completed model tree.
-        void bind_parent(std::weak_ptr<const Assembly> p_parent)
-        {
-            this->m_parent = std::move(p_parent);
-            this->bind_parents();
-        }
+        /// Binds this part and its elements, materials and surfaces.
+        ///
+        /// @param[in] p_parent Owning assembly, empty for a standalone part.
+        void bind_parent(std::weak_ptr<const Assembly> p_parent = {});
 
         Part(const Part &) = delete;
 
@@ -159,7 +160,7 @@ namespace torchfea
 
         /// Copies the reference node coordinates and preserves their autograd graph.
         ///
-        /// @return Independent graph-connected CPU copy of reference nodes [node,3].
+        /// @return Independent graph-connected CPU coordinates [node,3] in the original numbering.
         torch::Tensor get_nodes() const;
 
         /// Retains the shared reference surface blocks for one named Abaqus selection.
@@ -181,9 +182,6 @@ namespace torchfea
         /// @return Shared part snapshot on the requested device.
         std::shared_ptr<const PartRuntime> build_runtimes(torch::Device p_device = torch::kCPU);
 
-        /// Binds weak parent links throughout this subtree.
-        void bind_parents() override;
-
         /// Releases the snapshots of this model and its children.
         void clear_runtimes() override;
 
@@ -193,6 +191,8 @@ namespace torchfea
         std::unordered_map<torch::Device, std::shared_ptr<PartRuntime>> m_runtimes; ///< Snapshots by device.
         std::weak_ptr<const Assembly> m_parent; ///< Direct model owner.
 
+        torch::Tensor m_midpoint_edges; ///< Flattened source endpoint pairs in generated node order.
+        std::map<std::string, std::vector<int64_t>> m_node_sets; ///< Expanded selections for promoted blocks.
         std::map<std::string, std::shared_ptr<BaseElement>> m_elements; ///< Element models owned by block name.
         std::map<std::string, std::vector<std::shared_ptr<BaseSurface>>>
             m_surfaces; ///< Interpolation groups of each Abaqus selection.
@@ -203,6 +203,10 @@ namespace torchfea
         /// @param[in] p_parameters Inputs supplied through a component reference.
         void set_parameters(const ComponentParameters &p_parameters) override;
 
+        /// Builds quadratic connectivity and records shared edges before extracting surfaces.
+        void _convert_linear_to_quadratic_elements();
+
         friend struct PartDefinition;
+        friend class PartRuntime;
     };
 } // namespace torchfea

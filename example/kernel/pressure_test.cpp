@@ -142,9 +142,9 @@ int main(const int p_argc, char **p_argv)
         write_displacements(output / "pressure_displacements.csv", runtime, gc);
         std::cout << "Computing rotation sensitivity to all node coordinates..." << std::endl;
         auto &part = controller->get_part("final_model");
-        const auto design = part.get_nodes();
+        const auto design = part.get_parameters().m_nodes;
         /// Assigns reference coordinates for the adjoint evaluation and subsequent numeric restoration.
-        /// @param[in] p_nodes Coordinates of all part nodes.
+        /// @param[in] p_nodes Coordinates of the source mesh before interpolation.
         const auto set_nodes = [&part](const torch::Tensor &p_nodes)
         {
             part.set_parameters(PartParameters(p_nodes));

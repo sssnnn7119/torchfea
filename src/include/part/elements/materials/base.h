@@ -64,10 +64,9 @@ namespace torchfea
         std::weak_ptr<const BaseElement> get_parent() const noexcept { return this->m_parent; }
 
         /// @param[in] p_parent Direct owner in the completed model tree.
-        void bind_parent(std::weak_ptr<const BaseElement> p_parent)
+        virtual void bind_parent(std::weak_ptr<const BaseElement> p_parent)
         {
             this->m_parent = std::move(p_parent);
-            this->bind_parents();
         }
 
         /// Prepares constitutive calculations for one device.

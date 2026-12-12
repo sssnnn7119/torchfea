@@ -149,9 +149,6 @@ namespace torchfea
         /// @return Read-only snapshot borrowed until the next build on this device.
         virtual const Runtime &get_runtime(torch::Device p_device = torch::kCPU) const = 0;
 
-        /// Binds direct children to their owner and continues through the subtree.
-        virtual void bind_parents() {}
-
         /// Releases the device snapshots of this subtree.
         virtual void clear_runtimes() = 0;
 

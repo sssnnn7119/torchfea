@@ -98,8 +98,8 @@ namespace torchfea
             const std::function<torch::Tensor(const AssemblyRuntime &, const torch::Tensor &)> &p_objective);
 
     private:
-        AssemblyDefinition m_assembly_def; ///< Persistent inputs for each new analysis.
-        std::shared_ptr<Assembly> m_assembly; ///< Current model, replaced on each build or solve.
+        AssemblyDefinition m_assembly_def;              ///< Persistent inputs for each new analysis.
+        std::shared_ptr<Assembly> m_assembly;           ///< Current model, replaced on each build or solve.
         std::unique_ptr<StaticImplicitSolver> m_solver; ///< Solver destroyed before its model.
     };
 } // namespace torchfea

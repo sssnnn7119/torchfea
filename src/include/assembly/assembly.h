@@ -365,8 +365,8 @@ namespace torchfea
         /// @param[in] p_devices Requested devices, defaulting to CPU. Aliases and repeated entries share one tree.
         void build_runtimes(const std::vector<torch::Device> &p_devices = {torch::kCPU});
 
-        /// Binds weak parent links throughout this subtree.
-        void bind_parents() override;
+        /// Binds direct owners throughout the completed assembly tree.
+        void bind_parents();
 
         /// Releases the snapshots of this model and its children.
         void clear_runtimes() override;

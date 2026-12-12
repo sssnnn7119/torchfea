@@ -221,10 +221,11 @@ namespace torchfea::inp
             void _part(const std::string &p_name, const torchfea::Part &p_part)
             {
                 auto &part = this->m_records.emplace<Part>(p_name);
-                const auto nodes = numeric(p_part.get_nodes());
+                const PartRuntime geometry(p_part);
+                const auto nodes = numeric(geometry.m_nodes);
                 const auto &definition = p_part.get_definition();
                 part.m_content.emplace<Nodes>(torch::arange(1, nodes.size(0) + 1, torch::kLong), nodes);
-                for (const auto &[name, rows] : definition.m_node_sets)
+                for (const auto &[name, rows] : geometry.m_node_sets)
                 {
                     this->m_generated_names.insert(name);
                     part.m_content.emplace<NodeSet>(name, set_members(rows));
@@ -237,10 +238,11 @@ namespace torchfea::inp
                 for (const auto &[name, inputs] : definition.m_elements_def)
                 {
                     const auto &element = p_part.get_element(name);
+                    const auto &block = element.get_definition();
                     const auto *solid = dynamic_cast<const Element3D *>(&element);
                     TORCH_CHECK(solid, "Missing supported solid element: ", name);
                     std::vector<int64_t> connectivity;
-                    for (const auto &row : inputs->m_elems)
+                    for (const auto &row : block.m_elems)
                     {
                         for (const auto node : row)
                         {
@@ -249,7 +251,7 @@ namespace torchfea::inp
                         }
                     }
                     std::vector<int64_t> element_labels;
-                    for (const auto label : inputs->m_element_labels)
+                    for (const auto label : block.m_element_labels)
                     {
                         TORCH_CHECK(label >= 0 && label < std::numeric_limits<int64_t>::max(),
                                     "Invalid element label.");
@@ -257,7 +259,7 @@ namespace torchfea::inp
                     }
                     const auto count = static_cast<int64_t>(element_labels.size());
                     const auto width =
-                        inputs->m_elems.empty() ? 0 : static_cast<int64_t>(inputs->m_elems.front().size());
+                        block.m_elems.empty() ? 0 : static_cast<int64_t>(block.m_elems.front().size());
                     if (!count)
                     {
                         continue;
