@@ -12,6 +12,7 @@
 #include <iomanip>
 #include <iostream>
 #include <memory>
+#include <string>
 #include <utility>
 
 namespace
@@ -88,7 +89,7 @@ namespace
 /// Solves the original single-part C3D4 pressure model and its full coordinate sensitivity.
 ///
 /// @param[in] p_argc Number of command-line arguments including the executable name.
-/// @param[in] p_argv Optional input INP, output directory and calculation device, in that order.
+/// @param[in] p_argv Optional input INP, output directory and device for workers 3 and 4, in that order.
 /// @return EXIT_SUCCESS after convergence and CSV export, otherwise EXIT_FAILURE.
 int main(const int p_argc, char **p_argv)
 {
@@ -115,16 +116,27 @@ int main(const int p_argc, char **p_argv)
 
         StaticOptions options;
         options.m_tolerance = 1e-8;
-        options.m_worker_devices = {device};
+        options.m_worker_devices = {torch::kCPU, torch::kCPU, device, device};
         FEAController controller(std::move(assembly), options);
-        controller.get_solver().add_step(
-            {"pressure", {{"pressure", std::make_shared<PressureParameters>(torch::tensor(.06, torch::kDouble))}}});
+        auto &solver = controller.get_solver();
+        for (int route = 1; route <= 4; ++route)
+        {
+            const auto prefix = "route_" + std::to_string(route);
+            const auto root = prefix + "_0.04kPa";
+            solver.add_step({root, {{"pressure", std::make_shared<PressureParameters>(torch::tensor(.04, torch::kDouble))}}});
+            solver.add_step({prefix + "_0.06kPa",
+                             {{"pressure", std::make_shared<PressureParameters>(torch::tensor(.06, torch::kDouble))}}},
+                            root);
+        }
         controller.save_model(output / "pressure.tfea");
         std::cout << "Nodes: " << controller.get_definition().m_parts_def.at("final_model")->m_parameters.m_nodes.size(0)
-                  << "; device: " << device << std::endl;
+                  << "; workers: cpu, cpu, " << device << ", " << device << std::endl;
         std::cout << SparseSolver::pardiso_diagnostic() << std::endl;
         std::cout << "Solving pressure equilibrium..." << std::endl;
-        const auto result = controller.solve().front();
+        controller.solve();
+        // Export the final equilibrium of the first route.
+        const std::string output_step = "route_1_0.06kPa";
+        const auto &result = solver.get_result(output_step);
         result.save(output / "pressure.tres");
         std::cout << "Converged: " << (result.m_converged ? "yes" : "no")
                   << "; load factor: " << result.m_factor << std::endl;
@@ -160,9 +172,9 @@ int main(const int p_argc, char **p_argv)
             p_assembly.get_part("final_model").set_parameters(PartParameters(p_nodes));
         };
         const auto gradient = controller.get_sensitivity_analyzer().get_sensitivity(
-            {"pressure"}, design, set_nodes, [&](const auto &p_states)
+            {output_step}, design, set_nodes, [&](const auto &p_states)
             {
-                const auto &state = p_states.at("pressure");
+                const auto &state = p_states.at(output_step);
                 return reference_rotation(state.m_runtime, state.m_gc); });
         write_sensitivity(output / "pressure_sensitivity.csv", design, gradient);
         std::cout << "Saved displacements and sensitivities [" << gradient.size(0) << ",3] to " << output

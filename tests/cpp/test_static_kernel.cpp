@@ -370,7 +370,7 @@ int main()
     check_close(system.m_values.sum(),
                 (runtime->assemble_gc_force(q + h) - runtime->assemble_gc_force(q - h)) / (2 * h));
     controller.get_solver().add_step(root);
-    controller.get_solver().add_step(step("close", .04));
+    controller.get_solver().add_step(step("close", .04), "preload");
     controller.get_solver().add_step(step("release", .01), "preload");
     const auto results = controller.solve();
     for (const auto &r : results)
@@ -382,7 +382,7 @@ int main()
     threaded_options.m_worker_devices = {torch::Device("cpu"), torch::Device("cpu:0")};
     StaticImplicitSolver parallel(threaded_options);
     parallel.add_step(root);
-    parallel.add_step(step("close", .04));
+    parallel.add_step(step("close", .04), "preload");
     parallel.add_step(step("release", .01), "preload");
     parallel.add_step(step("hold", .04), "close");
     const auto revision_before_solve = other->get_revision();
@@ -402,7 +402,7 @@ int main()
     limited.m_maximum_cutbacks = 1;
     StaticImplicitSolver branching(limited);
     branching.add_step(step("root", 0.));
-    branching.add_step(step("overload", 100.));
+    branching.add_step(step("overload", 100.), "root");
     branching.add_step(step("skipped", 0.), "overload");
     branching.add_step(step("sibling", 0.), "root");
     const auto branches = branching.solve(assembly);
@@ -457,7 +457,7 @@ int main()
         comparison_controller.set_solver(std::make_unique<StaticImplicitSolver>(threaded_options));
         auto &accelerator = comparison_controller.get_solver();
         accelerator.add_step(root);
-        accelerator.add_step(step("close", .04));
+        accelerator.add_step(step("close", .04), "preload");
         accelerator.add_step(step("release", .01), "preload");
         const auto gpu = accelerator.solve(assembly);
         for (size_t i = 0; i < results.size(); ++i)
@@ -504,7 +504,7 @@ int main()
         }
         StaticImplicitSolver mixed(threaded_options);
         mixed.add_step(root);
-        mixed.add_step(step("close", .04));
+        mixed.add_step(step("close", .04), "preload");
         mixed.add_step(step("release", .01), "preload");
         const auto mixed_results = mixed.solve(assembly);
         for (size_t i = 0; i < results.size(); ++i)
@@ -529,7 +529,7 @@ int main()
     }
     StaticImplicitSolver separate(options);
     separate.add_step(root);
-    separate.add_step(step("release", .01));
+    separate.add_step(step("release", .01), "preload");
     check_close(results[2].m_gc, separate.solve(assembly).back().m_gc);
     for (const auto &snapshot : gpu_snapshots)
     {

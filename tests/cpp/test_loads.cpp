@@ -163,7 +163,7 @@ namespace
         auto next = p_step;
         next.m_name = "next";
         next.m_load_parameters["penalty"] = std::make_shared<PenaltyDofParameters>(scalar(4.), scalar(.125));
-        solver.add_step(next);
+        solver.add_step(next, p_step.m_name);
         const auto path = p_dir / "loads.inp";
         const auto job = export_job(model);
         job.to_inp(path);
@@ -234,7 +234,7 @@ namespace
         }
         next.m_name = "change";
         next.m_load_parameters["spring"] = std::make_shared<SpringRpRpParameters>(scalar(6.));
-        solver.add_step(next);
+        solver.add_step(next, "next");
         rejects([&] { export_job(model); }, "step-independent stiffness");
 
         const auto invalid_target = [&](const std::string &p_name, std::shared_ptr<const LoadParameters> p_values)
@@ -485,7 +485,7 @@ namespace
         controller.get_solver().add_step(root);
         root.m_name = "next";
         root.m_load_parameters["force"] = std::make_shared<ConcentrateForceParameters>(xyz(1., 0., 0.));
-        controller.get_solver().add_step(root);
+        controller.get_solver().add_step(root, "root");
         const auto rp_job = inp::FeaInp::from_controller(controller);
         const auto restored = rp_job.to_controller();
         TORCH_CHECK(restored->get_definition().m_parts_def.empty());
@@ -500,7 +500,7 @@ namespace
                     dynamic_cast<const SpringRpRpDefinition *>(definition.get()) ? "spring" : "force";
                 step.m_load_parameters[key] = controller.get_solver().get_step(name).m_load_parameters.at(source);
             }
-            restored->get_solver().add_step(std::move(step));
+            restored->get_solver().add_step(std::move(step), controller.get_solver().get_parent(name));
         }
         const auto repeated = restored->solve();
         const auto results = controller.solve();

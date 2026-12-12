@@ -71,7 +71,7 @@ int main(int argc, char **argv)
     auto &solver = controller.get_solver();
     solver.add_step(step("root", 0.));
     solver.add_step(step("partial", .06));
-    solver.add_step(step("skipped", .04));
+    solver.add_step(step("skipped", .04), "partial");
     solver.add_step(step("sibling", 0.), "root");
     controller.save_model(model_path);
     TORCH_CHECK(!controller.has_assembly());
@@ -80,6 +80,7 @@ int main(int argc, char **argv)
     const auto loaded = FEAController::load_model(model_path, {torch::kCPU});
     const auto &restored = loaded->get_solver();
     TORCH_CHECK(restored.get_step_names() == solver.get_step_names());
+    TORCH_CHECK(!restored.get_parent("root") && !restored.get_parent("partial"));
     TORCH_CHECK(restored.get_parent("sibling") == "root" && restored.get_parent("skipped") == "partial");
     TORCH_CHECK(restored.get_options().m_initial_increment == .25 && restored.get_results().empty());
     const auto &part = *loaded->get_definition().m_parts_def.at("part");

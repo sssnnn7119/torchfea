@@ -13,6 +13,7 @@
 #include <iterator>
 #include <limits>
 #include <locale>
+#include <optional>
 #include <utility>
 
 using namespace torchfea::inp;
@@ -43,6 +44,7 @@ namespace
     {
         auto solver = std::make_unique<torchfea::StaticImplicitSolver>(p_options);
         const auto &loads = p_controller.get_definition().m_loads_def;
+        std::optional<std::string> parent;
         for (const auto &[name, pressure] :
              std::vector<std::pair<std::string, double>>{{"pressure", .01}, {"hold", .01}, {"release", 0.}})
         {
@@ -52,7 +54,8 @@ namespace
                 step.m_load_parameters.emplace(load_name, std::make_shared<torchfea::PressureParameters>(
                                                               torch::tensor(pressure, torch::kDouble)));
             }
-            solver->add_step(std::move(step));
+            solver->add_step(std::move(step), parent);
+            parent = name;
         }
         p_controller.set_solver(std::move(solver));
     }

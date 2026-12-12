@@ -122,7 +122,6 @@ namespace torchfea
         {
             auto step = steps.condition();
             const auto parent = steps.text();
-            TORCH_CHECK(parent.empty() == (i == 0), "Invalid parent for work condition ", step.m_name);
             controller->get_solver().add_step(std::move(step), parent.empty() ? std::nullopt : std::optional(parent));
         }
         steps.finish();

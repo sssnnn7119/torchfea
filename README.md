@@ -72,7 +72,8 @@ tetrahedral elements:
 
 - Import only `final_model` using `FeaInp.to_part`, including its mesh, materials, sets and surfaces. Create the assembly and its conditions in the example.
 - Fix `surface_0_Bottom` and couple `surface_0_Head` to a reference point at `(0,0,80)`.
-- Apply pressure `0.06` to `surface_1_All` and solve in float64.
+- Register four independent pressure paths on `surface_1_All`. Each path starts at zero and solves two absolute targets, 0.04 and 0.06 kPa, for eight tasks in total.
+- Export the final equilibrium and sensitivity of the first path, `route_1_0.06kPa`.
 - Compute the derivative of the reference point's y rotation with respect to
   every Part node coordinate, producing a `[20723,3]` gradient.
 
@@ -82,10 +83,10 @@ build/native/pressure_test_c
 ```
 
 Run from the repository root to use the default input `example/models/C3D4.inp`.
-The example uses CUDA by default.
+Workers 1 and 2 use CPU. Workers 3 and 4 default to separate streams on the same CUDA device. Pass `cpu` as the third argument for four CPU workers.
 The native target is `pressure_test`. All three accept the same arguments and use the same output filenames.
 For a multiconfiguration generator, use `build/native/Release/pressure_test_c`.
-Optional arguments are the input INP, output directory and device:
+Optional arguments are the input INP, output directory and device for workers 3 and 4.
 
 ```sh
 build/native/pressure_test_c example/models/C3D4.inp build/c3d4-c cpu
@@ -96,10 +97,10 @@ Default outputs are under `build/example/output/pressure_test/`:
 
 | File | Contents |
 | --- | --- |
-| `pressure.tfea` | Model definitions, solver options and the pressure work condition |
+| `pressure.tfea` | Model definitions, solver options and all four two-step paths |
 | `pressure.tres` | Pressure target and accepted static state |
 | `pressure_displacements.csv` | Part name, zero-based node index, reference coordinates and full nodal displacements |
-| `pressure_test.log` | Newton iterations, backend, timings and final residual |
+| `pressure_test.log` | Task names, worker numbers, devices, iteration details and busy time per worker |
 | `pressure_sensitivity.csv` | `part,node_index,x,y,z,dRy_dx,dRy_dy,dRy_dz` |
 
 The CPU run converges at full pressure with a head y rotation of approximately
@@ -137,7 +138,7 @@ solver->add_step(root);
 controller->set_solver(std::move(solver));
 ```
 
-Register steps with `add_step(step, parent_name)`. Siblings become eligible together
+Each call to `add_step(step)` creates an independent root. Use `add_step(step, parent_name)` to continue a previous equilibrium. Siblings become eligible together
 after the parent converges. Workers on the same device share geometry and maintain
 independent loads. Results follow registration order. Displacements are stored on CPU, and
 `m_execution_device` identifies the runtime used for each solved step. An empty device list runs one worker on CPU.

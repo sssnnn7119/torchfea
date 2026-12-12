@@ -13,7 +13,7 @@ ctest --test-dir build/native -C Release -R '^capi' --output-on-failure
 cmake --install build/native --config Release --prefix /path/to/sdk
 ```
 
-在仓库根目录运行示例。默认输入为 `example/models/C3D4.inp`，输出目录为 `build/example/output/pressure_test`，设备默认为 `cuda`。以下命令显式指定 CPU。
+在仓库根目录运行示例。默认输入为 `example/models/C3D4.inp`，输出目录为 `build/example/output/pressure_test`。四个工作线程默认使用两个 CPU 和两个 CUDA 工作槽。四条路线分别从零载荷加载到 0.04 kPa，再继续到 0.06 kPa。第三个参数指定后两个工作线程的设备，以下命令让四个线程全部使用 CPU。
 
 ```sh
 build/native/pressure_test_c example/models/C3D4.inp build/c3d4-c cpu
@@ -91,7 +91,7 @@ torchfea_status solve_model(const char *p_path, const char *p_step,
 
 1. 调用 `FeaInp_from_inp` 和 `FeaInp_to_controller` 导入支持的模型定义。工况和求解选项由调用者提供，详见 [INP 转换](INP.md)。下文方法名省略 `torchfea_function_`。
 2. 按需用 `StaticOptions_get_defaults` 初始化选项，填写 `m_worker_devices` 与 `m_worker_count`，再调用 `FEAController_set_solver`。默认使用单个 CPU 工作线程，CUDA 设备名可填写 `cuda:0`。替换求解器会清空原有步骤。
-3. 通过 `FEAController_get_definition` 和 `AssemblyDefinition_get_load_name` 查出载荷名。每个 WorkCondition 为所有载荷指定目标参数。通过 `StaticImplicitSolver_add_step` 注册工况，父工况传 NULL 时默认承接上一步，传入已有名称可创建分支。
+3. 通过 `FEAController_get_definition` 和 `AssemblyDefinition_get_load_name` 查出载荷名。每个 WorkCondition 为所有载荷指定目标参数。通过 `StaticImplicitSolver_add_step` 注册工况，父工况传 NULL 时创建独立根工况。要接续之前的步骤，显式传入其名称。
 4. 调用 `FEAController_solve`。初值可用已保存结果的 GC，传 NULL 使用默认初值。求解后用 `StaticImplicitSolver_get_result` 按名称取回结果。
 5. 在指定工况下求力或势能时，通过 `StaticResult_get_work_condition` 取回目标载荷，用 `AssemblyRuntime_apply` 显式施加对应的父工况、目标工况和已接受比例。根步骤的父工况为 NULL。再以结果的 GC 调用装配接口。GC 本身不包含载荷状态。
 

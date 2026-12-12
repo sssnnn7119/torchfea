@@ -309,7 +309,7 @@ Newton 迭代只复用索引和映射。每次求值重新计算各项贡献，�
 
 跨次求解的修改写入 `controller.get_definition()`。例如，更新网格时可复制相应的 PartDefinition，设置新的 PartParameters，再替换注册表中的只读定义指针。本体上的 `set_parameters()` 只修改当前模型的工作参数。调用 `solve()`、`initialize()` 或 `build_assembly()` 后，重新取得 Assembly、Part 和 Runtime 的借用引用。灵敏度回调通过传入的分析用 Assembly 写入设计参数。
 
-[`StaticImplicitSolver`](../src/include/solver/static/solver.h) 通过 `add_step()` 注册步骤。第一步从根状态开始，后续步骤默认延续前一步，也可以指定一个已注册步骤作为父步骤，形成分支加载路径。
+[`StaticImplicitSolver`](../src/include/solver/static/solver.h) 通过 `add_step()` 注册步骤。不传父工况时，每个步骤都是独立的根，从零载荷和本次求解的初始 GC 出发。显式指定已注册的父工况后，该步骤使用父工况的载荷和收敛位移作为起点。
 
 每个 `WorkCondition` 提供全部已注册载荷的绝对目标参数结构体。`AssemblyRuntime::apply(parent, target, alpha)` 根据父工况与目标工况准备当前参数，再通过载荷 Runtime 的 `set_work_condition(load_parameters)` 准备当前计算值；载荷组件的模型 Parameters 保持原值。各载荷类型负责自己的插值规则，`alpha` 表示父状态到目标状态的绝对进度。各 Tensor 字段沿用原有加载和插值算法。
 
@@ -362,7 +362,9 @@ const auto root = torchfea::StaticResult::load("root.tres");
 
 `StaticOptions::m_worker_devices` 的每一项对应一个工作线程。例如 `{torch::Device("cpu"), torch::Device("cpu"), torch::Device("cuda:0")}` 分配两个 CPU 线程和一个 GPU 线程。空列表在 CPU 上由调用线程执行。
 
-每次求解先按设备去重并准备 Runtime，再由空闲线程领取就绪工况。父工况的收敛位移作为子工况的初值，跨设备时将位移传到目标设备。同设备线程共享 Part、曲面、材料、装配编号和约束，独立持有载荷状态、RGC 和 Newton 迭代数据。并行 CUDA 线程各自使用计算流，发布父工况位移前等待该流完成。父工况失败时跳过其后代，其他分支继续求解。
+每次求解先按设备去重并准备 Runtime。所有根工况立即就绪，就绪工况按注册顺序领取。空闲线程按进入等待队列的先后顺序领取工作，刚发布子工况的线程要排到已有等待者之后。父工况的收敛位移作为子工况的初值，跨设备时将位移传到目标设备。同设备线程共享 Part、曲面、材料、装配编号和约束，独立持有载荷状态、RGC 和 Newton 迭代数据。并行 CUDA 线程各自使用计算流，发布父工况位移前等待该流完成。父工况失败时跳过其后代，其他分支继续求解。
+
+并行求解时，日志用 `[task=route_1_0.06kPa worker=3 device=cuda:0]` 标识工况。编号从 1 开始，对应设备列表中的位置。INFO 记录任务开始、父工况、结束和耗时，DEBUG 记录每次 Newton 迭代。求解结束时，`tasks` 是各线程实际尝试的任务数，`busy_s` 是计算任务及同步设备的累计墙钟秒数，`pool_s` 是线程池从启动到全部线程结束的墙钟秒数。`busy_s / pool_s` 反映线程有任务的时间比例，包含等待线性求解和设备同步的时间，不能直接当作硬件利用率。
 
 结果按注册顺序返回，位移保存在 CPU 上。后处理可用 `assembly.get_runtime(result.m_execution_device)` 取得计算几何，并将位移送到对应设备。每个设备在求解结束时恢复该设备上注册顺序最后一个实际执行工况的载荷。灵敏度在 `solve()` 完成后调用，使用目标工况的设备、载荷与位移重建计算图。
 

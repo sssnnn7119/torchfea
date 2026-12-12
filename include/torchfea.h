@@ -2325,7 +2325,7 @@ TORCHFEA_API torchfea_status torchfea_function_StaticImplicitSolver_get_options(
 ///
 /// @param[in] p_solver Solver borrowed from a live controller.
 /// @param[in] p_step Required step. Caller retains the handle.
-/// @param[in] p_parent Earlier step name, NULL for the default predecessor.
+/// @param[in] p_parent Earlier step name, NULL to start an independent root at the initial state.
 /// @return TORCHFEA_OK on success, otherwise an error status.
 TORCHFEA_API torchfea_status torchfea_function_StaticImplicitSolver_add_step(
     torchfea_handle_static_implicit_solver *p_solver,

@@ -140,13 +140,12 @@ class StaticImplicitSolver:
         self._results = {}
 
     def add_step(self, step: WorkCondition, parent: str | None = None) -> None:
+        """Start an independent root unless an earlier step is named as parent."""
         if not isinstance(step, WorkCondition):
             raise TypeError("Expected WorkCondition")
         if not step.name or step.name in self._steps:
             raise ValueError(f"Missing or duplicate step name {step.name!r}")
-        if parent is None:
-            parent = next(reversed(self._steps), None)
-        elif parent not in self._steps:
+        if parent is not None and parent not in self._steps:
             raise KeyError(parent)
         self._steps[step.name] = step
         self._parents[step.name] = parent

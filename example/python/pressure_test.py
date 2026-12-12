@@ -8,6 +8,8 @@ from pathlib import Path
 import torch
 import torchfea as fe
 
+OUTPUT_STEP = "route_1_0.06kPa"
+
 
 def reference_rotation(runtime: fe.AssemblyRuntime, gc: torch.Tensor) -> torch.Tensor:
     begin, _ = runtime.get_rgc_slice("RP1")
@@ -19,7 +21,7 @@ def set_nodes(assembly: fe.Assembly, nodes: torch.Tensor) -> None:
 
 
 def objective(states: dict[str, fe.StaticSensitivityState]) -> torch.Tensor:
-    state = states["pressure"]
+    state = states[OUTPUT_STEP]
     return reference_rotation(state.runtime, state.gc)
 
 
@@ -41,7 +43,7 @@ def main(
 ) -> None:
     output = Path(output_dir)
     output.mkdir(parents=True, exist_ok=True)
-    fe.enable_logging(logging.INFO, output / "pressure_test.log", logging.DEBUG)
+    fe.enable_logging(logging.DEBUG, output / "pressure_test.log", logging.DEBUG)
 
     part = fe.FeaInp.from_inp(path).to_part("final_model")
     assembly = fe.AssemblyDefinition()
@@ -60,14 +62,25 @@ def main(
         fe.PressureDefinition("final_model-1", "surface_1_All"), "pressure"
     )
 
-    options = fe.StaticOptions(tolerance=1e-8, worker_devices=[device])
-    controller = fe.FEAController(assembly, options)
-    controller.solver.add_step(
-        fe.WorkCondition("pressure", {"pressure": fe.PressureParameters(0.06)})
+    options = fe.StaticOptions(
+        tolerance=1e-8, worker_devices=["cpu", "cpu", device, device]
     )
+    controller = fe.FEAController(assembly, options)
+    for route in range(1, 5):
+        root = f"route_{route}_0.04kPa"
+        target = f"route_{route}_0.06kPa"
+        controller.solver.add_step(
+            fe.WorkCondition(root, {"pressure": fe.PressureParameters(0.04)})
+        )
+        controller.solver.add_step(
+            fe.WorkCondition(target, {"pressure": fe.PressureParameters(0.06)}),
+            parent=root,
+        )
     controller.save_model(output / "pressure.tfea")
 
-    result = controller.solve()[0]
+    controller.solve()
+    # Export the final equilibrium of the first route.
+    result = controller.solver.get_result(OUTPUT_STEP)
     result.save(output / "pressure.tres")
     print(f"Converged: {result.converged}, load factor: {result.factor}")
     gc = result.gc
@@ -88,7 +101,7 @@ def main(
 
     design = controller.assembly.get_part("final_model").nodes
     gradient = controller.sensitivity_analyzer.get_sensitivity(
-        "pressure", design, set_nodes, objective
+        OUTPUT_STEP, design, set_nodes, objective
     )
     write_csv(
         output / "pressure_sensitivity.csv",

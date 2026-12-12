@@ -76,7 +76,7 @@ namespace torchfea
         /// Adds a named work condition. An explicit parent creates a branch from an earlier equilibrium.
         ///
         /// @param[in] p_step Named target for this step.
-        /// @param[in] p_parent Earlier step name. Defaults to the previous step.
+        /// @param[in] p_parent Earlier step name. Omit to start an independent root from the initial state.
         void add_step(WorkCondition p_step, std::optional<std::string> p_parent = {});
 
         /// Builds and numbers each device runtime once and schedules steps as their parents converge.
@@ -111,9 +111,10 @@ namespace torchfea
         /// @param[in,out] p_runtime Worker context sharing prepared device geometry.
         /// @param[in] p_index Registered work condition.
         /// @param[in] p_GC Root guess or accepted parent coordinates.
+        /// @param[in] p_label Task, worker and device prefix for concurrent logs.
         /// @return Last accepted CPU state, reached load fraction, convergence flag and execution device.
         StaticResult _solve_with_cutback(AssemblyRuntime &p_runtime, size_t p_index,
-                                         const torch::Tensor &p_GC) const;
+                                         const torch::Tensor &p_GC, const std::string &p_label) const;
 
         /// Backtracks the Newton direction against the energy decrease and displacement bounds.
         ///
@@ -122,10 +123,11 @@ namespace torchfea
         /// @param[in] p_dGC Trial displacement correction.
         /// @param[in] p_R Equilibrium residual.
         /// @param[in] p_energy0 Current potential energy.
+        /// @param[in] p_label Task, worker and device prefix for concurrent logs.
         /// @return Step multiplier, trial GC and energy. A zero multiplier keeps the starting state.
         std::tuple<double, torch::Tensor, torch::Tensor>
         _line_search(const AssemblyRuntime &p_runtime, const torch::Tensor &p_GC0, torch::Tensor p_dGC,
-                     const torch::Tensor &p_R, const torch::Tensor &p_energy0) const;
+                     const torch::Tensor &p_R, const torch::Tensor &p_energy0, const std::string &p_label) const;
 
         /// Solves equilibrium at the current load using Newton iteration and backtracking.
         ///

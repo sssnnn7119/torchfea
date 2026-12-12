@@ -1,5 +1,7 @@
 """Public ctypes API regression tests on a tetrahedron with one free rotation."""
 
+import logging
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -155,6 +157,7 @@ class Bindings(unittest.TestCase):
             path = Path(directory)
             c.save_model(path / "test.tfea")
             restored = fe.load_model(path / "test.tfea", devices="cpu")
+            self.assertIsNone(restored.solver.get_parent("hold"))
             self.assertEqual(restored.solver.get_parent("release"), "pressure")
             self.assertEqual(
                 restored.solver.get_step_names(), ["pressure", "hold", "release"]
@@ -271,6 +274,47 @@ class Bindings(unittest.TestCase):
             actual = step.load_parameters[name]
             self.assertIs(type(actual), type(expected))
             torch.testing.assert_close(vars(actual), vars(expected))
+
+    def test_parallel_roots_and_worker_logs(self):
+        c = model()
+        c.solver = fe.StaticImplicitSolver(worker_devices=["cpu"] * 4)
+        for i in range(4):
+            root = f"root_{i}"
+            c.solver.add_step(
+                fe.WorkCondition(root, {"load": fe.PressureParameters(0.04)})
+            )
+            c.solver.add_step(
+                fe.WorkCondition(f"end_{i}", {"load": fe.PressureParameters(0.06)}),
+                parent=root,
+            )
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            c.save_model(path / "routes.tfea")
+            c = fe.load_model(path / "routes.tfea")
+            log = path / "workers.log"
+            fe.enable_logging(logging.ERROR, log, logging.DEBUG)
+            try:
+                results = c.solve()
+            finally:
+                fe.enable_logging()
+            text = log.read_text()
+        self.assertEqual(len(results), 8)
+        self.assertTrue(all(result.converged for result in results))
+        for i in range(4):
+            self.assertIsNone(c.solver.get_parent(f"root_{i}"))
+            self.assertEqual(c.solver.get_parent(f"end_{i}"), f"root_{i}")
+            torch.testing.assert_close(results[2 * i + 1].gc, results[1].gc)
+            self.assertLess(text.index(f"task=root_{i}"), text.index(f"task=end_{i}"))
+        for result in results:
+            matches = re.findall(
+                rf"\[task={result.name} worker=([1-4]) device=cpu\] (started|finished)",
+                text,
+            )
+            self.assertEqual([event for _, event in matches], ["started", "finished"])
+            self.assertEqual(matches[0][0], matches[1][0])
+        counts = re.findall(r"\[worker=[1-4] device=cpu\] tasks=(\d+) busy_s=", text)
+        self.assertEqual(len(counts), 4)
+        self.assertEqual(sum(map(int, counts)), 8)
 
     def test_multistep_callback(self):
         c = model()

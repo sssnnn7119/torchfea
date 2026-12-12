@@ -50,13 +50,23 @@ namespace torchfea
         /// @param[in] p_row Numeric values and backend of one accepted Newton update.
         void log_iteration(const std::string &p_label, const IterationLogRow &p_row)
         {
-            static std::mutex output_mutex;
-            const std::lock_guard lock(output_mutex);
+            log_message(LogLevel::debug,
+                        c10::str(p_label, "iter:", p_row.m_iteration, std::fixed,
+                                 std::setprecision(2), ", alpha:", p_row.m_alpha,
+                                 ", total_time:", p_row.m_total_time, std::scientific, std::setprecision(4),
+                                 ", energy:", p_row.m_energy, ", delta_energy:", p_row.m_delta_energy,
+                                 ", error:", p_row.m_error, std::fixed, std::setprecision(2),
+                                 ", Ktime:", p_row.m_assembly_time, ", linear:", p_row.m_linear_time,
+                                 ", search:", p_row.m_search_time, ", step:", p_row.m_step_time,
+                                 ", backend:", p_row.m_backend));
+            // Concurrent progress belongs in the log, without interleaved terminal tables.
             if (!p_label.empty())
             {
-                std::cout << p_label << '\n';
+                return;
             }
-            else if (p_row.m_iteration > 1)
+            static std::mutex output_mutex;
+            const std::lock_guard lock(output_mutex);
+            if (p_row.m_iteration > 1)
             {
                 std::cout << "\033[1A\033[1A\033[K";
             }
@@ -72,15 +82,6 @@ namespace torchfea
                          "     Ktime    linear    search      step   backend\n"
                       << row.str() << '\n'
                       << std::flush;
-            log_message(LogLevel::debug,
-                        c10::str(p_label.empty() ? "" : p_label + " ", "iter:", p_row.m_iteration, std::fixed,
-                                 std::setprecision(2), ", alpha:", p_row.m_alpha,
-                                 ", total_time:", p_row.m_total_time, std::scientific, std::setprecision(4),
-                                 ", energy:", p_row.m_energy, ", delta_energy:", p_row.m_delta_energy,
-                                 ", error:", p_row.m_error, std::fixed, std::setprecision(2),
-                                 ", Ktime:", p_row.m_assembly_time, ", linear:", p_row.m_linear_time,
-                                 ", search:", p_row.m_search_time, ", step:", p_row.m_step_time,
-                                 ", backend:", p_row.m_backend));
         }
     }  // namespace
 
@@ -142,10 +143,6 @@ namespace torchfea
         if (p_parent)
         {
             parent = this->m_indices.at(*p_parent);
-        }
-        else if (!this->m_steps.empty())
-        {
-            parent = this->m_steps.size() - 1;
         }
         this->m_indices.emplace(p_step.m_name, this->m_steps.size());
         this->m_steps.push_back(std::move(p_step));
@@ -219,23 +216,37 @@ namespace torchfea
         }
 
         size_t remaining = count;
+        // Serve waiting workers in arrival order. A producer rejoining the queue must not
+        // reclaim its own child ahead of a worker already waiting for work.
+        size_t next_ticket = 0;
+        size_t serving = 0;
         std::mutex mutex;
         std::condition_variable changed;
         std::exception_ptr failure;
-        /// Runs ready work on one bound device and releases children after their parent finishes.
-        /// @param[in,out] p_context Worker-owned load state.
-        const auto run = [&](AssemblyRuntime &p_context)
+        struct WorkerStats
         {
+            size_t m_tasks = 0;     ///< Steps solved or attempted by this worker, excluding skips.
+            double m_busy = 0.;     ///< Wall seconds from claiming a step through device synchronization.
+        };
+        std::vector<WorkerStats> stats(contexts.size());
+        const bool parallel = contexts.size() > 1;
+        /// Runs ready work on one bound device and releases children after their parent finishes.
+        /// @param[in] p_worker Zero-based slot in the configured worker list.
+        const auto run = [&](const size_t p_worker)
+        {
+            auto &context = *contexts[p_worker];
+            auto &worker = stats[p_worker];
+            std::string label;
             std::optional<c10::Stream> worker_stream;
             try
             {
                 const torch::NoGradGuard worker_phase;
-                const c10::DeviceGuard device_guard(p_context.get_device());
+                const c10::DeviceGuard device_guard(context.get_device());
                 const c10::MultiStreamGuard caller_streams(streams);
-                if (contexts.size() > 1 && p_context.get_device().is_cuda())
+                if (parallel && context.get_device().is_cuda())
                 {
-                    const c10::impl::VirtualGuardImpl impl(p_context.get_device().type());
-                    worker_stream = impl.getStreamFromGlobalPool(p_context.get_device());
+                    const c10::impl::VirtualGuardImpl impl(context.get_device().type());
+                    worker_stream = impl.getStreamFromGlobalPool(context.get_device());
                 }
                 const c10::OptionalStreamGuard stream_guard(worker_stream);
                 while (true)
@@ -244,10 +255,11 @@ namespace torchfea
                     {
                         // Claim one ready step under the queue lock, then release the lock for the solve.
                         std::unique_lock lock(mutex);
+                        const auto ticket = next_ticket++;
                         changed.wait(lock,
                                      [&]
                                      {
-                                         return failure || !remaining || !ready.empty();
+                                         return failure || !remaining || (ticket == serving && !ready.empty());
                                      });
                         if (failure || !remaining)
                         {
@@ -255,27 +267,47 @@ namespace torchfea
                         }
                         i = *ready.begin();
                         ready.erase(ready.begin());
+                        ++serving;
+                        if (!ready.empty())
+                        {
+                            changed.notify_all();
+                        }
                     }
                     // Roots start at the initial displacement. Children start at their parent's equilibrium.
                     // For each increment, _solve_with_cutback applies the interpolated work condition to all
                     // loads in this worker context before running Newton iterations.
                     const auto parent = this->m_parents[i];
+                    if (parallel)
+                    {
+                        label = c10::str("[task=", this->m_steps[i].m_name, " worker=", p_worker + 1,
+                                         " device=", context.get_device(), "] ");
+                    }
                     if (!parent || results[*parent].m_converged)
                     {
+                        const auto start = seconds();
                         results[i] = this->_solve_with_cutback(
-                            p_context, i, parent ? results[*parent].m_gc : initial);
+                            context, i, parent ? results[*parent].m_gc : initial, label);
+                        if (worker_stream)
+                        {
+                            // Publish completed displacements before a child runs on another stream.
+                            worker_stream->synchronize();
+                        }
+                        if (parallel)
+                        {
+                            const auto elapsed = seconds() - start;
+                            ++worker.m_tasks;
+                            worker.m_busy += elapsed;
+                            log_message(LogLevel::info, c10::str(label, "finished converged=",
+                                results[i].m_converged ? "yes" : "no", " elapsed_s=", std::fixed,
+                                std::setprecision(6), elapsed));
+                        }
                     }
                     else
                     {
                         log_message(LogLevel::warning,
-                                    c10::str("Work condition ", this->m_steps[i].m_name,
+                                    c10::str(label, "Work condition ", this->m_steps[i].m_name,
                                              " skipped because parent ", this->m_steps[*parent].m_name,
                                              " did not converge"));
-                    }
-                    if (worker_stream)
-                    {
-                        // Publish only completed displacements to children running on other streams.
-                        worker_stream->synchronize();
                     }
                     {
                         const std::lock_guard lock(mutex);
@@ -297,6 +329,10 @@ namespace torchfea
                     }
                 }
                 changed.notify_all();
+                if (!label.empty())
+                {
+                    log_message(LogLevel::error, label + "aborted");
+                }
                 if (worker_stream)
                 {
                     try
@@ -311,9 +347,10 @@ namespace torchfea
             }
         };
         log_message(LogLevel::info, "------------------------ FEA Start ------------------------");
-        if (contexts.size() == 1)
+        const auto pool_start = seconds();
+        if (!parallel)
         {
-            run(*contexts.front());
+            run(0);
         }
         else
         {
@@ -327,14 +364,25 @@ namespace torchfea
                     worker.join();
                 }
             });
-            for (auto &context : contexts)
+            for (size_t i = 0; i < contexts.size(); ++i)
             {
-                workers.emplace_back(run, std::ref(*context));
+                workers.emplace_back(run, i);
             }
         }
         if (failure)
         {
             std::rethrow_exception(failure);
+        }
+        if (parallel)
+        {
+            const auto elapsed = seconds() - pool_start;
+            for (size_t i = 0; i < contexts.size(); ++i)
+            {
+                log_message(LogLevel::info,
+                            c10::str("[worker=", i + 1, " device=", contexts[i]->get_device(),
+                                     "] tasks=", stats[i].m_tasks, " busy_s=", std::fixed,
+                                     std::setprecision(6), stats[i].m_busy, " pool_s=", elapsed));
+            }
         }
         // Keep the equilibrium used for derivatives independent of the caller's writable tensors.
         auto snapshots = results;
@@ -381,22 +429,24 @@ namespace torchfea
     }
 
     StaticResult StaticImplicitSolver::_solve_with_cutback(AssemblyRuntime &p_runtime, const size_t p_index,
-                                                           const torch::Tensor &p_GC) const
+                                                           const torch::Tensor &p_GC,
+                                                           const std::string &p_label) const
     {
         const auto t00 = seconds();
         const auto &step = this->m_steps[p_index];
         const auto parent = this->m_parents[p_index] ? &this->m_steps.at(*this->m_parents[p_index]) : nullptr;
-        if (this->m_steps.size() > 1)
+        if (!p_label.empty())
+        {
+            log_message(LogLevel::info, c10::str(p_label, "started parent=", parent ? parent->m_name : "root"));
+        }
+        else if (this->m_steps.size() > 1)
         {
             log_message(LogLevel::info, c10::str("work_condition:", step.m_name,
                                                  ", parent:", parent ? parent->m_name : "root"));
         }
         StaticResult result;
         IterationState state;
-        if (this->m_options.m_worker_devices.size() > 1)
-        {
-            state.m_label = c10::str(step.m_name, " [", p_runtime.get_device(), "]");
-        }
+        state.m_label = p_label;
         auto GC_accepted = p_GC.detach().to(p_runtime.get_device(), p_GC.scalar_type(), false, true);
         double accepted_factor = 0.;
         auto increment = std::min(this->m_options.m_initial_increment, this->m_options.m_maximum_increment);
@@ -425,7 +475,7 @@ namespace torchfea
                     throw;
                 }
                 log_message(LogLevel::warning,
-                            c10::str("load increment ", trial_factor, " failed: ", error.what()));
+                            c10::str(p_label, "load increment ", trial_factor, " failed: ", error.what()));
             }
             if (!failure)
             {
@@ -443,7 +493,7 @@ namespace torchfea
                 trial_increment <= this->m_options.m_minimum_increment * (1. + 1e-12))
             {
                 log_message(LogLevel::warning,
-                            c10::str("Static solve stopped at load factor ", accepted_factor, " after ",
+                            c10::str(p_label, "Static solve stopped at load factor ", accepted_factor, " after ",
                                      cutback_count, " cutbacks"));
                 break;
             }
@@ -454,14 +504,14 @@ namespace torchfea
         p_runtime.apply(parent, step, accepted_factor);
         result.m_factor = accepted_factor;
         result.m_converged = accepted_factor >= 1. - 1e-14;
-        log_message(LogLevel::info, c10::str("total_iter:", state.m_iter_now, ", total_time:", std::fixed,
+        log_message(LogLevel::info, c10::str(p_label, "total_iter:", state.m_iter_now, ", total_time:", std::fixed,
                                              std::setprecision(2), seconds() - t00));
         double error = 0.;
         if (GC_accepted.numel())
         {
             error = p_runtime.assemble_gc_system(GC_accepted).m_force.abs().max().item<double>();
         }
-        log_message(LogLevel::info, c10::str("max_error:", std::scientific, std::setprecision(4), error));
+        log_message(LogLevel::info, c10::str(p_label, "max_error:", std::scientific, std::setprecision(4), error));
         result.m_backend = state.m_backend;
         result.m_gc = GC_accepted.cpu();
         result.m_execution_device = p_runtime.get_device();
@@ -471,7 +521,7 @@ namespace torchfea
     std::tuple<double, torch::Tensor, torch::Tensor>
     StaticImplicitSolver::_line_search(const AssemblyRuntime &p_runtime, const torch::Tensor &p_GC0,
                                        torch::Tensor p_dGC, const torch::Tensor &p_R,
-                                       const torch::Tensor &p_energy0) const
+                                       const torch::Tensor &p_energy0, const std::string &p_label) const
     {
         // Line search. Reverse an uphill Newton direction before backtracking.
         double alpha = 1.;
@@ -481,7 +531,7 @@ namespace torchfea
         {
             p_dGC = -p_dGC;
             deltaE = -deltaE;
-            log_message(LogLevel::warning, "Newton direction is not a descent direction");
+            log_message(LogLevel::warning, p_label + "Newton direction is not a descent direction");
         }
         if (torch::isnan(p_dGC).sum().item<int64_t>() > 0 || torch::isinf(p_dGC).sum().item<int64_t>() > 0)
         {
@@ -537,7 +587,7 @@ namespace torchfea
         {
             if (p_state.m_iter_now > this->m_options.m_maximum_iteration)
             {
-                log_message(LogLevel::warning, "Maximum Newton iteration count reached");
+                log_message(LogLevel::warning, p_state.m_label + "Maximum Newton iteration count reached");
                 return false;
             }
 
@@ -553,7 +603,7 @@ namespace torchfea
             // Line search.
             const auto t3 = seconds();
             torch::Tensor GCnew, energynew;
-            std::tie(alpha, GCnew, energynew) = this->_line_search(p_runtime, p_GC, dGC, R, energy);
+            std::tie(alpha, GCnew, energynew) = this->_line_search(p_runtime, p_GC, dGC, R, energy, p_state.m_label);
             const auto error = R.abs().max().item<double>();
             if (alpha == 0. && error > tol_error)
             {

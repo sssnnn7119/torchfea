@@ -54,17 +54,16 @@ static torchfea_status objective(const torchfea_handle_static_sensitivity_state 
 }
 
 static void add_pressure_step(torchfea_handle_static_implicit_solver *p_solver,
-                              const char *p_step, const char *p_load)
+                              const char *p_step, double p_pressure, const char *p_parent)
 {
-    const double pressure = 0.06;
     torchfea_handle_tensor *value;
     torchfea_handle_load_parameters *parameters;
     torchfea_handle_work_condition *step;
-    torchfea_create_Tensor(&pressure, 1, NULL, 0, &value);
-    torchfea_create_PressureParameters(value, &parameters);
-    torchfea_create_WorkCondition(p_step, &step);
-    torchfea_function_WorkCondition_set_load_parameters(step, p_load, parameters);
-    run(torchfea_function_StaticImplicitSolver_add_step(p_solver, step, NULL));
+    run(torchfea_create_Tensor(&p_pressure, 1, NULL, 0, &value));
+    run(torchfea_create_PressureParameters(value, &parameters));
+    run(torchfea_create_WorkCondition(p_step, &step));
+    run(torchfea_function_WorkCondition_set_load_parameters(step, "pressure", parameters));
+    run(torchfea_function_StaticImplicitSolver_add_step(p_solver, step, p_parent));
 
     torchfea_destroy_WorkCondition(step);
     torchfea_destroy_LoadParameters(parameters);
@@ -93,7 +92,7 @@ int main(int argc, char **argv)
     const char *input = argc > 1 ? argv[1] : "example/models/C3D4.inp";
     const char *output = argc > 2 ? argv[2] : "build/example/output/pressure_test";
     const char *device = argc > 3 ? argv[3] : "cuda";
-    const char *step = "pressure";
+    const char *devices[] = {"cpu", "cpu", device, device};
 
     char *log_path = output_path(output, "pressure_test.log");
     run(torchfea_function_Logging_enable_logging(TORCHFEA_LOG_INFO, log_path, TORCHFEA_LOG_DEBUG));
@@ -143,25 +142,33 @@ int main(int argc, char **argv)
     run(torchfea_function_AssemblyDefinition_set_load(model, "pressure", load));
     torchfea_destroy_LoadDefinition(load);
 
-    /* Configure the static solver and its pressure step. */
+    /* Each route starts at zero and continues from 0.04 to 0.06 kPa. */
     torchfea_static_options options;
     run(torchfea_function_StaticOptions_get_defaults(&options));
     options.m_tolerance = 1e-8;
-    options.m_worker_devices = &device;
-    options.m_worker_count = 1;
+    options.m_worker_devices = devices;
+    options.m_worker_count = 4;
     torchfea_handle_fea_controller *controller;
     run(torchfea_create_FEAController(model, &options, &controller));
     torchfea_destroy_AssemblyDefinition(model);
     torchfea_handle_static_implicit_solver *solver;
     run(torchfea_function_FEAController_get_solver(controller, &solver));
-    add_pressure_step(solver, step, "pressure");
+    for (int route = 1; route <= 4; ++route)
+    {
+        char root[32], target[32];
+        snprintf(root, sizeof(root), "route_%d_0.04kPa", route);
+        snprintf(target, sizeof(target), "route_%d_0.06kPa", route);
+        add_pressure_step(solver, root, 0.04, NULL);
+        add_pressure_step(solver, target, 0.06, root);
+    }
     char *model_path = output_path(output, "pressure.tfea");
     run(torchfea_function_FEAController_save_model(controller, model_path));
     free(model_path);
 
-    /* Solve and save the accepted state. */
-    printf("Solving pressure equilibrium on %s...\n", device);
+    /* Solve all routes and export the final equilibrium of the first route. */
+    printf("Solving with workers cpu, cpu, %s, %s...\n", device, device);
     run(torchfea_function_FEAController_solve(controller, NULL));
+    const char *step = "route_1_0.06kPa";
     torchfea_handle_static_result *result;
     torchfea_result_info info;
     run(torchfea_function_StaticImplicitSolver_get_result(solver, step, &result));

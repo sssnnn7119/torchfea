@@ -38,7 +38,7 @@ assembly.add_instance(fe.InstanceDefinition("final_model"), "final_model-1")
 
 ## 从 INP 导入整个模型并求解
 
-[完整压力示例](../example/python/pressure_test.py) 还包含日志、节点位移、灵敏度和 CSV 导出。示例第三个命令行参数可以使用 `cpu`、`cuda` 或 `cuda:0`，省略时使用 CUDA。求解器本身默认使用 CPU。
+[完整压力示例](../example/python/pressure_test.py) 还包含日志、节点位移、灵敏度和 CSV 导出。示例启动四个工作线程，默认设备列表为 `["cpu", "cpu", "cuda", "cuda"]`。第三个命令行参数控制后两个线程的设备，传 `cpu` 即可在纯 CPU 环境运行。四条独立路线各自从零载荷加载到 0.04 kPa，再继续到 0.06 kPa。日志记录全部八个任务，示例导出第一条路线的最终结果和转角灵敏度。下面的简化示例只配置一个 CPU 工况。
 
 ```python
 import torchfea as fe
@@ -87,12 +87,12 @@ assembly.add_boundary(fe.boundarys.BoundaryConditionDefinition("ins", "base"), "
 assembly.add_boundary(fe.boundarys.BoundaryConditionRpDefinition("rp", [0, 1, 2, 3, 5]), "hinge")
 assembly.add_load(fe.loads.PressureDefinition("ins", "face"), "load")
 controller.solver.add_step(fe.WorkCondition("first", {"load": fe.PressureParameters(0.01)}))
-controller.solver.add_step(fe.WorkCondition("second", {"load": fe.PressureParameters(0.02)}))
+controller.solver.add_step(fe.WorkCondition("second", {"load": fe.PressureParameters(0.02)}), parent="first")
 controller.solver.add_step(fe.WorkCondition("release", {"load": fe.PressureParameters(0.0)}), parent="first")
 results = controller.solve()
 ```
 
-每个工况保存所有载荷的绝对目标值。默认接续上一个工况，指定 `parent` 可以分叉。`controller.solve(gc0)` 可传入初始广义坐标。结果按注册顺序返回，也可用 `controller.solver.get_result("first")` 查询。跳过的工况可能没有 `gc`。
+每个工况保存所有载荷的绝对目标值。省略 `parent` 或传 `None` 会创建独立根工况。要从某个工况继续加载，请显式指定 `parent`。`controller.solve(gc0)` 可传入初始广义坐标。结果按注册顺序返回，也可用 `controller.solver.get_result("first")` 查询。跳过的工况可能没有 `gc`。
 
 | 层次 | 访问方式 | 作用 |
 | --- | --- | --- |
