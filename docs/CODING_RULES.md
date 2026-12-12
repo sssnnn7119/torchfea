@@ -42,7 +42,7 @@
 
 ## 第一版的适用范围
 
-第一版直接移植已有 Python 静力内核时，原名和调用关系优先。形参使用 `p_`，数据成员使用 `m_`，当前对象的非静态成员使用 `this->`。下表的通用大小写与语义命名规则用于新增标识符。头文件的声明分组和 `private` 数据成员在前的规则同样适用于移植代码。辅助函数归属规则用于新增辅助函数，已有 Python 方法保留在原类中。C API 相关目录、命名和示例供后续封装阶段使用。详见[第一版迁移要求](CPP_MIGRATION_REQUIREMENTS.md)。
+第一版直接移植已有 Python 静力内核时，原名和调用关系优先。形参使用 `p_`，数据成员使用 `m_`，当前对象的非静态成员使用 `this->`。下表的通用大小写与语义命名规则用于新增标识符。头文件的声明分组和 `private` 数据成员在前的规则同样适用于移植代码。辅助函数归属规则用于新增辅助函数，已有 Python 方法保留在原类中。C API 的调用方式见 [C 接口](CAPI.md)。详见[第一版迁移要求](CPP_MIGRATION_REQUIREMENTS.md)。
 
 已确认的类型更名同样遵循下表，具体映射见迁移要求；存档类型标识保留 Python 原名。`FEAController`、`SingleDoFJoint`、`SparseLU` 明确保留现有缩写拼写。`Element3D` 和 `C3D4` 等类型中的维度或单元型号也保留专业记法。
 
@@ -56,12 +56,12 @@
 | 具名形参 | `p_` 加语义名称，适用于声明、定义、构造函数、lambda 和 C 接口 | `p_values`、`p_node_index` |
 | 数据成员 | `m_` 加语义名称，适用于公有、私有、静态成员和 C 结构体字段 | `m_values`、`m_node_count` |
 | 局部变量、命名空间常量、C++ 枚举值 | `snake_case`，C++ 枚举使用 `enum class` | `node_index`、`default_rank`、`AccessMode::read_only` |
-| C API 业务函数 | 使用 `torchfea_function_类名_方法名`，类名逐字沿用实际 C++ 内核类名，方法名使用 `snake_case` | `NodeSet::node_count()` 对应 `torchfea_function_NodeSet_node_count` |
-| C API 创建函数 | 使用 `torchfea_create_` 加句柄对应类名的 `snake_case` 拼写 | `torchfea_create_fea_controller`、`torchfea_create_pressure` |
-| C API 销毁函数 | 使用 `torchfea_destroy_` 加句柄对应类名的 `snake_case` 拼写 | `torchfea_destroy_fea_controller`、`torchfea_destroy_pressure` |
+| C API 业务函数 | 使用 `torchfea_function_类名_方法名`，类名逐字沿用实际 C++ 内核类名，方法名使用 `snake_case` | `FEAController::solve()` 对应 `torchfea_function_FEAController_solve` |
+| C API 创建函数 | 使用 `torchfea_create_类名`，类名沿用内核大驼峰拼写 | `torchfea_create_FEAController`、`torchfea_create_PressureParameters` |
+| C API 销毁函数 | 使用 `torchfea_destroy_类名`，类名对应返回句柄的所有权类型 | `torchfea_destroy_FEAController`、`torchfea_destroy_LoadParameters` |
 | C 类型 | `torchfea_` 加类型名，类型名写成 `snake_case` | `torchfea_status`、`torchfea_registry` |
 | C 不透明句柄 | `torchfea_handle_` 加对应类名的 `snake_case` 拼写 | `torchfea_handle_fea_controller`、`torchfea_handle_pressure` |
-| C 选项类型及默认值函数 | 类型使用 `torchfea_options_` 加选项名称，默认值函数使用同一前缀并以 `_default` 结尾 | `torchfea_options_static`、`torchfea_options_static_default` |
+| C 选项类型及默认值函数 | 结构体按 C 类型命名，获取默认值按业务函数命名 | `torchfea_static_options`、`torchfea_function_StaticOptions_get_defaults` |
 | 宏、C 枚举常量 | `TORCHFEA_` 加大写下划线名称 | `TORCHFEA_API`、`TORCHFEA_OK` |
 
 计数用 `_count`，索引用 `_index`。同一接口中存在多种单位时，把单位写进名称，如 `angle_rad`。循环索引和结构化绑定也使用能辨认对象的名称。声明、定义与参数注释中的名称保持一致。
@@ -84,6 +84,7 @@
 | `python/torchfea/` | 基于 `ctypes` 的 Python 包装，统一声明 C 函数原型并管理句柄、Tensor 引用和回调 |
 | `src/include/<模块>/` | 私有 C++ 声明。跨模块共享的数据类型放在 `src/include/types/` 下 |
 | `src/kernel/<模块>/` | C++ 实现，按私有头文件的相对路径组织 |
+| `tests/c/` | 只使用公开头文件和共享库的 C99 测试 |
 | `tests/cpp/` | C++ 测试文件，命名为 `test_<主题>.cpp` |
 
 - 目录按组件归属组织，并在 `src/include/` 与 `src/kernel/` 中保持对应。`part/` 保存 Part、单元、面单元和材料，`assembly/` 保存 Assembly、AssemblyRuntime、实例、参考点和装配条件。实体单元放在 `part/elements/dimension3/`，面单元在其 `surfaces/` 子目录，本构材料在 `part/elements/materials/`。载荷、约束和边界条件分别使用 `assembly/loads/`、`assembly/constraints/` 和 `assembly/boundarys/`。同一类别的公开基类放在该目录的 `base.h`，每个具体类型使用独立的同名头文件和源文件。
@@ -180,7 +181,7 @@ private:
 ## C 接口
 
 - 公开声明使用 C99 可表达的类型，导出函数标记 `TORCHFEA_API`，在 `#ifdef __cplusplus` 保护下使用 `extern "C"`。LibTorch 类型、STL 类型和 C++ 引用留在私有代码中。
-- 通过不透明句柄表示内核对象。创建和销毁函数成对提供，如 `torchfea_create_model` 和 `torchfea_destroy_model`。选项类型和默认值函数统一使用 `torchfea_options_` 前缀。可能失败的操作返回 `torchfea_status`，结果通过 `p_out_*` 交付。适配层捕获异常并转换为状态码。
+- 通过不透明句柄表示内核对象。每种拥有所有权的句柄提供一个销毁函数。各具体载荷参数返回相同的 `torchfea_handle_load_parameters` 句柄，由 `torchfea_destroy_LoadParameters` 统一销毁。借用视图由其所属对象管理。可能失败的操作返回 `torchfea_status`，结果通过 `p_out_*` 交付。适配层捕获异常并转换为状态码。
 - C 接口沿用头文件注释格式。指针形参须说明可空条件、所有权、有效期以及失败时的输出状态。
 
 `example/kernel/` 放直接链接 `torchfea_kernel` 的 C++ 内核示例，`example/c/` 放调用公开 C API 的 C 示例，`example/cpp/` 放 C++ 包装示例，`example/python/` 放 Python ctypes 包装示例。各版本共用 `example/models/` 中的网格。
@@ -201,12 +202,15 @@ namespace torchfea
 ```
 
 ```c
-typedef struct torchfea_handle_model torchfea_handle_model;
+typedef struct torchfea_handle_work_condition torchfea_handle_work_condition;
 
-/// Creates an empty model.
+/// Creates an empty named work condition.
 ///
-/// @param[out] p_out_model Required output slot. On success, release the model
-///     with torchfea_destroy_model. On failure, a supplied slot contains NULL.
+/// @param[in] p_name Required nonempty UTF-8 step name, copied during this call.
+/// @param[out] p_out_step Required slot. Release with torchfea_destroy_WorkCondition.
+///     On failure, a supplied slot contains NULL.
 /// @return TORCHFEA_OK on success, otherwise an error status.
-TORCHFEA_API torchfea_status torchfea_create_model(torchfea_handle_model **p_out_model);
+TORCHFEA_API torchfea_status torchfea_create_WorkCondition(
+    const char *p_name,
+    torchfea_handle_work_condition **p_out_step);
 ```

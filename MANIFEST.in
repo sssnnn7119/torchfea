@@ -8,4 +8,9 @@ graft src
 graft thirdparty
 global-exclude __pycache__ *.py[cod] *.o *.obj *.so *.so.* *.dll *.pyd *.dylib
 
-include tests/python/test_pardiso.py
+recursive-include example/c *.c *.h
+recursive-include example/kernel *.cpp
+include example/models/C3D4.inp
+recursive-include tests/c *.c
+recursive-include tests/cpp *.cpp *.h
+include tests/python/test_capi_graph.py

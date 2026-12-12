@@ -48,7 +48,7 @@ and include the native headers from `src/include/`.
 
 ## C3D4 pressure and shape sensitivity example
 
-[pressure_test.cpp](example/kernel/pressure_test.cpp) runs the original
+The [C99 example](example/c/pressure_test.c) and the [native C++ example](example/kernel/pressure_test.cpp) run the same
 [C3D4 input deck](example/models/C3D4.inp) with one Part, 20,723 nodes and 94,240
 tetrahedral elements:
 
@@ -59,17 +59,19 @@ tetrahedral elements:
   every Part node coordinate, producing a `[20723,3]` gradient.
 
 ```sh
-cmake --build build/native --config Release --target pressure_test --parallel 4
-build/native/pressure_test
+cmake --build build/native --config Release --target pressure_test_c --parallel 4
+build/native/pressure_test_c
 ```
 
 Run from the repository root to use the default input `example/models/C3D4.inp`.
 The example uses CUDA by default.
-For a multiconfiguration generator, use `build/native/Release/pressure_test`.
+The native target is `pressure_test`. Both accept the same arguments and use the same output filenames.
+For a multiconfiguration generator, use `build/native/Release/pressure_test_c`.
 Optional arguments are the input INP, output directory and device:
 
 ```sh
-build/native/pressure_test example/models/C3D4.inp build/c3d4 cpu
+build/native/pressure_test_c example/models/C3D4.inp build/c3d4-c cpu
+build/native/pressure_test example/models/C3D4.inp build/c3d4-cpp cpu
 ```
 
 Default outputs are under `build/example/output/pressure_test/`:
@@ -161,6 +163,19 @@ runtimes once per requested device before the workers start. Runtime methods rea
 prepared calculation data. Work conditions update load runtimes through
 `AssemblyRuntime::apply()`.
 
+## C API
+
+The default build provides a C99 shared library and a standalone
+[public header](include/torchfea.h). Install with
+`cmake --install build/native --config Release --prefix /path/to/sdk`.
+Consumers can use `find_package(TorchFEA CONFIG REQUIRED)` and link
+`TorchFEA::capi` without compiling the kernel. The matching LibTorch shared
+libraries must be discoverable at runtime. See the [C API guide](docs/CAPI.md)
+and [C99 integration test](tests/c/test_capi.c) for direct construction of a model,
+assembly of COO systems, load replay and differentiation. The optional
+[Python graph test](tests/python/test_capi_graph.py) passes tensor ownership
+across the ABI using a matching PyTorch installation.
+
 ## Next interfaces
 
 INP conversion imports Parts and supported assembly definitions. The caller configures
@@ -171,7 +186,7 @@ The following modules remain to be migrated:
 - Model identity checks and automatic restart from saved results.
 - Work-condition state restoration and integration-point postprocessing.
 - Additional constitutive laws and Abaqus interaction mappings beyond the [supported subset](docs/INP.md).
-- C API, C++ facade and Python ctypes packaging.
+- C++ facade and Python ctypes packaging.
 
 The existing Python packaging files describe the previous implementation; the
 current build entry point is CMake. See the [C3D4 capability review](docs/ARCHITECTURE.md#原-c3d4-算例所需能力)
@@ -179,7 +194,7 @@ for the remaining work around the full example.
 
 ## Tests and layout
 
-CTest covers nine groups: static assembly and branched solving, solid rules,
+CTest covers the C99 interface and nine native groups including static assembly and branched solving, solid rules,
 surface integration, rigid coupling, parameter/runtime isolation, NeoHookean
 constitutive derivatives, INP round trips and model conversion, native archives, and load and interaction derivatives. The imported
 small pressure model verifies the reference-point rotation and load Jacobian
@@ -190,6 +205,8 @@ against central differences, and joint and contact response against Python refer
 Generated test data stays under the build directory.
 
 ```text
+include/torchfea.h       # Public C99 interface
+src/torchfea.cpp         # C ABI implementation
 src/include/             # Native declarations
   part/                  # Part, solid elements, surfaces and materials
   assembly/              # Assembly, runtimes, instances and conditions
@@ -198,12 +215,15 @@ src/include/             # Native declarations
 src/kernel/              # Matching implementations
   serialization/         # Native archive format and definition tree encoding
 example/kernel/          # Direct kernel example
+example/c/               # Same analysis through torchfea.h
 example/models/          # Shared input decks
-tests/cpp/              # Native numerical and interface tests
+tests/c/                 # C99 integration test
+tests/cpp/               # Native numerical and interface tests
 cmake/                   # External LibTorch discovery
 thirdparty/              # Native dependencies
 docs/                   # Architecture and development rules
 ```
 
-Set `-DBUILD_TESTING=OFF` to omit tests, or
+Set `-DTORCHFEA_BUILD_CAPI=OFF` to omit the shared library,
+`-DBUILD_TESTING=OFF` to omit tests, or
 `-DTORCHFEA_BUILD_EXAMPLES=OFF` to omit the example.
