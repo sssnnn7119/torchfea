@@ -444,7 +444,7 @@ namespace torchfea
             {
                 throw std::out_of_range("Unknown part for instance " + name + ": " + placement->m_part_name);
             }
-            this->m_instances.emplace(name, placement->create_component(name));
+            this->m_instances.emplace(name, placement->create_component());
         }
         for (const auto &[name, point] : this->m_definiition->m_reference_points_def)
         {
@@ -479,11 +479,11 @@ namespace torchfea
         int64_t offset = 0;
         for (auto &[name, placement] : this->m_instances)
         {
-            state.m_slices.emplace(name, std::pair{offset, offset});
-            auto prepared = placement->build_runtimes(*runtime);
-            const auto [it, inserted] = state.m_instances_runtime.emplace(name, std::move(prepared));
-            offset += it->second->get_num_rgc_dofs();
-            state.m_slices.at(name).second = offset;
+            auto prepared = placement->build_runtimes(*runtime, offset);
+            const auto end = offset + prepared->get_num_rgc_dofs();
+            state.m_slices.emplace(name, std::pair{offset, end});
+            state.m_instances_runtime.emplace(name, std::move(prepared));
+            offset = end;
         }
         for (auto &[name, point] : this->m_reference_points)
         {

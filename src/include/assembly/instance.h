@@ -18,8 +18,8 @@ namespace torchfea
     {
         using Model = Instance; ///< Model accepting these inputs.
 
-        torch::Tensor m_translation;  ///< Translation [3], undefined for zero.
-        torch::Tensor m_rotation;     ///< Rotation vector [3], undefined for identity.
+        torch::Tensor m_translation; ///< Translation [3], undefined for zero.
+        torch::Tensor m_rotation;    ///< Rotation vector [3], undefined for identity.
 
         /// Copies optional translation and rotation inputs into isolated storage.
         ///
@@ -68,7 +68,7 @@ namespace torchfea
 
         using Parent = Assembly; ///< Direct model owner.
 
-        std::string m_part_name; ///< Registered part name.
+        std::string m_part_name;         ///< Registered part name.
         InstanceParameters m_parameters; ///< Initial parameters detached into the model.
 
         /// @param[in] p_part Name of a part in the enclosing assembly.
@@ -76,9 +76,8 @@ namespace torchfea
         explicit InstanceDefinition(std::string p_part, InstanceParameters p_parameters = InstanceParameters{})
             : m_part_name(std::move(p_part)), m_parameters(std::move(p_parameters)) {}
 
-        /// @param[in] p_name Registered instance name.
         /// @return Model retaining this definition or a copy of a standalone definition.
-        std::shared_ptr<Instance> create_component(std::string p_name = {}) const;
+        std::shared_ptr<Instance> create_component() const;
     };
 
     /// Standalone placement, coordinate mapping, strain energy, force and tangent of one part instance.
@@ -87,19 +86,19 @@ namespace torchfea
     public:
         using Model = Instance; ///< Model preparing this snapshot.
 
-        torch::Tensor m_rotation_matrix;            ///< Reference placement rotation [3,3].
-        torch::Tensor m_translation;                ///< Reference placement translation [3].
-        std::shared_ptr<const PartRuntime> m_part_runtime;  ///< Shared immutable part calculation snapshot.
-        int64_t m_offset = 0; ///< First full coordinate.
+        torch::Tensor m_rotation_matrix;                   ///< Reference placement rotation [3,3].
+        torch::Tensor m_translation;                       ///< Reference placement translation [3].
+        std::shared_ptr<const PartRuntime> m_part_runtime; ///< Shared immutable part calculation snapshot.
+        int64_t m_offset = 0;                              ///< First full coordinate.
 
         /// Prepares an independent placement using the selected part calculation snapshot.
         ///
         /// @param[in] p_parameters Translation and rotation inputs copied before preparing the placement.
-        /// @param[in] p_name Instance key used to resolve its full-coordinate range.
-        /// @param[in] p_runtime Assembly providing the device and coordinate range.
+        /// @param[in] p_offset First full coordinate assigned by the assembly.
+        /// @param[in] p_runtime Assembly providing the calculation device.
         /// @param[in] p_part_runtime Part geometry shared by placements on this device.
-        InstanceRuntime(const InstanceParameters &p_parameters,
-                    const std::string &p_name, const AssemblyRuntime &p_runtime,
+        InstanceRuntime(const InstanceParameters &p_parameters, int64_t p_offset,
+                        const AssemblyRuntime &p_runtime,
                         std::shared_ptr<const PartRuntime> p_part_runtime);
 
         /// Counts the full-coordinate degrees of freedom owned by this component.
@@ -169,10 +168,10 @@ namespace torchfea
     class Instance final : public Component, public std::enable_shared_from_this<Instance>
     {
     public:
-        using Model = Instance; ///< Concrete model.
+        using Model = Instance;                ///< Concrete model.
         using Definition = InstanceDefinition; ///< Persistent inputs.
         using Parameters = InstanceParameters; ///< Working inputs.
-        using Runtime = InstanceRuntime; ///< Prepared snapshot.
+        using Runtime = InstanceRuntime;       ///< Prepared snapshot.
 
         /// @return Borrowed persistent inputs retained by the model.
         const Definition &get_definition() const override { return *this->m_definiition; }
@@ -216,27 +215,25 @@ namespace torchfea
 
         /// Refreshes geometry, named references and caches for this component.
         ///
-        /// @param[in] p_runtime Calculation runtime resolving geometry, named targets and global indices.
+        /// @param[in] p_runtime Assembly snapshot providing the source part geometry.
+        /// @param[in] p_offset First full coordinate assigned by the assembly.
         /// @return Shared placement runtime on the parent device.
-        std::shared_ptr<InstanceRuntime> build_runtimes(const AssemblyRuntime &p_runtime);
+        std::shared_ptr<InstanceRuntime> build_runtimes(const AssemblyRuntime &p_runtime, int64_t p_offset);
 
     private:
-        std::shared_ptr<const InstanceDefinition> m_definiition; ///< Retained topology.
-        InstanceParameters m_parameters; ///< Independent working inputs.
+        std::shared_ptr<const InstanceDefinition> m_definiition;                        ///< Retained topology.
+        InstanceParameters m_parameters;                                                ///< Independent working inputs.
         std::unordered_map<torch::Device, std::shared_ptr<InstanceRuntime>> m_runtimes; ///< Snapshots by device.
-        std::weak_ptr<const Assembly> m_parent; ///< Direct model owner.
+        std::weak_ptr<const Assembly> m_parent;                                         ///< Direct model owner.
 
-        std::string m_name;  ///< Instance name in the assembly definition.
-
-        /// Constructs a named calculation instance of a shared part.
+        /// Constructs a calculation instance of a shared part.
         ///
         /// @param[in] p_definition Registered part name and initial placement.
-        /// @param[in] p_name Registry key for this instance.
-        Instance(std::shared_ptr<const InstanceDefinition> p_definition, std::string p_name = {});
+        explicit Instance(std::shared_ptr<const InstanceDefinition> p_definition);
 
         /// @param[in] p_parameters Inputs supplied through a component reference.
         void set_parameters(const ComponentParameters &p_parameters) override;
 
         friend struct InstanceDefinition;
     };
-}  // namespace torchfea
+} // namespace torchfea

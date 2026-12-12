@@ -25,19 +25,19 @@ namespace torchfea
         }
     } // namespace
 
-    std::shared_ptr<Instance> InstanceDefinition::create_component(std::string p_name) const
+    std::shared_ptr<Instance> InstanceDefinition::create_component() const
     {
         auto definition = this->weak_from_this().lock();
         if (!definition)
         {
             definition = std::make_shared<InstanceDefinition>(*this);
         }
-        return std::shared_ptr<Instance>(new Instance(std::move(definition), std::move(p_name)));
+        return std::shared_ptr<Instance>(new Instance(std::move(definition)));
     }
 
-    InstanceRuntime::InstanceRuntime(const InstanceParameters &p_parameters, const std::string &p_name,
+    InstanceRuntime::InstanceRuntime(const InstanceParameters &p_parameters, const int64_t p_offset,
                                      const AssemblyRuntime &p_runtime, std::shared_ptr<const PartRuntime> p_part_runtime)
-        : m_part_runtime(std::move(p_part_runtime))
+        : m_part_runtime(std::move(p_part_runtime)), m_offset(p_offset)
     {
         TORCH_CHECK(this->m_part_runtime && this->m_part_runtime->get_device() == p_runtime.get_device(),
                     "Instance and part geometry must use the same device.");
@@ -59,7 +59,6 @@ namespace torchfea
         }
         this->m_rotation_matrix = rotation;
         this->m_translation = translation;
-        this->m_offset = p_runtime.get_rgc_slice(p_name).first;
         this->m_device = p_runtime.get_device();
     }
 
@@ -200,19 +199,18 @@ namespace torchfea
         return assembly->get_part(this->get_definition().m_part_name);
     }
 
-    std::shared_ptr<InstanceRuntime> Instance::build_runtimes(const AssemblyRuntime &p_runtime)
+    std::shared_ptr<InstanceRuntime> Instance::build_runtimes(const AssemblyRuntime &p_runtime, const int64_t p_offset)
     {
         const auto runtime = std::make_shared<Runtime>(
-            this->m_parameters, this->m_name, p_runtime,
+            this->m_parameters, p_offset, p_runtime,
             p_runtime.get_part_runtime(this->get_definition().m_part_name));
         this->m_runtimes.insert_or_assign(runtime->get_device(), runtime);
         return runtime;
     }
 
-    Instance::Instance(std::shared_ptr<const InstanceDefinition> p_definition, std::string p_name)
+    Instance::Instance(std::shared_ptr<const InstanceDefinition> p_definition)
         : m_definiition(std::move(p_definition)),
-          m_parameters(this->m_definiition->m_parameters.detached()),
-          m_name(std::move(p_name))
+          m_parameters(this->m_definiition->m_parameters.detached())
     {
     }
 

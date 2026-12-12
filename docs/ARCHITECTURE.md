@@ -125,7 +125,7 @@ assembly.build_runtimes();
 
 Part 的运行数据以 `std::shared_ptr<const PartRuntime>` 持有，其中 `m_elements_runtime` 使用 `shared_ptr<const BaseElementRuntime>` 持有准备后的参考单元计算对象。AssemblyRuntime 按 Part 对象去重，在指定 device 上为每个 Part 准备一次计算数据；同一运行代内的各实例共享该 PartRuntime，材料或几何更新后，原运行代仍持有原有计算数据。
 
-实例的旋转、平移和全局自由度偏移按实例保存，参考节点副本保存在共享的 PartRuntime 中。`InstanceRuntime::get_nodes()` 按需将 Part 参考节点映射到装配坐标系，返回保留计算图的独立结果。`PressureRuntime` 持有 Part 面单元引用、该实例的放置快照与偏移，以及独立的当前压力 Tensor，在计算时将参考面映射到实例并读取 Runtime 压力。后续 contact 复用 Part 参考面数据，当前变形几何、接触对及搜索状态归入对应的求解运行态。
+实例名由 Assembly 作为注册表的键管理。同一份 InstanceDefinition 可以用多个名称注册。Assembly 为每个实例分配完整坐标区间，并将起始偏移传给 InstanceRuntime。实例的旋转和平移按实例保存，参考节点副本保存在共享的 PartRuntime 中。`InstanceRuntime::get_nodes()` 按需将 Part 参考节点映射到装配坐标系，返回保留计算图的独立结果。`PressureRuntime` 持有 Part 面单元引用、该实例的放置快照与偏移，以及独立的当前压力 Tensor，在计算时将参考面映射到实例并读取 Runtime 压力。后续 contact 复用 Part 参考面数据，当前变形几何、接触对及搜索状态归入对应的求解运行态。
 
 `BaseElement` 是维度无关的模型接口，提供单元定义、边界拓扑和运行态准备入口；`BaseElementRuntime` 提供准备后的单元计算接口。各维度的单元类别分别持有自己的 Parameters 和 Runtime，对应 Runtime 实现该维度的运动学与积分计算。
 

@@ -305,8 +305,9 @@ namespace
         AssemblyDefinition definition;
         definition.m_parts_def.try_emplace("part", std::make_shared<torchfea::PartDefinition>(
                                                        PartParameters(torch::zeros({1, 3}, torch::kDouble))));
-        definition.m_instances_def.try_emplace("instance",
-                                               std::make_shared<torchfea::InstanceDefinition>("part"));
+        const auto placement = std::make_shared<InstanceDefinition>("part");
+        definition.m_instances_def.emplace("instance", placement);
+        definition.m_instances_def.emplace("other", placement);
         FEAController controller(definition);
         auto &assembly = controller.build_assembly();
         const auto &root = assembly.get_definition();
@@ -316,6 +317,8 @@ namespace
         TORCH_CHECK(&assembly.get_part("part") == &assembly.get_instance("instance").get_part());
         const auto &tree = assembly.get_runtime();
         TORCH_CHECK(&tree.get_part("part") == tree.get_instance("instance").get_part_runtime().get());
+        TORCH_CHECK(&assembly.get_instance("other").get_definition() == placement.get());
+        TORCH_CHECK(tree.get_instance("instance").m_offset == 0 && tree.get_instance("other").m_offset == 3);
     }
 
     /// Checks parent traversal and definition lifetimes as successive owners are released.
@@ -902,7 +905,9 @@ namespace
         TORCH_CHECK(torch::allclose(runtime->assemble_rgc_force(coordinates), system.m_force));
         TORCH_CHECK(!torch::allclose(other->assemble_rgc_force(coordinates), system.m_force));
         const auto standalone = part->build_runtimes();
-        const auto placement = controller.get_assembly().get_instance("first").build_runtimes(*runtime);
+        const auto offset = runtime->get_rgc_slice("second").first;
+        const auto placement = controller.get_assembly().get_instance("second").build_runtimes(*runtime, offset);
+        TORCH_CHECK(offset == first.get_num_rgc_dofs() && placement->m_offset == offset);
         TORCH_CHECK(standalone != reference_snapshot && standalone == part->get_shared_runtime());
         TORCH_CHECK(placement->get_part_runtime() == reference_snapshot);
         controller.get_assembly().build_runtimes();
