@@ -1,4 +1,4 @@
-#include "load.h"
+#include "serialization/load.h"
 
 #include "assembly/loads/body_force.h"
 #include "assembly/loads/concentrate_force.h"

@@ -54,6 +54,12 @@ with `-DCMAKE_PREFIX_PATH=/path/to/libtorch`. These are local configure options;
 project files contain no machine-specific LibTorch paths. Use a fresh build
 directory after switching installations.
 
+The kernel precompiles `<torch/types.h>` by default. Pass
+`-DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON` to check a build without it.
+CI uses Ninja for native tests and wheel builds. To reproduce this locally,
+install Ninja and add `-G Ninja` to the configure command in a fresh build directory.
+On Windows, run that command from a Visual Studio developer shell for the target architecture.
+
 In VS Code, select the environment with **Python: Select Interpreter**, then run
 **CMake: Configure** and **CMake: Build**. The pre-configure task saves the resolved
 interpreter under `build/`. After changing environments, use

@@ -69,6 +69,13 @@ add_library(torchfea_kernel STATIC
     src/kernel/solver/sparse_solver.cpp
     src/kernel/solver/static/sensitivity_analyzer.cpp
     src/kernel/solver/static/solver.cpp)
+target_precompile_headers(torchfea_kernel PRIVATE <torch/types.h>)
+set_source_files_properties(
+    src/kernel/logging.cpp
+    thirdparty/ckdtree/build.cxx
+    thirdparty/ckdtree/query_pairs.cxx
+    thirdparty/ckdtree/sparse_distances.cxx
+    PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 set_source_files_properties(src/kernel/assembly/loads/contact_base.cpp PROPERTIES
     INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/ckdtree")
 target_compile_features(torchfea_kernel PUBLIC cxx_std_20)
@@ -79,6 +86,10 @@ target_link_libraries(torchfea_kernel PUBLIC torch Threads::Threads PRIVATE zip 
 set_target_properties(torchfea_kernel PROPERTIES POSITION_INDEPENDENT_CODE ON)
 if(MSVC)
     target_compile_options(torchfea_kernel PRIVATE /utf-8 /bigobj)
+    # MSBuild parallelizes projects. Ninja already schedules individual source files.
+    if(CMAKE_GENERATOR MATCHES "^Visual Studio" AND CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+        target_compile_options(torchfea_kernel PRIVATE /MP2)
+    endif()
 endif()
 
 option(TORCHFEA_BUILD_CAPI "Build the public C99 shared library" ON)

@@ -1,9 +1,7 @@
-#include "definition.h"
+#include "serialization/definition.h"
 
-#include "archive.h"
 #include "assembly/boundarys/boundary_condition_rp.h"
 #include "assembly/constraints/couple.h"
-#include "load.h"
 #include "part/elements/dimension3/c3d10.h"
 #include "part/elements/dimension3/c3d15.h"
 #include "part/elements/dimension3/c3d20.h"
@@ -12,6 +10,8 @@
 #include "part/elements/dimension3/c3d8.h"
 #include "part/elements/materials/linear_elastic.h"
 #include "part/elements/materials/neo_hookean.h"
+#include "serialization/archive.h"
+#include "serialization/load.h"
 
 #include <algorithm>
 #include <typeindex>

@@ -446,10 +446,11 @@ obj_total = obj_part_x + obj_part_y
 | `part/elements/materials/` | 本构接口与具体材料 |
 | `assembly/loads/`、`assembly/constraints/`、`assembly/boundarys/` | 载荷、运动学约束与边界条件 |
 | `src/include/solver/`、`src/kernel/solver/` | 稀疏线性求解、静力求解与静力灵敏度分析 |
+| `src/include/serialization/`、`src/kernel/serialization/` | 模型定义、载荷参数和静力结果的存档读写 |
 | `example/kernel/` | 直接调用内核的完整算例 |
 | `tests/cpp/` | 单元积分、耦合、组装、工况分支与灵敏度验证 |
 
-`part/`、`assembly/` 和 `solver/` 分别位于头文件和实现目录下，具体类型采用配对的同名头文件与源文件。共用协议位于 `src/include/`，其中能量贡献的非内联实现位于 `src/kernel/energy_provider.cpp`。
+`part/`、`assembly/`、`solver/` 和 `serialization/` 分别位于头文件和实现目录下，具体类型采用配对的同名头文件与源文件。共用协议位于 `src/include/`，其中能量贡献的非内联实现位于 `src/kernel/energy_provider.cpp`。
 
 当前 CMake 构建 C++20 静态库 `torchfea_kernel`，依赖外部 LibTorch。已接入 C3D4、C3D6、C3D8、C3D10、C3D15、C3D20，`LinearElastic` 和 `NeoHookean` 材料、随动压力、参考点刚性耦合，以及节点和参考点的零位移边界。当前 `LinearElastic` 采用 Green–Lagrange 应变的 St. Venant–Kirchhoff 能量形式。
 

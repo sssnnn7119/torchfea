@@ -237,6 +237,9 @@ namespace torchfea
                 }
             }
             std::array<double, p_coordinate_count / 3 * p_node_count * 4> shape{};
+            // Avoid repeated std::array accessor calls in Clang's constexpr evaluation of C3D20.
+            const auto *const monomials = monomial_shape.data();
+            const auto *const coefficients = p_coefficients.data();
             for (std::size_t point_index = 0; point_index < p_coordinate_count / 3; ++point_index)
             {
                 for (std::size_t node = 0; node < p_node_count; ++node)
@@ -246,8 +249,8 @@ namespace torchfea
                         double value = 0.;
                         for (std::size_t term = 0; term < term_count; ++term)
                         {
-                            value += monomial_shape[(point_index * term_count + term) * 4 + axis] *
-                                     p_coefficients[node * term_count + term];
+                            value += monomials[(point_index * term_count + term) * 4 + axis] *
+                                     coefficients[node * term_count + term];
                         }
                         shape[(point_index * p_node_count + node) * 4 + axis] = value;
                     }

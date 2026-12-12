@@ -658,7 +658,8 @@ namespace torchfea::inp
                 this->_interactions(links, coordinates, boundaries);
                 if (!coordinates.empty())
                 {
-                    assembly.m_content.emplace<Nodes>(torch::arange(1, coordinates.size() + 1, torch::kLong),
+                    const auto count = static_cast<int64_t>(coordinates.size());
+                    assembly.m_content.emplace<Nodes>(torch::arange(1, count + 1, torch::kLong),
                                                       torch::stack(coordinates));
                 }
                 for (const auto &[name, label] : this->m_point_labels)

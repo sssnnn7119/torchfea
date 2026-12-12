@@ -58,7 +58,9 @@ namespace
     static_assert(!std::is_base_of_v<torchfea::ComponentRuntime, torchfea::MaterialsBaseRuntime>);
     static_assert(std::is_copy_constructible_v<torchfea::PartDefinition>);
     static_assert(std::is_copy_assignable_v<torchfea::PartDefinition>);
-    static_assert(std::is_nothrow_move_constructible_v<torchfea::PartDefinition>);
+    // A moved std::map can allocate a new sentinel on MSVC. Tensor handles still move without copying.
+    static_assert(std::is_move_constructible_v<torchfea::PartDefinition>);
+    static_assert(std::is_nothrow_move_constructible_v<torchfea::PartParameters>);
     static_assert(std::is_nothrow_move_assignable_v<torchfea::PartDefinition>);
     static_assert(!std::is_constructible_v<torchfea::Part, torchfea::PartDefinition &&>);
     static_assert(!std::is_constructible_v<torchfea::C3D4, torchfea::ElementDefinition &&>);
@@ -502,7 +504,12 @@ namespace
         nodes.fill_(1.);
         TORCH_CHECK(parameters.m_nodes.eq(0.).all().item<bool>());
 
-        const torchfea::PartDefinition part_def(parameters);
+        torchfea::PartDefinition source(parameters);
+        source.m_node_sets.emplace("base", std::vector<int64_t>{0, 1});
+        const auto storage = source.m_parameters.m_nodes.const_data_ptr();
+        const torchfea::PartDefinition part_def(std::move(source));
+        TORCH_CHECK(part_def.m_parameters.m_nodes.const_data_ptr() == storage);
+        TORCH_CHECK(part_def.m_node_sets.at("base") == std::vector<int64_t>({0, 1}));
         const auto part = part_def.create_component();
         TORCH_CHECK(part);
         TORCH_CHECK(&part->get_definition() != &part_def);

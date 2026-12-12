@@ -1,6 +1,6 @@
 #pragma once
 
-#include "archive.h"
+#include "serialization/archive.h"
 
 namespace torchfea::archive
 {

@@ -45,9 +45,11 @@ namespace torchfea
             const auto indices = p_indices.resolve_neg().contiguous();
             const auto values = p_values.resolve_neg().contiguous();
             const auto nnz = values.numel();
-            const auto rows = indices.const_data_ptr<int64_t>();
+            // from_coo has checked both dtypes. The non-template accessor also avoids
+            // differences in const_data_ptr<T> symbol mangling between Clang and LibTorch.
+            const auto rows = static_cast<const int64_t *>(indices.const_data_ptr());
             const auto cols = rows + nnz;
-            const auto data = values.const_data_ptr<Scalar>();
+            const auto data = static_cast<const Scalar *>(values.const_data_ptr());
 
             // Group input positions by row, preserving the addition order of duplicate entries.
             std::vector<int> offsets(p_size + 1, 0);
@@ -216,6 +218,27 @@ namespace torchfea
                 if (this->m_call)
                 {
                     this->configure_threading();
+#ifdef __linux__
+                    // pip installs TBB beside MKL, outside the system loader's search path.
+                    // Resolve it before MKL's first solve, which would abort on a missing TBB.
+                    if (this->m_threading_layer == "TBB")
+                    {
+                        constexpr auto name = "libtbb.so.12";
+                        if (p_path.is_absolute())
+                        {
+                            this->m_tbb = dlopen((p_path.parent_path() / name).c_str(), RTLD_NOW | RTLD_LOCAL);
+                        }
+                        if (!this->m_tbb)
+                        {
+                            this->m_tbb = dlopen(name, RTLD_NOW | RTLD_LOCAL);
+                        }
+                        if (!this->m_tbb)
+                        {
+                            this->m_call = nullptr;
+                            this->m_error = dlerror();
+                        }
+                    }
+#endif
                 }
             }
 
@@ -237,6 +260,11 @@ namespace torchfea
                 {
                     RemoveDllDirectory(this->m_directory);
                 }
+#elif defined(__linux__)
+                if (this->m_tbb)
+                {
+                    dlclose(this->m_tbb);
+                }
 #endif
             }
 
@@ -247,6 +275,9 @@ namespace torchfea
                 nullptr;  ///< Dependency path retained for the module lifetime.
 #else
             void *m_library = nullptr;  ///< Owned native module reference.
+#ifdef __linux__
+            void *m_tbb = nullptr;  ///< Keep the adjacent TBB runtime loaded until MKL is released.
+#endif
 #endif
 
             /// Selects parallel TBB before the first MKL call, preserving an explicit user choice.

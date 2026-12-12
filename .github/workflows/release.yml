@@ -34,13 +34,27 @@ jobs:
       - uses: actions/checkout@v6
       - name: Require the C++ source
         run: test -f CMakeLists.txt
+      - &msvc
+        name: Configure MSVC for Ninja
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+          $arch = if ($env:RUNNER_ARCH -eq 'ARM64') { 'arm64' } else { 'amd64' }
+          $original = $env:PATH -split ';'
+          & "$vs\Common7\Tools\Launch-VsDevShell.ps1" -Arch $arch -SkipAutomaticLocation
+          $target = $env:VSCMD_ARG_TGT_ARCH -replace '^amd64$', 'x64'
+          if ($target -ne $env:RUNNER_ARCH) { throw "Unexpected MSVC target $target" }
+          $env:PATH -split ';' | Where-Object { $_ -and $_ -notin $original } | Add-Content $env:GITHUB_PATH
+          "CC=cl.exe", "CXX=cl.exe" | Add-Content $env:GITHUB_ENV
+          "INCLUDE=$env:INCLUDE", "LIB=$env:LIB", "LIBPATH=$env:LIBPATH" | Add-Content $env:GITHUB_ENV
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
           architecture: ${{ runner.arch == 'ARM64' && 'arm64' || 'x64' }}
       - name: LibTorch and Python test dependencies
         run: |
-          python -m pip install "numpy>=2,<3" "torch==2.9.1" setuptools wheel "cmake>=3.20" \
+          python -m pip install "numpy>=2,<3" "torch==2.9.1" setuptools wheel "cmake>=3.20" ninja \
             --extra-index-url https://download.pytorch.org/whl/cpu
       - name: MKL PARDISO runtime on x86_64
         if: runner.arch == 'X64' && (runner.os == 'Windows' || runner.os == 'Linux')
@@ -66,25 +80,19 @@ jobs:
               for name in ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"):
                   value = os.pathsep.join(filter(None, (*libraries, os.environ.get(name))))
                   stream.write(f"{name}={value}\n")
+      - name: Configure native build
+        run: |
+          python_path=$(python -c 'import sys; print(sys.executable)')
+          cmake -G Ninja -S . -B build/acceptance -DCMAKE_BUILD_TYPE=Release \
+            "-DPython3_EXECUTABLE=$python_path" -DBUILD_TESTING=ON -DTORCHFEA_BUILD_CAPI=ON \
+            -DTORCHFEA_BUILD_PYTHON=ON -DTORCHFEA_BUILD_EXAMPLES=ON
+      - name: Build kernel, bindings, examples and tests
+        run: cmake --build build/acceptance --parallel 2
       - name: C, C++ and Python acceptance tests
         env:
           OMP_NUM_THREADS: "1"
           TORCHFEA_REQUIRE_PARDISO: ${{ runner.arch == 'X64' && (runner.os == 'Windows' || runner.os == 'Linux') && '1' || '0' }}
-        run: |
-          python_path=$(python -c 'import sys; print(sys.executable)')
-          arguments=(-DCMAKE_BUILD_TYPE=Release "-DPython3_EXECUTABLE=$python_path"
-            -DBUILD_TESTING=ON -DTORCHFEA_BUILD_CAPI=ON -DTORCHFEA_BUILD_CPP=ON
-            -DTORCHFEA_BUILD_PYTHON=ON -DTORCHFEA_BUILD_EXAMPLES=ON)
-          if [[ "$RUNNER_OS" == "Windows" ]]; then
-            target_architecture=x64
-            if [[ "$RUNNER_ARCH" == "ARM64" ]]; then
-              target_architecture=ARM64
-            fi
-            arguments+=(-A "$target_architecture" -DCMAKE_CONFIGURATION_TYPES=Release)
-          fi
-          cmake -S . -B build/acceptance "${arguments[@]}"
-          cmake --build build/acceptance --config Release --parallel 2
-          ctest --test-dir build/acceptance -C Release --output-on-failure --no-tests=error
+        run: ctest --test-dir build/acceptance --output-on-failure --no-tests=error
       - name: Editable installation and binding tests
         env:
           OMP_NUM_THREADS: "1"
@@ -151,13 +159,11 @@ jobs:
           - name: windows-x86_64
             os: windows-2022
             arch: AMD64
-            cmake_platform: x64
             torch: "2.9.1"
             numpy: "numpy>=2,<3"
           - name: windows-arm64
             os: windows-11-arm
             arch: ARM64
-            cmake_platform: ARM64
             torch: "2.9.1"
             numpy: "numpy>=2,<3"
           - name: macos-arm64
@@ -171,6 +177,7 @@ jobs:
         with:
           python-version: "3.12"
           architecture: ${{ runner.arch == 'ARM64' && 'arm64' || 'x64' }}
+      - *msvc
       - uses: actions/download-artifact@v7
         with:
           name: source-distribution
@@ -179,13 +186,13 @@ jobs:
         env:
           CIBW_ARCHS: ${{ matrix.arch }}
           CIBW_BEFORE_BUILD: >-
-            python -m pip install setuptools wheel build cmake delvewheel
+            python -m pip install setuptools wheel build cmake ninja delvewheel
             "${{ matrix.numpy }}" "torch==${{ matrix.torch }}"
           CIBW_BEFORE_TEST: >-
             python -m pip install "${{ matrix.numpy }}" "torch==${{ matrix.torch }}"
-          CIBW_ENVIRONMENT_WINDOWS: >-
-            PIP_EXTRA_INDEX_URL=https://download.pytorch.org/whl/cpu
-            CMAKE_BUILD_PARALLEL_LEVEL=2 CMAKE_GENERATOR_PLATFORM=${{ matrix.cmake_platform }}
+          CIBW_TEST_ENVIRONMENT: >-
+            TORCHFEA_REQUIRE_PARDISO=${{ runner.arch == 'X64' && (runner.os == 'Windows' || runner.os == 'Linux') && '1' || '0' }}
+            OMP_NUM_THREADS=1
         run: |
           python -m pip install cibuildwheel==4.3.5
           python -m cibuildwheel source-dist/*.tar.gz --output-dir wheelhouse \
@@ -273,6 +280,7 @@ jobs:
       - name: Python binding regression with CUDA Torch
         env:
           OMP_NUM_THREADS: "1"
+          TORCHFEA_REQUIRE_PARDISO: ${{ runner.arch == 'X64' && '1' || '0' }}
         run: |
           python -I tests/python/test_bindings.py
           python -I tests/python/test_pardiso.py

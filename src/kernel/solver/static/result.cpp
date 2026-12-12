@@ -1,6 +1,6 @@
 #include "solver/static/result.h"
 
-#include "../../serialization/archive.h"
+#include "serialization/archive.h"
 
 namespace torchfea
 {
