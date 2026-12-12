@@ -31,6 +31,12 @@ namespace torchfea
         {
         }
 
+        /// @return Independent pressure target without a computation graph.
+        std::shared_ptr<const LoadParameters> detached_copy() const override
+        {
+            return std::make_shared<PressureParameters>(_detach_tensor(this->m_pressure));
+        }
+
         /// Copies each parameter field into independent tensor storage.
         ///
         /// @return Independent pressure magnitude retaining its autograd graph.

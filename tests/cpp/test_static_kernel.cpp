@@ -32,7 +32,7 @@ namespace
     /// @return Work condition containing the target pressure parameters.
     WorkCondition step(const std::string &p_name, const double p_pressure)
     {
-        return {p_name, {{"p", std::make_shared<PressureParameters>(scalar(p_pressure))}}, {}};
+        return {p_name, {{"p", std::make_shared<PressureParameters>(scalar(p_pressure))}}};
     }
     /// Checks numerical agreement using the finite-difference verification tolerance.
     ///
@@ -173,7 +173,7 @@ namespace
         {
             const auto displacement = [&](const FEAController &p_controller)
             {
-                return p_controller.get_solver().get_step(name).m_gc;
+                return p_controller.get_solver().get_result(name).m_gc;
             };
             const auto difference = (displacement(*plus) - displacement(*minus)) / (2 * h);
             TORCH_CHECK(loads.at("p").is_cpu() && !loads.at("p").requires_grad());
@@ -216,7 +216,7 @@ namespace
             const auto perturbed = make_model(p_E, 0.);
             const auto jac = perturbed->get_sensitivity_analyzer().get_jacobian({"a", "b"});
             const auto &solver = perturbed->get_solver();
-            const auto delta = solver.get_step("a").m_gc.sum() - solver.get_step("b").m_gc.sum();
+            const auto delta = solver.get_result("a").m_gc.sum() - solver.get_result("b").m_gc.sum();
             return torch::stack({delta, delta + (jac.at("a").at("p") * jac.at("b").at("q")).sum()});
         };
         constexpr double dE = .001;
@@ -289,7 +289,7 @@ namespace
         expect_rejected({"missing"}, {});
         expect_rejected({"a"}, {"missing"});
         expect_rejected({"a"}, {"p", "p"});
-        model->get_solver().add_step({"unsolved", {}, {}});
+        model->get_solver().add_step({"unsolved", {}});
         expect_rejected({"unsolved"}, {});
         model->get_assembly().build_runtimes();
         expect_rejected({"a"}, {});
@@ -297,7 +297,7 @@ namespace
         expect_rejected({"a"}, {});
 
         FEAController empty(AssemblyDefinition{});
-        empty.get_solver().add_step({"idle", {}, {}});
+        empty.get_solver().add_step({"idle", {}});
         TORCH_CHECK(empty.solve().front().m_converged);
         const auto &empty_analysis = empty.get_sensitivity_analyzer();
         TORCH_CHECK(empty_analysis.get_jacobian({"idle"}).at("idle").empty());
@@ -407,10 +407,10 @@ int main()
     TORCH_CHECK(branches[0].m_converged && !branches[1].m_converged);
     TORCH_CHECK(!branches[2].m_gc.defined() && branches[3].m_converged);
 
-    TORCH_CHECK(!branching.get_step("overload").m_result.m_converged &&
-                branching.get_step("overload").m_result.m_factor == branches[1].m_factor);
-    TORCH_CHECK(!branching.get_step("skipped").m_result.m_gc.defined());
-    check_close(branching.get_step("sibling").m_result.m_gc, branches[3].m_gc);
+    TORCH_CHECK(!branching.get_result("overload").m_converged &&
+                branching.get_result("overload").m_factor == branches[1].m_factor);
+    TORCH_CHECK(!branching.get_result("skipped").m_gc.defined());
+    check_close(branching.get_result("sibling").m_gc, branches[3].m_gc);
 
     // A fresh assembly prepares the CPU runtime on its first solve.
     const auto cold_def = make_definition(mesh);
@@ -423,7 +423,7 @@ int main()
 
     StaticImplicitSolver invalid_target(threaded_options);
     invalid_target.add_step(root);
-    invalid_target.add_step({"missing-pressure", {}, {}});
+    invalid_target.add_step({"missing-pressure", {}});
     invalid_target.add_step(step("sibling", .01), "preload");
     bool failed = false;
     try
@@ -460,7 +460,7 @@ int main()
         for (size_t i = 0; i < results.size(); ++i)
         {
             TORCH_CHECK(gpu[i].m_converged && gpu[i].m_gc.is_cpu() && gpu[i].m_execution_device.is_cuda());
-            TORCH_CHECK(accelerator.get_step(accelerator.get_step_names()[i]).m_gc.is_cpu());
+            TORCH_CHECK(accelerator.get_result(accelerator.get_step_names()[i]).m_gc.is_cpu());
             check_close(gpu[i].m_gc, results[i].m_gc);
         }
         bool cpu_released = false;
@@ -607,7 +607,7 @@ int main()
     comparison_controller.get_definition().m_parts_def.at("part") = edited_part;
     auto solver = std::make_unique<StaticImplicitSolver>(options);
     solver->add_step(root);
-    const auto shape_gc = shape_solver.get_step("preload").m_gc;
+    const auto shape_gc = shape_solver.get_result("preload").m_gc;
     comparison_controller.set_solver(std::move(solver));
     const auto owned_result = comparison_controller.solve().front();
     TORCH_CHECK(owned_result.m_converged);

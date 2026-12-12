@@ -643,7 +643,7 @@ namespace
             TORCH_CHECK(&std::as_const(*assembly).get_runtime() == &runtime);
 
             StaticImplicitSolver solver;
-            solver.add_step({"root", {}, {}});
+            solver.add_step({"root", {}});
             TORCH_CHECK(solver.solve(*assembly).front().m_converged);
 
             const auto &solved = assembly->get_runtime();
@@ -679,7 +679,7 @@ namespace
             TORCH_CHECK(rebuilt.get_revision() == revision + 1);
             TORCH_CHECK(std::as_const(controller).get_assembly().get_definition().m_instances_def.empty());
             TORCH_CHECK(&controller.get_part("part") == expected);
-            controller.get_solver().add_step({"root", {}, {}});
+            controller.get_solver().add_step({"root", {}});
             const auto gc0 = rebuilt.get_initial_gc();
             const auto nodes = torch::ones({1, 3}, torch::kDouble);
             auto edited = std::make_shared<torchfea::PartDefinition>(*controller.get_definition().m_parts_def.at("part"));
@@ -693,13 +693,13 @@ namespace
             const auto &initialized = prepared.get_runtime();
             TORCH_CHECK(initialized.get_revision() == 0);
             TORCH_CHECK(torch::equal(initialized.get_part("part").m_nodes, nodes));
-            TORCH_CHECK(!controller.get_solver().get_step("root").m_gc.defined());
+            TORCH_CHECK(controller.get_solver().get_results().empty());
             const auto prepared_model = prepared.weak_from_this();
             const auto states = controller.solve(gc0);
             TORCH_CHECK(prepared_model.expired());
             TORCH_CHECK(std::as_const(controller).get_assembly().get_runtime().get_revision() == 0);
             TORCH_CHECK(states.size() == 1 && states.front().m_converged);
-            TORCH_CHECK(std::as_const(controller).get_solver().get_step("root").m_gc.defined());
+            TORCH_CHECK(std::as_const(controller).get_solver().get_result("root").m_gc.defined());
 
             const auto *const accepted_solver = &controller.get_solver();
             bool rejected = false;
@@ -720,12 +720,12 @@ namespace
             const auto &other_prepared = other_controller.initialize();
             TORCH_CHECK(other_prepared.get_runtime().get_revision() == 0);
             const auto first_model = other_prepared.weak_from_this();
-            other_controller.get_solver().add_step({"independent", {}, {}});
+            other_controller.get_solver().add_step({"independent", {}});
             TORCH_CHECK(other_controller.solve().front().m_converged);
             TORCH_CHECK(first_model.expired());
             TORCH_CHECK(other_controller.get_assembly().get_runtime().get_revision() == 0);
             TORCH_CHECK(&other_controller.get_assembly().get_runtime() != &controller.get_assembly().get_runtime());
-            TORCH_CHECK(controller.get_solver().get_step("root").m_gc.defined());
+            TORCH_CHECK(controller.get_solver().get_result("root").m_gc.defined());
         }
     }
 
@@ -777,7 +777,7 @@ namespace
         std::weak_ptr<const PartRuntime> old_cpu = source->get_shared_runtime();
         std::weak_ptr<const PartRuntime> old_meta = source->get_shared_runtime(torch::kMeta);
         StaticImplicitSolver cpu_solver;
-        cpu_solver.add_step({"root", {}, {}});
+        cpu_solver.add_step({"root", {}});
         TORCH_CHECK(cpu_solver.solve(*contexts).front().m_converged);
         TORCH_CHECK(old_cpu.expired() && old_meta.expired());
         TORCH_CHECK(missing_runtime(*contexts, torch::kMeta) && missing_runtime(*source, torch::kMeta));

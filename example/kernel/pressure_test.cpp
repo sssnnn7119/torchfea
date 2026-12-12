@@ -96,7 +96,7 @@ int main(const int p_argc, char **p_argv)
     {
         const std::filesystem::path input = p_argc > 1 ? p_argv[1] : "example/models/C3D4.inp";
         const std::filesystem::path output = p_argc > 2 ? p_argv[2] : "build/example/output/pressure_test";
-        const torch::Device device(p_argc > 3 ? p_argv[3] : "cpu");
+        const torch::Device device(p_argc > 3 ? p_argv[3] : "cuda");
         std::filesystem::create_directories(output);
         enable_logging(LogLevel::info, output / "pressure_test.log", LogLevel::debug);
         std::cout << "Reading " << input << std::endl;
@@ -108,14 +108,15 @@ int main(const int p_argc, char **p_argv)
         auto solver = std::make_unique<StaticImplicitSolver>(options);
         const auto &loads = controller->get_definition().m_loads_def;
         solver->add_step({"pressure",
-                          {{loads.begin()->first, std::make_shared<PressureParameters>(torch::tensor(.06, torch::kDouble))}},
-                          {}});
+                          {{loads.begin()->first, std::make_shared<PressureParameters>(torch::tensor(.06, torch::kDouble))}}});
         controller->set_solver(std::move(solver));
+        controller->save_model(output / "pressure.tfea");
         std::cout << "Nodes: " << controller->get_definition().m_parts_def.at("final_model")->m_parameters.m_nodes.size(0)
                   << "; device: " << device << std::endl;
         std::cout << SparseSolver::pardiso_diagnostic() << std::endl;
         std::cout << "Solving pressure equilibrium..." << std::endl;
         const auto result = controller->solve().front();
+        result.save(output / "pressure.tres");
         std::cout << "Converged: " << (result.m_converged ? "yes" : "no")
                   << "; load factor: " << result.m_factor << std::endl;
         if (!result.m_converged)

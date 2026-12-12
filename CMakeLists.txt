@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(TorchFEA LANGUAGES CXX)
+project(TorchFEA LANGUAGES C CXX)
 
 include(cmake/find_libtorch.cmake)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND IS_DIRECTORY "${TORCH_INSTALL_PREFIX}/../torch.libs")
@@ -7,9 +7,14 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND IS_DIRECTORY "${TORCH_INSTALL_PREFIX}/
     add_link_options("LINKER:-rpath-link,${TORCH_INSTALL_PREFIX}/../torch.libs")
 endif()
 
+add_subdirectory(thirdparty EXCLUDE_FROM_ALL)
+
 add_library(torchfea_kernel STATIC
     src/kernel/logging.cpp
     src/kernel/controller.cpp
+    src/kernel/serialization/archive.cpp
+    src/kernel/serialization/definition.cpp
+    src/kernel/solver/static/result.cpp
     src/kernel/energy_provider.cpp
     src/kernel/part/part.cpp
     src/kernel/part/elements/materials/linear_elastic.cpp
@@ -51,7 +56,7 @@ target_compile_features(torchfea_kernel PUBLIC cxx_std_20)
 target_include_directories(torchfea_kernel PUBLIC src/include)
 target_include_directories(torchfea_kernel SYSTEM PRIVATE thirdparty/eigen)
 find_package(Threads REQUIRED)
-target_link_libraries(torchfea_kernel PUBLIC torch Threads::Threads PRIVATE ${CMAKE_DL_LIBS})
+target_link_libraries(torchfea_kernel PUBLIC torch Threads::Threads PRIVATE zip torchfea_zlib ${CMAKE_DL_LIBS})
 set_target_properties(torchfea_kernel PROPERTIES POSITION_INDEPENDENT_CODE ON)
 if(MSVC)
     target_compile_options(torchfea_kernel PRIVATE /utf-8 /bigobj)
@@ -67,12 +72,14 @@ endif()
 
 include(CTest)
 if(BUILD_TESTING)
-    foreach(test_name IN ITEMS static_kernel solid_elements surfaces couple component_parameters neo_hookean inp)
+    foreach(test_name IN ITEMS static_kernel solid_elements surfaces couple component_parameters neo_hookean inp archive)
         add_executable(test_${test_name} tests/cpp/test_${test_name}.cpp)
         target_link_libraries(test_${test_name} PRIVATE torchfea_kernel)
         if(test_name STREQUAL "inp")
             add_test(NAME ${test_name} COMMAND test_${test_name}
                 "${CMAKE_CURRENT_BINARY_DIR}/tests/inp" "${CMAKE_CURRENT_SOURCE_DIR}/example/models/C3D4.inp")
+        elseif(test_name STREQUAL "archive")
+            add_test(NAME archive COMMAND test_archive "${CMAKE_CURRENT_BINARY_DIR}/tests/archive")
         else()
             add_test(NAME ${test_name} COMMAND test_${test_name})
         endif()

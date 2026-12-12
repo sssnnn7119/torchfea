@@ -14,6 +14,9 @@ namespace torchfea
     struct LoadParameters : ComponentParameters
     {
         using Model = BaseLoad; ///< Model interface using these inputs.
+
+        /// @return Independent CPU parameters without a computation graph for result snapshots.
+        virtual std::shared_ptr<const LoadParameters> detached_copy() const = 0;
     };
 
     /// Persistent target definition and factory for one load type.

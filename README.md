@@ -9,7 +9,7 @@ inputs; prepared runtimes perform the calculations and retain the input graphs.
 The refactor preserves the existing numerical algorithms.
 
 The controller owns the definition tree and the Assembly. Each model references its
-definition and owns its child models through unique pointers. Parent definitions
+definition and owns its child models through shared pointers. Parent definitions
 retain read-only child definitions through shared pointers. Initial parameters are detached
 copies. Explicit parameter updates retain the design graph. On each device, a
 parent runtime and the corresponding child model share the same child runtime.
@@ -19,7 +19,8 @@ and [INP interface](docs/INP.md) for the component and ownership contracts.
 
 ## Build
 
-Use CMake 3.20 or later, a C++20 compiler and an external LibTorch installation.
+Use CMake 3.20 or later, C and C++20 compilers and an external LibTorch installation.
+The build uses the bundled zlib and libzip sources for model and result archives.
 Activate a Python environment containing PyTorch to use its bundled C++ headers
 and libraries:
 
@@ -75,6 +76,8 @@ Default outputs are under `build/example/output/pressure_test/`:
 
 | File | Contents |
 | --- | --- |
+| `pressure.tfea` | Model definitions, solver options and the pressure work condition |
+| `pressure.tres` | Pressure target and accepted static state |
 | `pressure_displacements.csv` | Part name, zero-based node index, reference coordinates and full nodal displacements |
 | `pressure_test.log` | Newton iterations, backend, timings and final residual |
 | `pressure_sensitivity.csv` | `part,node_index,x,y,z,dRy_dx,dRy_dy,dRy_dz` |
@@ -112,14 +115,41 @@ controller->set_solver(std::move(solver));
 Register steps with `add_step(step, parent_name)`. Siblings become eligible together
 after the parent converges. Workers on the same device share geometry and maintain
 independent loads. Results follow registration order. Displacements are stored on CPU, and
-`m_execution_device` identifies the runtime used for each solved step. Read a named result with `solver.get_step(name).m_result`. An empty device
-list runs one worker on CPU.
+`m_execution_device` identifies the runtime used for each solved step. An empty device list runs one worker on CPU.
+
+## Model and result archives
+
+`solver.get_step(name)` returns the input work condition. Use `solver.get_result(name)`
+for the latest accepted state and `solver.get_results()` for all steps in registration order.
+Each `StaticResult` owns a snapshot of its target in `m_work_condition`.
+Check `m_converged` before treating `m_gc` as a solution at full load. For a partial
+step, `m_factor` gives the accepted load fraction. Skipped steps have undefined `m_gc`.
+
+```cpp
+controller->save_model("model.tfea");
+auto model = torchfea::FEAController::load_model("model.tfea", {torch::kCPU});
+const auto results = model->solve();
+results.front().save("root.tres");
+const auto root = torchfea::StaticResult::load("root.tres");
+```
+
+The model archive stores the definition tree, initial parameters, solver options
+and work-condition tree. Omit the device argument to keep the saved workers.
+Loading a model leaves construction of the assembly and runtimes to `initialize()`
+or `solve()`. Each result file stores one step independently. You can pass
+`root.m_gc` to `model->solve()` as an initial guess for a matching model.
+
+Both files are versioned ZIP archives for built-in components. Tensors load on
+CPU with their original shape and dtype. Autograd graphs, runtime caches and
+solver factorizations are excluded. Previous archive formats are unsupported.
+
+## Numerical execution
 
 The sparse direct solver discovers MKL PARDISO dynamically and falls back to
 Eigen SparseLU. CPU Newton steps use a direct solve. On CUDA, Newton uses CG until the scaled
 residual is below 0.01 or the small-step counter exceeds five. Direct
 factorization runs on CPU, including when assembly tensors use a CUDA device.
-The full bundled example has been verified on CPU.
+The full bundled example has been verified on CPU and CUDA.
 
 Call `set_parameters()` to save new model inputs. `solver.solve(assembly)` prepares the element and assembly
 runtimes once per requested device before the workers start. Runtime methods read
@@ -133,7 +163,7 @@ the Solver and work conditions after import, as shown in the example. `FeaInp` e
 `from_controller`, `to_controller`, `from_inp` and `to_inp`.
 The following modules remain to be migrated:
 
-- Model and result persistence, model identity, and restart from saved results.
+- Model identity checks and automatic restart from saved results.
 - Work-condition state restoration and integration-point postprocessing.
 - Additional constitutive laws, loads, constraints and contact.
 - C API, C++ facade and Python ctypes packaging.
@@ -144,9 +174,9 @@ for the remaining work around the full example.
 
 ## Tests and layout
 
-CTest covers seven groups: static assembly and branched solving, solid rules,
+CTest covers eight groups: static assembly and branched solving, solid rules,
 surface integration, rigid coupling, parameter/runtime isolation, NeoHookean
-constitutive derivatives, and INP round trips and model conversion. The imported
+constitutive derivatives, INP round trips and model conversion, and native archives. The imported
 small pressure model verifies the reference-point rotation and load Jacobian
 sensitivities against coordinate differences for linear and quadratic tetrahedra.
 The static tests also compare a two-step, two-load objective with independent
@@ -159,6 +189,7 @@ src/include/             # Native declarations
   solver/                # Sparse and static solvers and results
   inp/                   # INP records, parsing, writing and solid-part import
 src/kernel/              # Matching implementations
+  serialization/         # Native archive format and definition tree encoding
 example/kernel/          # Direct kernel example
 example/models/          # Shared input decks
 tests/cpp/              # Native numerical and interface tests

@@ -44,6 +44,9 @@ namespace torchfea
             return this->m_options.m_worker_devices;
         }
 
+        /// @return Solver controls used to prepare this analysis.
+        const StaticOptions &get_options() const noexcept { return this->m_options; }
+
         /// Lists registered work conditions in their solve order.
         ///
         /// @return Independent sequence of step names.
@@ -55,11 +58,18 @@ namespace torchfea
         /// @return Parent name, or no value for a root condition.
         std::optional<std::string> get_parent(const std::string &p_name) const;
 
-        /// Looks up a named load target and its latest converged displacements.
+        /// Looks up a named load target.
         ///
         /// @param[in] p_name Name of an existing step.
-        /// @return Target parameters and latest converged coordinates.
+        /// @return Registered work condition, independent of solve state.
         const WorkCondition &get_step(const std::string &p_name) const;
+
+        /// @return Latest results in registration order, empty before the first solve.
+        const std::vector<StaticResult> &get_results() const noexcept { return this->m_results; }
+
+        /// @param[in] p_name Step included in the latest solve.
+        /// @return Last accepted state, including partial or skipped steps.
+        const StaticResult &get_result(const std::string &p_name) const;
 
         /// Registers an absolute load target and its earlier parent step.
         ///
@@ -92,6 +102,7 @@ namespace torchfea
 
         StaticOptions m_options;                                  ///< Newton and increment controls.
         std::vector<WorkCondition> m_steps;                       ///< Insertion-ordered conditions.
+        std::vector<StaticResult> m_results;                     ///< Snapshots from the most recent solve.
         std::vector<std::optional<size_t>> m_parents;             ///< Earlier parent indices.
         std::map<std::string, size_t> m_indices;                  ///< Lookup by unique name.
         std::weak_ptr<const Assembly> m_assembly;               ///< Model of the latest solve.

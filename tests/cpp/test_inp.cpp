@@ -46,7 +46,7 @@ namespace
         for (const auto &[name, pressure] :
              std::vector<std::pair<std::string, double>>{{"pressure", .01}, {"hold", .01}, {"release", 0.}})
         {
-            torchfea::WorkCondition step{name, {}, {}};
+            torchfea::WorkCondition step{name, {}};
             for (const auto &[load_name, definition] : loads)
             {
                 step.m_load_parameters.emplace(load_name, std::make_shared<torchfea::PressureParameters>(
@@ -105,6 +105,22 @@ namespace
         {
             TORCH_CHECK(result.m_converged && result.m_gc.numel() == (p_order == 1 ? 1 : 10));
         }
+        // Save the original mesh, boundary conditions and coupling even after quadratic promotion.
+        const auto model_path = p_directory / "coupled.tfea";
+        controller->save_model(model_path);
+        const auto loaded = FEAController::load_model(model_path);
+        TORCH_CHECK(!loaded->has_assembly() && loaded->get_solver().get_results().empty());
+        const auto &part = *loaded->get_definition().m_parts_def.at("P");
+        TORCH_CHECK(part.m_order == p_order && part.m_parameters.m_nodes.equal(design));
+        TORCH_CHECK(part.m_elements_def.contains("C3D4") && part.m_node_sets == part_def->m_node_sets);
+        TORCH_CHECK(part.m_element_sets == part_def->m_element_sets && part.m_surfaces == part_def->m_surfaces);
+        const auto repeated = loaded->solve();
+        TORCH_CHECK(repeated.size() == results.size());
+        for (size_t i = 0; i < repeated.size(); ++i)
+        {
+            TORCH_CHECK(repeated[i].m_converged && torch::allclose(repeated[i].m_gc, results[i].m_gc, 1e-8, 1e-10));
+        }
+
         // The quadratic solve can take a final damped Newton step on the hold increment.
         const double hold_tolerance = p_order == 1 ? 1e-12 : 1e-8;
         TORCH_CHECK(torch::allclose(results[0].m_gc, results[1].m_gc, 1e-10, hold_tolerance));

@@ -36,7 +36,7 @@ int main()
     def.m_loads_def.emplace("p", std::make_shared<PressureDefinition>("ins", "face"));
     FEAController controller(std::move(def));
     auto *const runtime = &controller.build_assembly().get_runtime();
-    runtime->apply(nullptr, {"p", {{"p", std::make_shared<PressureParameters>(torch::tensor(.2))}}, {}}, 1.);
+    runtime->apply(nullptr, {"p", {{"p", std::make_shared<PressureParameters>(torch::tensor(.2))}}}, 1.);
     const auto q = torch::arange(1, 13, torch::kDouble) * .01;
     const auto d = torch::arange(12, torch::kDouble).cos();
     constexpr double h = 1e-6;

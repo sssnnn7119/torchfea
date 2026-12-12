@@ -4,6 +4,7 @@
 #include "solver/static/sensitivity_analyzer.h"
 #include "solver/static/solver.h"
 
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <vector>
@@ -68,6 +69,17 @@ namespace torchfea
         ///
         /// @param[in] p_solver Required solver whose ownership is transferred with std::move.
         void set_solver(std::unique_ptr<StaticImplicitSolver> p_solver);
+
+        /// Saves the persistent definition, solver options and ordered work-condition tree.
+        /// @param[in] p_path Destination model archive.
+        void save_model(const std::filesystem::path &p_path) const;
+
+        /// Restores a model without building runtime tensors or solving.
+        /// @param[in] p_path Source model archive.
+        /// @param[in] p_devices Optional replacement workers, for example CPU on a host without CUDA.
+        /// @return Controller ready for editing or solving.
+        static std::shared_ptr<FEAController> load_model(const std::filesystem::path &p_path,
+                                                         std::vector<torch::Device> p_devices = {});
 
         /// Builds and links a fresh model for inspection or numerical preparation.
         /// @return New assembly, borrowed until the next build or solve.

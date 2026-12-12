@@ -126,6 +126,13 @@ namespace torchfea
         return this->m_steps.at(this->m_indices.at(p_name));
     }
 
+    const StaticResult &StaticImplicitSolver::get_result(const std::string &p_name) const
+    {
+        const auto index = this->m_indices.at(p_name);
+        TORCH_CHECK(index < this->m_results.size(), "Work condition has not been solved: ", p_name);
+        return this->m_results[index];
+    }
+
     void StaticImplicitSolver::add_step(WorkCondition p_step, std::optional<std::string> p_parent)
     {
         TORCH_CHECK(!p_step.m_name.empty() && !this->m_indices.contains(p_step.m_name),
@@ -139,8 +146,6 @@ namespace torchfea
         {
             parent = this->m_steps.size() - 1;
         }
-        p_step.m_gc = torch::Tensor{};
-        p_step.m_result = {};
         this->m_indices.emplace(p_step.m_name, this->m_steps.size());
         this->m_steps.push_back(std::move(p_step));
         this->m_parents.push_back(parent);
@@ -160,6 +165,7 @@ namespace torchfea
     {
         TORCH_CHECK(!this->m_steps.empty(), "Define a root work condition first.");
         this->m_assembly.reset();
+        this->m_results.clear();
         const torch::NoGradGuard numeric_phase;
         std::unordered_map<torch::Device, AssemblyRuntime *> prepared;
         std::vector<c10::Stream> streams;
@@ -330,22 +336,27 @@ namespace torchfea
         {
             std::rethrow_exception(failure);
         }
-        // Save each result in its registered work condition. Keep the last accepted increment
-        // for partially solved steps and expose step.m_gc only when the target was reached.
+        // Keep the equilibrium used for derivatives independent of the caller's writable tensors.
+        auto snapshots = results;
         this->m_linear_solver_backend = "not_run";
         std::unordered_map<torch::Device, size_t> last;
         for (size_t i = 0; i < count; ++i)
         {
-            auto &step = this->m_steps[i];
-            const auto &result = results[i];
-            step.m_result = result;
-            if (result.m_gc.defined())
+            const auto &step = this->m_steps[i];
+            auto &result = results[i];
+            auto &snapshot = snapshots[i];
+            // Even skipped steps retain their target inputs.
+            result.m_work_condition.m_name = step.m_name;
+            snapshot.m_work_condition.m_name = step.m_name;
+            for (const auto &[name, parameters] : step.m_load_parameters)
             {
-                step.m_result.m_gc = result.m_gc.clone();
+                TORCH_CHECK(parameters, "Missing load parameters for ", name);
+                result.m_work_condition.m_load_parameters.emplace(name, parameters->detached_copy());
+                snapshot.m_work_condition.m_load_parameters.emplace(name, parameters->detached_copy());
             }
-            step.m_gc = result.m_converged ? step.m_result.m_gc : torch::Tensor{};
             if (result.m_gc.defined())
             {
+                snapshot.m_gc = result.m_gc.clone();
                 last[result.m_execution_device] = i;
                 this->m_linear_solver_backend = result.m_backend;
             }
@@ -357,6 +368,7 @@ namespace torchfea
             prepared.at(device)->apply(parent ? &this->m_steps[*parent] : nullptr, this->m_steps[i],
                                        results[i].m_factor);
         }
+        this->m_results = std::move(snapshots);
         // Sensitivity uses the model identity and device revision to verify the saved equilibrium.
         this->m_assembly = p_assembly.weak_from_this();
         this->m_revisions.clear();

@@ -112,28 +112,28 @@ namespace torchfea
     std::map<std::string, std::map<std::string, torch::Tensor>> StaticSensitivityAnalyzer::get_jacobian(
         const std::vector<std::string> &p_steps, const std::vector<std::string> &p_loads) const
     {
-        const auto steps = this->_get_steps(p_steps, p_loads);
+        const auto steps = this->_get_results(p_steps, p_loads);
         const at::AutoGradMode enable_grad(true);
         std::map<std::string, std::map<std::string, torch::Tensor>> result;
         for (const auto *step : steps)
         {
             // Set the load parameters to the assembly.
-            const auto device = step->m_result.m_execution_device;
+            const auto device = step->m_execution_device;
             const c10::DeviceGuard guard(device);
             StaticSensitivityState fe_result{this->m_controller.get_assembly().get_runtime(device),
                                              step->m_gc.detach().to(device).clone(), {}};
-            fe_result.m_runtime.apply(nullptr, *step, 1.);
+            fe_result.m_runtime.apply(nullptr, step->m_work_condition, 1.);
 
             // If no load names are specified, compute for all loads.
             auto load_names = p_loads;
             if (load_names.empty())
             {
-                for (const auto &[name, parameters] : step->m_load_parameters)
+                for (const auto &[name, parameters] : step->m_work_condition.m_load_parameters)
                 {
                     load_names.push_back(name);
                 }
             }
-            auto &blocks = result[step->m_name];
+            auto &blocks = result[step->m_work_condition.m_name];
             if (load_names.empty())
             {
                 continue;
@@ -153,19 +153,19 @@ namespace torchfea
         const std::function<void(Assembly &, const torch::Tensor &)> &p_apply_design,
         const std::function<torch::Tensor(const std::map<std::string, StaticSensitivityState> &)> &p_objective) const
     {
-        const auto steps = this->_get_steps(p_steps, {});
+        const auto steps = this->_get_results(p_steps, {});
         TORCH_CHECK(p_design.defined() && p_design.is_floating_point(), "Expected floating design variables.");
         std::map<std::string, std::unique_ptr<SparseSolver>> K_solvers;
         for (const auto *step : steps)
         {
             // 0. Set load parameters.
-            const auto device = step->m_result.m_execution_device;
+            const auto device = step->m_execution_device;
             const c10::DeviceGuard guard(device);
             AssemblyRuntime runtime(this->m_controller.get_assembly().get_runtime(device));
-            runtime.apply(nullptr, *step, 1.);
+            runtime.apply(nullptr, step->m_work_condition, 1.);
 
             // 1. Factorize the system at the solved configuration.
-            K_solvers.emplace(step->m_name, factorize_stiffness_matrix(runtime, step->m_gc.to(device)));
+            K_solvers.emplace(step->m_work_condition.m_name, factorize_stiffness_matrix(runtime, step->m_gc.to(device)));
         }
 
         // 2. Prepare the autograd graph.
@@ -174,7 +174,7 @@ namespace torchfea
         std::vector<torch::Tensor> inputs{design_vars_grad};
         for (const auto *step : steps)
         {
-            const auto GC_grad = step->m_gc.detach().to(step->m_result.m_execution_device).clone().requires_grad_(true);
+            const auto GC_grad = step->m_gc.detach().to(step->m_execution_device).clone().requires_grad_(true);
             inputs.push_back(GC_grad);
         }
 
@@ -186,11 +186,11 @@ namespace torchfea
         for (std::size_t idx = 0; idx < steps.size(); ++idx)
         {
             const auto &step = *steps[idx];
-            const auto device = step.m_result.m_execution_device;
+            const auto device = step.m_execution_device;
             const c10::DeviceGuard guard(device);
             const auto &GC_grad = inputs[idx + 1];
-            auto &fe_result = fe_results.try_emplace(step.m_name, assembly->get_runtime(device), GC_grad).first->second;
-            fe_result.m_runtime.apply(nullptr, step, 1.);
+            auto &fe_result = fe_results.try_emplace(step.m_work_condition.m_name, assembly->get_runtime(device), GC_grad).first->second;
+            fe_result.m_runtime.apply(nullptr, step.m_work_condition, 1.);
         }
 
         // 4. Compute the objective once for all selected work conditions.
@@ -205,8 +205,8 @@ namespace torchfea
         for (std::size_t idx = 0; idx < steps.size(); ++idx)
         {
             const auto &step = *steps[idx];
-            const c10::DeviceGuard guard(step.m_result.m_execution_device);
-            const auto &fe_result = fe_results.at(step.m_name);
+            const c10::DeviceGuard guard(step.m_execution_device);
+            const auto &fe_result = fe_results.at(step.m_work_condition.m_name);
             const auto &GC_grad = fe_result.m_gc;
 
             // 6. Adjoint equation solve: K * W = -d_Obj/d_U.
@@ -216,7 +216,7 @@ namespace torchfea
             }
             depends_on_gc = true;
             const auto LdU = GC_grad.grad().clone().detach();
-            const auto W_tensor = K_solvers.at(step.m_name)->solve(-LdU);
+            const auto W_tensor = K_solvers.at(step.m_work_condition.m_name)->solve(-LdU);
 
             // 7. Backward pass 2: total sensitivity from W^T * R.
             const auto R = fe_result.m_runtime.assemble_gc_force(GC_grad);
@@ -225,7 +225,7 @@ namespace torchfea
             {
                 torch::autograd::backward({work}, {}, idx + 1 < steps.size(), false, {design_vars_grad});
             }
-            K_solvers.erase(step.m_name);
+            K_solvers.erase(step.m_work_condition.m_name);
         }
         TORCH_CHECK(depends_on_gc, "Objective function must depend on the displacement GC.");
         return design_vars_grad.grad().defined() ? design_vars_grad.grad().clone().detach()
@@ -238,7 +238,7 @@ namespace torchfea
         const std::function<void(Assembly &, const torch::Tensor &)> &p_apply_design,
         const std::function<torch::Tensor(const std::map<std::string, StaticSensitivityState> &)> &p_objective) const
     {
-        const auto steps = this->_get_steps(p_steps, p_loads);
+        const auto steps = this->_get_results(p_steps, p_loads);
         TORCH_CHECK(p_design.defined() && p_design.is_floating_point(), "Expected floating design variables.");
         const at::AutoGradMode enable_grad(true);
         const auto design_vars_grad = p_design.detach().cpu().clone().requires_grad_(true);
@@ -253,14 +253,14 @@ namespace torchfea
         for (const auto *step : steps)
         {
             // 0. Set load parameters for this step.
-            const auto device = step->m_result.m_execution_device;
+            const auto device = step->m_execution_device;
             const c10::DeviceGuard guard(device);
-            auto &fe_result = fe_results.try_emplace(step->m_name, assembly->get_runtime(device),
+            auto &fe_result = fe_results.try_emplace(step->m_work_condition.m_name, assembly->get_runtime(device),
                                                      step->m_gc.detach().to(device).clone()).first->second;
-            fe_result.m_runtime.apply(nullptr, *step, 1.);
+            fe_result.m_runtime.apply(nullptr, step->m_work_condition, 1.);
 
             // 1. Factorize the system once for the Jacobian and adjoint solves.
-            auto &K_solver = K_solvers[step->m_name];
+            auto &K_solver = K_solvers[step->m_work_condition.m_name];
             K_solver = factorize_stiffness_matrix(fe_result.m_runtime, fe_result.m_gc);
 
             // 2. Prepare the Jacobian.
@@ -293,9 +293,9 @@ namespace torchfea
         {
             // Each step has its own load state for assembling R, dR/dp and dK/dp.
             const auto &step = *steps[idx];
-            const c10::DeviceGuard guard(step.m_result.m_execution_device);
-            const auto &fe_result = fe_results.at(step.m_name);
-            auto &K_solver = *K_solvers.at(step.m_name);
+            const c10::DeviceGuard guard(step.m_execution_device);
+            const auto &fe_result = fe_results.at(step.m_work_condition.m_name);
+            auto &K_solver = *K_solvers.at(step.m_work_condition.m_name);
             const auto &GC = fe_result.m_gc;
 
             // 6. Get R for the current step.
@@ -367,13 +367,13 @@ namespace torchfea
             }
 
             // Release this step's factorization. The local assembly owns the shared design graph.
-            K_solvers.erase(step.m_name);
+            K_solvers.erase(step.m_work_condition.m_name);
         }
         return design_vars_grad.grad().defined() ? design_vars_grad.grad().clone().detach()
                                                  : torch::zeros_like(design_vars_grad);
     }
 
-    std::vector<const WorkCondition *> StaticSensitivityAnalyzer::_get_steps(
+    std::vector<const StaticResult *> StaticSensitivityAnalyzer::_get_results(
         const std::vector<std::string> &p_steps, const std::vector<std::string> &p_loads) const
     {
         const auto &solver = this->m_controller.get_solver();
@@ -383,19 +383,19 @@ namespace torchfea
         TORCH_CHECK(std::set<std::string>(p_loads.begin(), p_loads.end()).size() == p_loads.size(),
                     "Duplicate load name.");
         std::set<std::string> selected;
-        std::vector<const WorkCondition *> steps;
+        std::vector<const StaticResult *> steps;
         for (const auto &name : p_steps)
         {
             TORCH_CHECK(selected.insert(name).second, "Duplicate work condition: ", name);
             TORCH_CHECK(solver.m_indices.contains(name), "Unknown work condition: ", name);
-            const auto &step = solver.get_step(name);
-            TORCH_CHECK(step.m_result.m_converged && step.m_gc.defined(), "Unconverged work condition: ", name);
-            const auto device = step.m_result.m_execution_device;
+            const auto &step = solver.get_result(name);
+            TORCH_CHECK(step.m_converged && step.m_gc.defined(), "Unconverged work condition: ", name);
+            const auto device = step.m_execution_device;
             TORCH_CHECK(assembly.get_runtime(device).get_revision() == solver.m_revisions.at(device),
                         "Solve the updated geometry before analysis: ", name);
             for (const auto &load : p_loads)
             {
-                TORCH_CHECK(step.m_load_parameters.contains(load), "Unknown load: ", load);
+                TORCH_CHECK(step.m_work_condition.m_load_parameters.contains(load), "Unknown load: ", load);
             }
             steps.push_back(&step);
         }

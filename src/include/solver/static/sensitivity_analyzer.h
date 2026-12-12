@@ -1,6 +1,7 @@
 #pragma once
 
 #include "assembly/assembly.h"
+#include "solver/static/result.h"
 
 #include <functional>
 #include <map>
@@ -66,7 +67,7 @@ namespace torchfea
         /// @param[in] p_steps Requested work conditions.
         /// @param[in] p_loads Requested load names.
         /// @return Validated steps in request order, borrowed from the current solver.
-        std::vector<const WorkCondition *> _get_steps(const std::vector<std::string> &p_steps,
+        std::vector<const StaticResult *> _get_results(const std::vector<std::string> &p_steps,
                                                       const std::vector<std::string> &p_loads) const;
     };
 } // namespace torchfea
