@@ -27,7 +27,7 @@ and wheel installed, run
 
 ```sh
 python -m pip install --no-build-isolation -e .
-python example/python/pressure_test.py example/models/C3D4.inp build/c3d4-python cpu
+python example/python/pressure_test.py example/models/pressure_c3d4.inp build/c3d4-python cpu
 ```
 
 An existing CMake build also provides a ready-to-import package in
@@ -70,10 +70,50 @@ wheel, choose **RelWithDebInfo** or **Release**.
 The `torchfea_kernel` target is a static library. Applications link this target
 and include the native headers from `src/include/`.
 
+## Contact and element examples
+
+Run the examples from the repository root. The C++ executables use the example
+names below. Append `_c` for the C99 target or run the corresponding Python script.
+All three versions import parts from [example/models](example/models) and build
+the assembly and work condition explicitly.
+
+| Example | Input | Calculation |
+| --- | --- | --- |
+| [contact_test](example/python/contact_test.py) | `contact_c3d4_c3d8.inp` | Inflate a C3D4 actuator at 0.02 against a rotated C3D8 block. |
+| [self_contact_test](example/python/self_contact_test.py) | `self_contact_c3d4.inp` | Apply 0.06 pressure with separate self-contact on four surfaces. |
+| [element_test](example/python/element_test.py) | `element_c3d*.inp` | Compare C3D4, C3D6, C3D8, C3D10, C3D15 and C3D20 under a body force density of 9.8e-6 along X. |
+| [surface_test](example/python/surface_test.py) | `surface_c3d8.inp` | Translate the block by 40 along X and apply 0.0005 pressure to its quadrilateral surface. |
+
+```sh
+build/native/contact_test
+build/native/self_contact_test_c
+python example/python/element_test.py
+python example/python/surface_test.py
+```
+
+These four examples default to CPU. The optional positional arguments are the
+input file (the models directory for `element_test`), output directory and device.
+For example, `python example/python/element_test.py example/models build/elements cuda`
+runs the six meshes on CUDA.
+
+Each example writes a log, model archive, static result and displacement CSV under
+`build/example/output/<example>/`. The element comparison also writes the six
+head translations and rotations to `element_results.csv`. Use separate output
+directories when comparing languages.
+
+To inspect a deformed mesh, install PyVista and pass the model file to the viewer.
+It reads the matching displacement CSV from the same directory. An optional second
+argument saves a PNG without opening a window.
+
+```sh
+python example/python/view_result.py build/example/output/contact_test/contact.tfea
+python example/python/view_result.py build/example/output/element_test/element_c3d20.tfea build/c3d20.png
+```
+
 ## C3D4 pressure and shape sensitivity example
 
 The [Python example](example/python/pressure_test.py), [C99 example](example/c/pressure_test.c) and [native C++ example](example/kernel/pressure_test.cpp) run the same
-[C3D4 input deck](example/models/C3D4.inp) with one Part, 20,723 nodes and 94,240
+[C3D4 input deck](example/models/pressure_c3d4.inp) with one Part, 20,723 nodes and 94,240
 tetrahedral elements:
 
 - Import only `final_model` using `FeaInp.to_part`, including its mesh, materials, sets and surfaces. Create the assembly and its conditions in the example.
@@ -88,15 +128,15 @@ cmake --build build/native --config Release --target pressure_test_c --parallel 
 build/native/pressure_test_c
 ```
 
-Run from the repository root to use the default input `example/models/C3D4.inp`.
+Run from the repository root to use the default input `example/models/pressure_c3d4.inp`.
 Workers 1 and 2 use CPU. Workers 3 and 4 default to separate streams on the same CUDA device. Pass `cpu` as the third argument for four CPU workers.
 The native target is `pressure_test`. All three accept the same arguments and use the same output filenames.
 For a multiconfiguration generator, use `build/native/Release/pressure_test_c`.
 Optional arguments are the input INP, output directory and device for workers 3 and 4.
 
 ```sh
-build/native/pressure_test_c example/models/C3D4.inp build/c3d4-c cpu
-build/native/pressure_test example/models/C3D4.inp build/c3d4-cpp cpu
+build/native/pressure_test_c example/models/pressure_c3d4.inp build/c3d4-c cpu
+build/native/pressure_test example/models/pressure_c3d4.inp build/c3d4-cpp cpu
 ```
 
 Default outputs are under `build/example/output/pressure_test/`:
@@ -238,8 +278,9 @@ src/include/             # Native declarations
   inp/                   # INP records, parsing, writing and solid-part import
 src/kernel/              # Matching implementations
   serialization/         # Native archive format and definition tree encoding
-example/kernel/          # Direct kernel example
-example/c/               # Same analysis through torchfea.h
+example/kernel/          # Native C++ examples
+example/c/               # C99 examples through torchfea.h
+example/python/          # Python examples and optional PyVista viewer
 example/models/          # Shared input decks
 tests/c/                 # C99 integration test
 tests/cpp/               # Native numerical and interface tests
@@ -250,4 +291,4 @@ docs/                   # Architecture and development rules
 
 Set `-DTORCHFEA_BUILD_CAPI=OFF` to omit the shared library,
 `-DBUILD_TESTING=OFF` to omit tests, or
-`-DTORCHFEA_BUILD_EXAMPLES=OFF` to omit the example.
+`-DTORCHFEA_BUILD_EXAMPLES=OFF` to omit the examples.

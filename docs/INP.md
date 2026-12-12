@@ -13,7 +13,7 @@
 ## 按名称导入单个零件
 
 ```cpp
-const auto deck = torchfea::inp::FeaInp::from_inp("example/models/C3D4.inp");
+const auto deck = torchfea::inp::FeaInp::from_inp("example/models/pressure_c3d4.inp");
 const auto part = deck.to_part("final_model");
 torchfea::AssemblyDefinition assembly;
 assembly.m_parts_def.emplace("final_model", part);
@@ -28,7 +28,7 @@ assembly.m_instances_def.emplace("final_model-1", std::make_shared<torchfea::Ins
 #include "inp/inp.h"
 #include "assembly/loads/pressure.h"
 
-const auto deck = torchfea::inp::FeaInp::from_inp("example/models/C3D4.inp");
+const auto deck = torchfea::inp::FeaInp::from_inp("example/models/pressure_c3d4.inp");
 const auto controller = deck.to_controller();
 const auto &loads = controller->get_definition().m_loads_def;
 controller->get_solver().add_step({"pressure",

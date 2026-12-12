@@ -96,11 +96,11 @@ int main(const int p_argc, char **p_argv)
     using namespace torchfea;
     try
     {
-        const std::filesystem::path input = p_argc > 1 ? p_argv[1] : "example/models/C3D4.inp";
+        const std::filesystem::path input = p_argc > 1 ? p_argv[1] : "example/models/pressure_c3d4.inp";
         const std::filesystem::path output = p_argc > 2 ? p_argv[2] : "build/example/output/pressure_test";
         const torch::Device device(p_argc > 3 ? p_argv[3] : "cuda");
         std::filesystem::create_directories(output);
-        enable_logging(LogLevel::info, output / "pressure_test.log", LogLevel::debug);
+        enable_logging(LogLevel::debug, output / "pressure_test.log", LogLevel::debug);
         std::cout << "Reading " << input << std::endl;
         AssemblyDefinition assembly;
         assembly.m_parts_def["final_model"] = inp::FeaInp::from_inp(input).to_part("final_model");

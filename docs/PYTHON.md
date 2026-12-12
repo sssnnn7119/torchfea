@@ -10,7 +10,7 @@
 cmake -S . -B build/native -DCMAKE_BUILD_TYPE=Release -DTORCHFEA_BUILD_PYTHON=ON
 cmake --build build/native --target torchfea_python --config Release --parallel 4
 export PYTHONPATH="$PWD/build/native/python"
-python example/python/pressure_test.py example/models/C3D4.inp build/pressure-python cpu
+python example/python/pressure_test.py example/models/pressure_c3d4.inp build/pressure-python cpu
 ```
 
 PowerShell 可用 `$env:PYTHONPATH = "$PWD/build/native/python"`。直接开发 Python 源码时，把 `PYTHONPATH` 指向仓库的 `python` 目录，绑定会在包目录以及 `build/vscode`、`build/native`、`build/capi-release` 中查找动态库。环境变量 `TORCHFEA_LIBRARY` 可指定完整的库文件路径，优先级最高。
@@ -28,7 +28,7 @@ python -m pip install --no-build-isolation -e .
 ```python
 import torchfea as fe
 
-part = fe.FeaInp.from_inp("example/models/C3D4.inp").to_part("final_model")
+part = fe.FeaInp.from_inp("example/models/pressure_c3d4.inp").to_part("final_model")
 assembly = fe.AssemblyDefinition()
 assembly.add_part(part, "final_model")
 assembly.add_instance(fe.InstanceDefinition("final_model"), "final_model-1")
@@ -43,7 +43,7 @@ assembly.add_instance(fe.InstanceDefinition("final_model"), "final_model-1")
 ```python
 import torchfea as fe
 
-controller = fe.from_inp("example/models/C3D4.inp")
+controller = fe.from_inp("example/models/pressure_c3d4.inp")
 controller.solver = fe.solver.StaticImplicitSolver(tolerance=1e-8, worker_devices=["cpu"])
 load = next(iter(controller.definition.loads))
 controller.solver.add_step(fe.WorkCondition("pressure", {load: fe.loads.PressureParameters(0.06)}))

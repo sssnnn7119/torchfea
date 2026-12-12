@@ -517,7 +517,7 @@ int main(const int p_argc, char **p_argv)
     {
         const std::filesystem::path path(p_argv[i]);
         const auto input = FeaInp::from_inp(path);
-        if (path.filename() == "C3D4.inp")
+        if (path.filename() == "pressure_c3d4.inp")
         {
             const auto imported = input.to_controller(false);
             const auto &model = imported->build_assembly().get_part("final_model");

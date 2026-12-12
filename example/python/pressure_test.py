@@ -37,7 +37,7 @@ def write_csv(
 
 
 def main(
-    path: str = "example/models/C3D4.inp",
+    path: str = "example/models/pressure_c3d4.inp",
     output_dir: str = "build/example/output/pressure_test",
     device: str = "cuda",
 ) -> None:

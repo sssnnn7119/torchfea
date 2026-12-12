@@ -13,10 +13,10 @@ ctest --test-dir build/native -C Release -R '^capi' --output-on-failure
 cmake --install build/native --config Release --prefix /path/to/sdk
 ```
 
-在仓库根目录运行示例。默认输入为 `example/models/C3D4.inp`，输出目录为 `build/example/output/pressure_test`。四个工作线程默认使用两个 CPU 和两个 CUDA 工作槽。四条路线分别从零载荷加载到 0.04 kPa，再继续到 0.06 kPa。第三个参数指定后两个工作线程的设备，以下命令让四个线程全部使用 CPU。
+在仓库根目录运行示例。默认输入为 `example/models/pressure_c3d4.inp`，输出目录为 `build/example/output/pressure_test`。四个工作线程默认使用两个 CPU 和两个 CUDA 工作槽。四条路线分别从零载荷加载到 0.04 kPa，再继续到 0.06 kPa。第三个参数指定后两个工作线程的设备，以下命令让四个线程全部使用 CPU。
 
 ```sh
-build/native/pressure_test_c example/models/C3D4.inp build/c3d4-c cpu
+build/native/pressure_test_c example/models/pressure_c3d4.inp build/c3d4-c cpu
 ```
 
 示例将压力设为 0.06，求解容差设为 1e-8，输出模型、单步结果、日志、节点位移和参考点绕 Y 轴转角对原始节点坐标的梯度。输出文件名与 C++ 版一致，对照运行时请使用不同目录。
