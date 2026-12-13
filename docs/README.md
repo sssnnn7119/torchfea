@@ -1,0 +1,26 @@
+# TorchFEA 文档索引
+
+[English overview](../README.md) · [中文项目首页](../README.zh-CN.md)
+
+## 运行与建模
+
+| 需求 | 文档 |
+| --- | --- |
+| 已有 `.tfea`，运行计算、查看结果、批处理 | [命令行求解器](cli/README.zh-CN.md) · [Command-line solver](cli/README.md) |
+| 用 Python 建模或计算梯度 | [Python 接口与灵敏度](PYTHON.md) |
+| 读取和导出 Abaqus 输入文件 | [INP 转换及限制](INP.md) |
+| 从 C 或 C++ 程序调用共享库 | [C API 与 SDK](CAPI.md) |
+
+## 构建与依赖
+
+- [完整源码构建与常见问题](../README.zh-CN.md#从源码构建)
+- [命令行求解器构建、运行依赖和测试](cli/BUILD.md)
+
+## 内核开发
+
+- [组件树、运行时与求解流程](ARCHITECTURE.md)
+- [C++ 编码规范](CODING_RULES.md)
+
+## 设计草案
+
+- [拓扑建模模组](TOPOLOGY.md) 目前暂缓实施。

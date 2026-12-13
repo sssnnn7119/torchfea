@@ -22,6 +22,19 @@ The kernel supports static analysis of 3D solids. Build a model in code or impor
 
 ## Quick start
 
+### Run a model from the command line
+
+The [command-line solver](docs/cli/README.md) reads a `.tfea` model and writes a `.tres` result per load step. It requires a matching external LibTorch runtime. After [building from source](#build-from-source), run the [two-step beam](example/models/beam.tfea) from the repository root.
+
+```sh
+build/native/bin/torchfea example/models/beam.tfea --check
+build/native/bin/torchfea example/models/beam.tfea -o results --export vtu
+```
+
+Check `results/summary.json` for convergence and open `results/bend.vtu` in ParaView.
+
+### Get the source
+
 The commands below use the source and examples from the `develop` branch. If you already have a checkout, run the installation commands from the repository root. For C or C++, skip to [Build from source](#build-from-source).
 
 ```sh
@@ -149,6 +162,7 @@ cmake -S . -B build/native -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=/path/
 | Target | Output | CMake option (on by default) |
 | --- | --- | --- |
 | `torchfea_kernel` | Static C++ library with headers in [src/include](src/include) | Always built |
+| `torchfea_cli` | Standalone [command-line solver](docs/cli/README.md) in `bin/` | `TORCHFEA_BUILD_CLI` |
 | `torchfea_capi` | Shared library with a C99 API and [torchfea.h](include/torchfea.h) | `TORCHFEA_BUILD_CAPI` |
 | `torchfea_python` | Python package with the shared library and type hints. Requires the C API | `TORCHFEA_BUILD_PYTHON` |
 | `surface_test`, `surface_test_c`, and others | Native C++ and C examples | `TORCHFEA_BUILD_EXAMPLES` |
@@ -255,7 +269,7 @@ TorchFEA saves models and results separately. Archives omit autograd graphs, run
 
 ## Documentation
 
-The detailed guides are in Chinese.
+[Command-line solver](docs/cli/README.md) · [Documentation index (Chinese)](docs/README.md) · [CLI build and dependencies (Chinese)](docs/cli/BUILD.md)
 
 [Python API](docs/PYTHON.md) · [C API](docs/CAPI.md) · [INP conversion](docs/INP.md) · [Kernel architecture](docs/ARCHITECTURE.md) · [Coding conventions](docs/CODING_RULES.md)
 

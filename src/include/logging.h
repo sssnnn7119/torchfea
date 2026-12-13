@@ -30,4 +30,7 @@ namespace torchfea
     /// @param[in] p_level Severity of the message.
     /// @param[in] p_message Message text without a trailing newline.
     void log_message(LogLevel p_level, std::string_view p_message);
+
+    /// @return Whether to show the interactive Newton table on the console.
+    bool show_iteration_progress();
 }  // namespace torchfea

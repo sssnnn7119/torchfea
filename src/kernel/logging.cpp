@@ -40,6 +40,12 @@ namespace torchfea
         file_level = p_file_log_level;
     }
 
+    bool show_iteration_progress()
+    {
+        const std::lock_guard lock(log_mutex);
+        return !console_level || *console_level <= LogLevel::info;
+    }
+
     void log_message(const LogLevel p_level, const std::string_view p_message)
     {
         const std::lock_guard lock(log_mutex);

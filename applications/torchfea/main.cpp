@@ -1,0 +1,58 @@
+#include "application.h"
+
+#include <torch/version.h>
+
+#include <exception>
+#include <iostream>
+
+#ifdef _WIN32
+int wmain(const int p_argc, wchar_t **p_argv)
+#else
+int main(const int p_argc, char **p_argv)
+#endif
+{
+    using namespace torchfea::cli;
+    Arguments args;
+    try
+    {
+        args = parse_arguments({p_argv + 1, p_argv + p_argc});
+    }
+    catch (const std::exception &error)
+    {
+        std::cerr << "torchfea: " << error.what() << " Try --help.\n";
+        return 2;
+    }
+    try
+    {
+        if (args.m_help || args.m_version)
+        {
+            std::cout << "TorchFEA " TORCHFEA_VERSION " (built with LibTorch " TORCH_VERSION ")\n";
+            if (args.m_help)
+            {
+                std::cout << R"(Usage: torchfea MODEL.tfea [options]
+
+  -o, --output DIR           Write results under DIR (default: MODEL/)
+  -d, --devices DEV...       One worker per device, e.g. cpu cpu cuda:0 cuda:0
+      --device DEV           Use one worker instead of the stored worker list
+      --export vtu           Export displacements, strain and stress to ParaView
+      --log FILE             Append diagnostics to FILE (default: MODEL/MODEL.log)
+      --verbose              Print detailed iteration records
+      --quiet                Suppress solver progress
+      --info                 Inspect the stored model without initializing devices
+      --check                Initialize devices and check all load steps without solving
+      --version              Print version
+  -h, --help                 Print this help
+
+Exit codes: 0 success, 1 model or solver error, 2 usage, 3 incomplete, 4 output error.
+)";
+            }
+            return 0;
+        }
+        return run(args);
+    }
+    catch (const std::exception &error)
+    {
+        std::cerr << "torchfea: " << error.what() << '\n';
+        return 1;
+    }
+}

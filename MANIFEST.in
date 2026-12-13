@@ -1,4 +1,6 @@
-include CMakeLists.txt README.md setup.py
+include CMakeLists.txt README.md README.zh-CN.md setup.py
+recursive-include applications *.cpp *.h CMakeLists.txt
+recursive-include docs *.md
 recursive-include cmake *.cmake *.in
 recursive-include python *.py *.pyi py.typed *.txt
 recursive-include include *.h
@@ -9,11 +11,11 @@ global-exclude __pycache__ *.py[cod] *.o *.obj *.so *.so.* *.dll *.pyd *.dylib
 recursive-include example/abaqus *.for
 recursive-include example/c *.c *.h
 recursive-include example/kernel *.cpp *.h
-recursive-include example/models *.inp
+recursive-include example/models *.inp *.tfea
+recursive-include tests/cli *.py
 recursive-include tests/c *.c
 recursive-include tests/cpp *.cpp *.h
 recursive-include tests/python *.py
 recursive-include tests/packaging *.py
 recursive-include tests/cmake *.txt *.cpp
-include docs/PYTHON.md
 recursive-include example/python *.py

@@ -22,6 +22,19 @@ TorchFEA 可以计算结构在载荷下的变形、反力和应力，也能计�
 
 ## 快速上手
 
+### 从命令行运行模型
+
+[命令行求解器](docs/cli/README.zh-CN.md) 读取一个 `.tfea` 文件，按工况生成 `.tres`。运行时需要外部提供匹配的 LibTorch。完成[源码构建](#从源码构建)后，在仓库根目录运行[两步加载梁模型](example/models/beam.tfea)。
+
+```sh
+build/native/bin/torchfea example/models/beam.tfea --check
+build/native/bin/torchfea example/models/beam.tfea -o results --export vtu
+```
+
+在 `results/summary.json` 查看收敛状态，用 ParaView 打开 `results/bend.vtu` 查看结果。
+
+### 获取源码
+
 以下命令使用 `develop` 分支的源码和配套示例。已有本地仓库时，直接在仓库根目录执行安装命令。使用 C 或 C++ 的开发者可以跳到 [CMake 构建](#从源码构建)。
 
 ```sh
@@ -149,6 +162,7 @@ cmake -S . -B build/native -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=/path/
 | 构建目标 | 产物与用途 | 对应开关，默认开启 |
 | --- | --- | --- |
 | `torchfea_kernel` | C++ 静态库，原生头文件在 [src/include](src/include) | 始终构建 |
+| `torchfea_cli` | `bin/` 下的[命令行求解器](docs/cli/README.zh-CN.md) | `TORCHFEA_BUILD_CLI` |
 | `torchfea_capi` | C99 共享库和 [torchfea.h](include/torchfea.h) | `TORCHFEA_BUILD_CAPI` |
 | `torchfea_python` | 含动态库和类型提示的 Python 包，依赖 C API | `TORCHFEA_BUILD_PYTHON` |
 | `surface_test`、`surface_test_c` 等 | 原生 C++ 和 C 示例 | `TORCHFEA_BUILD_EXAMPLES` |
@@ -254,6 +268,8 @@ python example/python/pressure_test.py example/models/pressure_c3d4.inp build/pr
 | VS Code 更换 Python 后仍链接旧环境 | 运行 `Python: Select Interpreter`，然后运行 `CMake: Delete Cache and Reconfigure`，再构建目标 |
 
 ## 文档
+
+[文档分类索引](docs/README.md) · [命令行求解器](docs/cli/README.zh-CN.md) · [求解器构建与依赖](docs/cli/BUILD.md)
 
 [Python 接口](docs/PYTHON.md) · [C API](docs/CAPI.md) · [INP 转换](docs/INP.md) · [内核架构](docs/ARCHITECTURE.md) · [编码规范](docs/CODING_RULES.md)
 

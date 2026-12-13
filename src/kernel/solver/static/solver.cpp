@@ -60,7 +60,7 @@ namespace torchfea
                                  ", search:", p_row.m_search_time, ", step:", p_row.m_step_time,
                                  ", backend:", p_row.m_backend));
             // Concurrent progress belongs in the log, without interleaved terminal tables.
-            if (!p_label.empty())
+            if (!p_label.empty() || !show_iteration_progress())
             {
                 return;
             }

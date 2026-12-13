@@ -86,7 +86,7 @@ jobs:
           cmake -G Ninja -S . -B build/acceptance -DCMAKE_BUILD_TYPE=Release \
             "-DPython3_EXECUTABLE=$python_path" -DBUILD_TESTING=ON -DTORCHFEA_BUILD_CAPI=ON \
             -DTORCHFEA_BUILD_PYTHON=ON -DTORCHFEA_BUILD_EXAMPLES=ON
-      - name: Build kernel, bindings, examples and tests
+      - name: Build kernel, CLI, bindings, examples and tests
         run: cmake --build build/acceptance --parallel 2
       - name: C, C++ and Python acceptance tests
         env:
