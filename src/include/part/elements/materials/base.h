@@ -97,6 +97,18 @@ namespace torchfea
         /// @return Read-only material snapshot borrowed until the device slot is cleared or replaced.
         virtual const MaterialsBaseRuntime &get_runtime(torch::Device p_device = torch::kCPU) const override = 0;
 
+    protected:
+        /// Prepares a constituent law in the same solid and device tree as its enclosing material.
+        /// @param[in,out] p_child Constituent owned by this material.
+        /// @param[in] p_device Device requested during assembly preparation.
+        /// @return Constitutive snapshot shared with the child model.
+        std::shared_ptr<const MaterialsBaseRuntime> _create_child_runtime(MaterialsBase &p_child,
+                                                                         torch::Device p_device) const
+        {
+            p_child.bind_parent(this->m_parent);
+            return p_child.create_runtime(p_device);
+        }
+
     private:
         std::weak_ptr<const BaseElement> m_parent; ///< Direct model owner.
 

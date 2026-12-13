@@ -165,6 +165,7 @@ cmake -S . -B build/native -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=/path/
 | Target | Output | CMake option (on by default) |
 | --- | --- | --- |
 | `torchfea_kernel` | Static C++ library with headers in [src/include](src/include) | Always built |
+| `torchfea_topology` | C++ [topology module](docs/TOPOLOGY.md) for Gauss-point material weights and FSkew void stabilization · [Example](example/kernel/topology_test.cpp) | `TORCHFEA_ENABLE_TOPOLOGY` |
 | `torchfea_cli` | Standalone [command-line solver](docs/cli/README.md) in `bin/` | `TORCHFEA_BUILD_CLI` |
 | `torchfea_capi` | Shared library with a C99 API and [torchfea.h](include/torchfea.h) | `TORCHFEA_BUILD_CAPI` |
 | `torchfea_python` | Python package with the shared library and type hints. Requires the C API | `TORCHFEA_BUILD_PYTHON` |

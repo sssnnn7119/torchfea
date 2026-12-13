@@ -165,6 +165,7 @@ cmake -S . -B build/native -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=/path/
 | 构建目标 | 产物与用途 | 对应开关，默认开启 |
 | --- | --- | --- |
 | `torchfea_kernel` | C++ 静态库，原生头文件在 [src/include](src/include) | 始终构建 |
+| `torchfea_topology` | C++ [拓扑建模模组](docs/TOPOLOGY.md)，支持逐高斯点材料权重和 FSkew 空单元惩罚 · [示例](example/kernel/topology_test.cpp) | `TORCHFEA_ENABLE_TOPOLOGY` |
 | `torchfea_cli` | `bin/` 下的[命令行求解器](docs/cli/README.zh-CN.md) | `TORCHFEA_BUILD_CLI` |
 | `torchfea_capi` | C99 共享库和 [torchfea.h](include/torchfea.h) | `TORCHFEA_BUILD_CAPI` |
 | `torchfea_python` | 含动态库和类型提示的 Python 包，依赖 C API | `TORCHFEA_BUILD_PYTHON` |

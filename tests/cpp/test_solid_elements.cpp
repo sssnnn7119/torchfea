@@ -104,13 +104,23 @@ namespace
         static_assert(std::is_base_of_v<torchfea::EmptyParameters, decltype(element_def.m_parameters)>);
         element->set_parameters(element->get_parameters());
         element_assembly->build_runtimes();
+        const torchfea::Element3D &solid = *element;
+        const auto snapshot = solid.get_shared_runtime();
+        TORCH_CHECK(dynamic_cast<const typename T::Runtime *>(snapshot.get()));
         const auto runtime = element->get_shared_runtime();
-        TORCH_CHECK(runtime.get() == &element->get_runtime());
+        static_assert(std::is_same_v<decltype(element->get_shared_runtime()), std::shared_ptr<const typename T::Runtime>>);
+        TORCH_CHECK(snapshot == runtime && runtime.get() == &element->get_runtime());
+        TORCH_CHECK(snapshot == element_assembly->get_part("part").get_runtime().m_elements_runtime.at("block"));
         TORCH_CHECK(std::abs(element->get_runtime().get_weights().sum().template item<double>() - p_volume) <
                     1e-6);
         const auto id = torch::einsum("ai,eqaj->eqij", {X, element->get_runtime().get_gradients()});
         TORCH_CHECK(torch::allclose(id, torch::eye(3, X.options()).expand_as(id), 1e-8, 1e-9));
         TORCH_CHECK(element->get_runtime().get_gradients().sum(2).abs().max().template item<double>() < 1e-8);
+        const auto hessians = runtime->get_shape_hessians();
+        TORCH_CHECK(torch::allclose(hessians, hessians.transpose(-1, -2), 1e-12, 1e-12));
+        TORCH_CHECK(hessians.sum(2).abs().max().template item<double>() < 1e-12);
+        TORCH_CHECK(torch::einsum("ai,eqajk->eqijk", {X, hessians}).abs().max().template item<double>() < 1e-12);
+        TORCH_CHECK((hessians.abs().max().template item<double>() == 0.) == (X.size(0) == 4));
         auto jacobian = element->get_runtime().get_jacobian();
         jacobian.zero_();
         TORCH_CHECK(

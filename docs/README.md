@@ -20,7 +20,4 @@
 
 - [组件树、运行时与求解流程](ARCHITECTURE.md)
 - [C++ 编码规范](CODING_RULES.md)
-
-## 设计草案
-
-- [拓扑建模模组](TOPOLOGY.md) 目前暂缓实施。
+- [拓扑建模模组](TOPOLOGY.md) 支持在 C++ 中添加逐高斯点材料权重和空单元惩罚。

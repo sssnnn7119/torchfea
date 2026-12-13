@@ -6,7 +6,7 @@
 
 本次重构仅调整架构本身，包括职责划分、接口、数据组织、对象所有权和生命周期。算法沿用重构前的旧实现，保持原有计算公式、求解策略和数值语义，并通过旧实现算例与数值对照验证等价性。算法优化或替换作为独立任务讨论和实施。具体范围见[新内核架构](ARCHITECTURE.md#重构范围)。
 
-每个具体本体在自己的头文件的 private 区依次声明三个成员。只读定义共享指针命名为 `m_definiition`，工作参数值命名为 `m_parameters`，按设备持有具体运行时共享指针的表命名为 `m_runtimes`。子定义沿用 `_def` 后缀，如 `m_elements_def`。运行态引用子快照时沿用 `_runtime` 后缀，如 `m_elements_runtime`。本体的子组件按领域名称命名，如 `m_elements` 和 `m_materials`。
+本体的以下成员在 private 区按定义、参数、运行时的顺序声明。只读定义共享指针命名为 `m_definiition`，工作参数值命名为 `m_parameters`，按设备持有具体运行时共享指针的表命名为 `m_runtimes`。三维实体单元的 `m_runtimes` 统一在 `Element3D` 中声明，派生类只声明定义和参数。子定义沿用 `_def` 后缀，如 `m_elements_def`。运行态引用子快照时沿用 `_runtime` 后缀，如 `m_elements_runtime`。本体的子组件按领域名称命名，如 `m_elements` 和 `m_materials`。
 
 组件定义中，按名称引用实例、节点集、曲面、参考点时，分别使用 `m_instance_name`、`m_node_set_name`、`m_surface_name`、`m_rp_name`。多个同类目标在名称末尾编号，例如 `m_rp_name1` 和 `m_rp_name2`。已解析的对象直接用自己的 `get_rgc_slice()` 查询区间。Runtime 缓存的力和切线装配索引分别命名为 `m_force_indices` 和 `m_tangent_indices`。返回结果中的索引由所属记录区分，保留 `ForceContribution::m_indices` 和 `ForceAndTangent::m_indices`。
 

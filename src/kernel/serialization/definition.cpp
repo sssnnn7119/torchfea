@@ -256,6 +256,12 @@ namespace torchfea::archive
         {
             p_out.tensor(p_part.m_parameters.m_nodes);
             p_out.integer(p_part.m_order);
+            for (const auto &[name, block] : p_part.get_elements())
+            {
+                const auto *solid = dynamic_cast<const Element3DDefinition *>(block.get());
+                TORCH_CHECK(!solid || solid->get_energies().empty(),
+                            "TFEA cannot represent element energies on block: ", name);
+            }
             write_named(p_out, p_part.get_elements(), [&](const ElementDefinition &p_element)
             {
                 write_element(p_out, p_element);

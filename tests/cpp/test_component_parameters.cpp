@@ -49,8 +49,7 @@ namespace
     static_assert(!std::is_constructible_v<torchfea::PartRuntime, const torchfea::Part &, torch::Device>);
     static_assert(!std::is_constructible_v<torchfea::C3D4Runtime,
                                            std::shared_ptr<const torchfea::Element3DDefinition>,
-                                           const torch::Tensor &, const torchfea::SolidQuadrature &,
-                                           std::shared_ptr<const torchfea::MaterialsBaseRuntime>>);
+                                           const torch::Tensor &, const torchfea::SolidQuadrature &>);
 
     static_assert(!std::is_copy_assignable_v<torchfea::AssemblyRuntime>);
     static_assert(std::is_same_v<decltype(std::declval<const torchfea::MaterialsBase &>().get_runtime()),
@@ -303,8 +302,11 @@ namespace
         assembly->build_runtimes();
         const auto original = block.get_shared_runtime();
         TORCH_CHECK(torch::equal(original->m_quadrature.m_weights, block.quadrature().m_weights));
+        assembly->clear_runtimes();
+        TORCH_CHECK(missing_runtime(block, torch::kCPU) && missing_runtime(block.get_material(), torch::kCPU));
         assembly->get_part("part").set_parameters(PartParameters(nodes * torch::tensor({2., 1., 1.})));
         assembly->build_runtimes();
+        TORCH_CHECK(original != block.get_shared_runtime());
         TORCH_CHECK(torch::allclose(block.get_runtime().get_weights(), 2. * original->get_weights()));
         static_assert(std::is_same_v<decltype(element->create_component()), std::shared_ptr<BaseElement>>);
         static_assert(std::is_same_v<decltype(block_def->create_component()), std::shared_ptr<BaseElement>>);

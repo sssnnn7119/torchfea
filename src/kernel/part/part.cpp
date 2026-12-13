@@ -30,7 +30,7 @@ namespace torchfea
         /// Target block and local edge ordering for one linear solid type.
         struct QuadraticBlock
         {
-            std::shared_ptr<ElementDefinition> m_definition; ///< New topology with the original row order and materials.
+            std::shared_ptr<Element3DDefinition> m_definition; ///< New topology with the original row order and materials.
             std::span<const std::pair<int64_t, int64_t>> m_edges; ///< Local endpoints in midside-node order.
             std::size_t m_corners; ///< Expected number of linear nodes.
         };
@@ -381,6 +381,7 @@ namespace torchfea
             {
                 continue;
             }
+            target.m_definition->m_energies_def = static_cast<const Element3DDefinition &>(*block).get_energies();
             target.m_definition->m_materials_def = block->m_materials_def;
             target.m_definition->m_material_element_indices = block->m_material_element_indices;
             for (const auto &row : block->m_elems)

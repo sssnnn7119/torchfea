@@ -315,6 +315,8 @@ namespace torchfea::inp
                     const auto &block = element.get_definition();
                     const auto *solid = dynamic_cast<const Element3D *>(&element);
                     TORCH_CHECK(solid, "Missing supported solid element: ", name);
+                    TORCH_CHECK(solid->get_definition().get_energies().empty(),
+                                "INP cannot represent element energies on block: ", name);
                     std::vector<int64_t> connectivity;
                     for (const auto &row : block.m_elems)
                     {

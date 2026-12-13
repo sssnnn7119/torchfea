@@ -1,5 +1,6 @@
 include CMakeLists.txt README.md README.zh-CN.md setup.py
 recursive-include applications *.cpp *.h CMakeLists.txt
+recursive-include modules/topology *.cpp *.h CMakeLists.txt
 recursive-include docs *.md
 recursive-include cmake *.cmake *.in
 recursive-include python *.py *.pyi py.typed *.txt

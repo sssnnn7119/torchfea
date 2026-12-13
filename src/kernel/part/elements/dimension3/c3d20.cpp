@@ -79,17 +79,17 @@ namespace torchfea
 
     C3D20Runtime &C3D20::get_runtime(const torch::Device p_device)
     {
-        return *this->m_runtimes.at(resolve_device(p_device));
+        return static_cast<Runtime &>(this->Element3D::get_runtime(p_device));
     }
 
     const C3D20Runtime &C3D20::get_runtime(const torch::Device p_device) const
     {
-        return *this->m_runtimes.at(resolve_device(p_device));
+        return static_cast<const Runtime &>(this->Element3D::get_runtime(p_device));
     }
 
     std::shared_ptr<const C3D20Runtime> C3D20::get_shared_runtime(const torch::Device p_device) const
     {
-        return this->m_runtimes.at(resolve_device(p_device));
+        return std::static_pointer_cast<const Runtime>(this->Element3D::get_shared_runtime(p_device));
     }
 
     const SolidQuadrature &C3D20::quadrature() const
@@ -142,8 +142,9 @@ namespace torchfea
         /// Shape data evaluated at compile time from the original coefficients and integration points.
         static constexpr auto shape =
             make_shape<m_num_nodes_per_elem>(coefficients, quadrature_data.m_points);
+        static constexpr auto hessians = make_shape_hessians<m_num_nodes_per_elem>(coefficients, quadrature_data.m_points);
         static const SolidQuadrature rule =
-            make_rule(shape, m_num_nodes_per_elem, quadrature_data.m_weights);
+            make_rule(shape, hessians, m_num_nodes_per_elem, quadrature_data.m_weights);
         return rule;
     }
 }  // namespace torchfea

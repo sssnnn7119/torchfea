@@ -37,10 +37,8 @@ namespace torchfea
 
     Element3DRuntime::Element3DRuntime(std::shared_ptr<const Element3DDefinition> p_definition,
                                        const torch::Tensor &p_nodes,
-                                       const SolidQuadrature &p_rule,
-                                       std::map<std::string, std::shared_ptr<const MaterialsBaseRuntime>> p_materials)
-        : m_quadrature(p_rule), m_materials_runtime(std::move(p_materials)),
-          m_element_def(std::move(p_definition)), m_reference_nodes(p_nodes)
+                                       const SolidQuadrature &p_rule)
+        : m_quadrature(p_rule), m_element_def(std::move(p_definition)), m_reference_nodes(p_nodes)
     {
         TORCH_CHECK(this->m_element_def, "Missing solid topology.");
         this->m_device = p_nodes.device();
@@ -48,19 +46,6 @@ namespace torchfea
         {
             this->m_material_element_indices.emplace(name, torch::tensor(rows, torch::kLong).to(this->m_device));
         }
-    }
-
-    std::map<std::string, std::shared_ptr<const MaterialsBaseRuntime>>
-    Element3D::_create_material_runtimes(const torch::Device p_device)
-    {
-        std::map<std::string, std::shared_ptr<const MaterialsBaseRuntime>> runtimes;
-        for (const auto &[name, material] : this->m_materials)
-        {
-            auto runtime = material->create_runtime(p_device);
-            TORCH_CHECK(runtime && runtime->get_device() == p_device, "Invalid material runtime: ", name);
-            runtimes.emplace(name, std::move(runtime));
-        }
-        return runtimes;
     }
 
     void Element3DRuntime::set_required_DoFs(torch::Tensor &p_mask) const
@@ -82,13 +67,18 @@ namespace torchfea
         TORCH_CHECK(det.gt(0).all().item<bool>(), "Nonpositive reference volume in solid element.");
         const auto indices = nodes.unsqueeze(-1) * 3 + torch::arange(3, nodes.options());
         this->m_quadrature = {derivatives, weights,
-                              rule.m_shape.defined() ? rule.m_shape.to(reference_nodes) : torch::Tensor{}};
+                              rule.m_shape.defined() ? rule.m_shape.to(reference_nodes) : torch::Tensor{},
+                              rule.m_natural_hessians};
         this->m_jacobian = jacobian;
         this->m_force_indices = indices;
         std::tie(this->m_tangent_indices, this->m_index_matrix_coalesce) =
             ForceAndTangent::coo_indices({nodes}, reference_nodes.size(0), 0);
         this->m_gradients = torch::einsum("qaj,eqji->eqai", {derivatives, torch::linalg_inv(jacobian)});
         this->m_weights = det * weights;
+        for (const auto &[name, energy] : this->m_energies_runtime)
+        {
+            energy->initialize();
+        }
     }
 
     int64_t Element3DRuntime::get_num_elements() const
@@ -113,10 +103,43 @@ namespace torchfea
         return this->m_gradients.clone();
     }
 
+    torch::Tensor Element3DRuntime::get_shape_hessians() const
+    {
+        TORCH_CHECK(this->m_jacobian.defined() && this->m_quadrature.m_natural_hessians.defined(),
+                    "Shape Hessians require initialized solid geometry and second derivatives.");
+        const auto natural = this->m_quadrature.m_natural_hessians.to(this->m_gradients);
+        const auto nodes = this->m_reference_nodes.flatten().index({this->m_force_indices});
+        // Subtract the curvature of the isoparametric mapping before transforming both indices.
+        const auto curvature = torch::einsum("ebi,qbrs->eqirs", {nodes, natural});
+        const auto corrected = natural - torch::einsum("eqai,eqirs->eqars", {this->m_gradients, curvature});
+        const auto inverse = torch::linalg_inv(this->m_jacobian).unsqueeze(2);
+        return inverse.transpose(-1, -2).matmul(corrected).matmul(inverse);
+    }
+
+    const ElementEnergyRuntime &Element3DRuntime::get_energy(const std::string &p_name) const
+    {
+        return *this->m_energies_runtime.at(p_name);
+    }
+
     torch::Tensor Element3DRuntime::get_weights() const
     {
         const at::AutoGradMode guard(true);
         return this->m_weights.clone();
+    }
+
+    Element3DRuntime &Element3D::get_runtime(const torch::Device p_device)
+    {
+        return *this->m_runtimes.at(resolve_device(p_device));
+    }
+
+    const Element3DRuntime &Element3D::get_runtime(const torch::Device p_device) const
+    {
+        return *this->m_runtimes.at(resolve_device(p_device));
+    }
+
+    std::shared_ptr<const Element3DRuntime> Element3D::get_shared_runtime(const torch::Device p_device) const
+    {
+        return this->m_runtimes.at(resolve_device(p_device));
     }
 
     torch::Tensor Element3D::get_gaussian_points() const
@@ -146,7 +169,16 @@ namespace torchfea
 
     torch::Tensor Element3DRuntime::get_strain_energy_density(const torch::Tensor &p_displacement) const
     {
-        const auto F = this->get_deformation_gradient(p_displacement);
+        return this->_material_energy_density(this->_local_displacement(p_displacement));
+    }
+
+    torch::Tensor Element3DRuntime::_material_energy_density(const torch::Tensor &p_u) const
+    {
+        if (this->m_materials_runtime.empty())
+        {
+            return torch::zeros_like(this->m_weights);
+        }
+        const auto F = this->_deformation_gradient(p_u);
         torch::Tensor energy;
         for (const auto &[name, material] : this->m_materials_runtime)
         {
@@ -171,12 +203,26 @@ namespace torchfea
 
     torch::Tensor Element3DRuntime::get_first_piola_stress(const torch::Tensor &p_displacement) const
     {
-        return this->_constitutive(this->get_deformation_gradient(p_displacement), false).first;
+        const auto u = this->_local_displacement(p_displacement);
+        if (this->m_materials_runtime.empty())
+        {
+            return torch::zeros_like(this->m_jacobian);
+        }
+        return this->_constitutive(this->_deformation_gradient(u), false).first;
     }
 
     torch::Tensor Element3DRuntime::get_potential_energy(const torch::Tensor &p_rgc) const
     {
-        return (this->get_strain_energy_density(p_rgc) * this->m_weights).sum();
+        const auto u = this->_local_displacement(p_rgc);
+        auto energy = this->m_materials_runtime.empty() ? p_rgc.new_zeros({})
+                                                       : (this->_material_energy_density(u) * this->m_weights).sum();
+        for (const auto &[name, term] : this->m_energies_runtime)
+        {
+            const auto contribution = term->get_potential_energy(u);
+            TORCH_CHECK(contribution.defined() && contribution.dim() == 0, "Expected a scalar energy: ", name);
+            energy = energy + contribution;
+        }
+        return energy;
     }
 
     ForceContribution Element3DRuntime::get_force(const torch::Tensor &p_rgc) const
@@ -191,12 +237,21 @@ namespace torchfea
 
     torch::Tensor Element3DRuntime::get_deformation_gradient(const torch::Tensor &p_displacement) const
     {
+        return this->_deformation_gradient(this->_local_displacement(p_displacement));
+    }
+
+    torch::Tensor Element3DRuntime::_local_displacement(const torch::Tensor &p_displacement) const
+    {
         TORCH_CHECK((p_displacement.dim() == 1 || p_displacement.sizes() == this->m_reference_nodes.sizes()) &&
                         p_displacement.numel() == this->m_reference_nodes.numel() &&
                         p_displacement.device() == this->m_device && p_displacement.scalar_type() == torch::kDouble,
                     "Expected part-local float64 displacements [3*nodes] or [nodes,3] on the runtime device.");
-        const auto u = p_displacement.flatten().index({this->m_force_indices});
-        return torch::eye(3, u.options()) + torch::einsum("eai,eqaj->eqij", {u, this->m_gradients});
+        return p_displacement.flatten().index({this->m_force_indices});
+    }
+
+    torch::Tensor Element3DRuntime::_deformation_gradient(const torch::Tensor &p_u) const
+    {
+        return torch::eye(3, p_u.options()) + torch::einsum("eai,eqaj->eqij", {p_u, this->m_gradients});
     }
 
     std::pair<torch::Tensor, torch::Tensor> Element3DRuntime::_constitutive(const torch::Tensor &p_F,
@@ -241,19 +296,38 @@ namespace torchfea
 
     ForceAndTangent Element3DRuntime::_evaluate(const torch::Tensor &p_rgc, const bool p_tangent) const
     {
-        const auto [stress, constitutive_tangent] =
-            this->_constitutive(this->get_deformation_gradient(p_rgc), p_tangent);
-        const auto &gradients = this->m_gradients;
-        const auto force =
-            torch::einsum("eqij,eqaj,eq->eai", {stress, gradients, this->m_weights}).flatten();
+        const auto u = this->_local_displacement(p_rgc);
+        torch::Tensor force, blocks;
+        if (!this->m_materials_runtime.empty())
+        {
+            const auto [stress, tangent] = this->_constitutive(this->_deformation_gradient(u), p_tangent);
+            const auto &gradients = this->m_gradients;
+            force = torch::einsum("eqij,eqaj,eq->eai", {stress, gradients, this->m_weights});
+            if (p_tangent)
+            {
+                blocks = torch::einsum("eqaj,eqijkl,eqbl,eq->eabik",
+                                       {gradients, tangent, gradients, this->m_weights});
+            }
+        }
+        for (const auto &[name, term] : this->m_energies_runtime)
+        {
+            const auto [local_force, local_blocks] = term->get_force_and_tangent(u, p_tangent);
+            TORCH_CHECK(local_force.sizes() == u.sizes(), "Invalid local force shape for energy: ", name);
+            force = force.defined() ? force + local_force : local_force;
+            if (p_tangent)
+            {
+                TORCH_CHECK(local_blocks.sizes() == c10::IntArrayRef({u.size(0), u.size(1), u.size(1), 3, 3}),
+                            "Invalid local tangent shape for energy: ", name);
+                blocks = blocks.defined() ? blocks + local_blocks : local_blocks;
+            }
+        }
+        force = force.flatten();
         if (!p_tangent)
         {
             return {{this->m_force_indices.flatten(), force}, {}, {}};
         }
 
-        // Adjacent elements contribute to the same 3x3 block before the instance rotates it.
-        const auto blocks = torch::einsum("eqaj,eqijkl,eqbl,eq->eabik",
-                                          {gradients, constitutive_tangent, gradients, this->m_weights});
+        // Merge adjacent contributions before rotating the instance.
         const auto values = blocks.new_zeros({this->m_tangent_indices.size(1) / 9, 9})
                                 .index_add_(0, this->m_index_matrix_coalesce, blocks.reshape({-1, 9}));
         return {{this->m_force_indices.flatten(), force}, this->m_tangent_indices, values.flatten()};
@@ -262,6 +336,10 @@ namespace torchfea
     void Element3D::bind_parent(std::weak_ptr<const Part> p_parent)
     {
         this->BaseElement::bind_parent(std::move(p_parent));
+        for (const auto &[name, energy] : this->m_energies)
+        {
+            energy->m_parent = std::static_pointer_cast<Element3D>(this->shared_from_this());
+        }
         for (const auto &[name, material] : this->m_materials)
         {
             material->bind_parent(this->weak_from_this());
@@ -280,8 +358,45 @@ namespace torchfea
         return *(p_name.empty() ? this->m_materials.begin()->second : this->m_materials.at(p_name));
     }
 
+    ElementEnergy &Element3D::get_energy(const std::string &p_name)
+    {
+        return *this->m_energies.at(p_name);
+    }
+
+    const ElementEnergy &Element3D::get_energy(const std::string &p_name) const
+    {
+        return *this->m_energies.at(p_name);
+    }
+
+    std::shared_ptr<BaseElementRuntime> Element3D::create_runtime(const torch::Tensor &p_nodes)
+    {
+        const auto device = p_nodes.device();
+        const auto runtime = this->_make_runtime(p_nodes);
+        TORCH_CHECK(runtime && runtime->get_device() == device, "Invalid solid runtime.");
+        for (const auto &[name, material] : this->m_materials)
+        {
+            auto child = material->create_runtime(device);
+            TORCH_CHECK(child && child->get_device() == device, "Invalid material runtime: ", name);
+            runtime->m_materials_runtime.emplace(name, std::move(child));
+        }
+        for (const auto &[name, energy] : this->m_energies)
+        {
+            auto child = energy->create_runtime(device);
+            TORCH_CHECK(child && child->get_device() == device, "Invalid energy runtime: ", name);
+            child->m_parent = runtime;
+            runtime->m_energies_runtime.emplace(name, std::move(child));
+        }
+        this->m_runtimes.insert_or_assign(device, runtime);
+        return runtime;
+    }
+
     void Element3D::clear_runtimes()
     {
+        this->m_runtimes.clear();
+        for (const auto &[name, energy] : this->m_energies)
+        {
+            energy->clear_runtimes();
+        }
         for (const auto &[name, material] : this->m_materials)
         {
             material->clear_runtimes();
@@ -290,7 +405,14 @@ namespace torchfea
 
     Element3D::Element3D(const Element3DDefinition &p_definition)
     {
-        TORCH_CHECK(!p_definition.get_materials().empty(), "A solid element requires a material definition.");
+        TORCH_CHECK(!p_definition.get_materials().empty() || !p_definition.get_energies().empty(),
+                    "A solid element requires a material or an element energy.");
+        for (const auto &[name, definition] : p_definition.get_energies())
+        {
+            auto energy = definition->create_component();
+            TORCH_CHECK(energy, "Missing element energy: ", name);
+            this->m_energies.emplace(name, std::move(energy));
+        }
         const auto &regions = p_definition.get_material_element_indices();
         std::vector<bool> covered;
         if (!regions.empty())
@@ -319,6 +441,7 @@ namespace torchfea
     }
 
     SolidQuadrature Element3D::make_rule(const std::span<const double> p_shape,
+                                         const std::span<const double> p_hessians,
                                          const int64_t p_node_count, const std::span<const double> p_weights)
     {
         const auto shape =
@@ -326,6 +449,9 @@ namespace torchfea
                 .reshape({static_cast<int64_t>(p_weights.size()), p_node_count, 4});
         const auto weights =
             torch::tensor(c10::ArrayRef<double>(p_weights.data(), p_weights.size()), torch::kDouble);
-        return {shape.slice(2, 1).contiguous(), weights, shape.select(2, 0).contiguous()};
+        const auto hessians =
+            torch::tensor(c10::ArrayRef<double>(p_hessians.data(), p_hessians.size()), torch::kDouble)
+                .reshape({static_cast<int64_t>(p_weights.size()), p_node_count, 3, 3});
+        return {shape.slice(2, 1).contiguous(), weights, shape.select(2, 0).contiguous(), hessians};
     }
 }  // namespace torchfea
