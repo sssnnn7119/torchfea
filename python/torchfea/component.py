@@ -136,11 +136,11 @@ class Component:
         return getattr(parent, self._lookup)(self._name)
 
 
-def _add(entries, value, name, expected):
+def _add(entries, value, name, expected, *, prefix=None):
     if not isinstance(value, expected):
         raise TypeError(f"Expected {expected.__name__}")
     if name is None:
-        prefix = type(value).__name__.removesuffix("Definition")
+        prefix = prefix or type(value).__name__.removesuffix("Definition")
         i = 0
         while f"{prefix}_{i}" in entries:
             i += 1

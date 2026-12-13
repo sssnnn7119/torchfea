@@ -89,6 +89,25 @@ namespace torchfea
         /// @return Named node sets in zero-based part-local numbering.
         const auto &get_node_sets() const noexcept { return this->m_node_sets; }
 
+        /// Adds a node selection without replacing an existing set.
+        /// @param[in] p_rows Zero-based local node indices.
+        /// @param[in] p_name Optional unique name.
+        /// @return Assigned name, generated as NodeSet_N when omitted.
+        std::string add_node_set(std::vector<int64_t> p_rows, std::string p_name = {})
+        {
+            if (p_name.empty())
+            {
+                std::size_t index = 0;
+                do
+                {
+                    p_name = "NodeSet_" + std::to_string(index++);
+                } while (this->m_node_sets.contains(p_name));
+            }
+            TORCH_CHECK(this->m_node_sets.emplace(p_name, std::move(p_rows)).second,
+                        "Duplicate node set: ", p_name);
+            return p_name;
+        }
+
         /// Stores or replaces a node selection.
         /// @param[in] p_rows Zero-based local node indices.
         /// @param[in] p_name Explicit node set name.

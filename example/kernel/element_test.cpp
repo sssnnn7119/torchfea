@@ -51,8 +51,8 @@ int main(const int p_argc, char **p_argv)
                 }
             }
 
-            part.set_node_set(std::move(bottom), "bottom");
-            part.set_node_set(std::move(top), "top");
+            part.add_node_set(std::move(bottom), "bottom");
+            part.add_node_set(std::move(top), "top");
             AssemblyDefinition assembly;
             assembly.add_part(std::move(part), "Part-1");
             assembly.add_instance(InstanceDefinition("Part-1"), "Part-1");

@@ -336,8 +336,10 @@ int main()
     PartDefinition mesh{PartParameters(X)};
     mesh.add_element(C3D4Definition(
                      std::vector<std::vector<int64_t>>{{0, 1, 2, 3}}, material), "block");
-    mesh.set_node_set({0, 1, 2}, "base");
-    mesh.set_node_set({3}, "tip");
+    mesh.add_node_set({0, 1, 2}, "base");
+    mesh.add_node_set({3}, "tip");
+    TORCH_CHECK(mesh.add_node_set({0}, "NodeSet_0") == "NodeSet_0");
+    TORCH_CHECK(mesh.add_node_set({1}) == "NodeSet_1");
     mesh.add_surface(torchfea::SurfaceDefinition({{"block", {0}, 2}}), "face");
     PartDefinition blocks{PartParameters(X)};
     for (const auto label : {0, 1})

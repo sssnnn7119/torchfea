@@ -6,6 +6,7 @@ from pathlib import Path
 
 import numpy as np
 import pyvista as pv
+
 import torchfea as fe
 
 CELL_TYPES = {
@@ -20,24 +21,28 @@ CELL_TYPES = {
 
 def main(model: str, screenshot: str | None = None) -> None:
     path = Path(model)
-    assembly = fe.load_model(path, devices="cpu").definition
+    assembly = fe.load_model(path, devices="cpu").build_assembly()
     fields = {}
     with path.with_name(f"{path.stem}_displacements.csv").open() as file:
         for row in csv.DictReader(file):
-            part = assembly.parts[row["part"]]
-            if row["part"] not in fields:
-                fields[row["part"]] = np.empty((len(part.parameters.nodes), 6))
-            fields[row["part"]][int(row["node_index"])] = [
-                row[key] for key in ("x", "y", "z", "ux", "uy", "uz")
-            ]
+            fields.setdefault(row["part"], []).append(
+                [row[key] for key in ("node_index", "x", "y", "z", "ux", "uy", "uz")]
+            )
 
     plotter = pv.Plotter(off_screen=screenshot is not None)
     plotter.enable_parallel_projection()
-    for name, field in fields.items():
-        cells = {
-            CELL_TYPES[kind]: block.elems.numpy()
-            for kind, block in assembly.parts[name].elements.items()
-        }
+    for name, rows in fields.items():
+        # The CSV and the working element blocks include generated midside nodes.
+        data = np.asarray(rows, dtype=float)
+        field = np.empty((len(rows), 6))
+        field[data[:, 0].astype(int)] = data[:, 1:]
+        part = assembly.get_part(name)
+        blocks = {}
+        for key in part.definition.elements:
+            element = part.get_element(key)
+            kind = CELL_TYPES[type(element).__name__]
+            blocks.setdefault(kind, []).append(element.definition.elems.numpy())
+        cells = {kind: np.concatenate(group) for kind, group in blocks.items()}
         displacement = field[:, 3:]
         mesh = pv.UnstructuredGrid(cells, field[:, :3] + displacement)
         mesh["Displacement"] = np.linalg.norm(displacement, axis=1)

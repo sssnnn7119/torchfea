@@ -13,8 +13,8 @@ def solve_element(models: Path, output: Path, device: str, element: str) -> list
     name = f"element_{element.lower()}"
     part = fe.FeaInp.from_inp(models / f"{name}.inp").to_part("Part-1")
     z = part.parameters.nodes[:, 2]
-    part.add_node_set("bottom", (z.abs() < 0.1).nonzero().flatten())
-    part.add_node_set("top", ((z - 100).abs() < 0.1).nonzero().flatten())
+    part.add_node_set((z.abs() < 0.1).nonzero().flatten(), "bottom")
+    part.add_node_set(((z - 100).abs() < 0.1).nonzero().flatten(), "top")
 
     assembly = fe.AssemblyDefinition()
     assembly.add_part(part, "Part-1")

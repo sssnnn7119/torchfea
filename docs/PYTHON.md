@@ -23,6 +23,23 @@ python -m pip install --no-build-isolation -e .
 
 修改 Python 源码后，可编辑安装会直接使用新源码。修改 C++ 后需重新构建动态库并重启 Python 进程。安装时可用 `TORCHFEA_BUILD_DIRECTORY` 指定专用的 CMake 缓存目录。绑定使用 PyTorch 的内部 `torch._C._aoti` 张量接口，请保持编译和运行环境的 PyTorch 版本及 ABI 匹配。
 
+## 从 CAD 创建悬臂梁
+
+[悬臂梁示例](../example/python/cantilever_beam.py) 从 `torchfea_cad.CADHistory` 创建矩形梁，一个建模历史生成一个 `PartDefinition`，零件名称在调用 `assembly.add_part(part, "beam")` 时指定。已将 `torchfea_cad` 放在相邻目录时，可以从 TorchFEA 仓库根目录运行以下命令。
+
+```sh
+python -m pip install -e ../torchfea_cad
+python example/python/cantilever_beam.py
+```
+
+模型采用 mm、N、MPa。梁沿 X 轴延伸 100 mm，截面为 10 × 10 mm，弹性模量为 210000 MPa，泊松比为 0.3。调用 `cad.mesh(order=2)` 后，将材料赋给原始 C3D4 单元块。构建时内核将单元升阶为 C3D10，并补齐两端节点集中的中点。左端固定，右端截面刚性耦合到中心参考点，在参考点沿负 Z 方向施加 100 N 的力。
+
+默认使用 CPU。终端输出参考点的 Z 向位移，预期约为 `-0.19 mm`。CAD 历史、模型、静力结果、节点位移和日志保存在 `build/example/output/cantilever_beam/`。安装 PyVista 后可运行以下命令查看位移云图。
+
+```sh
+python example/python/view_result.py build/example/output/cantilever_beam/cantilever.tfea
+```
+
 ## 从 INP 导入单个零件
 
 ```python
@@ -64,6 +81,8 @@ if result.converged and gc is not None:
 
 ## 直接建模
 
+注册具名对象的 `add_*` 方法先传实体，再传可选名称。省略名称时返回自动分配的名称，已有名称会被跳过。例如 `base = part.add_node_set([0, 1, 2])` 返回 `NodeSet_0`，可直接传给边界条件。显式指定名称时写作 `part.add_node_set([0, 1, 2], "base")`。
+
 这个单元模型只保留参考点绕 y 轴的转动自由度。节点索引、块内行号、面号和分量均从零开始。此处 `2` 表示 Abaqus 的 S3 面。
 
 ```python
@@ -77,8 +96,8 @@ material = fe.materials.NeoHookeanDefinition(fe.NeoHookeanParameters(mu=0.45, ka
 block = fe.elements.C3D4Definition([[0, 1, 2, 3]])
 block.add_material(material, "matrix")
 part.add_element(block, "solid")
-part.add_node_set("base", [0, 1, 2])
-part.add_node_set("tip", [3])
+part.add_node_set([0, 1, 2], "base")
+part.add_node_set([3], "tip")
 part.add_surface(fe.SurfaceDefinition([("solid", [0], 2)]), "face")
 
 assembly.add_part(part, "P")

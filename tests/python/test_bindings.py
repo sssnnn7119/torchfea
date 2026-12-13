@@ -18,8 +18,8 @@ def model(height=1.0, order=1):
     )
     mat = fe.materials.NeoHookeanDefinition(fe.NeoHookeanParameters(0.45, 2 / 0.444444))
     part.add_element(fe.elements.C3D4Definition([[0, 1, 2, 3]], mat), "solid")
-    part.add_node_set("base", [0, 1, 2])
-    part.add_node_set("tip", [3])
+    part.add_node_set([0, 1, 2], "base")
+    part.add_node_set([3], "tip")
     part.add_surface(fe.SurfaceDefinition([("solid", [0], 2)]), "face")
     d.add_part(part, "P")
     d.add_instance(fe.InstanceDefinition("P"), "ins")
@@ -60,6 +60,16 @@ def objectives(height):
 
 
 class Bindings(unittest.TestCase):
+    def test_node_set_names(self):
+        part = model().definition.parts["P"]
+        self.assertEqual(part.add_node_set([0], "NodeSet_0"), "NodeSet_0")
+        name = part.add_node_set([1, 2])
+        self.assertEqual(name, "NodeSet_1")
+        self.assertEqual(part.node_sets[name].tolist(), [1, 2])
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            part.add_node_set([3], name)
+        self.assertEqual(part.node_sets[name].tolist(), [1, 2])
+
     def test_import_named_part(self):
         source = model()
         deck = fe.FeaInp.from_controller(source)

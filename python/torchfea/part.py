@@ -41,9 +41,11 @@ class PartDefinition(ComponentDefinition):
         return self.elements[name]
 
     def add_node_set(
-        self, name: str, node_indices: Sequence[int] | torch.Tensor
-    ) -> None:
-        self.node_sets[name] = indices(node_indices).clone()
+        self, node_indices: Sequence[int] | torch.Tensor, name: str | None = None
+    ) -> str:
+        """Add zero-based node indices and return the explicit or generated NodeSet_N name."""
+        rows = indices(node_indices).clone()
+        return _add(self.node_sets, rows, name, torch.Tensor, prefix="NodeSet")
 
     def add_surface(self, surface: SurfaceDefinition, name: str | None = None) -> str:
         if name == "part_extern":

@@ -110,6 +110,27 @@ python example/python/view_result.py build/example/output/contact_test/contact.t
 python example/python/view_result.py build/example/output/element_test/element_c3d20.tfea build/c3d20.png
 ```
 
+## Python cantilever from CAD
+
+[cantilever_beam.py](example/python/cantilever_beam.py) builds a 100 × 10 × 10 mm
+steel beam with `torchfea_cad`, meshes it with Gmsh and promotes the mesh to C3D10.
+The left face is clamped. A reference point coupled to the right face carries a
+100 N load in the negative Z direction. The expected tip displacement is about
+−0.19 mm.
+
+With TorchFEA installed and the `torchfea_cad` checkout beside this repository, run
+
+```sh
+python -m pip install -e ../torchfea_cad
+python example/python/cantilever_beam.py
+python example/python/view_result.py build/example/output/cantilever_beam/cantilever.tfea
+```
+
+The last command requires PyVista. The example saves the CAD history, model,
+static result, displacement CSV and log in `build/example/output/cantilever_beam/`.
+Optional arguments select the output directory and device, for example
+`python example/python/cantilever_beam.py build/beam cuda`.
+
 ## C3D4 pressure and shape sensitivity example
 
 The [Python example](example/python/pressure_test.py), [C99 example](example/c/pressure_test.c) and [native C++ example](example/kernel/pressure_test.cpp) run the same
