@@ -199,6 +199,38 @@ energy = (density * weights).sum()
 
 `F` 和 `P` 均为零件局部坐标下的 `[element, q, 3, 3]` 张量。输入位移应覆盖升阶后的全部节点，并与运行时在同一设备。应变能密度和应力已包含同一单元上叠加的各材料贡献。`runtime.get_free_rgc_indices()[i]` 给出第 `i` 个 GC 对应的完整坐标索引，适合对照载荷 Jacobian 的行号。
 
+## 拓扑建模
+
+`torchfea.topology` 的类型也可以从 `torchfea` 直接导入。以下示例将一个 C3D8 块交给 `order=2` 的 Part，升阶为 C3D20 后有 27 个积分点。权重和惩罚系数接受标量、`[E,1]` 或 `[E,Q]`，按完整单元块的行顺序输入。插值公式由调用方指定。
+
+```python
+import torch
+import torchfea as fe
+
+rho = torch.linspace(0.4, 0.9, 27, dtype=torch.double).reshape(1, 27)
+matrix = fe.LinearElasticDefinition(fe.LinearElasticParameters(10.0, 0.3))
+block = fe.C3D8Definition([list(range(8))])
+ratio = fe.WeightedMaterialParameters(1e-4 + (1 - 1e-4) * rho.pow(3))
+penalty = fe.FSkewPenaltyParameters(0.2 * (1 - rho).square())
+block.add_material(fe.WeightedMaterialDefinition(matrix, ratio), "matrix")
+block.add_energy(fe.FSkewPenaltyDefinition(penalty), "void")
+```
+
+`block.get_energy("void")` 查询定义，`block.delete_energy("void")` 删除定义。单元可以只注册独立能量项。原材料的应力和能量密度只包含材料贡献，单元的总势能、力和刚度还包括独立能量项。灵敏度回调在新建的本体上重新施加设计变量。
+
+```python
+def apply_design(assembly, rho):
+    solid = assembly.get_part("cube").get_element("body")
+    solid.get_material("matrix").parameters = fe.WeightedMaterialParameters(
+        1e-4 + (1 - 1e-4) * rho.pow(3)
+    )
+    solid.get_energy("void").parameters = fe.FSkewPenaltyParameters(
+        0.2 * (1 - rho).square()
+    )
+```
+
+求解后，`solid.get_material("matrix").get_material()` 取得被包装的材料本体。`get_volume_fraction(rho)` 使用原始物理密度和选区的参考体积权重。运行时通过 `get_material("matrix").get_material_ratio()`、`get_energy("void").get_penalty_factor()` 和 `get_shape_hessians()` 查询有效权重、惩罚系数和物理坐标下的形函数二阶导数。详见[完整测试](../modules/topology/tests/test_topology_bindings.py)和[拓扑建模文档](TOPOLOGY.md)。
+
 ## 灵敏度
 
 以下代码接续直接建模示例。每个工况的状态包含工作运行时和对应的广义坐标。回调只在分析期间借用工作本体和运行时。请在回调中使用传入的对象，目标函数返回单个标量张量。

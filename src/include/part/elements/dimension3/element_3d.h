@@ -46,6 +46,28 @@ namespace torchfea
             return _add(this->m_energies_def, std::move(p_definition), std::move(p_name));
         }
 
+        /// Retains a polymorphic definition supplied through the C API.
+        /// @param[in] p_definition Immutable energy law.
+        /// @param[in] p_name Unique name in this block.
+        void add_energy(std::shared_ptr<const ElementEnergyDefinition> p_definition, const std::string &p_name)
+        {
+            TORCH_CHECK(p_definition && !p_name.empty(), "Expected a named energy definition.");
+            TORCH_CHECK(this->m_energies_def.emplace(p_name, std::move(p_definition)).second,
+                        "Duplicate energy definition: ", p_name);
+        }
+
+        /// Removes a named energy from subsequent model builds.
+        /// @param[in] p_name Name assigned by add_energy.
+        /// @return Whether an energy was removed.
+        bool delete_energy(const std::string &p_name) { return this->m_energies_def.erase(p_name) != 0; }
+
+        /// @param[in] p_name Name assigned by add_energy.
+        /// @return Immutable energy definition retained by the block.
+        const ElementEnergyDefinition &get_energy(const std::string &p_name) const
+        {
+            return *this->m_energies_def.at(p_name);
+        }
+
         /// @return Named energy terms independent of material regions.
         const auto &get_energies() const noexcept { return this->m_energies_def; }
 
@@ -393,12 +415,14 @@ namespace torchfea
         static SolidQuadrature make_rule(std::span<const double> p_shape, std::span<const double> p_hessians,
                                          int64_t p_node_count, std::span<const double> p_weights);
 
-    private:
-        /// Monomial exponents shared by the first and second derivative tables.
-        static constexpr std::array<std::array<int, 3>, 20> m_powers{
+        /// Shared monomial exponents. The last three terms complete the C3D20 serendipity basis.
+        static constexpr std::array<std::array<int, 3>, 23> m_powers{
             {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {1, 1, 0}, {0, 1, 1}, {1, 0, 1},
              {2, 0, 0}, {0, 2, 0}, {0, 0, 2}, {2, 1, 0}, {1, 2, 0}, {0, 2, 1}, {0, 1, 2},
-             {1, 0, 2}, {2, 0, 1}, {1, 1, 1}, {3, 0, 0}, {0, 3, 0}, {0, 0, 3}}};
+             {1, 0, 2}, {2, 0, 1}, {1, 1, 1}, {3, 0, 0}, {0, 3, 0}, {0, 0, 3},
+             {2, 1, 1}, {1, 2, 1}, {1, 1, 2}}};
+
+    private:
         std::map<std::string, std::shared_ptr<ElementEnergy>> m_energies; ///< Independent energy terms.
         std::map<std::string, std::shared_ptr<MaterialsBase>> m_materials; ///< Constitutive model owned by this element block.
         std::unordered_map<torch::Device, std::shared_ptr<Element3DRuntime>> m_runtimes; ///< Snapshots by device.

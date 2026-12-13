@@ -83,6 +83,12 @@ torchfea_status solve_model(const char *p_path, const char *p_step,
 3. 创建 AssemblyDefinition，按名称设置 Part、Instance、ReferencePoint、Couple、两种边界和所需的载荷定义。设置 Part 时保存当前快照，后续修改源 PartDefinition 后需重新设置。其余只读子定义通过共享指针保留。
 4. 用 `torchfea_create_FEAController` 创建控制器，再添加工况。编辑已有模型时，先对控制器借出的定义调用 `AssemblyDefinition_clone`，可用 `AssemblyDefinition_get_part` 取得可编辑的 Part 副本。新控制器不继承旧控制器的工况树。
 
+## 拓扑建模
+
+`torchfea_create_WeightedMaterialDefinition` 接收已有材料定义及最终权重，返回普通材料定义句柄，可沿用 `torchfea_function_ElementDefinition_add_material` 的分区方式。原材料、外层材料和独立能量定义各自持有引用，调用方应分别释放所拥有的句柄。
+
+用 `torchfea_create_FSkewPenaltyDefinition` 创建惩罚定义，在单元块加入 Part 之前调用 `torchfea_function_Element3DDefinition_add_energy`。查询得到的能量定义用 `torchfea_destroy_ElementEnergyDefinition` 释放。本体和运行时的 `get_energy` 返回借用视图。局部位移形状为 `[E,A,3]`，单独计算能量项的切线返回 `[E,A,A,3,3]`，各轴依次为单元、行节点、列节点、行分量和列分量。示例见 [C99 测试](../modules/topology/tests/test_topology_capi.c)。
+
 ## 面拓扑与三角网格
 
 以下省略 `torchfea_function_` 前缀。`Element3D_get_surface_count` 和 `Element3D_get_surface_nodes` 按零起始面号读取单元局部节点。可用 `Part_get_surface` 查询自动生成的 `part_extern` 或普通命名曲面。`Surface_get_definition` 返回分组定义。`Surface_get_triangle_mesh` 返回 CPU 上的零件节点索引，`SurfaceRuntime_get_triangle_mesh` 返回运行设备上的同一连接表。两者都是 int64 张量，形状为 `[三角形数, 3]`。升阶后用 `PartRuntime_get_nodes` 配套读取完整坐标。
@@ -103,7 +109,7 @@ torchfea_status solve_model(const char *p_path, const char *p_step,
 
 `FEAController_solve` 每次从定义树重新构建本体。需要对已修改的工作参数直接求解时，先调用 `FEAController_build_assembly`，通过 Assembly 获取 Part、Instance、ReferencePoint 或材料并设置参数，随后调用 `StaticImplicitSolver_solve`。只需要装配时可直接调用 `Assembly_build_runtimes` 和 `AssemblyRuntime_apply`。查询未构建的 Runtime 会返回错误。
 
-`AssemblyRuntime_get_free_rgc_indices` 返回 GC 各行对应的 RGC 索引。`Element3D_get_gaussian_points` 在构建运行时之前按当前参数查询零件局部高斯点。运行时通过 `Element3DRuntime_get_gaussian_points`、`get_shape_functions`、`get_weights` 读取积分信息。`Element3DRuntime_get_deformation_gradient`、`get_first_piola_stress` 和 `get_strain_energy_density` 接收同设备上的零件局部节点位移。返回的张量句柄由调用方释放。
+`AssemblyRuntime_get_free_rgc_indices` 返回 GC 各行对应的 RGC 索引。`Element3D_get_gaussian_points` 在构建运行时之前按当前参数查询零件局部高斯点。运行时通过 `Element3DRuntime_get_gaussian_points`、`get_shape_functions`、`get_shape_hessians`、`get_weights` 读取积分信息。`Element3DRuntime_get_deformation_gradient`、`get_first_piola_stress` 和 `get_strain_energy_density` 接收同设备上的零件局部节点位移。返回的张量句柄由调用方释放。
 
 `AssemblyRuntime_assemble_gc_system` 和 `AssemblyRuntime_assemble_rgc_system` 都接收 GC。前者返回独立坐标下的残量与切线，后者返回完整坐标下的力与切线。`System_get_indices` 返回形状为 `[2,nnz]` 的 int64 索引，`System_get_values` 返回 `[nnz]` 系数。二者可交给 `SparseSolver_from_coo`，随后可调用 `factorize` 和 `solve`。需要把索引复制到调用侧时使用 `Tensor_copy_indices_to_cpu`。
 

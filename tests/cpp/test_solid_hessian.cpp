@@ -1,6 +1,7 @@
 #include "assembly_fixture.h"
 #include "part/elements/dimension3/c3d8.h"
 #include "part/elements/dimension3/c3d10.h"
+#include "part/elements/dimension3/c3d20.h"
 #include "part/elements/materials/linear_elastic.h"
 
 #include <torch/csrc/autograd/autograd.h>
@@ -85,6 +86,24 @@ int main()
     hex[2][0] = 1.2;
     check<torchfea::C3D8Definition>(hex, torch::full({3}, -1. / std::numbers::sqrt3, signs.options()),
                                     [&](const auto &p_x) { return (1. + p_x * signs).prod(1) / 8.; });
+
+    // Check a curved edge using the closed-form serendipity functions independently
+    // of the polynomial table used to generate values and both derivative orders.
+    const auto mids = torch::tensor({{0., -1., -1.}, {1., 0., -1.}, {0., 1., -1.}, {-1., 0., -1.},
+                                     {0., -1., 1.}, {1., 0., 1.}, {0., 1., 1.}, {-1., 0., 1.},
+                                     {-1., -1., 0.}, {1., -1., 0.}, {1., 1., 0.}, {-1., 1., 0.}},
+                                    torch::kDouble);
+    const auto curved = torch::cat({signs, mids});
+    curved[8][2] = -1.1;
+    curved[17][0] = 1.05;
+    check<torchfea::C3D20Definition>(
+        curved, torch::full({3}, -std::sqrt(.6), signs.options()),
+        [&](const auto &p_x)
+        {
+            const auto corner = (1. + signs * p_x).prod(1) * ((signs * p_x).sum(1) - 2.) / 8.;
+            const auto edge = torch::where(mids.eq(0.), 1. - p_x.square(), 1. + mids * p_x).prod(1) / 4.;
+            return torch::cat({corner, edge});
+        });
 
     const auto tet = torch::tensor({{0., 0., 0.},
                                     {1., 0., 0.},

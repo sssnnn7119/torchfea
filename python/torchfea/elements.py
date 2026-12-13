@@ -8,7 +8,15 @@ from collections.abc import Sequence
 import torch
 
 from ._ffi import call, indices, names
-from .component import Component, ComponentDefinition, EmptyParameters, EnergyProvider
+from .component import (
+    Component,
+    ComponentDefinition,
+    ComponentParameters,
+    EmptyParameters,
+    EnergyProvider,
+    Runtime,
+    _add,
+)
 from .materials import (
     MaterialDefinition,
     MaterialsBase,
@@ -145,6 +153,10 @@ class ElementDefinition(ComponentDefinition):
             )
             region = call("ElementDefinition_get_material_indices", handle, name)
             block.add_material(material, name, region)
+        for name in names(handle, "Element3DDefinition_get_energy"):
+            energy = call("Element3DDefinition_get_energy", handle, name)
+            model = _energies[call("ElementEnergyDefinition_get_type", energy)]
+            block.add_energy(model.Definition._read(energy), name)
         return block
 
 
@@ -160,12 +172,68 @@ class Element3DParameters(ElementParameters):
     pass
 
 
-class Element3DDefinition(ElementDefinition):
+class ElementEnergyParameters(ComponentParameters):
     pass
+
+
+class ElementEnergyDefinition(ComponentDefinition):
+    pass
+
+
+class ElementEnergyRuntime(Runtime):
+    def get_potential_energy(self, u: torch.Tensor) -> torch.Tensor:
+        """Integrated contribution for local displacements [E,A,3]."""
+        return call("ElementEnergyRuntime_get_potential_energy", self._handle, u)
+
+    def get_force_and_tangent(
+        self, u: torch.Tensor, tangent: bool = True
+    ) -> tuple[torch.Tensor, torch.Tensor | None]:
+        """Local force [E,A,3] and optional tangent [E,A,A,3,3]."""
+        return call("ElementEnergyRuntime_get_force_and_tangent", self._handle, u, tangent)
+
+
+class ElementEnergy(Component):
+    _lookup = "get_energy"
+
+
+_energies: dict[str, type[ElementEnergy]] = {}
+
+
+class Element3DDefinition(ElementDefinition):
+    def __init__(self, elems, material: MaterialDefinition | None = None):
+        super().__init__(elems, material)
+        self.energies: dict[str, ElementEnergyDefinition] = {}
+
+    def add_energy(self, energy: ElementEnergyDefinition, name: str | None = None) -> str:
+        """Attach a block-wide contribution independent of material regions."""
+        return _add(self.energies, energy, name, ElementEnergyDefinition)
+
+    def get_energy(self, name: str) -> ElementEnergyDefinition:
+        return self.energies[name]
+
+    def delete_energy(self, name: str) -> None:
+        del self.energies[name]
+
+    def _native(self):
+        block = super()._native()
+        for name, energy in self.energies.items():
+            call("Element3DDefinition_add_energy", block, energy._native(), name)
+        return block
 
 
 class Element3DRuntime(BaseElementRuntime):
     _family = "Element3DRuntime"
+
+    @property
+    def energies(self) -> dict[str, ElementEnergyRuntime]:
+        return {name: self.get_energy(name) for name in self._definition.energies}
+
+    def get_energy(self, name: str) -> ElementEnergyRuntime:
+        energy = self._definition.get_energy(name)
+        model = _energies[type(energy).__name__.removesuffix("Definition")]
+        return model.Runtime(
+            call("Element3DRuntime_get_energy", self._handle, name), energy, self.device
+        )
 
     def get_jacobian(self) -> torch.Tensor:
         return call("Element3DRuntime_get_jacobian", self._handle)
@@ -183,6 +251,10 @@ class Element3DRuntime(BaseElementRuntime):
     def get_shape_functions(self) -> torch.Tensor:
         """Interpolation values [q,node]."""
         return call("Element3DRuntime_get_shape_functions", self._handle)
+
+    def get_shape_hessians(self) -> torch.Tensor:
+        """Physical shape function Hessians [element,q,node,3,3]."""
+        return call("Element3DRuntime_get_shape_hessians", self._handle)
 
     def get_deformation_gradient(self, displacement: torch.Tensor) -> torch.Tensor:
         """Deformation gradients [element,q,3,3]."""
@@ -221,6 +293,15 @@ class Element3DRuntime(BaseElementRuntime):
 
 
 class Element3D(BaseElement):
+    @property
+    def energies(self) -> dict[str, ElementEnergy]:
+        return {name: self.get_energy(name) for name in self._definition.energies}
+
+    def get_energy(self, name: str) -> ElementEnergy:
+        energy = self._definition.get_energy(name)
+        model = _energies[type(energy).__name__.removesuffix("Definition")]
+        return model(call("Element3D_get_energy", self._handle, name), energy, self, name)
+
     def get_surface_nodes(self) -> tuple[tuple[int, ...], ...]:
         """Local node indices for each face in Abaqus face order."""
         return tuple(

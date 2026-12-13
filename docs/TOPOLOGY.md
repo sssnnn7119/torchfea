@@ -40,7 +40,7 @@ block.add_energy(FSkewPenaltyDefinition(FSkewPenaltyParameters(gamma)), "void");
 
 ## 2. 文件与编译边界
 
-仓库内 C++ 程序链接 `torchfea_topology`。默认开启模组，命令行求解器和 C API 共享库都链接模组目标文件。没有增加拓扑专用 C API 导出、Python 绑定或独立的插件动态库。配置 `-DTORCHFEA_ENABLE_TOPOLOGY=OFF` 可独立编译内核，此时读取包含拓扑定义的文件会报告未注册的类型名。
+仓库内 C++ 程序链接 `torchfea_topology`。默认开启模组，命令行求解器和 C API 共享库都链接模组目标文件。Python 通过同一个动态库调用拓扑接口。配置 `-DTORCHFEA_ENABLE_TOPOLOGY=OFF` 可独立编译内核，此时读取包含拓扑定义的文件会报告未注册的类型名，C API 中保留的拓扑入口会返回未启用模组的错误。
 
 ### 保存和恢复
 
@@ -126,6 +126,8 @@ Element3D
 `SolidQuadrature` 增加 `m_natural_hessians`，存放每种积分规则共用的只读数据 `[Q,A,3,3]`。`make_shape_hessians` 在编译期求出六个独立分量并对称填充，`make_rule` 将结果保存在共享 CPU 积分表，`get_shape_hessians()` 按需转换到计算设备。
 
 未启用惩罚的普通分析只共享自然坐标静态表，不分配逐单元 Hessian 或额外 GPU 缓存。调用者需要时，使用当前参考网格和设备计算物理导数。`FSkewPenaltyRuntime` 在初始化时缓存本次构建的结果。
+
+C3D20 在编译期用八个角点的三线性函数和十二条边的二次函数生成系数。每个角点减去与它相邻的三个边中点函数各一半。形函数、一阶导数和二阶导数使用同一组系数，包含 $\xi^2\eta\zeta$、$\xi\eta^2\zeta$、$\xi\eta\zeta^2$ 三项。无约束规则立方体的形函数矩阵秩为 20，线弹性刚度矩阵秩为 54。
 
 ### 6.2 非仿射几何的坐标变换
 
@@ -218,7 +220,7 @@ const auto gradient = controller.get_sensitivity_analyzer().get_sensitivity(
 
 ```sh
 cmake --build build/native --config Release --parallel 4
-ctest --test-dir build/native -C Release --output-on-failure -R '^(solid_elements|solid_hessian|weighted_material|fskew|topology_sensitivity|topology_cli)$'
+ctest --test-dir build/native -C Release --output-on-failure -R '^(solid_elements|solid_hessian|weighted_material|fskew|topology_sensitivity|topology_capi|topology_python|topology_cli)$'
 ```
 
 | 序号 | 测试范围 | 通过条件 |
@@ -229,6 +231,7 @@ ctest --test-dir build/native -C Release --output-on-failure -R '^(solid_element
 | 4 | [`test_fskew.cpp`](../modules/topology/tests/test_fskew.cpp) | 无材料时可叠加多个能量项。C3D4 贡献为零。对非仿射位移验证 C3D10 等单元有非零贡献。仿射位移惩罚为零。对照能量的一、二阶自动微分及方向差分，检查切线对称、重复节点归并和实例旋转 |
 | 5 | [`test_topology_sensitivity.cpp`](../modules/topology/tests/test_topology_sensitivity.cpp) 与 `topology_test.cpp` | 材料、惩罚分别和联合启用，比较收敛结果的伴随梯度与重新求解的中心差分。覆盖多根工况、同一 Part 多实例、重复重建、CPU 和可用的 CUDA 设备 |
 | 6 | `topology_sensitivity` 与 `topology_cli` | 同时保存逐点权重、原材料和空单元惩罚，比较恢复前后两个工况的广义坐标，再用独立命令行程序读取模型并求解 |
+| 7 | [C API](../modules/topology/tests/test_topology_capi.c) 和 [Python](../modules/topology/tests/test_topology_bindings.py) | 验证子定义及借用视图的生命周期、独立能量、从 C3D8 升阶至 C3D20 的拓扑模型存档和设计梯度 |
 
 对端到端梯度，选取内部设计点与单位方向 $d$，比较 $\nabla J\cdot d$ 和 $[J(x+hd)-J(x-hd)]/(2h)$。两侧各自重建并收敛至相同目标载荷，扫描多个步长，避免把求解误差、接触状态切换或裁剪拐点误判为导数错误。
 

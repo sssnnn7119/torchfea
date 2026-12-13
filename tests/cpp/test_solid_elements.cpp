@@ -121,6 +121,25 @@ namespace
         TORCH_CHECK(hessians.sum(2).abs().max().template item<double>() < 1e-12);
         TORCH_CHECK(torch::einsum("ai,eqajk->eqijk", {X, hessians}).abs().max().template item<double>() < 1e-12);
         TORCH_CHECK((hessians.abs().max().template item<double>() == 0.) == (X.size(0) == 4));
+        if constexpr (std::is_same_v<T, torchfea::C3D20>)
+        {
+            const auto shape = runtime->get_shape_functions();
+            TORCH_CHECK(torch::linalg_matrix_rank(shape).template item<int64_t>() == 20);
+            const auto points = runtime->get_gaussian_points()[0];
+            for (int axis = 0; axis < 3; ++axis)
+            {
+                // Reproduce x^2*y*z and its cyclic permutations on the reference cube.
+                const auto values = X.prod(1) * X.select(1, axis);
+                const auto expected = points.prod(1) * points.select(1, axis);
+                TORCH_CHECK(torch::allclose(shape.matmul(values), expected, 1.e-12, 1.e-12));
+                const auto second = hessians[0].select(2, axis).select(2, axis).matmul(values);
+                TORCH_CHECK(torch::allclose(second, 2. * points.select(1, (axis + 1) % 3) *
+                                                       points.select(1, (axis + 2) % 3), 1.e-12, 1.e-12));
+            }
+            const auto response = runtime->get_force_and_tangent(torch::zeros({60}, X.options()));
+            const auto stiffness = torch::sparse_coo_tensor(response.m_indices, response.m_values, {60, 60}).to_dense();
+            TORCH_CHECK(torch::linalg_matrix_rank(stiffness).template item<int64_t>() == 54);
+        }
         auto jacobian = element->get_runtime().get_jacobian();
         jacobian.zero_();
         TORCH_CHECK(

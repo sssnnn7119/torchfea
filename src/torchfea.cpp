@@ -31,6 +31,11 @@
 #include "part/elements/materials/yeoh.h"
 #include "solver/sparse_solver.h"
 
+#ifdef TORCHFEA_ENABLE_TOPOLOGY
+#include "topology/fskew_penalty.h"
+#include "topology/weighted_material.h"
+#endif
+
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
@@ -81,6 +86,11 @@ struct torchfea_handle_static_result
 struct torchfea_handle_material_definition
 {
     std::shared_ptr<const torchfea::MaterialDefinition> m_value;
+};
+
+struct torchfea_handle_element_energy_definition
+{
+    std::shared_ptr<const torchfea::ElementEnergyDefinition> m_value;
 };
 
 struct torchfea_handle_element_definition
@@ -223,6 +233,33 @@ namespace
             *p_out = p_action();
         });
     }
+
+    torchfea::ElementDefinition &editable_block(torchfea_handle_element_definition *p_element)
+    {
+        auto &handle = required(p_element);
+        require(handle.m_value.use_count() == 1, "Cannot mutate a shared block.");
+        const auto block = handle.m_editable.lock();
+        require(bool(block), "Cannot mutate a borrowed block definition.");
+        return *block;
+    }
+
+#ifndef TORCHFEA_ENABLE_TOPOLOGY
+    // Keep the C ABI loadable in builds that omit the optional module.
+    torchfea_status topology_disabled()
+    {
+        return fail(TORCHFEA_RUNTIME_ERROR, "TorchFEA was built without topology support.");
+    }
+
+    template <class T>
+    torchfea_status topology_disabled(T **p_out)
+    {
+        if (p_out)
+        {
+            *p_out = nullptr;
+        }
+        return topology_disabled();
+    }
+#endif
 
     // Borrowed handles are opaque round trips of native addresses. They never own the target.
     template <class T, class Handle>
@@ -765,6 +802,375 @@ extern "C"
         delete p_handle;
     }
 
+    torchfea_status torchfea_function_Element3DDefinition_add_energy(
+        torchfea_handle_element_definition *p_element,
+        const torchfea_handle_element_energy_definition *p_energy,
+        const char *p_name)
+    {
+        return invoke_api([&]
+        {
+            auto &block = dynamic_cast<torchfea::Element3DDefinition &>(editable_block(p_element));
+            block.add_energy(required(p_energy).m_value, name(p_name));
+        });
+    }
+
+    torchfea_status torchfea_function_Element3DDefinition_delete_energy(
+        torchfea_handle_element_definition *p_element,
+        const char *p_name)
+    {
+        return invoke_api([&]
+        {
+            auto &block = dynamic_cast<torchfea::Element3DDefinition &>(editable_block(p_element));
+            if (!block.delete_energy(name(p_name)))
+            {
+                throw std::out_of_range("Unknown element energy.");
+            }
+        });
+    }
+
+    torchfea_status torchfea_function_Element3DDefinition_get_energy_count(
+        const torchfea_handle_element_definition *p_element,
+        size_t *p_out_count)
+    {
+        return output(p_out_count, [&]
+        {
+            const auto &block = dynamic_cast<const torchfea::Element3DDefinition &>(*required(p_element).m_value);
+            return block.get_energies().size();
+        });
+    }
+
+    torchfea_status torchfea_function_Element3DDefinition_get_energy_name(
+        const torchfea_handle_element_definition *p_element,
+        size_t p_index,
+        const char **p_out_name)
+    {
+        return output(p_out_name, [&]
+        {
+            const auto &block = dynamic_cast<const torchfea::Element3DDefinition &>(*required(p_element).m_value);
+            return entry_name(block.get_energies(), p_index);
+        });
+    }
+
+    torchfea_status torchfea_function_Element3DDefinition_get_energy(
+        const torchfea_handle_element_definition *p_element,
+        const char *p_name,
+        torchfea_handle_element_energy_definition **p_out_energy)
+    {
+        return output(p_out_energy, [&]
+        {
+            const auto &block = dynamic_cast<const torchfea::Element3DDefinition &>(*required(p_element).m_value);
+            return new torchfea_handle_element_energy_definition{block.get_energies().at(name(p_name))};
+        });
+    }
+
+    torchfea_status torchfea_function_ElementEnergyDefinition_get_type(
+        const torchfea_handle_element_energy_definition *p_definition,
+        const char **p_out_type)
+    {
+#ifdef TORCHFEA_ENABLE_TOPOLOGY
+        return output(p_out_type, [&]
+        {
+            if (dynamic_cast<const torchfea::topology::FSkewPenaltyDefinition *>(required(p_definition).m_value.get()))
+            {
+                return "FSkewPenalty";
+            }
+            throw std::invalid_argument("Unknown element energy type.");
+        });
+#else
+        return topology_disabled(p_out_type);
+#endif
+    }
+
+    void torchfea_destroy_ElementEnergyDefinition(
+        torchfea_handle_element_energy_definition *p_handle)
+    {
+        delete p_handle;
+    }
+
+    torchfea_status torchfea_function_Element3D_get_energy(
+        torchfea_handle_element_3d *p_element,
+        const char *p_name,
+        torchfea_handle_element_energy **p_out_view)
+    {
+        return output(p_out_view, [&]
+        {
+            return reinterpret_cast<torchfea_handle_element_energy *>(
+                &borrow<torchfea::Element3D>(p_element).get_energy(name(p_name)));
+        });
+    }
+
+    torchfea_status torchfea_function_Element3DRuntime_get_energy(
+        const torchfea_handle_element_runtime *p_runtime,
+        const char *p_name,
+        const torchfea_handle_element_energy_runtime **p_out_view)
+    {
+        return output(p_out_view, [&]
+        {
+            return reinterpret_cast<const torchfea_handle_element_energy_runtime *>(
+                &borrow<const torchfea::Element3DRuntime>(p_runtime).get_energy(name(p_name)));
+        });
+    }
+
+    torchfea_status torchfea_function_ElementEnergyRuntime_get_potential_energy(
+        const torchfea_handle_element_energy_runtime *p_runtime,
+        const torchfea_handle_tensor *p_u,
+        torchfea_handle_tensor **p_out_value)
+    {
+        return output(p_out_value, [&]
+        {
+            return owned(borrow<const torchfea::ElementEnergyRuntime>(p_runtime).get_potential_energy(tensor(p_u)));
+        });
+    }
+
+    torchfea_status torchfea_function_ElementEnergyRuntime_get_force_and_tangent(
+        const torchfea_handle_element_energy_runtime *p_runtime,
+        const torchfea_handle_tensor *p_u,
+        int32_t p_tangent,
+        torchfea_handle_tensor **p_out_force,
+        torchfea_handle_tensor **p_out_tangent)
+    {
+        return invoke_api([&]
+        {
+            required(p_out_force) = nullptr;
+            required(p_out_tangent) = nullptr;
+            require(p_out_force != p_out_tangent, "Expected separate force and tangent slots.");
+            auto [force, tangent] = borrow<const torchfea::ElementEnergyRuntime>(p_runtime)
+                                        .get_force_and_tangent(tensor(p_u), p_tangent != 0);
+            auto local = std::unique_ptr<torchfea_handle_tensor>(owned(std::move(force)));
+            if (p_tangent)
+            {
+                *p_out_tangent = owned(std::move(tangent));
+            }
+            *p_out_force = local.release();
+        });
+    }
+
+    torchfea_status torchfea_create_WeightedMaterialDefinition(
+        const torchfea_handle_material_definition *p_material,
+        const torchfea_handle_tensor *p_material_ratio,
+        torchfea_handle_material_definition **p_out_material)
+    {
+#ifdef TORCHFEA_ENABLE_TOPOLOGY
+        return output(p_out_material, [&]
+        {
+            return new torchfea_handle_material_definition{
+                std::make_shared<torchfea::topology::WeightedMaterialDefinition>(
+                    required(p_material).m_value, torchfea::topology::WeightedMaterialParameters(tensor(p_material_ratio)))};
+        });
+#else
+        return topology_disabled(p_out_material);
+#endif
+    }
+
+    torchfea_status torchfea_function_WeightedMaterialDefinition_get_material(
+        const torchfea_handle_material_definition *p_definition,
+        torchfea_handle_material_definition **p_out_material)
+    {
+#ifdef TORCHFEA_ENABLE_TOPOLOGY
+        return output(p_out_material, [&]
+        {
+            const auto &definition = dynamic_cast<const torchfea::topology::WeightedMaterialDefinition &>(
+                *required(p_definition).m_value);
+            return new torchfea_handle_material_definition{definition.m_material_def};
+        });
+#else
+        return topology_disabled(p_out_material);
+#endif
+    }
+
+    torchfea_status torchfea_function_WeightedMaterial_get_material(
+        torchfea_handle_materials_base *p_material,
+        torchfea_handle_materials_base **p_out_view)
+    {
+#ifdef TORCHFEA_ENABLE_TOPOLOGY
+        return output(p_out_view, [&]
+        {
+            auto &material = dynamic_cast<torchfea::topology::WeightedMaterial &>(
+                borrow<torchfea::MaterialsBase>(p_material));
+            return reinterpret_cast<torchfea_handle_materials_base *>(&material.get_material());
+        });
+#else
+        return topology_disabled(p_out_view);
+#endif
+    }
+
+    torchfea_status torchfea_function_WeightedMaterialRuntime_get_material(
+        const torchfea_handle_material_runtime *p_runtime,
+        const torchfea_handle_material_runtime **p_out_view)
+    {
+#ifdef TORCHFEA_ENABLE_TOPOLOGY
+        return output(p_out_view, [&]
+        {
+            const auto &material = dynamic_cast<const torchfea::topology::WeightedMaterialRuntime &>(
+                borrow<const torchfea::MaterialsBaseRuntime>(p_runtime));
+            return reinterpret_cast<const torchfea_handle_material_runtime *>(&material.get_material());
+        });
+#else
+        return topology_disabled(p_out_view);
+#endif
+    }
+
+    torchfea_status torchfea_function_WeightedMaterial_get_volume_fraction(
+        const torchfea_handle_materials_base *p_material,
+        const torchfea_handle_tensor *p_density,
+        const char *p_device,
+        torchfea_handle_tensor **p_out_value)
+    {
+#ifdef TORCHFEA_ENABLE_TOPOLOGY
+        return output(p_out_value, [&]
+        {
+            const auto &material = dynamic_cast<const torchfea::topology::WeightedMaterial &>(
+                borrow<const torchfea::MaterialsBase>(p_material));
+            return owned(material.get_volume_fraction(tensor(p_density),
+                p_device ? torch::Device(name(p_device)) : torch::Device(torch::kCPU)));
+        });
+#else
+        return topology_disabled(p_out_value);
+#endif
+    }
+
+    torchfea_status torchfea_create_FSkewPenaltyDefinition(
+        const torchfea_handle_tensor *p_penalty_factor,
+        torchfea_handle_element_energy_definition **p_out_energy)
+    {
+#ifdef TORCHFEA_ENABLE_TOPOLOGY
+        return output(p_out_energy, [&]
+        {
+            return new torchfea_handle_element_energy_definition{
+                std::make_shared<torchfea::topology::FSkewPenaltyDefinition>(
+                    torchfea::topology::FSkewPenaltyParameters(tensor(p_penalty_factor)))};
+        });
+#else
+        return topology_disabled(p_out_energy);
+#endif
+    }
+
+    torchfea_status torchfea_function_WeightedMaterialDefinition_get_material_ratio(
+        const torchfea_handle_material_definition *p_definition,
+        torchfea_handle_tensor **p_out_value)
+    {
+#ifdef TORCHFEA_ENABLE_TOPOLOGY
+        return output(p_out_value, [&]
+        {
+            const auto &record = dynamic_cast<const torchfea::topology::WeightedMaterialDefinition &>(
+                *required(p_definition).m_value);
+            return owned(record.m_parameters.m_material_ratio.clone());
+        });
+#else
+        return topology_disabled(p_out_value);
+#endif
+    }
+
+    torchfea_status torchfea_function_WeightedMaterial_get_material_ratio(
+        const torchfea_handle_materials_base *p_material,
+        torchfea_handle_tensor **p_out_value)
+    {
+#ifdef TORCHFEA_ENABLE_TOPOLOGY
+        return output(p_out_value, [&]
+        {
+            const auto &record = dynamic_cast<const torchfea::topology::WeightedMaterial &>(
+                borrow<const torchfea::MaterialsBase>(p_material));
+            return owned(record.get_parameters().m_material_ratio);
+        });
+#else
+        return topology_disabled(p_out_value);
+#endif
+    }
+
+    torchfea_status torchfea_function_WeightedMaterialRuntime_get_material_ratio(
+        const torchfea_handle_material_runtime *p_runtime,
+        torchfea_handle_tensor **p_out_value)
+    {
+#ifdef TORCHFEA_ENABLE_TOPOLOGY
+        return output(p_out_value, [&]
+        {
+            const auto &record = dynamic_cast<const torchfea::topology::WeightedMaterialRuntime &>(
+                borrow<const torchfea::MaterialsBaseRuntime>(p_runtime));
+            return owned(record.get_material_ratio());
+        });
+#else
+        return topology_disabled(p_out_value);
+#endif
+    }
+
+    torchfea_status torchfea_function_WeightedMaterial_set_parameters(
+        torchfea_handle_materials_base *p_material,
+        const torchfea_handle_tensor *p_material_ratio)
+    {
+#ifdef TORCHFEA_ENABLE_TOPOLOGY
+        return invoke_api([&]
+        {
+            dynamic_cast<torchfea::topology::WeightedMaterial &>(borrow<torchfea::MaterialsBase>(p_material))
+                .set_parameters(torchfea::topology::WeightedMaterialParameters(tensor(p_material_ratio)));
+        });
+#else
+        return topology_disabled();
+#endif
+    }
+
+    torchfea_status torchfea_function_FSkewPenaltyDefinition_get_penalty_factor(
+        const torchfea_handle_element_energy_definition *p_definition,
+        torchfea_handle_tensor **p_out_value)
+    {
+#ifdef TORCHFEA_ENABLE_TOPOLOGY
+        return output(p_out_value, [&]
+        {
+            const auto &record = dynamic_cast<const torchfea::topology::FSkewPenaltyDefinition &>(
+                *required(p_definition).m_value);
+            return owned(record.m_parameters.m_penalty_factor.clone());
+        });
+#else
+        return topology_disabled(p_out_value);
+#endif
+    }
+
+    torchfea_status torchfea_function_FSkewPenalty_get_penalty_factor(
+        const torchfea_handle_element_energy *p_energy,
+        torchfea_handle_tensor **p_out_value)
+    {
+#ifdef TORCHFEA_ENABLE_TOPOLOGY
+        return output(p_out_value, [&]
+        {
+            const auto &record = dynamic_cast<const torchfea::topology::FSkewPenalty &>(
+                borrow<const torchfea::ElementEnergy>(p_energy));
+            return owned(record.get_parameters().m_penalty_factor);
+        });
+#else
+        return topology_disabled(p_out_value);
+#endif
+    }
+
+    torchfea_status torchfea_function_FSkewPenaltyRuntime_get_penalty_factor(
+        const torchfea_handle_element_energy_runtime *p_runtime,
+        torchfea_handle_tensor **p_out_value)
+    {
+#ifdef TORCHFEA_ENABLE_TOPOLOGY
+        return output(p_out_value, [&]
+        {
+            const auto &record = dynamic_cast<const torchfea::topology::FSkewPenaltyRuntime &>(
+                borrow<const torchfea::ElementEnergyRuntime>(p_runtime));
+            return owned(record.get_penalty_factor());
+        });
+#else
+        return topology_disabled(p_out_value);
+#endif
+    }
+
+    torchfea_status torchfea_function_FSkewPenalty_set_parameters(
+        torchfea_handle_element_energy *p_energy,
+        const torchfea_handle_tensor *p_penalty_factor)
+    {
+#ifdef TORCHFEA_ENABLE_TOPOLOGY
+        return invoke_api([&]
+        {
+            dynamic_cast<torchfea::topology::FSkewPenalty &>(borrow<torchfea::ElementEnergy>(p_energy))
+                .set_parameters(torchfea::topology::FSkewPenaltyParameters(tensor(p_penalty_factor)));
+        });
+#else
+        return topology_disabled();
+#endif
+    }
+
     // Materials and solid elements
 
     torchfea_status torchfea_create_LinearElasticDefinition(
@@ -888,6 +1294,12 @@ extern "C"
         return output(p_out_type, [&]
         {
             const auto *definition = required(p_definition).m_value.get();
+#ifdef TORCHFEA_ENABLE_TOPOLOGY
+            if (dynamic_cast<const torchfea::topology::WeightedMaterialDefinition *>(definition))
+            {
+                return "WeightedMaterial";
+            }
+#endif
             if (dynamic_cast<const torchfea::NeoHookeanDefinition *>(definition))
             {
                 return "NeoHookean";
@@ -1508,13 +1920,10 @@ extern "C"
     {
         return invoke_api([&]
         {
-            auto &handle = required(p_element);
-            require(handle.m_value.use_count() == 1, "Cannot mutate a shared block.");
-            const auto block = handle.m_editable.lock();
-            require(bool(block), "Cannot mutate a borrowed block definition.");
             require(p_restricted || !p_count, "Unexpected rows for a full-block material.");
-            block->add_material(required(p_material).m_value, name(p_name),
-                                p_restricted ? std::optional{indices(p_rows, p_count)} : std::nullopt);
+            editable_block(p_element).add_material(
+                required(p_material).m_value, name(p_name),
+                p_restricted ? std::optional{indices(p_rows, p_count)} : std::nullopt);
         });
     }
 
@@ -4798,6 +5207,16 @@ extern "C"
         return output(p_out_value, [&]
         {
             return owned(borrow<const torchfea::Element3DRuntime>(p_runtime).get_gaussian_points());
+        });
+    }
+
+    torchfea_status torchfea_function_Element3DRuntime_get_shape_hessians(
+        const torchfea_handle_element_runtime *p_runtime,
+        torchfea_handle_tensor **p_out_value)
+    {
+        return output(p_out_value, [&]
+        {
+            return owned(borrow<const torchfea::Element3DRuntime>(p_runtime).get_shape_hessians());
         });
     }
 

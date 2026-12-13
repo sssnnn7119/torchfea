@@ -58,9 +58,9 @@ class PartDefinition(ComponentDefinition):
     def _native(self):
         part = call("create_PartDefinition", self.parameters.nodes, self.order)
         for name, block in self.elements.items():
-            if not block.materials:
+            if not block.materials and not block.energies:
                 raise ValueError(
-                    f"Element block {name!r} has no material. Call add_material() before building."
+                    f"Element block {name!r} has no material or independent energy."
                 )
             call("PartDefinition_set_element", part, name, block._native())
         for name, values in self.node_sets.items():

@@ -97,6 +97,9 @@ namespace torchfea::topology
     public:
         using Model = WeightedMaterial; ///< Owner of this calculation.
 
+        /// @return Wrapped constitutive runtime on the same device.
+        const MaterialsBaseRuntime &get_material() const { return *this->m_material_runtime; }
+
         /// @return Independent constitutive multipliers [material row,q].
         torch::Tensor get_material_ratio() const;
 

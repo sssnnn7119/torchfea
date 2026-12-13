@@ -21,9 +21,12 @@ class MaterialParameters(ComponentParameters):
 
 
 class MaterialDefinition(ComponentDefinition):
-    @staticmethod
-    def _read(handle):
-        name = call("MaterialDefinition_get_type", handle)
+    @classmethod
+    def _read(cls, handle):
+        if cls is MaterialDefinition:
+            name = call("MaterialDefinition_get_type", handle)
+            return _materials[name].Definition._read(handle)
+        name = cls.__name__.removesuffix("Definition")
         model = _materials[name]
         parameters = model.Parameters(
             *(call(name + "Definition_get_" + f, handle) for f in model._fields)
@@ -66,7 +69,10 @@ class MaterialsBase(Component):
         )
 
     def get_runtime(self, device: Device = "cpu") -> MaterialsBaseRuntime:
-        return self._parent.get_runtime(device).get_material(self._name)
+        parent = self._parent.get_runtime(device)
+        if self._name is None:
+            return parent.get_material()
+        return parent.get_material(self._name)
 
 
 @dataclass

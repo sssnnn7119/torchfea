@@ -76,6 +76,9 @@ namespace torchfea::topology
     public:
         using Model = FSkewPenalty; ///< Working model preparing this snapshot.
 
+        /// @return Nonnegative coefficients [element,q] before multiplication by quadrature weights.
+        torch::Tensor get_penalty_factor() const { return this->m_penalty_factor.clone(); }
+
         /// @param[in] p_u Block-local displacements [element,node,3].
         /// @return Integrated skew-gradient penalty.
         torch::Tensor get_potential_energy(const torch::Tensor &p_u) const override;
@@ -87,7 +90,7 @@ namespace torchfea::topology
                                                                       bool p_tangent = true) const override;
 
     private:
-        torch::Tensor m_penalty_factor;  ///< Independent input until geometry initialization.
+        torch::Tensor m_penalty_factor;  ///< Input expanded over the integration points during initialization.
         torch::Tensor m_weighted_factor; ///< Product of reference weights and penalty coefficients.
         torch::Tensor m_hessians;        ///< Physical shape Hessians [e,q,a,i,j].
 

@@ -66,7 +66,7 @@ namespace torchfea::topology
         TORCH_CHECK((torch::isfinite(factor) & (factor >= 0.)).all().item<bool>(),
                     "FSkew penalty must be finite and nonnegative.");
         this->m_weighted_factor = factor * weights;
-        this->m_penalty_factor = torch::Tensor{};
+        this->m_penalty_factor = factor.expand_as(weights);
         this->m_hessians = solid->get_shape_hessians();
     }
 

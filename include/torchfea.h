@@ -52,6 +52,9 @@ typedef struct torchfea_handle_static_sensitivity_analyzer torchfea_handle_stati
 typedef struct torchfea_handle_static_sensitivity_state torchfea_handle_static_sensitivity_state;
 
 typedef struct torchfea_handle_material_definition torchfea_handle_material_definition;
+typedef struct torchfea_handle_element_energy_definition torchfea_handle_element_energy_definition;
+typedef struct torchfea_handle_element_energy torchfea_handle_element_energy;
+typedef struct torchfea_handle_element_energy_runtime torchfea_handle_element_energy_runtime;
 typedef struct torchfea_handle_element_definition torchfea_handle_element_definition;
 typedef struct torchfea_handle_part_definition torchfea_handle_part_definition;
 typedef struct torchfea_handle_instance_definition torchfea_handle_instance_definition;
@@ -426,6 +429,231 @@ TORCHFEA_API torchfea_status torchfea_function_FeaInp_from_controller_with_optio
 /// Releases an owned FeaInp handle.
 /// @param[in] p_handle Owned handle or NULL. Invalid after return.
 TORCHFEA_API void torchfea_destroy_FeaInp(torchfea_handle_fea_inp *p_handle);
+
+/* Independent solid energies and pointwise topology inputs.
+ * Topology-specific functions report TORCHFEA_RUNTIME_ERROR when the module is disabled.
+ * Model and runtime views are borrowed from their direct parent. */
+
+/// Attach a named material-independent energy.
+/// @param[in] p_element Unique editable solid block.
+/// @param[in] p_energy Energy retained by the block.
+/// @param[in] p_name Nonempty energy name within the block.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_Element3DDefinition_add_energy(
+    torchfea_handle_element_definition *p_element,
+    const torchfea_handle_element_energy_definition *p_energy,
+    const char *p_name);
+
+/// Remove a named energy from an editable block.
+/// @param[in] p_element Unique editable solid block.
+/// @param[in] p_name Nonempty energy name within the block.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_Element3DDefinition_delete_energy(
+    torchfea_handle_element_definition *p_element,
+    const char *p_name);
+
+/// Read the energy count of a solid block.
+/// @param[in] p_element Solid block definition.
+/// @param[out] p_out_count Number of energy terms.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_Element3DDefinition_get_energy_count(
+    const torchfea_handle_element_definition *p_element,
+    size_t *p_out_count);
+
+/// Read the energy name of a solid block.
+/// @param[in] p_element Solid block definition.
+/// @param[in] p_index Zero-based index in name order.
+/// @param[out] p_out_name Borrowed name, valid until mutation or destruction.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_Element3DDefinition_get_energy_name(
+    const torchfea_handle_element_definition *p_element,
+    size_t p_index,
+    const char **p_out_name);
+
+/// Read the energy definition of a solid block.
+/// @param[in] p_element Solid block definition.
+/// @param[in] p_name Nonempty energy name within the block.
+/// @param[out] p_out_energy Owned energy definition.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_Element3DDefinition_get_energy(
+    const torchfea_handle_element_definition *p_element,
+    const char *p_name,
+    torchfea_handle_element_energy_definition **p_out_energy);
+
+/// Identify the concrete energy law.
+/// @param[in] p_definition Immutable energy definition.
+/// @param[out] p_out_type Borrowed class name.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_ElementEnergyDefinition_get_type(
+    const torchfea_handle_element_energy_definition *p_definition,
+    const char **p_out_type);
+
+/// Release one owned energy definition.
+/// @param[in] p_handle Owned definition or NULL.
+TORCHFEA_API void torchfea_destroy_ElementEnergyDefinition(
+    torchfea_handle_element_energy_definition *p_handle);
+
+/// Borrow a working energy from a solid.
+/// @param[in] p_element Working solid.
+/// @param[in] p_name Nonempty energy name within the block.
+/// @param[out] p_out_view Borrowed energy model.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_Element3D_get_energy(
+    torchfea_handle_element_3d *p_element,
+    const char *p_name,
+    torchfea_handle_element_energy **p_out_view);
+
+/// Borrow a prepared energy from a solid snapshot.
+/// @param[in] p_runtime Solid snapshot.
+/// @param[in] p_name Nonempty energy name within the block.
+/// @param[out] p_out_view Borrowed energy runtime.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_Element3DRuntime_get_energy(
+    const torchfea_handle_element_runtime *p_runtime,
+    const char *p_name,
+    const torchfea_handle_element_energy_runtime **p_out_view);
+
+/// Evaluate a single integrated energy contribution.
+/// @param[in] p_runtime Prepared penalty term.
+/// @param[in] p_u Block-local displacements [element,node,3].
+/// @param[out] p_out_value Owned tensor on success.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_ElementEnergyRuntime_get_potential_energy(
+    const torchfea_handle_element_energy_runtime *p_runtime,
+    const torchfea_handle_tensor *p_u,
+    torchfea_handle_tensor **p_out_value);
+
+/// Evaluate local force and optional stiffness before assembly.
+/// @param[in] p_runtime Prepared penalty term.
+/// @param[in] p_u Block-local displacements [element,node,3].
+/// @param[in] p_tangent Nonzero to compute the tangent.
+/// @param[out] p_out_force Owned [E,A,3] force.
+/// @param[out] p_out_tangent Owned [E,A,A,3,3] tangent or NULL if disabled.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_ElementEnergyRuntime_get_force_and_tangent(
+    const torchfea_handle_element_energy_runtime *p_runtime,
+    const torchfea_handle_tensor *p_u,
+    int32_t p_tangent,
+    torchfea_handle_tensor **p_out_force,
+    torchfea_handle_tensor **p_out_tangent);
+
+/// Wrap a material with a final integration point multiplier.
+/// @param[in] p_material Constitutive law retained by the wrapper.
+/// @param[in] p_material_ratio Final multipliers in [0,1], scalar, [E,1] or [E,Q].
+/// @param[out] p_out_material Owned material definition.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_create_WeightedMaterialDefinition(
+    const torchfea_handle_material_definition *p_material,
+    const torchfea_handle_tensor *p_material_ratio,
+    torchfea_handle_material_definition **p_out_material);
+
+/// Read the wrapped material definition.
+/// @param[in] p_definition Weighted material definition.
+/// @param[out] p_out_material Owned material definition.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_WeightedMaterialDefinition_get_material(
+    const torchfea_handle_material_definition *p_definition,
+    torchfea_handle_material_definition **p_out_material);
+
+/// Borrow the wrapped working material.
+/// @param[in] p_material Working weighted material.
+/// @param[out] p_out_view Borrowed wrapped material.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_WeightedMaterial_get_material(
+    torchfea_handle_materials_base *p_material,
+    torchfea_handle_materials_base **p_out_view);
+
+/// Borrow the wrapped constitutive runtime.
+/// @param[in] p_runtime Prepared weighted material.
+/// @param[out] p_out_view Borrowed wrapped runtime.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_WeightedMaterialRuntime_get_material(
+    const torchfea_handle_material_runtime *p_runtime,
+    const torchfea_handle_material_runtime **p_out_view);
+
+/// Integrate physical density over the selected material region.
+/// @param[in] p_material Weighted material model.
+/// @param[in] p_density Physical density in full block order.
+/// @param[in] p_device Prepared device name, NULL for CPU.
+/// @param[out] p_out_value Owned tensor on success.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_WeightedMaterial_get_volume_fraction(
+    const torchfea_handle_materials_base *p_material,
+    const torchfea_handle_tensor *p_density,
+    const char *p_device,
+    torchfea_handle_tensor **p_out_value);
+
+/// Define skew-gradient stabilization.
+/// @param[in] p_penalty_factor Nonnegative coefficients, scalar, [E,1] or [E,Q].
+/// @param[out] p_out_energy Owned energy definition.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_create_FSkewPenaltyDefinition(
+    const torchfea_handle_tensor *p_penalty_factor,
+    torchfea_handle_element_energy_definition **p_out_energy);
+
+/// Read material ratio from WeightedMaterialDefinition.
+/// @param[in] p_definition Weighted material definition.
+/// @param[out] p_out_value Owned tensor on success.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_WeightedMaterialDefinition_get_material_ratio(
+    const torchfea_handle_material_definition *p_definition,
+    torchfea_handle_tensor **p_out_value);
+
+/// Read material ratio from WeightedMaterial.
+/// @param[in] p_material Weighted material model.
+/// @param[out] p_out_value Owned tensor on success.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_WeightedMaterial_get_material_ratio(
+    const torchfea_handle_materials_base *p_material,
+    torchfea_handle_tensor **p_out_value);
+
+/// Read material ratio from WeightedMaterialRuntime.
+/// @param[in] p_runtime Prepared weighted material.
+/// @param[out] p_out_value Owned tensor on success.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_WeightedMaterialRuntime_get_material_ratio(
+    const torchfea_handle_material_runtime *p_runtime,
+    torchfea_handle_tensor **p_out_value);
+
+/// Replace working inputs before rebuilding runtimes.
+/// @param[in] p_material Weighted material model.
+/// @param[in] p_material_ratio Final multipliers in [0,1], scalar, [E,1] or [E,Q].
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_WeightedMaterial_set_parameters(
+    torchfea_handle_materials_base *p_material,
+    const torchfea_handle_tensor *p_material_ratio);
+
+/// Read penalty factor from FSkewPenaltyDefinition.
+/// @param[in] p_definition Immutable energy definition.
+/// @param[out] p_out_value Owned tensor on success.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_FSkewPenaltyDefinition_get_penalty_factor(
+    const torchfea_handle_element_energy_definition *p_definition,
+    torchfea_handle_tensor **p_out_value);
+
+/// Read penalty factor from FSkewPenalty.
+/// @param[in] p_energy Working penalty model.
+/// @param[out] p_out_value Owned tensor on success.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_FSkewPenalty_get_penalty_factor(
+    const torchfea_handle_element_energy *p_energy,
+    torchfea_handle_tensor **p_out_value);
+
+/// Read penalty factor from FSkewPenaltyRuntime.
+/// @param[in] p_runtime Prepared penalty term.
+/// @param[out] p_out_value Owned tensor on success.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_FSkewPenaltyRuntime_get_penalty_factor(
+    const torchfea_handle_element_energy_runtime *p_runtime,
+    torchfea_handle_tensor **p_out_value);
+
+/// Replace working inputs before rebuilding runtimes.
+/// @param[in] p_energy Working penalty model.
+/// @param[in] p_penalty_factor Nonnegative coefficients, scalar, [E,1] or [E,Q].
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_FSkewPenalty_set_parameters(
+    torchfea_handle_element_energy *p_energy,
+    const torchfea_handle_tensor *p_penalty_factor);
 
 /* Materials and solid elements */
 
@@ -3711,6 +3939,14 @@ TORCHFEA_API torchfea_status torchfea_function_Element3DRuntime_get_gaussian_poi
 /// @param[out] p_out_value Owned tensor, NULL on failure.
 /// @return TORCHFEA_OK on success, otherwise an error status.
 TORCHFEA_API torchfea_status torchfea_function_Element3DRuntime_get_shape_functions(
+    const torchfea_handle_element_runtime *p_runtime,
+    torchfea_handle_tensor **p_out_value);
+
+/// Physical second derivatives of the shape functions [element,q,node,3,3].
+/// @param[in] p_runtime Borrowed solid runtime.
+/// @param[out] p_out_value Owned tensor, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_Element3DRuntime_get_shape_hessians(
     const torchfea_handle_element_runtime *p_runtime,
     torchfea_handle_tensor **p_out_value);
 

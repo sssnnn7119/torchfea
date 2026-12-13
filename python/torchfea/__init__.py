@@ -198,3 +198,16 @@ from .surface import Surface as Surface
 from .surface import SurfaceDefinition as SurfaceDefinition
 from .surface import SurfaceParameters as SurfaceParameters
 from .surface import SurfaceRuntime as SurfaceRuntime
+from . import topology as topology
+from .elements import ElementEnergy as ElementEnergy
+from .elements import ElementEnergyDefinition as ElementEnergyDefinition
+from .elements import ElementEnergyParameters as ElementEnergyParameters
+from .elements import ElementEnergyRuntime as ElementEnergyRuntime
+from .topology import WeightedMaterial as WeightedMaterial
+from .topology import WeightedMaterialDefinition as WeightedMaterialDefinition
+from .topology import WeightedMaterialParameters as WeightedMaterialParameters
+from .topology import WeightedMaterialRuntime as WeightedMaterialRuntime
+from .topology import FSkewPenalty as FSkewPenalty
+from .topology import FSkewPenaltyDefinition as FSkewPenaltyDefinition
+from .topology import FSkewPenaltyParameters as FSkewPenaltyParameters
+from .topology import FSkewPenaltyRuntime as FSkewPenaltyRuntime
