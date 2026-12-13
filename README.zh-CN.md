@@ -89,11 +89,11 @@ part = fe.FeaInp.from_inp("example/models/surface_c3d8.inp").to_part("Part-2")
 assembly = fe.AssemblyDefinition()
 assembly.add_part(part, "plate")
 assembly.add_instance(fe.InstanceDefinition("plate"), "plate-1")
-assembly.add_boundary(fe.BoundaryConditionDefinition("plate-1", "fix"))
-assembly.add_load(fe.PressureDefinition("plate-1", "surfacepressure"), "pressure")
+assembly.add_boundary(fe.boundarys.BoundaryConditionDefinition("plate-1", "fix"))
+assembly.add_load(fe.loads.PressureDefinition("plate-1", "surfacepressure"), "pressure")
 
 controller = fe.FEAController(assembly)
-step = fe.WorkCondition("bend", {"pressure": fe.PressureParameters(0.0005)})
+step = fe.WorkCondition("bend", {"pressure": fe.loads.PressureParameters(0.0005)})
 controller.solver.add_step(step)
 result = controller.solve()[0]
 print(result.converged, result.factor, result.backend)
@@ -248,7 +248,7 @@ python example/python/pressure_test.py example/models/pressure_c3d4.inp build/pr
 | 文件 | 内容与读取方式 |
 | --- | --- |
 | `.tfea` | 模型定义、初始参数、求解选项与工况树。用 `fe.load_model(path, devices="cpu")` 读取 |
-| `.tres` | 单个工况的载荷、已接受的广义坐标和收敛状态。用 `fe.StaticResult.load(path)` 读取 |
+| `.tres` | 单个工况的载荷、已接受的广义坐标和收敛状态。用 `fe.solver.StaticResult.load(path)` 读取 |
 | `*_displacements.csv` | 节点参考坐标和三向位移，供 [view_result.py](example/python/view_result.py) 使用 |
 | `pressure_sensitivity.csv` | 第一条路径终点的参考点绕 Y 轴转角对各节点坐标的梯度 |
 | `.log` | 迭代残差、载荷步和求解耗时，多线程时还记录工况、线程和设备 |
@@ -267,7 +267,7 @@ python example/python/pressure_test.py example/models/pressure_c3d4.inp build/pr
 | --- | --- |
 | 找错 PyTorch 或找不到 LibTorch | 核对 CMake 的 `Using PyTorch from` 输出。用 `-DPython3_EXECUTABLE=...` 或 `-DTorch_DIR=.../share/cmake/Torch` 指定来源 |
 | Python 找不到共享库或缺少符号 | 用 `python -c "import torchfea; print(torchfea.__file__)"` 核对包路径。检查 `TORCHFEA_LIBRARY` 是否指向同一份源码生成的共享库 |
-| x86 上使用了 SparseLU | 运行 `python -c "import torchfea as fe; print(fe.SparseSolver.pardiso_diagnostic())"`。原生程序可在启动前将 `PYPARDISO_MKL_RT` 设为 MKL 运行库的绝对路径 |
+| x86 上使用了 SparseLU | 运行 `python -c "import torchfea as fe; print(fe.solver.SparseSolver.pardiso_diagnostic())"`。原生程序可在启动前将 `PYPARDISO_MKL_RT` 设为 MKL 运行库的绝对路径 |
 | Windows 调试版链接失败 | 使用 Release 版 PyTorch 时选 `RelWithDebInfo` 或 `Release`。Debug 配置需要匹配的 Debug LibTorch |
 | VS Code 更换 Python 后仍链接旧环境 | 运行 `Python: Select Interpreter`，然后运行 `CMake: Delete Cache and Reconfigure`，再构建目标 |
 

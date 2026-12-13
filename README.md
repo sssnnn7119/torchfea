@@ -89,11 +89,11 @@ part = fe.FeaInp.from_inp("example/models/surface_c3d8.inp").to_part("Part-2")
 assembly = fe.AssemblyDefinition()
 assembly.add_part(part, "plate")
 assembly.add_instance(fe.InstanceDefinition("plate"), "plate-1")
-assembly.add_boundary(fe.BoundaryConditionDefinition("plate-1", "fix"))
-assembly.add_load(fe.PressureDefinition("plate-1", "surfacepressure"), "pressure")
+assembly.add_boundary(fe.boundarys.BoundaryConditionDefinition("plate-1", "fix"))
+assembly.add_load(fe.loads.PressureDefinition("plate-1", "surfacepressure"), "pressure")
 
 controller = fe.FEAController(assembly)
-step = fe.WorkCondition("bend", {"pressure": fe.PressureParameters(0.0005)})
+step = fe.WorkCondition("bend", {"pressure": fe.loads.PressureParameters(0.0005)})
 controller.solver.add_step(step)
 result = controller.solve()[0]
 print(result.converged, result.factor, result.backend)
@@ -248,7 +248,7 @@ Examples write to `build/example/output/<example_name>/` by default. You can spe
 | File | Contents and usage |
 | --- | --- |
 | `.tfea` | Model definitions, initial parameters, solver options, and the load step tree. Read with `fe.load_model(path, devices="cpu")` |
-| `.tres` | Loads, accepted generalized coordinates, and convergence status for one step. Read with `fe.StaticResult.load(path)` |
+| `.tres` | Loads, accepted generalized coordinates, and convergence status for one step. Read with `fe.solver.StaticResult.load(path)` |
 | `*_displacements.csv` | Reference coordinates and all three displacement components at each node, used by [view_result.py](example/python/view_result.py) |
 | `pressure_sensitivity.csv` | Gradient of the reference point’s Y-axis rotation with respect to nodal coordinates at the end of the first loading path |
 | `.log` | Iteration residuals, load increments, and timings. Multi-worker runs also record the step, worker, and device |
@@ -267,7 +267,7 @@ TorchFEA saves models and results separately. Archives omit autograd graphs, run
 | --- | --- |
 | CMake selects the wrong PyTorch installation or cannot find LibTorch | Check the `Using PyTorch from` message. Set `-DPython3_EXECUTABLE=...` or `-DTorch_DIR=.../share/cmake/Torch` to select an installation |
 | Python reports a missing shared library or undefined symbol | Check the package path with `python -c "import torchfea; print(torchfea.__file__)"`. If you set `TORCHFEA_LIBRARY`, make sure it points to a library built from the same source revision |
-| The solver uses SparseLU on x86 | Run `python -c "import torchfea as fe; print(fe.SparseSolver.pardiso_diagnostic())"`. For native applications, set `PYPARDISO_MKL_RT` to the absolute path of the MKL runtime library before launch |
+| The solver uses SparseLU on x86 | Run `python -c "import torchfea as fe; print(fe.solver.SparseSolver.pardiso_diagnostic())"`. For native applications, set `PYPARDISO_MKL_RT` to the absolute path of the MKL runtime library before launch |
 | A Windows Debug build fails to link | Use `RelWithDebInfo` or `Release` with a Release build of PyTorch. Debug requires a matching Debug LibTorch SDK |
 | VS Code still links to the previous Python environment | Run `Python: Select Interpreter`, then `CMake: Delete Cache and Reconfigure`, and rebuild the target |
 

@@ -25,17 +25,20 @@ def main(
     placement = fe.InstanceParameters(translation=[40, 0, 0])
     assembly.add_instance(fe.InstanceDefinition("Part-2", placement), "Part-2")
     assembly.add_boundary(
-        fe.BoundaryConditionDefinition("final_model", "surface_0_Bottom"), "base"
+        fe.boundarys.BoundaryConditionDefinition("final_model", "surface_0_Bottom"),
+        "base",
     )
     assembly.add_boundary(
-        fe.BoundaryConditionDefinition("Part-2", "fix"), "fixed_block"
+        fe.boundarys.BoundaryConditionDefinition("Part-2", "fix"), "fixed_block"
     )
-    assembly.add_load(fe.PressureDefinition("Part-2", "surfacepressure"), "pressure")
+    assembly.add_load(
+        fe.loads.PressureDefinition("Part-2", "surfacepressure"), "pressure"
+    )
 
-    options = fe.StaticOptions(tolerance=1e-3, worker_devices=[device])
+    options = fe.solver.StaticOptions(tolerance=1e-3, worker_devices=[device])
     controller = fe.FEAController(assembly, options)
     controller.solver.add_step(
-        fe.WorkCondition("surface", {"pressure": fe.PressureParameters(0.0005)})
+        fe.WorkCondition("surface", {"pressure": fe.loads.PressureParameters(0.0005)})
     )
     controller.save_model(output / "surface.tfea")
     controller.solve()

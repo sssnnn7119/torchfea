@@ -38,10 +38,10 @@ class StubTest(unittest.TestCase):
                 self.assertIsNotNone(signatures[name].returns)
 
     def test_public_modules(self):
-        for file in PACKAGE.glob("*.py"):
+        for file in PACKAGE.rglob("*.py"):
             if file.name.startswith("_"):
                 continue
-            with self.subTest(module=file.stem):
+            with self.subTest(module=file.relative_to(PACKAGE)):
                 src, stub = parse(file), parse(file.with_suffix(".pyi"))
                 self.check_functions(src, stub)
                 classes = {c.name: c for c in stub.body if isinstance(c, ast.ClassDef)}

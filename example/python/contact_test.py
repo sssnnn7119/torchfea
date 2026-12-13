@@ -26,30 +26,35 @@ def main(
     assembly.add_instance(fe.InstanceDefinition("Part-2", placement), "Part-2")
 
     assembly.add_boundary(
-        fe.BoundaryConditionDefinition("final_model", "surface_0_Bottom"), "base"
+        fe.boundarys.BoundaryConditionDefinition("final_model", "surface_0_Bottom"),
+        "base",
     )
     assembly.add_boundary(
-        fe.BoundaryConditionDefinition("Part-2", "fix"), "fixed_block"
+        fe.boundarys.BoundaryConditionDefinition("Part-2", "fix"), "fixed_block"
     )
     assembly.add_reference_point(
         fe.ReferencePointDefinition(fe.ReferencePointParameters([0, 0, 80])), "RP1"
     )
     assembly.add_constraint(
-        fe.CoupleDefinition("final_model", "surface_0_Head", "RP1"), "head"
+        fe.constraints.CoupleDefinition("final_model", "surface_0_Head", "RP1"), "head"
     )
-    assembly.add_load(fe.PressureDefinition("final_model", "surface_1_All"), "pressure")
     assembly.add_load(
-        fe.ContactDefinition("final_model", "Part-2", "surface_0_All", "surfaceblock"),
+        fe.loads.PressureDefinition("final_model", "surface_1_All"), "pressure"
+    )
+    assembly.add_load(
+        fe.loads.ContactDefinition(
+            "final_model", "Part-2", "surface_0_All", "surfaceblock"
+        ),
         "contact",
     )
 
-    options = fe.StaticOptions(tolerance=1e-3, worker_devices=[device])
+    options = fe.solver.StaticOptions(tolerance=1e-3, worker_devices=[device])
     controller = fe.FEAController(assembly, options)
     step = fe.WorkCondition(
         "contact",
         {
-            "pressure": fe.PressureParameters(0.02),
-            "contact": fe.ContactParameters(1e-5, 40, -0.4, -0.85, 1.5, 0.9),
+            "pressure": fe.loads.PressureParameters(0.02),
+            "contact": fe.loads.ContactParameters(1e-5, 40, -0.4, -0.85, 1.5, 0.9),
         },
     )
     controller.solver.add_step(step)

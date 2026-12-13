@@ -26,7 +26,9 @@ def main(
 
     # TorchFEA promotes the CAD mesh from C3D4 to C3D10 when building the part.
     part = cad.mesh(order=2)
-    steel = fe.LinearElasticDefinition(fe.LinearElasticParameters(E=210000.0, nu=0.3))
+    steel = fe.materials.LinearElasticDefinition(
+        fe.materials.LinearElasticParameters(E=210000.0, nu=0.3)
+    )
     part.get_element("C3D4").add_material(steel, "steel")
     x = part.parameters.nodes[:, 0]
     part.add_node_set((x.abs() < 1e-8).nonzero().flatten(), "root")
@@ -35,18 +37,22 @@ def main(
     assembly = fe.AssemblyDefinition()
     assembly.add_part(part, "beam")
     assembly.add_instance(fe.InstanceDefinition("beam"), "beam")
-    assembly.add_boundary(fe.BoundaryConditionDefinition("beam", "root"), "clamp")
+    assembly.add_boundary(
+        fe.boundarys.BoundaryConditionDefinition("beam", "root"), "clamp"
+    )
 
     # Transfer the end force through a rigid coupling to the entire tip face.
     assembly.add_reference_point(
         fe.ReferencePointDefinition(fe.ReferencePointParameters([length, 0, 0])), "RP"
     )
-    assembly.add_constraint(fe.CoupleDefinition("beam", "tip", "RP"), "coupling")
-    assembly.add_load(fe.ConcentrateForceDefinition("RP"), "tip_force")
+    assembly.add_constraint(
+        fe.constraints.CoupleDefinition("beam", "tip", "RP"), "coupling"
+    )
+    assembly.add_load(fe.loads.ConcentrateForceDefinition("RP"), "tip_force")
 
-    options = fe.StaticOptions(worker_devices=[device])
+    options = fe.solver.StaticOptions(worker_devices=[device])
     controller = fe.FEAController(assembly, options)
-    force = fe.ConcentrateForceParameters([0, 0, -100.0])
+    force = fe.loads.ConcentrateForceParameters([0, 0, -100.0])
     controller.solver.add_step(fe.WorkCondition("cantilever", {"tip_force": force}))
     controller.save_model(output / "cantilever.tfea")
     controller.solve()

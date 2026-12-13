@@ -19,16 +19,20 @@ def solve_element(models: Path, output: Path, device: str, element: str) -> list
     assembly = fe.AssemblyDefinition()
     assembly.add_part(part, "Part-1")
     assembly.add_instance(fe.InstanceDefinition("Part-1"), "Part-1")
-    assembly.add_boundary(fe.BoundaryConditionDefinition("Part-1", "bottom"), "base")
+    assembly.add_boundary(
+        fe.boundarys.BoundaryConditionDefinition("Part-1", "bottom"), "base"
+    )
     assembly.add_reference_point(
         fe.ReferencePointDefinition(fe.ReferencePointParameters([0, 0, 100])), "RP1"
     )
-    assembly.add_constraint(fe.CoupleDefinition("Part-1", "top", "RP1"), "head")
-    assembly.add_load(fe.BodyForceDefinition("Part-1", element), "body_force")
+    assembly.add_constraint(
+        fe.constraints.CoupleDefinition("Part-1", "top", "RP1"), "head"
+    )
+    assembly.add_load(fe.loads.BodyForceDefinition("Part-1", element), "body_force")
 
-    options = fe.StaticOptions(tolerance=1e-6, worker_devices=[device])
+    options = fe.solver.StaticOptions(tolerance=1e-6, worker_devices=[device])
     controller = fe.FEAController(assembly, options)
-    force = fe.BodyForceParameters([9.8e-6, 0, 0])
+    force = fe.loads.BodyForceParameters([9.8e-6, 0, 0])
     controller.solver.add_step(fe.WorkCondition(name, {"body_force": force}))
     controller.save_model(output / f"{name}.tfea")
     controller.solve()

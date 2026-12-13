@@ -22,25 +22,32 @@ def main(
     assembly.add_part(part, "final_model")
     assembly.add_instance(fe.InstanceDefinition("final_model"), "final_model")
     assembly.add_boundary(
-        fe.BoundaryConditionDefinition("final_model", "surface_0_Bottom"), "base"
+        fe.boundarys.BoundaryConditionDefinition("final_model", "surface_0_Bottom"),
+        "base",
     )
     assembly.add_reference_point(
         fe.ReferencePointDefinition(fe.ReferencePointParameters([0, 0, 70])), "RP1"
     )
     assembly.add_constraint(
-        fe.CoupleDefinition("final_model", "surface_0_Head", "RP1"), "head"
+        fe.constraints.CoupleDefinition("final_model", "surface_0_Head", "RP1"), "head"
     )
-    assembly.add_load(fe.PressureDefinition("final_model", "surface_1_All"), "pressure")
+    assembly.add_load(
+        fe.loads.PressureDefinition("final_model", "surface_1_All"), "pressure"
+    )
 
-    parameters: dict[str, fe.LoadParameters] = {"pressure": fe.PressureParameters(0.06)}
+    parameters: dict[str, fe.loads.LoadParameters] = {
+        "pressure": fe.loads.PressureParameters(0.06)
+    }
     for i in range(4):
         name = f"self_contact_{i}"
         assembly.add_load(
-            fe.ContactSelfDefinition("final_model", f"surface_{i}_All"), name
+            fe.loads.ContactSelfDefinition("final_model", f"surface_{i}_All"), name
         )
-        parameters[name] = fe.ContactSelfParameters(1e-5, 40, -0.8, -0.85, 1.5, 0.9)
+        parameters[name] = fe.loads.ContactSelfParameters(
+            1e-5, 40, -0.8, -0.85, 1.5, 0.9
+        )
 
-    options = fe.StaticOptions(tolerance=1e-3, worker_devices=[device])
+    options = fe.solver.StaticOptions(tolerance=1e-3, worker_devices=[device])
     controller = fe.FEAController(assembly, options)
     controller.solver.add_step(fe.WorkCondition("self_contact", parameters))
     controller.save_model(output / "self_contact.tfea")

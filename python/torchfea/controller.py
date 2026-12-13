@@ -16,8 +16,8 @@ from .solver import (
     StaticOptions,
     StaticResult,
     StaticSensitivityAnalyzer,
-    _devices,
 )
+from .solver.static.solver import _devices
 
 
 class FEAController:

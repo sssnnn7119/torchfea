@@ -2,6 +2,35 @@
 
 `import torchfea as fe` 提供建模、静力求解和灵敏度分析。求解由 [C API](CAPI.md) 调用 C++ 内核完成。Python 使用 `ctypes`，张量通过 ATen 句柄传递，保留 PyTorch 计算图。包内的 `.pyi` 和 `py.typed` 为编辑器提供补全。
 
+## 模块层级
+
+载荷、材料、单元等组件按类别直接放在 `torchfea` 下。使用时可以从分组选择类型，也可以从具体模块导入。
+
+```python
+import torchfea as fe
+from torchfea.loads.pressure import PressureDefinition
+from torchfea.materials import LinearElasticDefinition, LinearElasticParameters
+
+steel = LinearElasticDefinition(LinearElasticParameters(E=210000.0, nu=0.3))
+block = fe.elements.C3D4Definition([[0, 1, 2, 3]], steel)
+load = PressureDefinition("beam", "top")
+step = fe.WorkCondition("bend", {"pressure": fe.loads.PressureParameters(0.04)})
+```
+
+| 分组 | 常用入口 | 具体模块 |
+| --- | --- | --- |
+| 装配 | `fe.assembly.InstanceDefinition` | `torchfea.assembly.instance` |
+| 载荷 | `fe.loads.PressureDefinition` | `torchfea.loads.pressure` |
+| 材料 | `fe.materials.LinearElasticDefinition` | `torchfea.materials.linear_elastic` |
+| 单元 | `fe.elements.C3D20Definition` | `torchfea.elements.dimension3.c3d20` |
+| 约束 | `fe.constraints.CoupleDefinition` | `torchfea.constraints.couple` |
+| 边界条件 | `fe.boundarys.BoundaryConditionDefinition` | `torchfea.boundarys.boundary_condition` |
+| 静力求解 | `fe.solver.StaticImplicitSolver` | `torchfea.solver.static.solver` |
+| 灵敏度 | `fe.solver.StaticSensitivityAnalyzer` | `torchfea.solver.static.sensitivity_analyzer` |
+| 拓扑建模 | `fe.topology.WeightedMaterialDefinition` | `torchfea.topology.weighted_material` |
+
+每种组件的定义、参数、运行时和本体放在同一个模块。例如 `torchfea.loads.pressure` 提供 `PressureDefinition`、`PressureParameters`、`PressureRuntime` 和 `Pressure`。`fe.PressureDefinition` 和 `fe.loads.PressureDefinition` 指向同一个类。零件、曲面和 INP 分别使用 `fe.part`、`fe.surface` 和 `fe.inp`。
+
 ## 使用已有构建
 
 在含 PyTorch 2.9.1 的 Python 3.12 或更高版本环境中，从仓库根目录构建。CMake 3.20 及以上版本和 C++20 编译器可用。
@@ -77,7 +106,7 @@ if result.converged and gc is not None:
     force = runtime.assemble_rgc_force(gc)[start:end].reshape(-1, 3)
 ```
 
-`fe.FeaInp.from_inp(path).to_controller()` 与 `fe.from_inp(path)` 等价。导入后自行注册工况。导出使用 `fe.FeaInp.from_controller(controller).to_inp(path)`。模型和结果分别用 `fe.load_model(path)`、`fe.StaticResult.load(path)` 读回。
+`fe.FeaInp.from_inp(path).to_controller()` 与 `fe.from_inp(path)` 等价。导入后自行注册工况。导出使用 `fe.FeaInp.from_controller(controller).to_inp(path)`。模型和结果分别用 `fe.load_model(path)`、`fe.solver.StaticResult.load(path)` 读回。
 
 ## 直接建模
 
@@ -92,7 +121,7 @@ controller = fe.FEAController()
 assembly = controller.definition
 nodes = [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]]
 part = fe.PartDefinition(fe.PartParameters(nodes))
-material = fe.materials.NeoHookeanDefinition(fe.NeoHookeanParameters(mu=0.45, kappa=4.5))
+material = fe.materials.NeoHookeanDefinition(fe.materials.NeoHookeanParameters(mu=0.45, kappa=4.5))
 block = fe.elements.C3D4Definition([[0, 1, 2, 3]])
 block.add_material(material, "matrix")
 part.add_element(block, "solid")
@@ -107,9 +136,9 @@ assembly.add_constraint(fe.constraints.CoupleDefinition("ins", "tip", "rp"), "co
 assembly.add_boundary(fe.boundarys.BoundaryConditionDefinition("ins", "base"), "fixed")
 assembly.add_boundary(fe.boundarys.BoundaryConditionRpDefinition("rp", [0, 1, 2, 3, 5]), "hinge")
 assembly.add_load(fe.loads.PressureDefinition("ins", "face"), "load")
-controller.solver.add_step(fe.WorkCondition("first", {"load": fe.PressureParameters(0.01)}))
-controller.solver.add_step(fe.WorkCondition("second", {"load": fe.PressureParameters(0.02)}), parent="first")
-controller.solver.add_step(fe.WorkCondition("release", {"load": fe.PressureParameters(0.0)}), parent="first")
+controller.solver.add_step(fe.WorkCondition("first", {"load": fe.loads.PressureParameters(0.01)}))
+controller.solver.add_step(fe.WorkCondition("second", {"load": fe.loads.PressureParameters(0.02)}), parent="first")
+controller.solver.add_step(fe.WorkCondition("release", {"load": fe.loads.PressureParameters(0.0)}), parent="first")
 results = controller.solve()
 ```
 
@@ -132,7 +161,7 @@ results = controller.solve()
 `controller.solve(gc0=...)` 和 `controller.solver.solve(assembly, gc0=...)` 都接受按根工况名称索引的字典。每个值必须是有限的一维 `torch.float64` 张量，长度等于当前模型的独立自由度数。复用历史结果前，请确认自由度排列一致。
 
 ```python
-controller.solver.add_step(fe.WorkCondition("other", {"load": fe.PressureParameters(0.03)}))
+controller.solver.add_step(fe.WorkCondition("other", {"load": fe.loads.PressureParameters(0.03)}))
 previous = controller.solver.get_result("first").gc
 results = controller.solve(gc0={"first": previous})
 ```
@@ -141,7 +170,7 @@ results = controller.solve(gc0={"first": previous})
 
 ## 超弹性材料
 
-与 `NeoHookean` 一样，材料通过定义添加到单元块，例如 `fe.NeoHookeanLnJDefinition(fe.NeoHookeanLnJParameters(mu=0.45, kappa=4.5))`。工作本体上的 `element.get_material("matrix").set_parameters(...)` 保留计算图。修改后需重新构建运行时。
+与 `NeoHookean` 一样，材料通过定义添加到单元块，例如 `fe.materials.NeoHookeanLnJDefinition(fe.materials.NeoHookeanLnJParameters(mu=0.45, kappa=4.5))`。工作本体上的 `element.get_material("matrix").set_parameters(...)` 保留计算图。修改后需重新构建运行时。
 
 | 材料 | 参数顺序 |
 | --- | --- |
@@ -208,12 +237,12 @@ import torch
 import torchfea as fe
 
 rho = torch.linspace(0.4, 0.9, 27, dtype=torch.double).reshape(1, 27)
-matrix = fe.LinearElasticDefinition(fe.LinearElasticParameters(10.0, 0.3))
-block = fe.C3D8Definition([list(range(8))])
-ratio = fe.WeightedMaterialParameters(1e-4 + (1 - 1e-4) * rho.pow(3))
-penalty = fe.FSkewPenaltyParameters(0.2 * (1 - rho).square())
-block.add_material(fe.WeightedMaterialDefinition(matrix, ratio), "matrix")
-block.add_energy(fe.FSkewPenaltyDefinition(penalty), "void")
+matrix = fe.materials.LinearElasticDefinition(fe.materials.LinearElasticParameters(10.0, 0.3))
+block = fe.elements.C3D8Definition([list(range(8))])
+ratio = fe.topology.WeightedMaterialParameters(1e-4 + (1 - 1e-4) * rho.pow(3))
+penalty = fe.topology.FSkewPenaltyParameters(0.2 * (1 - rho).square())
+block.add_material(fe.topology.WeightedMaterialDefinition(matrix, ratio), "matrix")
+block.add_energy(fe.topology.FSkewPenaltyDefinition(penalty), "void")
 ```
 
 `block.get_energy("void")` 查询定义，`block.delete_energy("void")` 删除定义。单元可以只注册独立能量项。原材料的应力和能量密度只包含材料贡献，单元的总势能、力和刚度还包括独立能量项。灵敏度回调在新建的本体上重新施加设计变量。
@@ -221,10 +250,10 @@ block.add_energy(fe.FSkewPenaltyDefinition(penalty), "void")
 ```python
 def apply_design(assembly, rho):
     solid = assembly.get_part("cube").get_element("body")
-    solid.get_material("matrix").parameters = fe.WeightedMaterialParameters(
+    solid.get_material("matrix").parameters = fe.topology.WeightedMaterialParameters(
         1e-4 + (1 - 1e-4) * rho.pow(3)
     )
-    solid.get_energy("void").parameters = fe.FSkewPenaltyParameters(
+    solid.get_energy("void").parameters = fe.topology.FSkewPenaltyParameters(
         0.2 * (1 - rho).square()
     )
 ```
