@@ -26,9 +26,12 @@ The kernel supports static analysis of 3D solids. Build a model in code or impor
 
 The [command-line solver](docs/cli/README.md) reads a `.tfea` model and writes a `.tres` result per load step. It requires a matching external LibTorch runtime. After [building from source](#build-from-source), run the [two-step beam](example/models/beam.tfea) from the repository root.
 
+This example uses Linux x86-64 and LibTorch 2.9.1. Set `solver` to the executable built in `build/native/bin/`.
+
 ```sh
-build/native/bin/torchfea example/models/beam.tfea --check
-build/native/bin/torchfea example/models/beam.tfea -o results --export vtu
+solver=build/native/bin/torchfea-2.0.0-linux-x86_64-torch2.9.1
+"$solver" example/models/beam.tfea --check
+"$solver" example/models/beam.tfea -o results --export vtu
 ```
 
 Check `results/summary.json` for convergence and open `results/bend.vtu` in ParaView.

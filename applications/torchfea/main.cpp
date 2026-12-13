@@ -29,7 +29,7 @@ int main(const int p_argc, char **p_argv)
             std::cout << "TorchFEA " TORCHFEA_VERSION " (built with LibTorch " TORCH_VERSION ")\n";
             if (args.m_help)
             {
-                std::cout << R"(Usage: torchfea MODEL.tfea [options]
+                std::cout << "Usage: " TORCHFEA_CLI_NAME R"( MODEL.tfea [options]
 
   -o, --output DIR           Write results under DIR (default: MODEL/)
   -d, --devices DEV...       One worker per device, e.g. cpu cpu cuda:0 cuda:0

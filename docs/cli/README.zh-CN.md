@@ -8,28 +8,32 @@
 
 在 Linux 或 macOS 上，构建到 `build/native` 后，在仓库根目录运行以下命令。
 
+文件名格式为 `torchfea-<项目版本>-<平台>-<架构>-torch<LibTorch版本>`，Windows 追加 `.exe`。以下示例使用 x86-64 和 LibTorch 2.9.1，请按实际构建结果修改 `solver`。
+
 ```sh
-build/native/bin/torchfea example/models/beam.tfea --info
-build/native/bin/torchfea example/models/beam.tfea --check
-build/native/bin/torchfea example/models/beam.tfea -o results --export vtu
+solver=build/native/bin/torchfea-2.0.0-linux-x86_64-torch2.9.1
+"$solver" example/models/beam.tfea --info
+"$solver" example/models/beam.tfea --check
+"$solver" example/models/beam.tfea -o results --export vtu
 ```
 
 在 Windows 上使用 Visual Studio 构建后，将 LibTorch 的 DLL 目录加入 `PATH`，在仓库根目录打开 PowerShell 运行以下命令。
 
 ```powershell
-.\build\native\bin\Release\torchfea.exe example\models\beam.tfea --info
-.\build\native\bin\Release\torchfea.exe example\models\beam.tfea --check
-.\build\native\bin\Release\torchfea.exe example\models\beam.tfea -o results --export vtu
+$solver = ".\build\native\bin\Release\torchfea-2.0.0-windows-x86_64-torch2.9.1.exe"
+& $solver example\models\beam.tfea --info
+& $solver example\models\beam.tfea --check
+& $solver example\models\beam.tfea -o results --export vtu
 ```
 
 梁模型有 10 个 C3D8 单元和 44 个节点。`bend` 从 `preload` 的平衡解继续加载。打开 `results/summary.json`，检查两个工况是否都为 `converged`。在 ParaView 中打开 `results/bend.vtu`，用 **Warp By Vector** 选择 `Displacement`，可放大变形显示比例。Z 向位移最小值约为 `−0.004640`，单位与模型一致。
 
-运行 `torchfea --version` 可查看编译时使用的 LibTorch 版本。跨机器运行时请匹配版本、CPU 或 CUDA 构建以及 C++ ABI。
+使用 `--version` 可查看编译时使用的 LibTorch 版本。跨机器运行时请匹配版本、CPU 或 CUDA 构建以及 C++ ABI。
 
 ## 命令行选项
 
 ```text
-torchfea MODEL.tfea [options]
+<executable> MODEL.tfea [options]
 ```
 
 | 选项 | 作用 |

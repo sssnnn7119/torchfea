@@ -6,21 +6,23 @@
 
 `torchfea_cli` 默认开启，直接链接 `torchfea_kernel`。程序不依赖 TorchFEA 的 C API、Python 绑定或任何示例目标。仅编译其他产品时可设置 `-DTORCHFEA_BUILD_CLI=OFF`。
 
+文件名格式为 `torchfea-<项目版本>-<平台>-<架构>-torch<LibTorch版本>`。项目版本取自 `pyproject.toml`，LibTorch 版本取自本次构建选择的 SDK 或 PyTorch。以下示例使用 TorchFEA 2.0.0、x86-64 和 LibTorch 2.9.1，请按实际构建结果替换文件名。
+
 在仓库根目录执行以下命令。工具链要求和 LibTorch 查找规则见[源码构建](../../README.zh-CN.md#从源码构建)。建议用 Release 构建，激活对应 PyTorch 的环境，或者使用 `-DCMAKE_PREFIX_PATH=/path/to/libtorch` 指定独立 SDK。
 
 ```sh
 cmake -S . -B build/cli -DCMAKE_BUILD_TYPE=Release -DTORCHFEA_BUILD_CAPI=OFF -DTORCHFEA_BUILD_PYTHON=OFF -DTORCHFEA_BUILD_EXAMPLES=OFF -DBUILD_TESTING=OFF
 cmake --build build/cli --config Release --target torchfea_cli --parallel 4
-build/cli/bin/torchfea example/models/beam.tfea -o build/beam-results --export vtu
+build/cli/bin/torchfea-2.0.0-linux-x86_64-torch2.9.1 example/models/beam.tfea -o build/beam-results --export vtu
 ```
 
-Visual Studio 多配置构建下对应 `build\cli\bin\Release\torchfea.exe`。若在 Windows 构建目录运行，需要将 LibTorch 的 DLL 目录加入 `PATH`。使用 CUDA 版 LibTorch 编译时可以在运行命令中指定 CUDA 工作线程。
+Visual Studio 多配置构建下对应 `build\cli\bin\Release\torchfea-2.0.0-windows-x86_64-torch2.9.1.exe`。若在 Windows 构建目录运行，需要将 LibTorch 的 DLL 目录加入 `PATH`。使用 CUDA 版 LibTorch 编译时可以在运行命令中指定 CUDA 工作线程。
 
 ```sh
 cmake --install build/cli --config Release --component cli --prefix build/install
 ```
 
-`cli` 组件仅安装 `bin/torchfea` 或 `bin/torchfea.exe`。使用默认完整构建目录时，将以上命令中的 `build/cli` 换为 `build/native`。
+`cli` 组件仅将带版本号的可执行文件安装到 `bin/`。使用默认完整构建目录时，将以上命令中的 `build/cli` 换为 `build/native`。
 
 ## 外部运行库
 
@@ -42,7 +44,7 @@ $torchLib = python -c "import pathlib, torch; print(pathlib.Path(torch.__file__)
 $env:PATH = "$torchLib;$env:PATH"
 ```
 
-使用独立 SDK 时，直接把其动态库目录加入对应的搜索路径即可，无需 Python。请使用与编译时相同的 LibTorch 版本、CPU 或 CUDA 构建及 C++ ABI。版本不匹配可能导致未定义符号或运行中崩溃。切换运行库时建议使用新构建目录重新编译。`torchfea --version` 显示程序编译时使用的版本。
+使用独立 SDK 时，直接把其动态库目录加入对应的搜索路径即可，无需 Python。请使用与编译时相同的 LibTorch 版本、CPU 或 CUDA 构建及 C++ ABI。版本不匹配可能导致未定义符号或运行中崩溃。切换运行库时建议使用新构建目录重新编译。使用 `--version` 查看编译时使用的版本。
 
 在 x86 平台，程序启动后会从 `CONDA_PREFIX` 等位置查找 MKL。可用 `PYPARDISO_MKL_RT` 明确指定 MKL 运行库的完整路径。通过 `summary.json` 的 `backend` 字段确认实际求解后端。
 

@@ -8,28 +8,32 @@ Run a static analysis from a `.tfea` model, save a `.tres` archive per load step
 
 After building in `build/native`, run these commands from the repository root on Linux or macOS.
 
+The filename is `torchfea-<version>-<platform>-<architecture>-torch<LibTorch version>`, with an additional `.exe` on Windows. The examples use x86-64 and LibTorch 2.9.1. Set `solver` to the path of your build.
+
 ```sh
-build/native/bin/torchfea example/models/beam.tfea --info
-build/native/bin/torchfea example/models/beam.tfea --check
-build/native/bin/torchfea example/models/beam.tfea -o results --export vtu
+solver=build/native/bin/torchfea-2.0.0-linux-x86_64-torch2.9.1
+"$solver" example/models/beam.tfea --info
+"$solver" example/models/beam.tfea --check
+"$solver" example/models/beam.tfea -o results --export vtu
 ```
 
 On Windows with Visual Studio, add the LibTorch DLL directory to `PATH` and run these commands in PowerShell.
 
 ```powershell
-.\build\native\bin\Release\torchfea.exe example\models\beam.tfea --info
-.\build\native\bin\Release\torchfea.exe example\models\beam.tfea --check
-.\build\native\bin\Release\torchfea.exe example\models\beam.tfea -o results --export vtu
+$solver = ".\build\native\bin\Release\torchfea-2.0.0-windows-x86_64-torch2.9.1.exe"
+& $solver example\models\beam.tfea --info
+& $solver example\models\beam.tfea --check
+& $solver example\models\beam.tfea -o results --export vtu
 ```
 
 The model has ten C3D8 elements and 44 nodes. The `bend` step starts from the equilibrium of `preload`. Check that both report `converged` in `results/summary.json`. Open `results/bend.vtu` in ParaView and apply **Warp By Vector** using `Displacement`. The minimum Z displacement is about `−0.004640` in model units. Increase the display scale to make the deformation visible.
 
-Run `torchfea --version` to see the build-time LibTorch version. Use the same version, CPU or CUDA build, and C++ ABI on the target system. If the executable cannot start, put the matching library directory on `LD_LIBRARY_PATH` (Linux), `DYLD_LIBRARY_PATH` (macOS), or `PATH` (Windows).
+Use `--version` to see the build-time LibTorch version. Use the same version, CPU or CUDA build, and C++ ABI on the target system. If the executable cannot start, put the matching library directory on `LD_LIBRARY_PATH` (Linux), `DYLD_LIBRARY_PATH` (macOS), or `PATH` (Windows).
 
 ## Options
 
 ```text
-torchfea MODEL.tfea [options]
+<executable> MODEL.tfea [options]
 ```
 
 | Option | Behavior |

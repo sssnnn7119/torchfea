@@ -26,9 +26,12 @@ TorchFEA 可以计算结构在载荷下的变形、反力和应力，也能计�
 
 [命令行求解器](docs/cli/README.zh-CN.md) 读取一个 `.tfea` 文件，按工况生成 `.tres`。运行时需要外部提供匹配的 LibTorch。完成[源码构建](#从源码构建)后，在仓库根目录运行[两步加载梁模型](example/models/beam.tfea)。
 
+以下示例使用 Linux x86-64 和 LibTorch 2.9.1，请将 `solver` 设为 `build/native/bin/` 中实际生成的文件路径。
+
 ```sh
-build/native/bin/torchfea example/models/beam.tfea --check
-build/native/bin/torchfea example/models/beam.tfea -o results --export vtu
+solver=build/native/bin/torchfea-2.0.0-linux-x86_64-torch2.9.1
+"$solver" example/models/beam.tfea --check
+"$solver" example/models/beam.tfea -o results --export vtu
 ```
 
 在 `results/summary.json` 查看收敛状态，用 ParaView 打开 `results/bend.vtu` 查看结果。
