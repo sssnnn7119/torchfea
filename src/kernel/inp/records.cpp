@@ -340,6 +340,11 @@ namespace torchfea::inp
         std::vector<std::pair<std::string, std::optional<std::string>>> result{
             {text::lower(this->m_model), std::nullopt}};
         const auto model = text::upper(this->m_model);
+        if (model == "USER")
+        {
+            result.emplace_back("type", "COMPRESSIBLE");
+            result.emplace_back("properties", std::to_string(this->m_constants.size()));
+        }
         if (model == "OGDEN" || model == "POLYNOMIAL" || model == "REDUCED POLYNOMIAL")
         {
             result.emplace_back("n", std::to_string(this->m_order));

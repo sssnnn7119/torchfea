@@ -60,7 +60,7 @@ namespace torchfea
                                  ", search:", p_row.m_search_time, ", step:", p_row.m_step_time,
                                  ", backend:", p_row.m_backend));
             // Concurrent progress belongs in the log, without interleaved terminal tables.
-            if (!p_label.empty())
+            if (!p_label.empty() || !show_iteration_progress())
             {
                 return;
             }
@@ -151,6 +151,23 @@ namespace torchfea
 
     std::vector<StaticResult> StaticImplicitSolver::solve(Assembly &p_assembly, const torch::Tensor p_gc0)
     {
+        std::map<std::string, torch::Tensor> guesses;
+        if (p_gc0.defined())
+        {
+            for (size_t i = 0; i < this->m_steps.size(); ++i)
+            {
+                if (!this->m_parents[i])
+                {
+                    guesses.emplace(this->m_steps[i].m_name, p_gc0);
+                }
+            }
+        }
+        return this->solve(p_assembly, std::move(guesses));
+    }
+
+    std::vector<StaticResult> StaticImplicitSolver::solve(Assembly &p_assembly,
+                                                         std::map<std::string, torch::Tensor> p_gc0)
+    {
         TORCH_CHECK(!this->m_steps.empty(), "Define a root work condition first.");
         const torch::NoGradGuard numeric_phase;
         p_assembly.build_runtimes(this->m_options.m_worker_devices);
@@ -180,14 +197,22 @@ namespace torchfea
                 contexts.push_back(extra_contexts.back().get());
             }
         }
-        const auto initial = p_gc0.defined() ? p_gc0 : contexts.front()->get_initial_gc();
-        TORCH_CHECK(initial.dim() == 1 && initial.scalar_type() == torch::kDouble &&
-                        static_cast<uint64_t>(initial.numel()) == contexts.front()->get_num_gc_dofs(),
-                    "Invalid root displacement vector.");
-        if (!initial.is_cpu() && !prepared.contains(initial.device()))
+        const auto zero = contexts.front()->get_initial_gc();
+        std::vector<torch::Tensor> initial(this->m_steps.size(), zero);
+        for (const auto &[name, gc] : p_gc0)
         {
-            streams.push_back(
-                c10::impl::VirtualGuardImpl(initial.device().type()).getStream(initial.device()));
+            const auto it = this->m_indices.find(name);
+            TORCH_CHECK(it != this->m_indices.end(), "Unknown work condition for initial GC: ", name);
+            TORCH_CHECK(!this->m_parents[it->second], "Initial GC is only allowed for root work conditions: ", name);
+            TORCH_CHECK(gc.defined() && gc.layout() == torch::kStrided && gc.dim() == 1 &&
+                            gc.scalar_type() == torch::kDouble && gc.numel() == zero.numel() &&
+                            torch::isfinite(gc).all().item<bool>(),
+                        "Invalid initial GC for ", name, ": expected a finite float64 vector of length ", zero.numel());
+            initial[it->second] = gc;
+            if (!gc.is_cpu() && !prepared.contains(gc.device()))
+            {
+                streams.push_back(c10::impl::VirtualGuardImpl(gc.device().type()).getStream(gc.device()));
+            }
         }
         // Complete caller-stream preparation before concurrent CUDA streams read the shared tensors.
         if (contexts.size() > 1)
@@ -273,7 +298,7 @@ namespace torchfea
                             changed.notify_all();
                         }
                     }
-                    // Roots start at the initial displacement. Children start at their parent's equilibrium.
+                    // Only roots accept initial guesses. Children continue from the parent equilibrium.
                     // For each increment, _solve_with_cutback applies the interpolated work condition to all
                     // loads in this worker context before running Newton iterations.
                     const auto parent = this->m_parents[i];
@@ -285,8 +310,8 @@ namespace torchfea
                     if (!parent || results[*parent].m_converged)
                     {
                         const auto start = seconds();
-                        results[i] = this->_solve_with_cutback(
-                            context, i, parent ? results[*parent].m_gc : initial, label);
+                        const auto &gc = parent ? results[*parent].m_gc : initial[i];
+                        results[i] = this->_solve_with_cutback(context, i, gc, label);
                         if (worker_stream)
                         {
                             // Publish completed displacements before a child runs on another stream.
@@ -605,13 +630,9 @@ namespace torchfea
             torch::Tensor GCnew, energynew;
             std::tie(alpha, GCnew, energynew) = this->_line_search(p_runtime, p_GC, dGC, R, energy, p_state.m_label);
             const auto error = R.abs().max().item<double>();
-            if (alpha == 0. && error > tol_error)
-            {
-                return false;
-            }
             if (alpha == 0.)
             {
-                break;
+                return error <= tol_error;
             }
 
             // If convergence is difficult, ask the outer loop to reduce the load increment.
@@ -636,7 +657,7 @@ namespace torchfea
                                             energynew.item<double>() - energy.item<double>(), error,
                                             t2 - t1, t3 - t2, t4 - t3, t4 - t1, p_state.m_backend});
             energy = energynew;
-            if ((dGC.abs().max().item<double>() < tol_error && error < tol_error) || error < 1e-6)
+            if (dGC.abs().max().item<double>() < tol_error && error < tol_error)
             {
                 break;
             }

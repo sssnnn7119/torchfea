@@ -14,15 +14,23 @@ add_library(torchfea_kernel STATIC
     src/kernel/controller.cpp
     src/kernel/serialization/archive.cpp
     src/kernel/serialization/definition.cpp
-    src/kernel/serialization/load.cpp
     src/kernel/solver/static/result.cpp
     src/kernel/energy_provider.cpp
     src/kernel/part/part.cpp
+    src/kernel/part/surface/surface.cpp
     src/kernel/part/elements/materials/linear_elastic.cpp
     src/kernel/part/elements/materials/neo_hookean.cpp
+    src/kernel/part/elements/materials/invariant_hyperelastic.cpp
+    src/kernel/part/elements/materials/neo_hookean_lnj.cpp
+    src/kernel/part/elements/materials/mooney_rivlin.cpp
+    src/kernel/part/elements/materials/yeoh.cpp
+    src/kernel/part/elements/materials/gent.cpp
+    src/kernel/part/elements/materials/arruda_boyce.cpp
+    src/kernel/part/elements/materials/ogden.cpp
     src/kernel/inp/inp.cpp
     src/kernel/inp/import.cpp
     src/kernel/inp/export.cpp
+    src/kernel/inp/material.cpp
     src/kernel/inp/mesh.cpp
     src/kernel/inp/parse.cpp
     src/kernel/inp/records.cpp
@@ -35,12 +43,12 @@ add_library(torchfea_kernel STATIC
     src/kernel/part/elements/dimension3/c3d10.cpp
     src/kernel/part/elements/dimension3/c3d15.cpp
     src/kernel/part/elements/dimension3/c3d20.cpp
-    src/kernel/part/elements/dimension3/surfaces/surfaces.cpp
-    src/kernel/part/elements/dimension3/surfaces/base_surface.cpp
-    src/kernel/part/elements/dimension3/surfaces/t3.cpp
-    src/kernel/part/elements/dimension3/surfaces/t6.cpp
-    src/kernel/part/elements/dimension3/surfaces/q4.cpp
-    src/kernel/part/elements/dimension3/surfaces/q8.cpp
+    src/kernel/part/surface/surfaces.cpp
+    src/kernel/part/surface/base_surface.cpp
+    src/kernel/part/surface/t3.cpp
+    src/kernel/part/surface/t6.cpp
+    src/kernel/part/surface/q4.cpp
+    src/kernel/part/surface/q8.cpp
     src/kernel/assembly/reference_point.cpp
     src/kernel/assembly/constraints/couple.cpp
     src/kernel/utils/rotation.cpp
@@ -125,18 +133,29 @@ endif()
 
 option(TORCHFEA_BUILD_EXAMPLES "Build the kernel and C API examples" ON)
 if(TORCHFEA_BUILD_EXAMPLES)
+    add_library(torchfea_example_output STATIC example/kernel/output.cpp)
+    target_link_libraries(torchfea_example_output PUBLIC torchfea_kernel)
     if(TORCHFEA_BUILD_CAPI)
-        add_executable(pressure_test_c example/c/pressure_test.c example/c/output.c)
-        set_target_properties(pressure_test_c PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED YES C_EXTENSIONS OFF)
-        target_link_libraries(pressure_test_c PRIVATE TorchFEA::capi)
+        add_library(torchfea_example_c STATIC example/c/model.c example/c/output.c)
+        target_link_libraries(torchfea_example_c PUBLIC TorchFEA::capi)
+        set_target_properties(torchfea_example_c PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED YES C_EXTENSIONS OFF)
     endif()
-    add_executable(pressure_test example/kernel/pressure_test.cpp)
-    target_link_libraries(pressure_test PRIVATE torchfea_kernel)
-    target_compile_definitions(pressure_test PRIVATE
-        TORCHFEA_EXAMPLE_OUTPUT_DIR="${CMAKE_CURRENT_BINARY_DIR}/example/pressure")
+    foreach(example IN ITEMS pressure_test contact_test self_contact_test element_test surface_test)
+        add_executable(${example} example/kernel/${example}.cpp)
+        target_link_libraries(${example} PRIVATE torchfea_example_output)
+        if(TORCHFEA_BUILD_CAPI)
+            add_executable(${example}_c example/c/${example}.c)
+            set_target_properties(${example}_c PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED YES C_EXTENSIONS OFF)
+            target_link_libraries(${example}_c PRIVATE torchfea_example_c)
+        endif()
+    endforeach()
 endif()
 
 include(CTest)
+option(TORCHFEA_BUILD_CLI "Build and install the TorchFEA command-line solver" ON)
+if(TORCHFEA_BUILD_CLI)
+    add_subdirectory(applications/torchfea)
+endif()
 option(TORCHFEA_BUILD_PYTHON "Package the ctypes bindings with the C API" ON)
 if(TORCHFEA_BUILD_CAPI AND TORCHFEA_BUILD_PYTHON)
     add_subdirectory(python)
@@ -156,12 +175,12 @@ if(BUILD_TESTING)
             set_tests_properties(capi_graph PROPERTIES SKIP_RETURN_CODE 77)
         endif()
     endif()
-    foreach(test_name IN ITEMS static_kernel solid_elements surfaces couple component_parameters neo_hookean inp archive loads)
+    foreach(test_name IN ITEMS static_kernel solid_elements solid_hessian surfaces couple component_parameters neo_hookean inp archive loads)
         add_executable(test_${test_name} tests/cpp/test_${test_name}.cpp)
         target_link_libraries(test_${test_name} PRIVATE torchfea_kernel)
         if(test_name STREQUAL "inp")
             add_test(NAME ${test_name} COMMAND test_${test_name}
-                "${CMAKE_CURRENT_BINARY_DIR}/tests/inp" "${CMAKE_CURRENT_SOURCE_DIR}/example/models/C3D4.inp")
+                "${CMAKE_CURRENT_BINARY_DIR}/tests/inp" "${CMAKE_CURRENT_SOURCE_DIR}/example/models/pressure_c3d4.inp")
         elseif(test_name STREQUAL "archive" OR test_name STREQUAL "loads")
             add_test(NAME ${test_name} COMMAND test_${test_name} "${CMAKE_CURRENT_BINARY_DIR}/tests/${test_name}")
         else()
@@ -169,4 +188,36 @@ if(BUILD_TESTING)
         endif()
         set_tests_properties(${test_name} PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1")
     endforeach()
+    if(TARGET torchfea_cli)
+        add_test(NAME cli_version COMMAND torchfea_cli --version)
+        find_package(Python3 QUIET COMPONENTS Interpreter)
+        if(Python3_Interpreter_FOUND)
+            set_tests_properties(archive PROPERTIES FIXTURES_SETUP archive_model)
+            add_test(NAME cli COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/cli/check_solver.py"
+                "$<TARGET_FILE:torchfea_cli>" "${PROJECT_SOURCE_DIR}/example/models/beam.tfea"
+                "${PROJECT_BINARY_DIR}/tests/archive/model.tfea")
+            set_tests_properties(cli PROPERTIES FIXTURES_REQUIRED archive_model ENVIRONMENT "OMP_NUM_THREADS=1")
+            if(TARGET torchfea_python AND torch_package)
+                set_property(TEST cli APPEND PROPERTY ENVIRONMENT
+                    "PYTHONPATH=${PROJECT_SOURCE_DIR}/python" "TORCHFEA_LIBRARY=$<TARGET_FILE:torchfea_capi>")
+            endif()
+        endif()
+    endif()
+endif()
+
+option(TORCHFEA_ENABLE_TOPOLOGY "Enable pointwise material weighting and void stabilization" ON)
+if(TORCHFEA_ENABLE_TOPOLOGY)
+    add_subdirectory(modules/topology)
+    if(TORCHFEA_BUILD_EXAMPLES)
+        add_executable(topology_test example/kernel/topology_test.cpp)
+        target_link_libraries(topology_test PRIVATE torchfea_topology)
+    endif()
+    if(TARGET torchfea_capi)
+        target_sources(torchfea_capi PRIVATE $<TARGET_OBJECTS:torchfea_topology_objects>)
+        target_compile_definitions(torchfea_capi PRIVATE TORCHFEA_ENABLE_TOPOLOGY)
+        target_include_directories(torchfea_capi PRIVATE "${PROJECT_SOURCE_DIR}/modules")
+    endif()
+    if(TARGET torchfea_cli)
+        target_sources(torchfea_cli PRIVATE $<TARGET_OBJECTS:torchfea_topology_objects>)
+    endif()
 endif()

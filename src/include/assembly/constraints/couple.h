@@ -52,6 +52,15 @@ namespace torchfea
         ///
         /// @return Model retaining this definition or a copy of a standalone definition.
         std::shared_ptr<BaseConstraint> create_component() const override;
+
+        /// Writes the persistent fields of CoupleDefinition in archive order.
+        /// @param[in,out] p_out Destination archive member.
+        void serialize(archive::Writer &p_out) const;
+
+        /// Restores CoupleDefinition from its saved fields.
+        /// @param[in,out] p_in Archive member positioned at this record.
+        /// @return Restored inputs without any runtime state.
+        static std::shared_ptr<const ConstraintDefinition> deserialize(archive::Reader &p_in);
     };
 
     /// Finite-rotation rigid kinematics and consistent residual and tangent mappings.

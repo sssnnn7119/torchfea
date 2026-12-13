@@ -13,10 +13,10 @@ ctest --test-dir build/native -C Release -R '^capi' --output-on-failure
 cmake --install build/native --config Release --prefix /path/to/sdk
 ```
 
-在仓库根目录运行示例。默认输入为 `example/models/C3D4.inp`，输出目录为 `build/example/output/pressure_test`。四个工作线程默认使用两个 CPU 和两个 CUDA 工作槽。四条路线分别从零载荷加载到 0.04 kPa，再继续到 0.06 kPa。第三个参数指定后两个工作线程的设备，以下命令让四个线程全部使用 CPU。
+在仓库根目录运行示例。默认输入为 `example/models/pressure_c3d4.inp`，输出目录为 `build/example/output/pressure_test`。四个工作线程默认使用两个 CPU 和两个 CUDA 工作槽。四条路线分别从零载荷加载到 0.04 kPa，再继续到 0.06 kPa。第三个参数指定后两个工作线程的设备，以下命令让四个线程全部使用 CPU。
 
 ```sh
-build/native/pressure_test_c example/models/C3D4.inp build/c3d4-c cpu
+build/native/pressure_test_c example/models/pressure_c3d4.inp build/c3d4-c cpu
 ```
 
 示例将压力设为 0.06，求解容差设为 1e-8，输出模型、单步结果、日志、节点位移和参考点绕 Y 轴转角对原始节点坐标的梯度。输出文件名与 C++ 版一致，对照运行时请使用不同目录。
@@ -78,10 +78,20 @@ torchfea_status solve_model(const char *p_path, const char *p_step,
 
 [直接建模测试](../tests/c/test_capi.c) 中的 `test_definition_tree` 从坐标数组建立完整模型，并与 INP 导入的结果进行对照。
 
-1. 通过 `torchfea_create_Tensor` 输入行优先的双精度坐标与材料参数。材料可选 LinearElastic 和 NeoHookean。用材料定义、单元标签、连接表创建 C3D4、C3D6、C3D8、C3D10、C3D15 或 C3D20 单元块。
-2. 在 PartDefinition 上设置单元块、节点集、单元集和曲面。节点索引从零开始，单元集和曲面使用单元标签。面号从零开始，S1 对应 0。重复调用 `PartDefinition_add_surface` 可向同一曲面追加多组面。阶数为 1 时保留原网格，大于 1 时在 Runtime 中为线性单元生成中点。
+1. 通过 `torchfea_create_Tensor` 输入双精度坐标与材料参数。使用零起始节点连接表、索引总数和可选初始材料创建单元块。传入 `NULL` 可稍后通过 `torchfea_function_ElementDefinition_add_material` 添加材料。在将块交给 Part 前完成分配，`p_restricted` 非零时仅作用于指定的块内行号。
+2. 在 PartDefinition 上设置单元块和节点集。使用 `torchfea_create_SurfaceDefinition` 创建曲面，通过 `torchfea_function_SurfaceDefinition_add_group` 添加单元块名、块内行号列表和面号，再通过 `torchfea_function_PartDefinition_set_surface` 登记曲面。行号和面号从零开始，S1 对应 0。升阶会在 Runtime 中为线性单元生成中点。
 3. 创建 AssemblyDefinition，按名称设置 Part、Instance、ReferencePoint、Couple、两种边界和所需的载荷定义。设置 Part 时保存当前快照，后续修改源 PartDefinition 后需重新设置。其余只读子定义通过共享指针保留。
 4. 用 `torchfea_create_FEAController` 创建控制器，再添加工况。编辑已有模型时，先对控制器借出的定义调用 `AssemblyDefinition_clone`，可用 `AssemblyDefinition_get_part` 取得可编辑的 Part 副本。新控制器不继承旧控制器的工况树。
+
+## 拓扑建模
+
+`torchfea_create_WeightedMaterialDefinition` 接收已有材料定义及最终权重，返回普通材料定义句柄，可沿用 `torchfea_function_ElementDefinition_add_material` 的分区方式。原材料、外层材料和独立能量定义各自持有引用，调用方应分别释放所拥有的句柄。
+
+用 `torchfea_create_FSkewPenaltyDefinition` 创建惩罚定义，在单元块加入 Part 之前调用 `torchfea_function_Element3DDefinition_add_energy`。查询得到的能量定义用 `torchfea_destroy_ElementEnergyDefinition` 释放。本体和运行时的 `get_energy` 返回借用视图。局部位移形状为 `[E,A,3]`，单独计算能量项的切线返回 `[E,A,A,3,3]`，各轴依次为单元、行节点、列节点、行分量和列分量。示例见 [C99 测试](../modules/topology/tests/test_topology_capi.c)。
+
+## 面拓扑与三角网格
+
+以下省略 `torchfea_function_` 前缀。`Element3D_get_surface_count` 和 `Element3D_get_surface_nodes` 按零起始面号读取单元局部节点。可用 `Part_get_surface` 查询自动生成的 `part_extern` 或普通命名曲面。`Surface_get_definition` 返回分组定义。`Surface_get_triangle_mesh` 返回 CPU 上的零件节点索引，`SurfaceRuntime_get_triangle_mesh` 返回运行设备上的同一连接表。两者都是 int64 张量，形状为 `[三角形数, 3]`。升阶后用 `PartRuntime_get_nodes` 配套读取完整坐标。
 
 ## 从 INP 导入单个零件
 
@@ -92,12 +102,14 @@ torchfea_status solve_model(const char *p_path, const char *p_step,
 1. 调用 `FeaInp_from_inp` 和 `FeaInp_to_controller` 导入支持的模型定义。工况和求解选项由调用者提供，详见 [INP 转换](INP.md)。下文方法名省略 `torchfea_function_`。
 2. 按需用 `StaticOptions_get_defaults` 初始化选项，填写 `m_worker_devices` 与 `m_worker_count`，再调用 `FEAController_set_solver`。默认使用单个 CPU 工作线程，CUDA 设备名可填写 `cuda:0`。替换求解器会清空原有步骤。
 3. 通过 `FEAController_get_definition` 和 `AssemblyDefinition_get_load_name` 查出载荷名。每个 WorkCondition 为所有载荷指定目标参数。通过 `StaticImplicitSolver_add_step` 注册工况，父工况传 NULL 时创建独立根工况。要接续之前的步骤，显式传入其名称。
-4. 调用 `FEAController_solve`。初值可用已保存结果的 GC，传 NULL 使用默认初值。求解后用 `StaticImplicitSolver_get_result` 按名称取回结果。
+4. 调用 `FEAController_solve`。初值可用已保存结果的 GC，传 NULL 使用默认初值。也可以调用 `FEAController_solve_with_initial_gc` 或 `StaticImplicitSolver_solve_with_initial_gc`，传入对应的根工况名数组、借用的 float64 向量句柄数组及条目数。省略的根使用零初值，子工况沿用父工况收敛解。重复、未知或非根名称会返回错误。求解后用 `StaticImplicitSolver_get_result` 按名称取回结果。
 5. 在指定工况下求力或势能时，通过 `StaticResult_get_work_condition` 取回目标载荷，用 `AssemblyRuntime_apply` 显式施加对应的父工况、目标工况和已接受比例。根步骤的父工况为 NULL。再以结果的 GC 调用装配接口。GC 本身不包含载荷状态。
 
 ## 运行时与稀疏方程
 
 `FEAController_solve` 每次从定义树重新构建本体。需要对已修改的工作参数直接求解时，先调用 `FEAController_build_assembly`，通过 Assembly 获取 Part、Instance、ReferencePoint 或材料并设置参数，随后调用 `StaticImplicitSolver_solve`。只需要装配时可直接调用 `Assembly_build_runtimes` 和 `AssemblyRuntime_apply`。查询未构建的 Runtime 会返回错误。
+
+`AssemblyRuntime_get_free_rgc_indices` 返回 GC 各行对应的 RGC 索引。`Element3D_get_gaussian_points` 在构建运行时之前按当前参数查询零件局部高斯点。运行时通过 `Element3DRuntime_get_gaussian_points`、`get_shape_functions`、`get_shape_hessians`、`get_weights` 读取积分信息。`Element3DRuntime_get_deformation_gradient`、`get_first_piola_stress` 和 `get_strain_energy_density` 接收同设备上的零件局部节点位移。返回的张量句柄由调用方释放。
 
 `AssemblyRuntime_assemble_gc_system` 和 `AssemblyRuntime_assemble_rgc_system` 都接收 GC。前者返回独立坐标下的残量与切线，后者返回完整坐标下的力与切线。`System_get_indices` 返回形状为 `[2,nnz]` 的 int64 索引，`System_get_values` 返回 `[nnz]` 系数。二者可交给 `SparseSolver_from_coo`，随后可调用 `factorize` 和 `solve`。需要把索引复制到调用侧时使用 `Tensor_copy_indices_to_cpu`。
 

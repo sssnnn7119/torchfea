@@ -1,9 +1,23 @@
 #include "assembly/instance.h"
 
 #include "assembly/assembly.h"
+#include "serialization/archive.h"
 
 namespace torchfea
 {
+    void InstanceDefinition::serialize(archive::Writer &p_out) const
+    {
+        p_out.text(this->m_part_name);
+        p_out.tensor(this->m_parameters.m_translation);
+        p_out.tensor(this->m_parameters.m_rotation);
+    }
+
+    std::shared_ptr<const InstanceDefinition> InstanceDefinition::deserialize(archive::Reader &p_in)
+    {
+        const auto part = p_in.text();
+        return std::make_shared<InstanceDefinition>(part, InstanceParameters{p_in.tensor(), p_in.tensor()});
+    }
+
     std::shared_ptr<Instance> InstanceDefinition::create_component() const
     {
         auto definition = this->weak_from_this().lock();

@@ -29,7 +29,7 @@ namespace torchfea::inp
         return FeaInp(text::parse(source));
     }
 
-    std::shared_ptr<PartDefinition> FeaInp::to_part(const std::string &p_name) const
+    PartDefinition FeaInp::to_part(const std::string &p_name) const
     {
         return import_part(this->m_content, p_name);
     }

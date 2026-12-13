@@ -12,7 +12,7 @@ namespace torchfea::test
     inline std::shared_ptr<Assembly> mesh_assembly(PartDefinition p_part)
     {
         AssemblyDefinition definition;
-        definition.m_parts_def.emplace("part", std::make_shared<PartDefinition>(std::move(p_part)));
+        definition.add_part(PartDefinition(std::move(p_part)), "part");
         const auto assembly = definition.create_component();
         assembly->bind_parents();
         return assembly;
@@ -26,7 +26,7 @@ namespace torchfea::test
     inline PartDefinition solid_mesh(const torch::Tensor &p_nodes, std::shared_ptr<const ElementDefinition> p_block)
     {
         PartDefinition mesh{PartParameters(p_nodes)};
-        mesh.m_elements_def.emplace("block", std::move(p_block));
+        mesh.set_element(std::move(p_block), "block");
         return mesh;
     }
 
@@ -38,6 +38,6 @@ namespace torchfea::test
     {
         const auto nodes = torch::cat({torch::zeros({1, 3}, torch::kDouble), torch::eye(3, torch::kDouble)});
         return solid_mesh(nodes, std::make_shared<C3D4Definition>(
-            std::vector<int64_t>{0}, std::vector<std::vector<int64_t>>{{0, 1, 2, 3}}, std::move(p_material)));
+            std::vector<std::vector<int64_t>>{{0, 1, 2, 3}}, std::move(p_material)));
     }
 }  // namespace torchfea::test

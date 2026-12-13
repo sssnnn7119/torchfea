@@ -5,7 +5,6 @@
 #include <array>
 #include <cstdint>
 #include <span>
-#include <unordered_map>
 
 namespace torchfea
 {
@@ -106,13 +105,6 @@ namespace torchfea
         /// @throws std::out_of_range If this device has no prepared runtime.
         std::shared_ptr<const Runtime> get_shared_runtime(torch::Device p_device = torch::kCPU) const;
 
-        /// Releases the solid and its material snapshots.
-        void clear_runtimes() override
-        {
-            this->m_runtimes.clear();
-            this->get_material().clear_runtimes();
-        }
-
         /// Provides this solid type's original Abaqus face node ordering.
         ///
         /// @return Read-only local face-node views with static storage, including any midside nodes.
@@ -129,7 +121,6 @@ namespace torchfea
     private:
         std::shared_ptr<const C3D6Definition> m_definiition; ///< Retained topology.
         C3D6Parameters m_parameters; ///< Independent working inputs.
-        std::unordered_map<torch::Device, std::shared_ptr<C3D6Runtime>> m_runtimes; ///< Snapshots by device.
 
         /// Retains the C3D6 solid block definition and initializes its working inputs.
         ///
@@ -138,16 +129,11 @@ namespace torchfea
             : Element3D(*p_definition), m_definiition(std::move(p_definition)),
               m_parameters(this->m_definiition->m_parameters.detached()) {}
 
-        /// Registers the solid connectivity before computing material and integration data.
-        ///
-        /// @param[in] p_nodes Reference coordinates selecting the device.
-        /// @return Lightweight block shared with the part runtime.
-        std::shared_ptr<BaseElementRuntime> create_runtime(const torch::Tensor &p_nodes) override
+        /// @param[in] p_nodes Part reference coordinates on the calculation device.
+        /// @return Concrete solid snapshot before material and energy construction.
+        std::shared_ptr<Element3DRuntime> _make_runtime(const torch::Tensor &p_nodes) const override
         {
-            const auto runtime = std::shared_ptr<Runtime>(new Runtime(
-                this->m_definiition, p_nodes, this->quadrature(), this->_create_material_runtime(p_nodes.device())));
-            this->m_runtimes.insert_or_assign(runtime->get_device(), runtime);
-            return runtime;
+            return std::shared_ptr<Runtime>(new Runtime(this->m_definiition, p_nodes, this->quadrature()));
         }
 
         friend struct C3D6Definition;

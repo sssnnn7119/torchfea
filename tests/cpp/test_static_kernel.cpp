@@ -1,7 +1,7 @@
 #include "assembly/loads/pressure.h"
 #include "controller.h"
 #include "part/elements/dimension3/c3d4.h"
-#include "part/elements/dimension3/surfaces/base_surface.h"
+#include "part/surface/base_surface.h"
 #include "part/elements/materials/linear_elastic.h"
 #include "solver/sparse_solver.h"
 #include "solver/static/solver.h"
@@ -49,14 +49,13 @@ namespace
     AssemblyDefinition make_definition(const PartDefinition &p_part)
     {
         AssemblyDefinition definition;
-        definition.m_parts_def.emplace("part", std::make_shared<torchfea::PartDefinition>(p_part));
-        definition.m_instances_def.emplace(
-            "ins", std::make_shared<torchfea::InstanceDefinition>("part", InstanceParameters()));
-        definition.m_boundaries_def.emplace("base", std::make_shared<BoundaryConditionDefinition>(
-                                                              "ins", "base", std::vector<int64_t>{0, 1, 2}));
-        definition.m_boundaries_def.emplace("guide", std::make_shared<BoundaryConditionDefinition>(
-                                                               "ins", "tip", std::vector<int64_t>{0, 1}));
-        definition.m_loads_def.emplace("p", std::make_shared<PressureDefinition>("ins", "face"));
+        definition.add_part(torchfea::PartDefinition(p_part), "part");
+        definition.add_instance(torchfea::InstanceDefinition("part", InstanceParameters()), "ins");
+        definition.add_boundary(BoundaryConditionDefinition(
+                                                              "ins", "base", std::vector<int64_t>{0, 1, 2}), "base");
+        definition.add_boundary(BoundaryConditionDefinition(
+                                                               "ins", "tip", std::vector<int64_t>{0, 1}), "guide");
+        definition.add_load(PressureDefinition("ins", "face"), "p");
         return definition;
     }
 
@@ -92,6 +91,23 @@ namespace
         {
             return p_result.m_backend == "pardiso" || p_result.m_backend == "sparselu";
         };
+
+        // The initial residual is 5e-7. Limit the step so a single update cannot reach equilibrium.
+        options.m_maximum_iteration = 0;
+        options.m_maximum_step_length = 1e-7;
+        options.m_tolerance = 1e-6;
+        TORCH_CHECK(solve(3e-6).m_converged);
+        options.m_tolerance = 1e-12;
+        TORCH_CHECK(!solve(3e-6).m_converged);
+        options.m_maximum_iteration = 100;
+        const auto strict = solve(3e-6);
+        TORCH_CHECK(strict.m_converged);
+        auto &runtime = model->get_runtime(p_device);
+        runtime.apply(nullptr, strict.m_work_condition, 1.);
+        TORCH_CHECK(runtime.assemble_gc_force(strict.m_gc.to(p_device)).abs().max().item<double>() <
+                    options.m_tolerance);
+        options.m_maximum_step_length = StaticOptions{}.m_maximum_step_length;
+        options.m_tolerance = StaticOptions{}.m_tolerance;
 
         // The first quarter converges. The next trial at 0.625 fails and restores the quarter load.
         options.m_initial_increment = .25;
@@ -133,13 +149,12 @@ namespace
         const auto make_model = [&](const double p_E, const double p_delta)
         {
             auto mesh = p_mesh;
-            const auto &block = *mesh.m_elements_def.at("block");
+            const auto &block = *mesh.get_elements().at("block");
             const auto law = std::make_shared<LinearElasticDefinition>(LinearElasticParameters(scalar(p_E), scalar(.25)));
-            mesh.m_elements_def.at("block") =
-                std::make_shared<C3D4Definition>(block.m_element_labels, block.m_elems, law);
-            mesh.m_surfaces["double"] = {{{0}, 2}, {{0}, 2}};
+            mesh.set_element(std::make_shared<C3D4Definition>(block.m_elems, law), "block");
+            mesh.add_surface(SurfaceDefinition({{"block", {0}, 2}, {"block", {0}, 2}}), "double");
             auto definition = make_definition(mesh);
-            definition.m_loads_def.emplace("q", std::make_shared<PressureDefinition>("ins", "double"));
+            definition.add_load(PressureDefinition("ins", "double"), "q");
             auto controller = std::make_unique<FEAController>(std::move(definition), p_options);
             for (const auto &[name, pressure] : std::map<std::string, double>{{"a", .02}, {"b", .05}})
             {
@@ -228,7 +243,7 @@ namespace
         {
             const auto &block = *p_states.at("a").m_runtime.get_part("part").m_elements_runtime.at("block");
             const auto &solid = dynamic_cast<const Element3DRuntime &>(block);
-            return dynamic_cast<const LinearElasticRuntime &>(*solid.m_material_runtime).m_E;
+            return dynamic_cast<const LinearElasticRuntime &>(*solid.m_materials_runtime.at("material_0")).m_E;
         };
         const auto with_direct = analyzer.get_sensitivity({"a", "b"}, design, apply, [&](const auto &p_states)
         {
@@ -319,29 +334,28 @@ int main()
     auto X = torch::eye(3, torch::kDouble);
     X = torch::cat({torch::zeros({1, 3}, X.options()), X});
     PartDefinition mesh{PartParameters(X)};
-    mesh.m_elements_def.emplace(
-        "block", std::make_shared<C3D4Definition>(
-                     std::vector<int64_t>{0}, std::vector<std::vector<int64_t>>{{0, 1, 2, 3}}, material));
-    mesh.m_node_sets.emplace("base", std::vector<int64_t>{0, 1, 2});
-    mesh.m_node_sets.emplace("tip", std::vector<int64_t>{3});
-    mesh.m_surfaces.emplace("face", std::vector<std::pair<std::vector<int64_t>, int64_t>>{{{0}, 2}});
+    mesh.add_element(C3D4Definition(
+                     std::vector<std::vector<int64_t>>{{0, 1, 2, 3}}, material), "block");
+    mesh.add_node_set({0, 1, 2}, "base");
+    mesh.add_node_set({3}, "tip");
+    TORCH_CHECK(mesh.add_node_set({0}, "NodeSet_0") == "NodeSet_0");
+    TORCH_CHECK(mesh.add_node_set({1}) == "NodeSet_1");
+    mesh.add_surface(torchfea::SurfaceDefinition({{"block", {0}, 2}}), "face");
     PartDefinition blocks{PartParameters(X)};
     for (const auto label : {0, 1})
     {
-        blocks.m_elements_def.emplace(
-            std::to_string(label),
-            std::make_shared<C3D4Definition>(
-                std::vector<int64_t>{label}, std::vector<std::vector<int64_t>>{{0, 1, 2, 3}}, material));
+        blocks.add_element(C3D4Definition(
+                std::vector<std::vector<int64_t>>{{0, 1, 2, 3}}, material), std::to_string(label));
     }
     AssemblyDefinition block_assembly;
-    block_assembly.m_parts_def.emplace("blocks", std::make_shared<PartDefinition>(std::move(blocks)));
+    block_assembly.add_part(PartDefinition(std::move(blocks)), "blocks");
     const auto shared_material = block_assembly.create_component();
     shared_material->bind_parents();
     shared_material->build_runtimes();
     const auto &elements = shared_material->get_runtime().get_part("blocks").m_elements_runtime;
     const auto &first = dynamic_cast<const Element3DRuntime &>(*elements.at("0"));
     const auto &second = dynamic_cast<const Element3DRuntime &>(*elements.at("1"));
-    TORCH_CHECK(first.m_material_runtime != second.m_material_runtime);
+    TORCH_CHECK(first.m_materials_runtime.at("material_0") != second.m_materials_runtime.at("material_0"));
     StaticOptions options;
     options.m_tolerance = 1e-12;
     options.m_initial_increment = .5;
@@ -423,6 +437,24 @@ int main()
     cold_solver.add_step(root);
     check_close(cold_solver.solve(*cold).front().m_gc, results.front().m_gc);
     TORCH_CHECK(cold->get_runtime(torch::kCPU).get_revision() == 0);
+
+    // Map entries only apply to roots. A child inherits its parent's accepted GC.
+    limited.m_initial_increment = 1.;
+    limited.m_maximum_iteration = 0;
+    FEAController warm(cold_def, limited);
+    warm.get_solver().add_step(root);
+    warm.get_solver().add_step(step("independent", .04));
+    warm.get_solver().add_step(step("repeat", .02), "preload");
+    warm.get_solver().add_step(step("zero", 0.));
+    const auto restarted = warm.solve({{"independent", results[1].m_gc}, {"preload", results[0].m_gc}});
+    for (const auto &state : restarted)
+    {
+        TORCH_CHECK(state.m_converged);
+    }
+    check_close(restarted[0].m_gc, results[0].m_gc);
+    check_close(restarted[1].m_gc, results[1].m_gc);
+    check_close(restarted[2].m_gc, results[0].m_gc);
+    check_close(restarted[3].m_gc, torch::zeros_like(results[0].m_gc));
 
     StaticImplicitSolver invalid_target(threaded_options);
     invalid_target.add_step(root);
@@ -593,7 +625,7 @@ int main()
     TORCH_CHECK(shape_grad.abs().item<double>() > 1e-6);
     check_close(shape_grad, (high - low) / (2 * design_step));
     AssemblyDefinition invalid_definition;
-    invalid_definition.m_instances_def.emplace("ins", std::make_shared<InstanceDefinition>("missing"));
+    invalid_definition.add_instance(InstanceDefinition("missing"), "ins");
     const auto revision = assembly.get_runtime().get_revision();
     bool rejected = false;
     try
@@ -607,7 +639,7 @@ int main()
     TORCH_CHECK(rejected && assembly.get_runtime().get_revision() == revision);
     auto edited_part = std::make_shared<PartDefinition>(part->get_definition());
     edited_part->m_parameters = part->get_parameters();
-    comparison_controller.get_definition().m_parts_def.at("part") = edited_part;
+    comparison_controller.get_definition().set_part(edited_part, "part");
     auto solver = std::make_unique<StaticImplicitSolver>(options);
     solver->add_step(root);
     const auto shape_gc = shape_solver.get_result("preload").m_gc;

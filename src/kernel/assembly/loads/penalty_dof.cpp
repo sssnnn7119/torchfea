@@ -1,9 +1,38 @@
 #include "assembly/loads/penalty_dof.h"
 
 #include "assembly/assembly.h"
+#include "serialization/archive.h"
 
 namespace torchfea
 {
+    void PenaltyDofParameters::serialize(archive::Writer &p_out) const
+    {
+        p_out.tensor(this->m_k);
+        p_out.tensor(this->m_target);
+    }
+
+    std::shared_ptr<const LoadParameters> PenaltyDofParameters::deserialize(archive::Reader &p_in)
+    {
+        const auto k = p_in.tensor();
+        const auto target = p_in.tensor();
+        return std::make_shared<PenaltyDofParameters>(k, target);
+    }
+
+    void PenaltyDofDefinition::serialize(archive::Writer &p_out) const
+    {
+        p_out.text(this->m_obj_name);
+        p_out.integer(this->m_local_dof);
+        p_out.text(this->m_obj_type);
+    }
+
+    std::shared_ptr<const LoadDefinition> PenaltyDofDefinition::deserialize(archive::Reader &p_in)
+    {
+        const auto obj_name = p_in.text();
+        const auto local_dof = p_in.integer();
+        const auto obj_type = p_in.text();
+        return std::make_shared<PenaltyDofDefinition>(obj_name, local_dof, obj_type);
+    }
+
     std::shared_ptr<BaseLoad> PenaltyDofDefinition::create_component() const
     {
         auto definition = this->weak_from_this().lock();

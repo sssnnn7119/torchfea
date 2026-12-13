@@ -79,6 +79,15 @@ namespace torchfea
             return ContactParameters(this->m_penalty_distance_f, this->m_penalty_factor_f, this->m_penalty_start_g,
                                      this->m_penalty_end_g, this->m_penalty_threshold_h, this->m_penalty_ratio_h);
         }
+
+        /// Writes the persistent fields of ContactParameters in archive order.
+        /// @param[in,out] p_out Destination archive member.
+        void serialize(archive::Writer &p_out) const;
+
+        /// Restores ContactParameters from its saved fields.
+        /// @param[in,out] p_in Archive member positioned at this record.
+        /// @return Restored inputs without any runtime state.
+        static std::shared_ptr<const LoadParameters> deserialize(archive::Reader &p_in);
     };
 
     /// Distributed contact between two oriented surfaces.
@@ -115,6 +124,15 @@ namespace torchfea
         ///
         /// @return Model retaining this definition or an independent copy.
         std::shared_ptr<BaseLoad> create_component() const override;
+
+        /// Writes the persistent fields of ContactDefinition in archive order.
+        /// @param[in,out] p_out Destination archive member.
+        void serialize(archive::Writer &p_out) const;
+
+        /// Restores ContactDefinition from its saved fields.
+        /// @param[in,out] p_in Archive member positioned at this record.
+        /// @return Restored inputs without any runtime state.
+        static std::shared_ptr<const LoadDefinition> deserialize(archive::Reader &p_in);
     };
 
     /// Prepared geometry and per-worker inputs for Contact.

@@ -60,6 +60,15 @@ namespace torchfea
         ///
         /// @return Independent working inputs retaining the source graph.
         BodyForceParameters clone() const { return BodyForceParameters(this->m_force_density); }
+
+        /// Writes the persistent fields of BodyForceParameters in archive order.
+        /// @param[in,out] p_out Destination archive member.
+        void serialize(archive::Writer &p_out) const;
+
+        /// Restores BodyForceParameters from its saved fields.
+        /// @param[in,out] p_in Archive member positioned at this record.
+        /// @return Restored inputs without any runtime state.
+        static std::shared_ptr<const LoadParameters> deserialize(archive::Reader &p_in);
     };
 
     /// Uniform volume force in global coordinates.
@@ -84,6 +93,15 @@ namespace torchfea
         ///
         /// @return Model retaining this definition or an independent copy.
         std::shared_ptr<BaseLoad> create_component() const override;
+
+        /// Writes the persistent fields of BodyForceDefinition in archive order.
+        /// @param[in,out] p_out Destination archive member.
+        void serialize(archive::Writer &p_out) const;
+
+        /// Restores BodyForceDefinition from its saved fields.
+        /// @param[in,out] p_in Archive member positioned at this record.
+        /// @return Restored inputs without any runtime state.
+        static std::shared_ptr<const LoadDefinition> deserialize(archive::Reader &p_in);
     };
 
     /// Prepared geometry and per-worker inputs for BodyForce.

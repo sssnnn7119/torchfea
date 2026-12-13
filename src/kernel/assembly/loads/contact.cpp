@@ -1,9 +1,54 @@
 #include "assembly/loads/contact.h"
 
 #include "assembly/assembly.h"
+#include "serialization/archive.h"
 
 namespace torchfea
 {
+    void ContactParameters::serialize(archive::Writer &p_out) const
+    {
+        p_out.tensor(this->m_penalty_distance_f);
+        p_out.tensor(this->m_penalty_factor_f);
+        p_out.tensor(this->m_penalty_start_g);
+        p_out.tensor(this->m_penalty_end_g);
+        p_out.tensor(this->m_penalty_threshold_h);
+        p_out.tensor(this->m_penalty_ratio_h);
+    }
+
+    std::shared_ptr<const LoadParameters> ContactParameters::deserialize(archive::Reader &p_in)
+    {
+        const auto penalty_distance_f = p_in.tensor();
+        const auto penalty_factor_f = p_in.tensor();
+        const auto penalty_start_g = p_in.tensor();
+        const auto penalty_end_g = p_in.tensor();
+        const auto penalty_threshold_h = p_in.tensor();
+        const auto penalty_ratio_h = p_in.tensor();
+        return std::make_shared<ContactParameters>(penalty_distance_f, penalty_factor_f, penalty_start_g,
+                                                   penalty_end_g, penalty_threshold_h, penalty_ratio_h);
+    }
+
+    void ContactDefinition::serialize(archive::Writer &p_out) const
+    {
+        p_out.text(this->m_instance_name1);
+        p_out.text(this->m_instance_name2);
+        p_out.text(this->m_surface_name1);
+        p_out.text(this->m_surface_name2);
+        p_out.real(this->m_mesh_size);
+        p_out.integer(this->m_pair_batch_size);
+    }
+
+    std::shared_ptr<const LoadDefinition> ContactDefinition::deserialize(archive::Reader &p_in)
+    {
+        const auto instance_name1 = p_in.text();
+        const auto instance_name2 = p_in.text();
+        const auto surface_name1 = p_in.text();
+        const auto surface_name2 = p_in.text();
+        const auto mesh_size = p_in.real();
+        const auto pair_batch_size = p_in.integer();
+        return std::make_shared<ContactDefinition>(instance_name1, instance_name2, surface_name1,
+                                                   surface_name2, mesh_size, pair_batch_size);
+    }
+
     std::shared_ptr<BaseLoad> ContactDefinition::create_component() const
     {
         auto definition = this->weak_from_this().lock();

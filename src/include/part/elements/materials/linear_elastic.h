@@ -89,6 +89,15 @@ namespace torchfea
         ///
         /// @return Model retaining this definition or a copy of a standalone definition.
         std::shared_ptr<MaterialsBase> create_component() const override;
+
+        /// Writes the persistent fields of LinearElasticDefinition in archive order.
+        /// @param[in,out] p_out Destination archive member.
+        void serialize(archive::Writer &p_out) const;
+
+        /// Restores LinearElasticDefinition from its saved fields.
+        /// @param[in,out] p_in Archive member positioned at this record.
+        /// @return Restored inputs without any runtime state.
+        static std::shared_ptr<const MaterialDefinition> deserialize(archive::Reader &p_in);
     };
 
     /// Saint Venant-Kirchhoff constitutive calculations and their prepared elastic constants.

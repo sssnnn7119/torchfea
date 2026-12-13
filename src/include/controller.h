@@ -5,6 +5,7 @@
 #include "solver/static/solver.h"
 
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -100,6 +101,12 @@ namespace torchfea
         /// @param[in] p_gc0 Optional float64 root guess [num_gc] on CPU or a configured device. Defaults to zero.
         /// @return Accepted static states in registered step order, as supplied by the solver.
         std::vector<StaticResult> solve(torch::Tensor p_gc0 = {});
+
+        /// Solves the tree with independent initial displacements keyed by work-condition name.
+        /// @param[in] p_gc0 Root names mapped to float64 vectors [num_gc]. Omitted roots start at zero.
+        /// @throws c10::Error For unknown names, child names or invalid displacement vectors.
+        /// @return Accepted states in registration order.
+        std::vector<StaticResult> solve(std::map<std::string, torch::Tensor> p_gc0);
 
         /// Provides the controller-owned entry point for load Jacobians and design sensitivities.
         ///

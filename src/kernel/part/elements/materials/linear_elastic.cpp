@@ -1,5 +1,7 @@
 #include "part/elements/materials/linear_elastic.h"
 
+#include "serialization/archive.h"
+
 namespace torchfea
 {
     namespace
@@ -19,6 +21,18 @@ namespace torchfea
             return {young_modulus * nu / ((1 + nu) * (1 - 2 * nu)), young_modulus / (2 * (1 + nu))};
         }
     }  // namespace
+
+    void LinearElasticDefinition::serialize(archive::Writer &p_out) const
+    {
+        p_out.tensor(this->m_parameters.m_E);
+        p_out.tensor(this->m_parameters.m_nu);
+    }
+
+    std::shared_ptr<const MaterialDefinition> LinearElasticDefinition::deserialize(archive::Reader &p_in)
+    {
+        return std::make_shared<LinearElasticDefinition>(
+            LinearElasticParameters{p_in.tensor(), p_in.tensor()});
+    }
 
     std::shared_ptr<MaterialsBase> LinearElasticDefinition::create_component() const
     {

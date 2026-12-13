@@ -89,7 +89,7 @@ static void write_displacements(const char *p_output, const torchfea_handle_asse
 
 int main(int argc, char **argv)
 {
-    const char *input = argc > 1 ? argv[1] : "example/models/C3D4.inp";
+    const char *input = argc > 1 ? argv[1] : "example/models/pressure_c3d4.inp";
     const char *output = argc > 2 ? argv[2] : "build/example/output/pressure_test";
     const char *device = argc > 3 ? argv[3] : "cuda";
     const char *devices[] = {"cpu", "cpu", device, device};

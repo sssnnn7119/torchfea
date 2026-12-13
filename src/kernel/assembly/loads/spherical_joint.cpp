@@ -1,9 +1,36 @@
 #include "assembly/loads/spherical_joint.h"
 
 #include "assembly/assembly.h"
+#include "serialization/archive.h"
 
 namespace torchfea
 {
+    void SphericalJointParameters::serialize(archive::Writer &p_out) const
+    {
+        p_out.tensor(this->m_k);
+        p_out.tensor(this->m_connection_point);
+    }
+
+    std::shared_ptr<const LoadParameters> SphericalJointParameters::deserialize(archive::Reader &p_in)
+    {
+        const auto k = p_in.tensor();
+        const auto connection_point = p_in.tensor();
+        return std::make_shared<SphericalJointParameters>(k, connection_point);
+    }
+
+    void SphericalJointDefinition::serialize(archive::Writer &p_out) const
+    {
+        p_out.text(this->m_rp_name1);
+        p_out.text(this->m_rp_name2);
+    }
+
+    std::shared_ptr<const LoadDefinition> SphericalJointDefinition::deserialize(archive::Reader &p_in)
+    {
+        const auto rp_name1 = p_in.text();
+        const auto rp_name2 = p_in.text();
+        return std::make_shared<SphericalJointDefinition>(rp_name1, rp_name2);
+    }
+
     std::shared_ptr<BaseLoad> SphericalJointDefinition::create_component() const
     {
         auto definition = this->weak_from_this().lock();

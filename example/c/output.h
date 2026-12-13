@@ -22,4 +22,14 @@ char *output_path(const char *p_directory, const char *p_file);
 void write_csv(const char *p_directory, const char *p_file, const char *p_columns,
                const torchfea_handle_tensor *p_nodes, const torchfea_handle_tensor *p_field);
 
+/// Exports a solved step and selected instance displacements.
+/// @param[in] p_output Output directory.
+/// @param[in] p_name Work condition and file stem.
+/// @param[in] p_controller Solved controller.
+/// @param[in] p_instances Names in output order.
+/// @param[in] p_count Number of instances.
+/// @param[out] p_head Six RP1 translations and rotations, or NULL to omit them.
+void save_result(const char *p_output, const char *p_name, torchfea_handle_fea_controller *p_controller,
+                 const char *const *p_instances, size_t p_count, double *p_head);
+
 #endif

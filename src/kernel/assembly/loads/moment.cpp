@@ -1,9 +1,32 @@
 #include "assembly/loads/moment.h"
 
 #include "assembly/assembly.h"
+#include "serialization/archive.h"
 
 namespace torchfea
 {
+    void MomentParameters::serialize(archive::Writer &p_out) const
+    {
+        p_out.tensor(this->m_moment);
+    }
+
+    std::shared_ptr<const LoadParameters> MomentParameters::deserialize(archive::Reader &p_in)
+    {
+        const auto moment = p_in.tensor();
+        return std::make_shared<MomentParameters>(moment);
+    }
+
+    void MomentDefinition::serialize(archive::Writer &p_out) const
+    {
+        p_out.text(this->m_rp_name);
+    }
+
+    std::shared_ptr<const LoadDefinition> MomentDefinition::deserialize(archive::Reader &p_in)
+    {
+        const auto rp_name = p_in.text();
+        return std::make_shared<MomentDefinition>(rp_name);
+    }
+
     std::shared_ptr<BaseLoad> MomentDefinition::create_component() const
     {
         auto definition = this->weak_from_this().lock();

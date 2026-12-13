@@ -8,9 +8,9 @@ namespace torchfea
 {
     namespace
     {
-        /// Original local node rows for faces with 6 nodes.
+        /// Midside nodes follow the directed edges of each triangular face.
         constexpr std::array<std::array<int64_t, 6>, 2> triangular_faces{
-            {{0, 2, 1, 6, 7, 8}, {3, 4, 5, 9, 10, 11}}};
+            {{0, 2, 1, 8, 7, 6}, {3, 4, 5, 9, 10, 11}}};
         /// Original local node rows for faces with 8 nodes.
         constexpr std::array<std::array<int64_t, 8>, 3> quadrilateral_faces{
             {{0, 1, 4, 3, 6, 13, 9, 12}, {1, 2, 5, 4, 7, 14, 10, 13}, {2, 0, 3, 5, 8, 12, 11, 14}}};
@@ -39,17 +39,17 @@ namespace torchfea
 
     C3D15Runtime &C3D15::get_runtime(const torch::Device p_device)
     {
-        return *this->m_runtimes.at(resolve_device(p_device));
+        return static_cast<Runtime &>(this->Element3D::get_runtime(p_device));
     }
 
     const C3D15Runtime &C3D15::get_runtime(const torch::Device p_device) const
     {
-        return *this->m_runtimes.at(resolve_device(p_device));
+        return static_cast<const Runtime &>(this->Element3D::get_runtime(p_device));
     }
 
     std::shared_ptr<const C3D15Runtime> C3D15::get_shared_runtime(const torch::Device p_device) const
     {
-        return this->m_runtimes.at(resolve_device(p_device));
+        return std::static_pointer_cast<const Runtime>(this->Element3D::get_shared_runtime(p_device));
     }
 
     const SolidQuadrature &C3D15::quadrature() const
@@ -96,7 +96,8 @@ namespace torchfea
         static_assert(weights.size() == m_num_gaussian);
         /// Shape data evaluated at compile time from the original coefficients and integration points.
         static constexpr auto shape = make_shape<m_num_nodes_per_elem>(coefficients, points);
-        static const SolidQuadrature rule = make_rule(shape, m_num_nodes_per_elem, weights);
+        static constexpr auto hessians = make_shape_hessians<m_num_nodes_per_elem>(coefficients, points);
+        static const SolidQuadrature rule = make_rule(shape, hessians, m_num_nodes_per_elem, weights);
         return rule;
     }
 }  // namespace torchfea

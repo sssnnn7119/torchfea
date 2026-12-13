@@ -96,23 +96,20 @@ int main(const int p_argc, char **p_argv)
     using namespace torchfea;
     try
     {
-        const std::filesystem::path input = p_argc > 1 ? p_argv[1] : "example/models/C3D4.inp";
+        const std::filesystem::path input = p_argc > 1 ? p_argv[1] : "example/models/pressure_c3d4.inp";
         const std::filesystem::path output = p_argc > 2 ? p_argv[2] : "build/example/output/pressure_test";
         const torch::Device device(p_argc > 3 ? p_argv[3] : "cuda");
         std::filesystem::create_directories(output);
-        enable_logging(LogLevel::info, output / "pressure_test.log", LogLevel::debug);
+        enable_logging(LogLevel::debug, output / "pressure_test.log", LogLevel::debug);
         std::cout << "Reading " << input << std::endl;
         AssemblyDefinition assembly;
-        assembly.m_parts_def["final_model"] = inp::FeaInp::from_inp(input).to_part("final_model");
-        assembly.m_instances_def["final_model-1"] = std::make_shared<InstanceDefinition>("final_model");
-        assembly.m_reference_points_def["RP1"] = std::make_shared<ReferencePointDefinition>(
-            ReferencePointParameters(torch::tensor({0., 0., 80.}, torch::kDouble)));
-        assembly.m_constraints_def["head"] =
-            std::make_shared<CoupleDefinition>("final_model-1", "surface_0_Head", "RP1");
-        assembly.m_boundaries_def["fixed"] =
-            std::make_shared<BoundaryConditionDefinition>("final_model-1", "surface_0_Bottom");
-        assembly.m_loads_def["pressure"] =
-            std::make_shared<PressureDefinition>("final_model-1", "surface_1_All");
+        assembly.add_part(inp::FeaInp::from_inp(input).to_part("final_model"), "final_model");
+        assembly.add_instance(InstanceDefinition("final_model"), "final_model-1");
+        assembly.add_reference_point(ReferencePointDefinition(
+            ReferencePointParameters(torch::tensor({0., 0., 80.}, torch::kDouble))), "RP1");
+        assembly.add_constraint(CoupleDefinition("final_model-1", "surface_0_Head", "RP1"), "head");
+        assembly.add_boundary(BoundaryConditionDefinition("final_model-1", "surface_0_Bottom"), "fixed");
+        assembly.add_load(PressureDefinition("final_model-1", "surface_1_All"), "pressure");
 
         StaticOptions options;
         options.m_tolerance = 1e-8;
@@ -129,7 +126,7 @@ int main(const int p_argc, char **p_argv)
                             root);
         }
         controller.save_model(output / "pressure.tfea");
-        std::cout << "Nodes: " << controller.get_definition().m_parts_def.at("final_model")->m_parameters.m_nodes.size(0)
+        std::cout << "Nodes: " << controller.get_definition().get_parts().at("final_model")->m_parameters.m_nodes.size(0)
                   << "; workers: cpu, cpu, " << device << ", " << device << std::endl;
         std::cout << SparseSolver::pardiso_diagnostic() << std::endl;
         std::cout << "Solving pressure equilibrium..." << std::endl;

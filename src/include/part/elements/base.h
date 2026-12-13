@@ -24,28 +24,60 @@ namespace torchfea
         using Model = BaseElement; ///< Model interface created by this definition.
         using Parent = Part; ///< Direct model owner.
 
-        std::vector<int64_t> m_element_labels;  ///< Part-local labels matching connectivity row order.
-        std::vector<std::vector<int64_t>>
-            m_elems;  ///< Local connectivity; row width matches the element type.
-        std::shared_ptr<const MaterialDefinition>
-            m_material_def; ///< Assigned law, empty for material-free elements.
+        std::vector<std::vector<int64_t>> m_elems; ///< Local node connectivity in element row order.
 
-        /// Defines an element block by its local connectivity and assigned material.
-        ///
-        /// @param[in] p_element_labels Part-local element labels, one per connectivity row.
-        /// @param[in] p_elems Zero-based local node indices, one equally sized row per element.
-        /// @param[in] p_material Optional constitutive definition owned by this block.
-        ElementDefinition(std::vector<int64_t> p_element_labels, std::vector<std::vector<int64_t>> p_elems,
-                          std::shared_ptr<const MaterialDefinition> p_material)
-            : m_element_labels(std::move(p_element_labels)), m_elems(std::move(p_elems)),
-              m_material_def(std::move(p_material))
+        /// @return Constitutive laws by name.
+        const auto &get_materials() const noexcept { return this->m_materials_def; }
+
+        /// @return Local rows by material name. An absent entry covers the whole block.
+        const auto &get_material_element_indices() const noexcept { return this->m_material_element_indices; }
+
+        /// Defines a block with an optional initial full-block material.
+        /// @param[in] p_elems Zero-based local node indices, one row per element.
+        /// @param[in] p_material Initial constitutive law, if already available.
+        explicit ElementDefinition(std::vector<std::vector<int64_t>> p_elems,
+                                   std::shared_ptr<const MaterialDefinition> p_material = {})
+            : m_elems(std::move(p_elems))
         {
+            if (p_material)
+            {
+                this->m_materials_def.emplace("material_0", std::move(p_material));
+            }
         }
+
+        /// Adds a constitutive law to this block. Contributions on overlapping rows are summed.
+        /// @param[in] p_definition Concrete material definition.
+        /// @param[in] p_name Optional unique name.
+        /// @param[in] p_element_indices Zero-based rows, omitted for the whole block.
+        /// @return Assigned material name.
+        template<class D> requires std::is_base_of_v<MaterialDefinition, D>
+        std::string add_material(D p_definition, std::string p_name = {},
+                                 std::optional<std::vector<int64_t>> p_element_indices = std::nullopt)
+        {
+            return this->add_material(std::shared_ptr<const MaterialDefinition>(
+                std::make_shared<D>(std::move(p_definition))), std::move(p_name), std::move(p_element_indices));
+        }
+
+        /// Attaches a shared material read from a model or supplied through the C API.
+        /// @param[in] p_definition Immutable law.
+        /// @param[in] p_name Optional unique name.
+        /// @param[in] p_element_indices Optional block-local rows.
+        /// @return Assigned material name.
+        std::string add_material(std::shared_ptr<const MaterialDefinition> p_definition, std::string p_name = {},
+                                 std::optional<std::vector<int64_t>> p_element_indices = std::nullopt);
 
         /// Creates the concrete element selected by the dynamic type of this definition.
         ///
         /// @return Model selected by this definition in a heterogeneous collection.
         virtual std::shared_ptr<BaseElement> create_component() const = 0;
+
+    private:
+        std::map<std::string, std::shared_ptr<const MaterialDefinition>>
+            m_materials_def; ///< Named constitutive laws.
+        std::map<std::string, std::vector<int64_t>>
+            m_material_element_indices; ///< Optional sorted local rows for each restricted material.
+
+        friend class Part;
     };
 
     /// Dimension-independent calculations of one prepared element block.

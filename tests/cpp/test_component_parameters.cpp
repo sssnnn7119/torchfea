@@ -9,7 +9,7 @@
 #include "part/elements/dimension3/c3d4.h"
 #include "part/elements/dimension3/c3d6.h"
 #include "part/elements/dimension3/c3d8.h"
-#include "part/elements/dimension3/surfaces/base_surface.h"
+#include "part/surface/base_surface.h"
 #include "part/elements/materials/linear_elastic.h"
 
 #include <c10/util/Exception.h>
@@ -49,8 +49,7 @@ namespace
     static_assert(!std::is_constructible_v<torchfea::PartRuntime, const torchfea::Part &, torch::Device>);
     static_assert(!std::is_constructible_v<torchfea::C3D4Runtime,
                                            std::shared_ptr<const torchfea::Element3DDefinition>,
-                                           const torch::Tensor &, const torchfea::SolidQuadrature &,
-                                           std::shared_ptr<const torchfea::MaterialsBaseRuntime>>);
+                                           const torch::Tensor &, const torchfea::SolidQuadrature &>);
 
     static_assert(!std::is_copy_assignable_v<torchfea::AssemblyRuntime>);
     static_assert(std::is_same_v<decltype(std::declval<const torchfea::MaterialsBase &>().get_runtime()),
@@ -245,12 +244,11 @@ namespace
     {
         using namespace torchfea;
         PartDefinition definition{PartParameters(torch::zeros({2, 3}, torch::kDouble))};
-        definition.m_elements_def.emplace(
-            "spring", std::make_shared<PointSpringDefinition>(
-                          std::vector<int64_t>{1}, std::vector<std::vector<int64_t>>{{1}}, nullptr));
+        const auto name = definition.add_element(PointSpringDefinition(std::vector<std::vector<int64_t>>{{1}}));
+        TORCH_CHECK(name == "PointSpring_0");
         const auto assembly = test::mesh_assembly(std::move(definition));
         auto *const part = &assembly->get_part("part");
-        auto &model = dynamic_cast<PointSpring &>(part->get_element("spring"));
+        auto &model = dynamic_cast<PointSpring &>(part->get_element(name));
         TORCH_CHECK(model.get_parent().lock().get() == part);
         model.set_parameters(model.get_parameters());
         bool rejected = false;
@@ -265,7 +263,7 @@ namespace
         TORCH_CHECK(rejected);
         assembly->build_runtimes();
         const auto runtime = part->get_shared_runtime();
-        const auto &spring = *runtime->m_elements_runtime.at("spring");
+        const auto &spring = *runtime->m_elements_runtime.at(name);
         TORCH_CHECK(spring.get_num_nodes_per_element() == 1);
         TORCH_CHECK(spring.get_potential_energy(torch::arange(6, torch::kDouble)).item<double>() == 4.5);
     }
@@ -294,18 +292,21 @@ namespace
         const auto material = std::make_shared<LinearElasticDefinition>(
             LinearElasticParameters(torch::tensor(10.), torch::tensor(.25)));
         auto element = std::make_shared<C3D4Definition>(
-            std::vector<int64_t>{1}, std::vector<std::vector<int64_t>>{{0, 1, 2, 3}}, material);
+            std::vector<std::vector<int64_t>>{{0, 1, 2, 3}}, material);
         PartDefinition definition{PartParameters(nodes)};
-        definition.m_elements_def.emplace("tet", element);
-        const auto &block_def = definition.m_elements_def.at("tet");
+        definition.set_element(element, "tet");
+        const auto &block_def = definition.get_elements().at("tet");
         const auto assembly = test::mesh_assembly(definition);
         const auto &block = dynamic_cast<const C3D4 &>(assembly->get_part("part").get_element("tet"));
         TORCH_CHECK(&block.get_definition() == block_def.get());
         assembly->build_runtimes();
         const auto original = block.get_shared_runtime();
         TORCH_CHECK(torch::equal(original->m_quadrature.m_weights, block.quadrature().m_weights));
+        assembly->clear_runtimes();
+        TORCH_CHECK(missing_runtime(block, torch::kCPU) && missing_runtime(block.get_material(), torch::kCPU));
         assembly->get_part("part").set_parameters(PartParameters(nodes * torch::tensor({2., 1., 1.})));
         assembly->build_runtimes();
+        TORCH_CHECK(original != block.get_shared_runtime());
         TORCH_CHECK(torch::allclose(block.get_runtime().get_weights(), 2. * original->get_weights()));
         static_assert(std::is_same_v<decltype(element->create_component()), std::shared_ptr<BaseElement>>);
         static_assert(std::is_same_v<decltype(block_def->create_component()), std::shared_ptr<BaseElement>>);
@@ -313,7 +314,7 @@ namespace
         const auto from_base = erased.create_component();
         TORCH_CHECK(dynamic_cast<const C3D4 *>(from_base.get()) && &from_base->get_definition() == &erased);
         AssemblyDefinition tree;
-        tree.m_parts_def.emplace("mesh", std::make_shared<PartDefinition>(definition));
+        tree.add_part(PartDefinition(definition), "mesh");
         const auto model = tree.create_component();
         auto *const part = &model->get_part("mesh");
         const auto &part_element = dynamic_cast<const C3D4 &>(part->get_element("tet"));
@@ -323,18 +324,18 @@ namespace
         TORCH_CHECK(part_element.get_parent().lock().get() == part);
         TORCH_CHECK(part_element.get_material().get_parent().lock().get() == &part_element);
         auto copied_def = definition;
-        TORCH_CHECK(copied_def.m_elements_def.at("tet") == element);
-        TORCH_CHECK(element->m_material_def == material);
+        TORCH_CHECK(copied_def.get_elements().at("tet") == element);
+        TORCH_CHECK(element->get_materials().at("material_0") == material);
         copied_def.m_parameters.m_nodes.zero_();
         TORCH_CHECK(torch::equal(definition.m_parameters.m_nodes, nodes));
-        TORCH_CHECK(&part->get_element("tet").get_definition() == definition.m_elements_def.at("tet").get());
+        TORCH_CHECK(&part->get_element("tet").get_definition() == definition.get_elements().at("tet").get());
 
         const Component &component = *part;
         static_assert(std::is_same_v<decltype(part->get_definition()), const PartDefinition &>);
         TORCH_CHECK(&component.get_definition() == &part->get_definition());
         part->set_parameters(PartParameters(nodes * 2));
         TORCH_CHECK(&dynamic_cast<C3D4 &>(part->get_element("tet")).get_material().get_definition() ==
-                    definition.m_elements_def.at("tet")->m_material_def.get());
+                    definition.get_elements().at("tet")->get_materials().at("material_0").get());
         TORCH_CHECK(torch::equal(part->get_nodes(), nodes * 2));
     }
 
@@ -348,21 +349,21 @@ namespace
         const auto material = std::make_shared<LinearElasticDefinition>(
             LinearElasticParameters(torch::tensor(10.), torch::tensor(.25)));
         PartDefinition mesh{PartParameters(nodes)};
-        mesh.m_elements_def.emplace("tet", std::make_shared<C3D4Definition>(
-            std::vector<int64_t>{5}, std::vector<std::vector<int64_t>>{{1, 3, 0, 5}}, material));
-        mesh.m_elements_def.emplace("wedge", std::make_shared<C3D6Definition>(
-            std::vector<int64_t>{7}, std::vector<std::vector<int64_t>>{{0, 1, 3, 4, 5, 7}}, material));
-        mesh.m_elements_def.emplace("hex", std::make_shared<C3D8Definition>(
-            std::vector<int64_t>{9}, std::vector<std::vector<int64_t>>{{0, 1, 2, 3, 4, 5, 6, 7}}, material));
-        mesh.m_node_sets["base"] = {3, 2, 1, 0, 1};
-        mesh.m_node_sets["corner"] = {1};
-        mesh.m_surfaces["face"] = {{{5, 9}, 0}};
+        mesh.add_element(C3D4Definition(
+            std::vector<std::vector<int64_t>>{{1, 3, 0, 5}}, material), "tet");
+        mesh.add_element(C3D6Definition(
+            std::vector<std::vector<int64_t>>{{0, 1, 3, 4, 5, 7}}, material), "wedge");
+        mesh.add_element(C3D8Definition(
+            std::vector<std::vector<int64_t>>{{0, 1, 2, 3, 4, 5, 6, 7}}, material), "hex");
+        mesh.set_node_set({3, 2, 1, 0, 1}, "base");
+        mesh.set_node_set({1}, "corner");
+        mesh.add_surface(SurfaceDefinition({{"hex", {0}, 0}, {"tet", {0}, 0}}), "face");
         TORCH_CHECK(mesh.m_order == 1 && mesh.create_component()->get_nodes().size(0) == 8);
         mesh.m_order = 3;
         AssemblyDefinition definition;
-        definition.m_parts_def.emplace("mesh", std::make_shared<PartDefinition>(mesh));
-        definition.m_instances_def.emplace("body", std::make_shared<InstanceDefinition>("mesh"));
-        definition.m_boundaries_def.emplace("fixed", std::make_shared<BoundaryConditionDefinition>("body", "base"));
+        definition.add_part(PartDefinition(mesh), "mesh");
+        definition.add_instance(InstanceDefinition("mesh"), "body");
+        definition.add_boundary(BoundaryConditionDefinition("body", "base"), "fixed");
         FEAController controller(std::move(definition));
         auto &assembly = controller.initialize();
         const auto &prepared = assembly.get_runtime();
@@ -379,19 +380,19 @@ namespace
         const auto &tet = dynamic_cast<const C3D10 &>(part->get_element("tet")).get_definition();
         const auto &wedge = dynamic_cast<const C3D15 &>(part->get_element("wedge")).get_definition();
         const auto &hex = dynamic_cast<const C3D20 &>(part->get_element("hex")).get_definition();
-        TORCH_CHECK(tet.m_material_def == material && tet.m_element_labels.front() == 5);
+        TORCH_CHECK(tet.get_materials().at("material_0") == material && tet.m_elems.size() == 1);
         TORCH_CHECK(tet.m_elems.front() == std::vector<int64_t>({1, 3, 0, 5, 13, 9, 8, 14, 17, 11}));
         TORCH_CHECK(wedge.m_elems.front() == std::vector<int64_t>({0, 1, 3, 4, 5, 7, 8, 13, 9, 19, 22, 20, 10, 14, 18}));
         TORCH_CHECK(hex.m_elems.front() == std::vector<int64_t>(
             {0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 15, 9, 19, 21, 23, 20, 10, 14, 16, 18}));
-        TORCH_CHECK(mesh.m_elements_def.at("tet")->m_elems.front().size() == 4);
+        TORCH_CHECK(mesh.get_elements().at("tet")->m_elems.front().size() == 4);
         TORCH_CHECK(part->get_parameters().m_nodes.size(0) == 8 && !part->get_nodes().requires_grad());
         part->set_parameters(PartParameters(nodes));
         assembly.build_runtimes();
         const auto runtime = part->get_shared_runtime();
         TORCH_CHECK(runtime->m_nodes.size(0) == 24 && torch::equal(runtime->m_nodes.slice(0, 0, 8), nodes));
         const auto &early_solid = dynamic_cast<const Element3DRuntime &>(*runtime->m_elements_runtime.at("tet"));
-        const auto &early_face = *runtime->m_surfaces_runtime.at("face").front();
+        const auto &early_face = *runtime->m_surfaces_runtime.at("face")->m_faces_runtime.front();
         auto active = torch::zeros({72}, torch::kBool);
         for (const auto &[name, element_runtime] : runtime->m_elements_runtime)
         {
@@ -414,8 +415,8 @@ namespace
 
         // An adjacent linear block must use the midside nodes supplied by a quadratic block.
         PartDefinition mixed{PartParameters(runtime->m_nodes), 2};
-        mixed.m_elements_def.emplace("hex", std::make_shared<C3D20Definition>(hex));
-        mixed.m_elements_def.emplace("tet", mesh.m_elements_def.at("tet"));
+        mixed.add_element(C3D20Definition(hex), "hex");
+        mixed.set_element(mesh.get_elements().at("tet"), "tet");
         const auto joined_assembly = test::mesh_assembly(std::move(mixed));
         joined_assembly->build_runtimes();
         const auto *joined = &joined_assembly->get_part("part");
@@ -428,17 +429,17 @@ namespace
     {
         using namespace torchfea;
         AssemblyDefinition definition;
-        definition.m_parts_def.try_emplace("part", std::make_shared<torchfea::PartDefinition>(
-                                                       PartParameters(torch::zeros({1, 3}, torch::kDouble))));
+        definition.add_part(torchfea::PartDefinition(
+                                                       PartParameters(torch::zeros({1, 3}, torch::kDouble))), "part");
         const auto placement = std::make_shared<InstanceDefinition>("part");
-        definition.m_instances_def.emplace("instance", placement);
-        definition.m_instances_def.emplace("other", placement);
+        definition.set_instance(placement, "instance");
+        definition.set_instance(placement, "other");
         FEAController controller(definition);
         auto &assembly = controller.build_assembly();
         const auto &root = assembly.get_definition();
         TORCH_CHECK(&root != &definition);
-        TORCH_CHECK(root.m_parts_def.at("part").get() == &assembly.get_part("part").get_definition());
-        TORCH_CHECK(root.m_instances_def.at("instance").get() == &assembly.get_instance("instance").get_definition());
+        TORCH_CHECK(root.get_parts().at("part").get() == &assembly.get_part("part").get_definition());
+        TORCH_CHECK(root.get_instances().at("instance").get() == &assembly.get_instance("instance").get_definition());
         TORCH_CHECK(&assembly.get_part("part") == &assembly.get_instance("instance").get_part());
         assembly.build_runtimes();
         const auto &tree = assembly.get_runtime();
@@ -461,11 +462,11 @@ namespace
             auto mesh = std::make_shared<PartDefinition>(PartParameters(torch::eye(3)));
             auto material = std::make_shared<LinearElasticDefinition>(
                 LinearElasticParameters(torch::tensor(10.), torch::tensor(.25)));
-            mesh->m_elements_def.emplace("solid", std::make_shared<C3D4Definition>(
-                std::vector<int64_t>{}, std::vector<std::vector<int64_t>>{}, std::move(material)));
+            mesh->add_element(C3D4Definition(
+                std::vector<std::vector<int64_t>>{}, std::move(material)), "solid");
             AssemblyDefinition definition;
-            definition.m_parts_def.emplace("mesh", std::move(mesh));
-            definition.m_instances_def.emplace("copy", std::make_shared<InstanceDefinition>("mesh"));
+            definition.set_part(std::move(mesh), "mesh");
+            definition.add_instance(InstanceDefinition("mesh"), "copy");
             FEAController controller(std::move(definition));
             controller.build_assembly();
             const auto &mesh_model = controller.get_assembly().get_part("mesh");
@@ -479,7 +480,7 @@ namespace
             assembly = part->get_parent().lock();
             TORCH_CHECK(assembly.get() == &controller.get_assembly() && assembly->get_parent().expired());
         }
-        TORCH_CHECK(dynamic_cast<const Assembly &>(*assembly).get_definition().m_parts_def.contains("mesh"));
+        TORCH_CHECK(dynamic_cast<const Assembly &>(*assembly).get_definition().get_parts().contains("mesh"));
         assembly.reset();
         TORCH_CHECK(part->get_parent().expired());
         TORCH_CHECK(instance_model->get_parent().expired());
@@ -489,7 +490,7 @@ namespace
         TORCH_CHECK(element->get_parent().expired());
         const auto &solid = dynamic_cast<const C3D4 &>(*element);
         TORCH_CHECK(solid.get_material().get_parent().lock() == element);
-        TORCH_CHECK(solid.get_definition().m_material_def.get() == &solid.get_material().get_definition());
+        TORCH_CHECK(solid.get_definition().get_materials().at("material_0").get() == &solid.get_material().get_definition());
         element.reset();
         TORCH_CHECK(material_model->get_parent().expired());
         const auto &law = dynamic_cast<const LinearElastic &>(*material_model);
@@ -505,11 +506,11 @@ namespace
         TORCH_CHECK(parameters.m_nodes.eq(0.).all().item<bool>());
 
         torchfea::PartDefinition source(parameters);
-        source.m_node_sets.emplace("base", std::vector<int64_t>{0, 1});
+        source.set_node_set({0, 1}, "base");
         const auto storage = source.m_parameters.m_nodes.const_data_ptr();
         const torchfea::PartDefinition part_def(std::move(source));
         TORCH_CHECK(part_def.m_parameters.m_nodes.const_data_ptr() == storage);
-        TORCH_CHECK(part_def.m_node_sets.at("base") == std::vector<int64_t>({0, 1}));
+        TORCH_CHECK(part_def.get_node_sets().at("base") == std::vector<int64_t>({0, 1}));
         const auto part = part_def.create_component();
         TORCH_CHECK(part);
         TORCH_CHECK(&part->get_definition() != &part_def);
@@ -584,19 +585,16 @@ namespace
         const auto material = std::make_shared<LinearElasticDefinition>(
             LinearElasticParameters(torch::tensor(10., torch::kDouble), torch::tensor(.25, torch::kDouble)));
         PartDefinition mesh{torchfea::PartParameters(nodes)};
-        mesh.m_elements_def.emplace(
-            "tet", std::make_shared<C3D4Definition>(
-                       std::vector<int64_t>{0}, std::vector<std::vector<int64_t>>{{0, 1, 2, 3}}, material));
-        mesh.m_surfaces.emplace("closed", std::vector<std::pair<std::vector<int64_t>, int64_t>>{
-                                              {{0}, 0}, {{0}, 1}, {{0}, 2}, {{0}, 3}});
+        mesh.add_element(C3D4Definition(
+                       std::vector<std::vector<int64_t>>{{0, 1, 2, 3}}, material), "tet");
+        mesh.add_surface(SurfaceDefinition({{"tet", {0}, 0}, {"tet", {0}, 1}, {"tet", {0}, 2}, {"tet", {0}, 3}}), "closed");
         AssemblyDefinition definition;
-        definition.m_parts_def.emplace("part", std::make_shared<torchfea::PartDefinition>(std::move(mesh)));
-        definition.m_instances_def.emplace(
-            "instance", std::make_shared<torchfea::InstanceDefinition>("part", InstanceParameters()));
+        definition.add_part(torchfea::PartDefinition(std::move(mesh)), "part");
+        definition.add_instance(torchfea::InstanceDefinition("part", InstanceParameters()), "instance");
         const auto position = torch::tensor({.1, .2, .3}, torch::kDouble).requires_grad_(true);
-        definition.m_reference_points_def.emplace("point", std::make_shared<ReferencePointDefinition>(
-            ReferencePointParameters(position)));
-        definition.m_loads_def.emplace("pressure", std::make_shared<PressureDefinition>("instance", "closed"));
+        definition.add_reference_point(ReferencePointDefinition(
+            ReferencePointParameters(position)), "point");
+        definition.add_load(PressureDefinition("instance", "closed"), "pressure");
         const auto assembly = definition.create_component();
         assembly->bind_parents();
         auto *const pressure = &dynamic_cast<Pressure &>(assembly->get_load("pressure"));
@@ -662,7 +660,7 @@ namespace
         const auto old_load = pressure->get_shared_runtime();
         const std::weak_ptr<const AssemblyRuntime> owner = assembly->get_shared_runtime();
         const std::weak_ptr<const PartRuntime> part_link = instance->get_part_runtime();
-        const std::weak_ptr<const SurfaceRuntime> face_link = part_link.lock()->get_surfaces("closed").front();
+        const std::weak_ptr<const BaseSurfaceRuntime> face_link = part_link.lock()->get_surfaces("closed").front();
         {
             AssemblyRuntime worker(assembly->get_runtime());
             assembly->clear_runtimes();
@@ -703,7 +701,7 @@ namespace
         {
             const auto material = std::make_shared<LinearElasticDefinition>(
                 LinearElasticParameters(modulus, torch::tensor(.25, torch::kDouble)));
-            const C3D4Definition element_def({0}, {{0, 1, 2, 3}}, material);
+            const C3D4Definition element_def({{0, 1, 2, 3}}, material);
             const auto assembly = test::mesh_assembly(
                 test::solid_mesh(nodes, std::make_shared<C3D4Definition>(element_def)));
             auto &element = dynamic_cast<C3D4 &>(assembly->get_part("part").get_element("block"));
@@ -735,10 +733,9 @@ namespace
     {
         using namespace torchfea;
         AssemblyDefinition definition;
-        definition.m_parts_def.try_emplace("part", std::make_shared<torchfea::PartDefinition>(
-                                                       PartParameters(torch::zeros({1, 3}, torch::kDouble))));
-        definition.m_instances_def.try_emplace("instance",
-                                               std::make_shared<torchfea::InstanceDefinition>("part"));
+        definition.add_part(torchfea::PartDefinition(
+                                                       PartParameters(torch::zeros({1, 3}, torch::kDouble))), "part");
+        definition.add_instance(torchfea::InstanceDefinition("part"), "instance");
         {
             const auto assembly = definition.create_component();
             TORCH_CHECK(assembly);
@@ -795,9 +792,8 @@ namespace
     {
         {
             torchfea::AssemblyDefinition definition;
-            definition.m_parts_def.try_emplace(
-                "part", std::make_shared<torchfea::PartDefinition>(
-                            torchfea::PartParameters(torch::zeros({1, 3}, torch::kDouble))));
+            definition.add_part(torchfea::PartDefinition(
+                            torchfea::PartParameters(torch::zeros({1, 3}, torch::kDouble))), "part");
             torchfea::FEAController controller(std::move(definition));
             TORCH_CHECK(!controller.has_assembly());
             const auto initial_model = controller.build_assembly().shared_from_this();
@@ -812,14 +808,14 @@ namespace
             controller.get_assembly().build_runtimes();
             const auto &rebuilt = controller.get_assembly().get_runtime();
             TORCH_CHECK(rebuilt.get_revision() == revision + 1);
-            TORCH_CHECK(std::as_const(controller).get_assembly().get_definition().m_instances_def.empty());
+            TORCH_CHECK(std::as_const(controller).get_assembly().get_definition().get_instances().empty());
             TORCH_CHECK(&controller.get_assembly().get_part("part") == expected);
             controller.get_solver().add_step({"root", {}});
             const auto gc0 = rebuilt.get_initial_gc();
             const auto nodes = torch::ones({1, 3}, torch::kDouble);
-            auto edited = std::make_shared<torchfea::PartDefinition>(*controller.get_definition().m_parts_def.at("part"));
+            auto edited = std::make_shared<torchfea::PartDefinition>(*controller.get_definition().get_parts().at("part"));
             edited->m_parameters = torchfea::PartParameters(nodes);
-            controller.get_definition().m_parts_def.at("part") = edited;
+            controller.get_definition().set_part(edited, "part");
             const auto &prepared = controller.initialize();
             TORCH_CHECK(&prepared == &controller.get_assembly());
             TORCH_CHECK(&controller.get_assembly() != initial_model.get());
@@ -871,13 +867,11 @@ namespace
     torchfea::AssemblyDefinition make_instance_definition(const torchfea::PartDefinition &p_part)
     {
         torchfea::AssemblyDefinition definition;
-        definition.m_parts_def.emplace("part", std::make_shared<torchfea::PartDefinition>(p_part));
-        definition.m_instances_def.emplace(
-            "first", std::make_shared<torchfea::InstanceDefinition>("part", torchfea::InstanceParameters()));
-        definition.m_instances_def.emplace(
-            "second", std::make_shared<torchfea::InstanceDefinition>(
+        definition.add_part(torchfea::PartDefinition(p_part), "part");
+        definition.add_instance(torchfea::InstanceDefinition("part", torchfea::InstanceParameters()), "first");
+        definition.add_instance(torchfea::InstanceDefinition(
                           "part", torchfea::InstanceParameters(torch::tensor({2., 0., 0.}, torch::kDouble),
-                                                               torch::tensor({0., 0., .2}, torch::kDouble))));
+                                                               torch::tensor({0., 0., .2}, torch::kDouble))), "second");
         return definition;
     }
 
@@ -897,8 +891,8 @@ namespace
         TORCH_CHECK(elastic_slots.get_runtime().m_E[1].item<double>() == 30.);
 
         AssemblyDefinition context_def;
-        context_def.m_parts_def.try_emplace("part", std::make_shared<torchfea::PartDefinition>(
-                                                        PartParameters(torch::zeros({1, 3}, torch::kDouble))));
+        context_def.add_part(torchfea::PartDefinition(
+                                                        PartParameters(torch::zeros({1, 3}, torch::kDouble))), "part");
         const auto contexts = context_def.create_component();
         TORCH_CHECK(contexts);
         contexts->bind_parents();
@@ -930,19 +924,16 @@ namespace
             const auto material_def =
                 std::make_shared<LinearElasticDefinition>(LinearElasticParameters(modulus, poisson_ratio));
             PartDefinition definition{PartParameters(nodes)};
-            definition.m_elements_def.emplace(
-                "tet",
-                std::make_shared<C3D4Definition>(
-                    std::vector<int64_t>{0}, std::vector<std::vector<int64_t>>{{0, 1, 2, 3}}, material_def));
-            definition.m_surfaces.emplace("face",
-                                          std::vector<std::pair<std::vector<int64_t>, int64_t>>{{{0}, 2}});
-            definition.m_node_sets["origin"] = {0};
+            definition.add_element(C3D4Definition(
+                    std::vector<std::vector<int64_t>>{{0, 1, 2, 3}}, material_def), "tet");
+            definition.add_surface(torchfea::SurfaceDefinition({{"tet", {0}, 2}}), "face");
+            definition.set_node_set({0}, "origin");
             auto inputs = make_instance_definition(definition);
-            inputs.m_reference_points_def.emplace("point", std::make_shared<ReferencePointDefinition>(
-                ReferencePointParameters(nodes[0])));
-            inputs.m_loads_def.emplace("load", std::make_shared<PressureDefinition>("first", "face"));
-            inputs.m_boundaries_def.emplace("fixed", std::make_shared<BoundaryConditionDefinition>(
-                "first", "origin", std::vector<int64_t>{0}));
+            inputs.add_reference_point(ReferencePointDefinition(
+                ReferencePointParameters(nodes[0])), "point");
+            inputs.add_load(PressureDefinition("first", "face"), "load");
+            inputs.add_boundary(BoundaryConditionDefinition(
+                "first", "origin", std::vector<int64_t>{0}), "fixed");
             FEAController controller(std::move(inputs));
             auto *part = &controller.build_assembly().get_part("part");
             auto *material =
@@ -980,13 +971,13 @@ namespace
             TORCH_CHECK(solid && solid->get_device() == device && solid->m_quadrature.m_derivatives.device() == device);
             TORCH_CHECK(solid->m_quadrature.m_weights.device() == device);
             TORCH_CHECK(solid->m_jacobian.device() == device && solid->m_gradients.device() == device);
-            const auto elastic = std::dynamic_pointer_cast<const LinearElasticRuntime>(solid->m_material_runtime);
+            const auto elastic = std::dynamic_pointer_cast<const LinearElasticRuntime>(solid->m_materials_runtime.at("material_0"));
             TORCH_CHECK(&runtime.get_part("part") == snapshot.get());
             TORCH_CHECK(&controller.get_assembly().get_instance("first").get_runtime(device) == &runtime.get_instance("first"));
             TORCH_CHECK(&part->get_element("tet").get_runtime(device) == solid.get());
             TORCH_CHECK(&material->get_runtime(device) == elastic.get());
             TORCH_CHECK(elastic && elastic->get_device() == device && elastic->m_E.device() == device && elastic->m_nu.device() == device);
-            const auto &surface = *snapshot->m_surfaces_runtime.at("face").front();
+            const auto &surface = *snapshot->m_surfaces_runtime.at("face")->m_faces_runtime.front();
             TORCH_CHECK(surface.get_device() == device && surface.m_nodes.device() == device && surface.m_shape.device() == device);
             TORCH_CHECK(surface.m_weights.device() == device && surface.m_indices.device() == device);
             TORCH_CHECK(load->get_shared_runtime(requested).get() == &runtime.get_load("load"));
@@ -1028,8 +1019,8 @@ namespace
             TORCH_CHECK(rebuilt.get_instance("first").get_part_runtime()->m_nodes.device() ==
                         device);
             TORCH_CHECK(snapshot->m_nodes.device() == device);
-            TORCH_CHECK(rebuilt.get_instance("first").get_part_runtime()->m_surfaces_runtime.at("face").front() !=
-                        snapshot->m_surfaces_runtime.at("face").front());
+            TORCH_CHECK(rebuilt.get_instance("first").get_part_runtime()->m_surfaces_runtime.at("face")->m_faces_runtime.front() !=
+                        snapshot->m_surfaces_runtime.at("face")->m_faces_runtime.front());
             if (device.is_cpu())
             {
                 // Meta cannot evaluate the solid's volume check after preparing its material.
@@ -1073,9 +1064,8 @@ namespace
             std::make_shared<torchfea::LinearElasticDefinition>(torchfea::LinearElasticParameters(
                 torch::tensor(10., torch::kDouble), torch::tensor(.25, torch::kDouble)));
         torchfea::PartDefinition mesh{torchfea::PartParameters(nodes)};
-        mesh.m_elements_def.emplace(
-            "tet", std::make_shared<torchfea::C3D4Definition>(
-                       std::vector<int64_t>{0}, std::vector<std::vector<int64_t>>{{0, 1, 2, 3}}, material_def));
+        mesh.add_element(torchfea::C3D4Definition(
+                       std::vector<std::vector<int64_t>>{{0, 1, 2, 3}}, material_def), "tet");
         torchfea::FEAController controller(make_instance_definition(mesh));
         auto *part = &controller.build_assembly().get_part("part");
         auto &material = dynamic_cast<torchfea::C3D4 &>(part->get_element("tet")).get_material();
@@ -1137,8 +1127,7 @@ namespace
                                     other->assemble_rgc_force(coordinates)));
 
         torchfea::AssemblyDefinition invalid_definition;
-        invalid_definition.m_instances_def.try_emplace(
-            "instance", std::make_shared<torchfea::InstanceDefinition>("missing"));
+        invalid_definition.add_instance(torchfea::InstanceDefinition("missing"), "instance");
         const auto revision = rebuilt.get_revision();
         const auto accepted_force = rebuilt.assemble_rgc_force(coordinates);
         bool rejected = false;

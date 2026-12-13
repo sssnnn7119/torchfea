@@ -151,10 +151,10 @@ namespace
             }
             TORCH_CHECK(false, "Expected rejection: ", p_reason);
         };
-        p_definition.m_loads_def["slide"] = std::make_shared<SingleDoFJointDefinition>("r", "s");
+        p_definition.set_load(std::make_shared<SingleDoFJointDefinition>("r", "s"), "slide");
         p_step.m_load_parameters["slide"] = std::make_shared<SingleDoFJointParameters>(
             scalar(2.), xyz(0., 0., 0.), torch::tensor({3., 4., 0., 0., 0., 0.}, torch::kDouble));
-        p_definition.m_loads_def["spin"] = std::make_shared<PenaltyDofDefinition>("r", 4, "rp");
+        p_definition.set_load(std::make_shared<PenaltyDofDefinition>("r", 4, "rp"), "spin");
         p_step.m_load_parameters["spin"] = std::make_shared<PenaltyDofParameters>(scalar(3.), scalar(.5));
         FEAController model(p_definition);
         auto &solver = model.get_solver();
@@ -168,10 +168,10 @@ namespace
         const auto job = export_job(model);
         job.to_inp(path);
         const auto restored = inp::FeaInp::from_inp(path).to_controller();
-        const auto &loads = restored->get_definition().m_loads_def;
-        TORCH_CHECK(loads.size() == p_definition.m_loads_def.size());
-        TORCH_CHECK(restored->get_definition().m_reference_points_def.size() == 2);
-        TORCH_CHECK(job.to_controller()->get_definition().m_loads_def.size() == loads.size());
+        const auto &loads = restored->get_definition().get_loads();
+        TORCH_CHECK(loads.size() == p_definition.get_loads().size());
+        TORCH_CHECK(restored->get_definition().get_reference_points().size() == 2);
+        TORCH_CHECK(job.to_controller()->get_definition().get_loads().size() == loads.size());
         TORCH_CHECK(dynamic_cast<const ConcentrateForceDefinition &>(*loads.at("force:r")).m_rp_name == "r");
         TORCH_CHECK(dynamic_cast<const MomentDefinition &>(*loads.at("moment:s")).m_rp_name == "s");
         TORCH_CHECK(dynamic_cast<const BodyForceDefinition &>(*loads.at("body:b:C3D4")).m_instance_name == "b");
@@ -259,42 +259,51 @@ namespace
                 "positive");
         for (const auto &name : {"slide", "ball", "hinge"})
         {
-            p_definition.m_loads_def.erase(name);
+            p_definition.delete_load(name);
             p_step.m_load_parameters.erase(name);
         }
         auto coupled = p_definition;
-        coupled.m_constraints_def["rigid"] = std::make_shared<CoupleDefinition>("b", "base", "r");
+        coupled.set_constraint(std::make_shared<CoupleDefinition>("b", "base", "r"), "rigid");
         FEAController conflict(std::move(coupled));
         conflict.get_solver().add_step(p_step);
         rejects([&] { export_job(conflict); }, "coupled node penalty");
         FEAController ordinary(std::move(p_definition));
         ordinary.get_solver().add_step(std::move(p_step));
         const auto standard = inp::FeaInp::from_controller(ordinary);
-        TORCH_CHECK(standard.to_controller()->get_definition().m_loads_def.contains("contact:a.top:b.bottom"));
+        TORCH_CHECK(standard.to_controller()->get_definition().get_loads().contains("contact:a.top:b.bottom"));
     }
 
     // Differentiate a contact-load Jacobian with respect to the initial separation.
     void check_contact_design(AssemblyDefinition p_definition, const WorkCondition &p_step)
     {
-        p_definition.m_loads_def = {{"contact", p_definition.m_loads_def.at("contact")}};
-        auto mesh = std::make_shared<PartDefinition>(*p_definition.m_parts_def.at("mesh"));
-        mesh->m_node_sets["all"] = {0, 1, 2, 3, 4, 5, 6, 7};
-        mesh->m_node_sets["support"] = {0, 1, 3, 4, 5, 6, 7};
-        mesh->m_node_sets["free"] = {2};
-        p_definition.m_parts_def["mesh"] = mesh;
-        auto &bc = p_definition.m_boundaries_def;
-        bc.clear();
-        bc["fixed"] = std::make_shared<BoundaryConditionDefinition>("b", "all");
-        bc["support"] = std::make_shared<BoundaryConditionDefinition>("a", "support");
-        bc["guide"] = std::make_shared<BoundaryConditionDefinition>("a", "free", std::vector<int64_t>{0, 1});
+        const auto loads = p_definition.get_loads();
+        for (const auto &[name, load] : loads)
+        {
+            if (name != "contact")
+            {
+                p_definition.delete_load(name);
+            }
+        }
+        auto mesh = std::make_shared<PartDefinition>(*p_definition.get_parts().at("mesh"));
+        mesh->set_node_set({0, 1, 2, 3, 4, 5, 6, 7}, "all");
+        mesh->set_node_set({0, 1, 3, 4, 5, 6, 7}, "support");
+        mesh->set_node_set({2}, "free");
+        p_definition.set_part(mesh, "mesh");
+        const auto boundaries = p_definition.get_boundaries();
+        for (const auto &[name, boundary] : boundaries)
+        {
+            p_definition.delete_boundary(name);
+        }
+        p_definition.set_boundary(std::make_shared<BoundaryConditionDefinition>("b", "all"), "fixed");
+        p_definition.set_boundary(std::make_shared<BoundaryConditionDefinition>("a", "support"), "support");
+        p_definition.set_boundary(std::make_shared<BoundaryConditionDefinition>("a", "free", std::vector<int64_t>{0, 1}), "guide");
         StaticOptions options;
         options.m_tolerance = 1e-11;
         FEAController model(std::move(p_definition), options);
         model.get_solver().add_step({"step", {{"contact", p_step.m_load_parameters.at("contact")}}});
         const auto solve = [&](const double p_gap)
         {
-            model.get_definition().m_instances_def.at("b") =
-                std::make_shared<InstanceDefinition>("mesh", InstanceParameters(xyz(.02, 0., p_gap)));
+            model.get_definition().set_instance(std::make_shared<InstanceDefinition>("mesh", InstanceParameters(xyz(.02, 0., p_gap))), "b");
             const auto result = model.solve().front();
             TORCH_CHECK(result.m_converged && result.m_gc.numel() == 1);
             return model.get_sensitivity_analyzer().get_jacobian({"step"}).at("step").at("contact")[0][0];
@@ -330,33 +339,29 @@ namespace
         auto part = std::make_shared<PartDefinition>(PartParameters(nodes), p_order);
         const auto material =
             std::make_shared<LinearElasticDefinition>(LinearElasticParameters(scalar(10.), scalar(.3)));
-        part->m_elements_def["tet"] = std::make_shared<C3D4Definition>(
-            std::vector<int64_t>{1, 2}, std::vector<std::vector<int64_t>>{{0, 1, 2, 3}, {4, 5, 6, 7}}, material);
-        part->m_surfaces["top"] = {{{1}, 0}};
-        part->m_surfaces["bottom"] = {{{2}, 0}};
-        part->m_surfaces["both"] = {{{1, 2}, 0}};
-        part->m_node_sets["base"] = {0, 1, 2};
+        part->set_element(std::make_shared<C3D4Definition>(
+            std::vector<std::vector<int64_t>>{{0, 1, 2, 3}, {4, 5, 6, 7}}, material), "tet");
+        part->add_surface(SurfaceDefinition({{"tet", {0}, 0}}), "top");
+        part->add_surface(SurfaceDefinition({{"tet", {1}, 0}}), "bottom");
+        part->add_surface(SurfaceDefinition({{"tet", {0, 1}, 0}}), "both");
+        part->set_node_set({0, 1, 2}, "base");
         AssemblyDefinition definition;
-        definition.m_parts_def["mesh"] = part;
-        definition.m_instances_def["a"] = std::make_shared<InstanceDefinition>("mesh");
-        definition.m_instances_def["b"] =
-            std::make_shared<InstanceDefinition>("mesh", InstanceParameters(xyz(.02, 0., .01)));
-        definition.m_reference_points_def["r"] =
-            std::make_shared<ReferencePointDefinition>(ReferencePointParameters(xyz(0., 0., 0.)));
-        definition.m_reference_points_def["s"] =
-            std::make_shared<ReferencePointDefinition>(ReferencePointParameters(xyz(1., 0., 0.)));
-        definition.m_boundaries_def["fixed"] = std::make_shared<BoundaryConditionDefinition>("a", "base");
-        auto &loads = definition.m_loads_def;
-        loads["force"] = std::make_shared<ConcentrateForceDefinition>("r");
-        loads["moment"] = std::make_shared<MomentDefinition>("s");
-        loads["body"] = std::make_shared<BodyForceDefinition>("b", "tet");
-        loads["penalty"] = std::make_shared<PenaltyDofDefinition>("b", 4, "instance");
-        loads["spring"] = std::make_shared<SpringRpRpDefinition>("r", "s");
-        loads["ground"] = std::make_shared<SpringRpPointDefinition>("s");
-        loads["ball"] = std::make_shared<SphericalJointDefinition>("r", "s");
-        loads["hinge"] = std::make_shared<SingleDoFJointDefinition>("r", "s");
-        loads["contact"] = std::make_shared<ContactDefinition>("a", "b", "top", "bottom", 1., 1);
-        loads["self"] = std::make_shared<ContactSelfDefinition>("a", "both");
+        definition.set_part(part, "mesh");
+        definition.set_instance(std::make_shared<InstanceDefinition>("mesh"), "a");
+        definition.set_instance(std::make_shared<InstanceDefinition>("mesh", InstanceParameters(xyz(.02, 0., .01))), "b");
+        definition.set_reference_point(std::make_shared<ReferencePointDefinition>(ReferencePointParameters(xyz(0., 0., 0.))), "r");
+        definition.set_reference_point(std::make_shared<ReferencePointDefinition>(ReferencePointParameters(xyz(1., 0., 0.))), "s");
+        definition.set_boundary(std::make_shared<BoundaryConditionDefinition>("a", "base"), "fixed");
+        definition.set_load(std::make_shared<ConcentrateForceDefinition>("r"), "force");
+        definition.set_load(std::make_shared<MomentDefinition>("s"), "moment");
+        definition.set_load(std::make_shared<BodyForceDefinition>("b", "tet"), "body");
+        definition.set_load(std::make_shared<PenaltyDofDefinition>("b", 4, "instance"), "penalty");
+        definition.set_load(std::make_shared<SpringRpRpDefinition>("r", "s"), "spring");
+        definition.set_load(std::make_shared<SpringRpPointDefinition>("s"), "ground");
+        definition.set_load(std::make_shared<SphericalJointDefinition>("r", "s"), "ball");
+        definition.set_load(std::make_shared<SingleDoFJointDefinition>("r", "s"), "hinge");
+        definition.set_load(std::make_shared<ContactDefinition>("a", "b", "top", "bottom", 1., 1), "contact");
+        definition.set_load(std::make_shared<ContactSelfDefinition>("a", "both"), "self");
 
         WorkCondition step{"load", {}};
         auto &values = step.m_load_parameters;
@@ -469,15 +474,12 @@ namespace
     void check_solve()
     {
         AssemblyDefinition definition;
-        definition.m_reference_points_def["r"] =
-            std::make_shared<ReferencePointDefinition>(ReferencePointParameters(xyz(0., 0., 0.)));
-        definition.m_reference_points_def["s"] =
-            std::make_shared<ReferencePointDefinition>(ReferencePointParameters(xyz(1., 0., 0.)));
-        definition.m_boundaries_def["anchor"] = std::make_shared<BoundaryConditionRpDefinition>("r");
-        definition.m_boundaries_def["guide"] =
-            std::make_shared<BoundaryConditionRpDefinition>("s", std::vector<int64_t>{1, 2});
-        definition.m_loads_def["spring"] = std::make_shared<SpringRpRpDefinition>("r", "s");
-        definition.m_loads_def["force"] = std::make_shared<ConcentrateForceDefinition>("s");
+        definition.set_reference_point(std::make_shared<ReferencePointDefinition>(ReferencePointParameters(xyz(0., 0., 0.))), "r");
+        definition.set_reference_point(std::make_shared<ReferencePointDefinition>(ReferencePointParameters(xyz(1., 0., 0.))), "s");
+        definition.set_boundary(std::make_shared<BoundaryConditionRpDefinition>("r"), "anchor");
+        definition.set_boundary(std::make_shared<BoundaryConditionRpDefinition>("s", std::vector<int64_t>{1, 2}), "guide");
+        definition.set_load(std::make_shared<SpringRpRpDefinition>("r", "s"), "spring");
+        definition.set_load(std::make_shared<ConcentrateForceDefinition>("s"), "force");
         FEAController controller(definition);
         WorkCondition root{"root",
                            {{"spring", std::make_shared<SpringRpRpParameters>(scalar(5.), scalar(1.))},
@@ -488,13 +490,13 @@ namespace
         controller.get_solver().add_step(root, "root");
         const auto rp_job = inp::FeaInp::from_controller(controller);
         const auto restored = rp_job.to_controller();
-        TORCH_CHECK(restored->get_definition().m_parts_def.empty());
-        TORCH_CHECK(restored->get_definition().m_reference_points_def.size() == 2);
-        TORCH_CHECK(restored->get_definition().m_loads_def.size() == 2);
+        TORCH_CHECK(restored->get_definition().get_parts().empty());
+        TORCH_CHECK(restored->get_definition().get_reference_points().size() == 2);
+        TORCH_CHECK(restored->get_definition().get_loads().size() == 2);
         for (const auto &name : controller.get_solver().get_step_names())
         {
             WorkCondition step{name, {}};
-            for (const auto &[key, definition] : restored->get_definition().m_loads_def)
+            for (const auto &[key, definition] : restored->get_definition().get_loads())
             {
                 const auto source =
                     dynamic_cast<const SpringRpRpDefinition *>(definition.get()) ? "spring" : "force";

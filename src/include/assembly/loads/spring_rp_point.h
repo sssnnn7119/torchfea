@@ -70,6 +70,15 @@ namespace torchfea
         {
             return SpringRpPointParameters(this->m_k, this->m_point, this->m_rest_length);
         }
+
+        /// Writes the persistent fields of SpringRpPointParameters in archive order.
+        /// @param[in,out] p_out Destination archive member.
+        void serialize(archive::Writer &p_out) const;
+
+        /// Restores SpringRpPointParameters from its saved fields.
+        /// @param[in,out] p_in Archive member positioned at this record.
+        /// @return Restored inputs without any runtime state.
+        static std::shared_ptr<const LoadParameters> deserialize(archive::Reader &p_in);
     };
 
     /// Axial spring from a reference point to a fixed position.
@@ -88,6 +97,15 @@ namespace torchfea
         ///
         /// @return Model retaining this definition or an independent copy.
         std::shared_ptr<BaseLoad> create_component() const override;
+
+        /// Writes the persistent fields of SpringRpPointDefinition in archive order.
+        /// @param[in,out] p_out Destination archive member.
+        void serialize(archive::Writer &p_out) const;
+
+        /// Restores SpringRpPointDefinition from its saved fields.
+        /// @param[in,out] p_in Archive member positioned at this record.
+        /// @return Restored inputs without any runtime state.
+        static std::shared_ptr<const LoadDefinition> deserialize(archive::Reader &p_in);
     };
 
     /// Prepared geometry and per-worker inputs for SpringRpPoint.

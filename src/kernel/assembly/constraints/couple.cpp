@@ -2,9 +2,25 @@
 
 #include "assembly/assembly.h"
 #include "utils/rotation.h"
+#include "serialization/archive.h"
 
 namespace torchfea
 {
+
+    void CoupleDefinition::serialize(archive::Writer &p_out) const
+    {
+        p_out.text(this->m_instance_name);
+        p_out.text(this->m_node_set_name);
+        p_out.text(this->m_rp_name);
+    }
+
+    std::shared_ptr<const ConstraintDefinition> CoupleDefinition::deserialize(archive::Reader &p_in)
+    {
+        const auto instance_name = p_in.text();
+        const auto node_set_name = p_in.text();
+        const auto rp_name = p_in.text();
+        return std::make_shared<CoupleDefinition>(instance_name, node_set_name, rp_name);
+    }
 
     std::shared_ptr<BaseConstraint> CoupleDefinition::create_component() const
     {

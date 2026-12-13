@@ -3,6 +3,7 @@
 #include "solver/static/result.h"
 
 #include <functional>
+#include <map>
 #include <optional>
 #include <string>
 
@@ -85,6 +86,13 @@ namespace torchfea
         /// @param[in] p_gc0 Optional root initial guess.
         /// @return Results in insertion order. A skipped descendant has undefined coordinates.
         std::vector<StaticResult> solve(Assembly &p_assembly, torch::Tensor p_gc0 = {});
+
+        /// Solves the tree with independent initial displacements keyed by work-condition name.
+        /// @param[in,out] p_assembly Working assembly to evaluate.
+        /// @param[in] p_gc0 Root names mapped to float64 vectors [num_gc]. Omitted roots start at zero.
+        /// @throws c10::Error For unknown names, child names or invalid displacement vectors.
+        /// @return Accepted states in registration order.
+        std::vector<StaticResult> solve(Assembly &p_assembly, std::map<std::string, torch::Tensor> p_gc0);
 
     private:
         /// Newton progress and backend policy local to one work condition.

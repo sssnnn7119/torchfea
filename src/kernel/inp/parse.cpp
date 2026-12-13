@@ -415,6 +415,13 @@ namespace torchfea::inp::text
             {
                 constants.push_back(parse_float(v));
             }
+            if (upper(*model) == "USER" &&
+                (upper(p_data.get_option("type", "INCOMPRESSIBLE")) != "COMPRESSIBLE" ||
+                 upper(p_data.get_option("formulation", "INVARIANT")) != "INVARIANT" ||
+                 integer(p_data.get_option("properties", "0")) != static_cast<int64_t>(constants.size())))
+            {
+                return nullptr;
+            }
             return std::make_unique<Hyperelastic>(upper(*model), integer(p_data.get_option("n", "1")),
                                                   constants);
         }

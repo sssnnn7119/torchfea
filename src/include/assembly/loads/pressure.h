@@ -1,7 +1,7 @@
 #pragma once
 
 #include "assembly/loads/base.h"
-#include "part/elements/dimension3/surfaces/base_surface.h"
+#include "part/surface/base_surface.h"
 
 #include <cstdint>
 #include <memory>
@@ -69,6 +69,15 @@ namespace torchfea
         {
             return PressureParameters(this->m_pressure);
         }
+
+        /// Writes the persistent fields of PressureParameters in archive order.
+        /// @param[in,out] p_out Destination archive member.
+        void serialize(archive::Writer &p_out) const;
+
+        /// Restores PressureParameters from its saved fields.
+        /// @param[in,out] p_in Archive member positioned at this record.
+        /// @return Restored inputs without any runtime state.
+        static std::shared_ptr<const LoadParameters> deserialize(archive::Reader &p_in);
     };
 
     /// Selects an oriented surface of an instance.
@@ -92,6 +101,15 @@ namespace torchfea
         ///
         /// @return Model retaining this definition or a copy of a standalone definition.
         std::shared_ptr<BaseLoad> create_component() const override;
+
+        /// Writes the persistent fields of PressureDefinition in archive order.
+        /// @param[in,out] p_out Destination archive member.
+        void serialize(archive::Writer &p_out) const;
+
+        /// Restores PressureDefinition from its saved fields.
+        /// @param[in,out] p_in Archive member positioned at this record.
+        /// @return Restored inputs without any runtime state.
+        static std::shared_ptr<const LoadDefinition> deserialize(archive::Reader &p_in);
     };
 
     /// Follower-pressure calculations with shared reference surfaces and independent load state.
@@ -100,7 +118,7 @@ namespace torchfea
     public:
         using Model = Pressure; ///< Model preparing this snapshot.
 
-        std::vector<std::weak_ptr<const SurfaceRuntime>>
+        std::vector<std::weak_ptr<const BaseSurfaceRuntime>>
             m_surfaces_runtime;                   ///< Part-owned reference surface calculations.
         torch::Tensor m_rotation_matrix;  ///< Instance reference rotation [3,3], retaining placement graphs.
         torch::Tensor m_translation;      ///< Instance reference translation [3], retaining placement graphs.
@@ -118,7 +136,7 @@ namespace torchfea
         /// Retains the shared part surface blocks selected by this pressure component.
         ///
         /// @return Read-only T3, T6, Q4 or Q8 blocks; empty before the first successful update.
-        std::vector<std::shared_ptr<const SurfaceRuntime>> get_surfaces() const;
+        std::vector<std::shared_ptr<const BaseSurfaceRuntime>> get_surfaces() const;
 
         /// Copies the current pressure into prepared runtime storage without changing model parameters.
         ///
@@ -175,7 +193,7 @@ namespace torchfea
         /// @param[in] p_surface Part-reference face geometry and part-local displacement indices.
         /// @param[in] p_rgc Flat full displacement vector on the runtime device, float64.
         /// @return Current face coordinates [face,node,3], retaining input graphs.
-        torch::Tensor _positions(const SurfaceRuntime &p_surface, const torch::Tensor &p_rgc) const;
+        torch::Tensor _positions(const BaseSurfaceRuntime &p_surface, const torch::Tensor &p_rgc) const;
 
         /// Integrates the original surface-volume derivatives for all selected face groups.
         ///

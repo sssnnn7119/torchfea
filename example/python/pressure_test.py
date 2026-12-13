@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 import torch
+
 import torchfea as fe
 
 OUTPUT_STEP = "route_1_0.06kPa"
@@ -20,7 +21,7 @@ def set_nodes(assembly: fe.Assembly, nodes: torch.Tensor) -> None:
     assembly.get_part("final_model").set_parameters(fe.PartParameters(nodes))
 
 
-def objective(states: dict[str, fe.StaticSensitivityState]) -> torch.Tensor:
+def objective(states: dict[str, fe.solver.StaticSensitivityState]) -> torch.Tensor:
     state = states[OUTPUT_STEP]
     return reference_rotation(state.runtime, state.gc)
 
@@ -37,7 +38,7 @@ def write_csv(
 
 
 def main(
-    path: str = "example/models/C3D4.inp",
+    path: str = "example/models/pressure_c3d4.inp",
     output_dir: str = "build/example/output/pressure_test",
     device: str = "cuda",
 ) -> None:
@@ -53,16 +54,18 @@ def main(
         fe.ReferencePointDefinition(fe.ReferencePointParameters([0, 0, 80])), "RP1"
     )
     assembly.add_constraint(
-        fe.CoupleDefinition("final_model-1", "surface_0_Head", "RP1"), "head"
+        fe.constraints.CoupleDefinition("final_model-1", "surface_0_Head", "RP1"),
+        "head",
     )
     assembly.add_boundary(
-        fe.BoundaryConditionDefinition("final_model-1", "surface_0_Bottom"), "fixed"
+        fe.boundarys.BoundaryConditionDefinition("final_model-1", "surface_0_Bottom"),
+        "fixed",
     )
     assembly.add_load(
-        fe.PressureDefinition("final_model-1", "surface_1_All"), "pressure"
+        fe.loads.PressureDefinition("final_model-1", "surface_1_All"), "pressure"
     )
 
-    options = fe.StaticOptions(
+    options = fe.solver.StaticOptions(
         tolerance=1e-8, worker_devices=["cpu", "cpu", device, device]
     )
     controller = fe.FEAController(assembly, options)
@@ -70,10 +73,10 @@ def main(
         root = f"route_{route}_0.04kPa"
         target = f"route_{route}_0.06kPa"
         controller.solver.add_step(
-            fe.WorkCondition(root, {"pressure": fe.PressureParameters(0.04)})
+            fe.WorkCondition(root, {"pressure": fe.loads.PressureParameters(0.04)})
         )
         controller.solver.add_step(
-            fe.WorkCondition(target, {"pressure": fe.PressureParameters(0.06)}),
+            fe.WorkCondition(target, {"pressure": fe.loads.PressureParameters(0.06)}),
             parent=root,
         )
     controller.save_model(output / "pressure.tfea")

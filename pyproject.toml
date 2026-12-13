@@ -4,13 +4,14 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "torchfea"
-version = "2.0.0"
+version = "2.0.1"
 description = "Finite-element models, static solving and adjoint sensitivities through the TorchFEA C API"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "torch==2.9.1",
     "mkl>=2025.0; (sys_platform == 'win32' and platform_machine == 'AMD64') or (sys_platform == 'linux' and platform_machine == 'x86_64')",
+    "numpy>=2.0.0",
 ]
 
 [tool.setuptools.packages.find]
@@ -18,7 +19,7 @@ where = ["python"]
 include = ["torchfea*"]
 
 [tool.setuptools.package-data]
-torchfea = ["*.so*", "*.dylib", "*.dll", "*.pyd", "*.pyi", "py.typed"]
+torchfea = ["*.so*", "*.dylib", "*.dll", "*.pyd", "*.pyi", "**/*.pyi", "py.typed"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests/python"]

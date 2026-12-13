@@ -2,9 +2,34 @@
 
 #include "assembly/assembly.h"
 #include "part/elements/dimension3/element_3d.h"
+#include "serialization/archive.h"
 
 namespace torchfea
 {
+    void BodyForceParameters::serialize(archive::Writer &p_out) const
+    {
+        p_out.tensor(this->m_force_density);
+    }
+
+    std::shared_ptr<const LoadParameters> BodyForceParameters::deserialize(archive::Reader &p_in)
+    {
+        const auto force_density = p_in.tensor();
+        return std::make_shared<BodyForceParameters>(force_density);
+    }
+
+    void BodyForceDefinition::serialize(archive::Writer &p_out) const
+    {
+        p_out.text(this->m_instance_name);
+        p_out.text(this->m_element_name);
+    }
+
+    std::shared_ptr<const LoadDefinition> BodyForceDefinition::deserialize(archive::Reader &p_in)
+    {
+        const auto instance_name = p_in.text();
+        const auto element_name = p_in.text();
+        return std::make_shared<BodyForceDefinition>(instance_name, element_name);
+    }
+
     std::shared_ptr<BaseLoad> BodyForceDefinition::create_component() const
     {
         auto definition = this->weak_from_this().lock();

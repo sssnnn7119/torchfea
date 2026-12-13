@@ -11,7 +11,7 @@ namespace torchfea
 {
     namespace
     {
-        constexpr std::string_view model_format = "TorchFEA.Model.1";
+        constexpr std::string_view model_format = "TorchFEA.Model.3";
     }
 
     FEAController::FEAController(AssemblyDefinition p_definition,
@@ -149,5 +149,10 @@ namespace torchfea
         // Take the handle by value before replacing the assembly that may own the initial guess.
         auto &assembly = this->build_assembly();
         return this->m_solver->solve(assembly, std::move(p_gc0));
+    }
+
+    std::vector<StaticResult> FEAController::solve(std::map<std::string, torch::Tensor> p_gc0)
+    {
+        return this->m_solver->solve(this->build_assembly(), std::move(p_gc0));
     }
 }  // namespace torchfea

@@ -738,7 +738,7 @@ namespace torchfea::inp
             /// Header options represented by this record's typed fields.
             static constexpr std::string_view names[]{
                 "neo hooke",  "mooney-rivlin",      "yeoh", "ogden", "arruda-boyce",
-                "polynomial", "reduced polynomial", "n"};
+                "polynomial", "reduced polynomial", "n", "user", "type", "properties"};
             return names;
         }
 

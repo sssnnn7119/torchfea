@@ -63,6 +63,15 @@ namespace torchfea
         ///
         /// @return Independent working inputs retaining the source graph.
         PenaltyDofParameters clone() const { return PenaltyDofParameters(this->m_k, this->m_target); }
+
+        /// Writes the persistent fields of PenaltyDofParameters in archive order.
+        /// @param[in,out] p_out Destination archive member.
+        void serialize(archive::Writer &p_out) const;
+
+        /// Restores PenaltyDofParameters from its saved fields.
+        /// @param[in,out] p_in Archive member positioned at this record.
+        /// @return Restored inputs without any runtime state.
+        static std::shared_ptr<const LoadParameters> deserialize(archive::Reader &p_in);
     };
 
     /// Scalar penalty on one local full coordinate.
@@ -90,6 +99,15 @@ namespace torchfea
         ///
         /// @return Model retaining this definition or an independent copy.
         std::shared_ptr<BaseLoad> create_component() const override;
+
+        /// Writes the persistent fields of PenaltyDofDefinition in archive order.
+        /// @param[in,out] p_out Destination archive member.
+        void serialize(archive::Writer &p_out) const;
+
+        /// Restores PenaltyDofDefinition from its saved fields.
+        /// @param[in,out] p_in Archive member positioned at this record.
+        /// @return Restored inputs without any runtime state.
+        static std::shared_ptr<const LoadDefinition> deserialize(archive::Reader &p_in);
     };
 
     /// Prepared geometry and per-worker inputs for PenaltyDof.

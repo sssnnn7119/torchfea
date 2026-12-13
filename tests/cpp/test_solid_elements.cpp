@@ -43,15 +43,15 @@ namespace
                                           {0., 0., 1.}, {0., 0., -1.}}, torch::kDouble);
         const auto material = std::make_shared<LinearElasticDefinition>(
             LinearElasticParameters(torch::tensor(10., torch::kDouble), torch::tensor(.25, torch::kDouble)));
-        const C3D4Definition definition({1, 2}, {{0, 1, 2, 3}, {0, 2, 1, 4}}, material);
+        const C3D4Definition definition({{0, 1, 2, 3}, {0, 2, 1, 4}}, material);
         constexpr int64_t offset = 6;
         AssemblyDefinition model;
-        model.m_parts_def.emplace("prefix", std::make_shared<PartDefinition>(
-            PartParameters(torch::zeros({2, 3}, nodes.options()))));
-        model.m_parts_def.emplace("part", std::make_shared<PartDefinition>(
-            test::solid_mesh(nodes, std::make_shared<C3D4Definition>(definition))));
-        model.m_instances_def.emplace("a", std::make_shared<InstanceDefinition>("prefix"));
-        model.m_instances_def.emplace("b", std::make_shared<InstanceDefinition>("part"));
+        model.add_part(PartDefinition(
+            PartParameters(torch::zeros({2, 3}, nodes.options()))), "prefix");
+        model.add_part(PartDefinition(
+            test::solid_mesh(nodes, std::make_shared<C3D4Definition>(definition))), "part");
+        model.add_instance(InstanceDefinition("prefix"), "a");
+        model.add_instance(InstanceDefinition("part"), "b");
         const auto assembly = model.create_component();
         assembly->bind_parents();
         assembly->build_runtimes();
@@ -96,7 +96,7 @@ namespace
             torchfea::LinearElasticParameters(torch::tensor(10.), torch::tensor(.25)));
         std::vector<int64_t> connectivity(static_cast<std::size_t>(X.size(0)));
         std::iota(connectivity.begin(), connectivity.end(), int64_t{0});
-        const D element_def({17}, {connectivity}, mat);
+        const D element_def({connectivity}, mat);
         const auto element_assembly = torchfea::test::mesh_assembly(
             torchfea::test::solid_mesh(X, std::make_shared<D>(element_def)));
         auto *const element = &dynamic_cast<T &>(element_assembly->get_part("part").get_element("block"));
@@ -104,13 +104,42 @@ namespace
         static_assert(std::is_base_of_v<torchfea::EmptyParameters, decltype(element_def.m_parameters)>);
         element->set_parameters(element->get_parameters());
         element_assembly->build_runtimes();
+        const torchfea::Element3D &solid = *element;
+        const auto snapshot = solid.get_shared_runtime();
+        TORCH_CHECK(dynamic_cast<const typename T::Runtime *>(snapshot.get()));
         const auto runtime = element->get_shared_runtime();
-        TORCH_CHECK(runtime.get() == &element->get_runtime());
+        static_assert(std::is_same_v<decltype(element->get_shared_runtime()), std::shared_ptr<const typename T::Runtime>>);
+        TORCH_CHECK(snapshot == runtime && runtime.get() == &element->get_runtime());
+        TORCH_CHECK(snapshot == element_assembly->get_part("part").get_runtime().m_elements_runtime.at("block"));
         TORCH_CHECK(std::abs(element->get_runtime().get_weights().sum().template item<double>() - p_volume) <
                     1e-6);
         const auto id = torch::einsum("ai,eqaj->eqij", {X, element->get_runtime().get_gradients()});
         TORCH_CHECK(torch::allclose(id, torch::eye(3, X.options()).expand_as(id), 1e-8, 1e-9));
         TORCH_CHECK(element->get_runtime().get_gradients().sum(2).abs().max().template item<double>() < 1e-8);
+        const auto hessians = runtime->get_shape_hessians();
+        TORCH_CHECK(torch::allclose(hessians, hessians.transpose(-1, -2), 1e-12, 1e-12));
+        TORCH_CHECK(hessians.sum(2).abs().max().template item<double>() < 1e-12);
+        TORCH_CHECK(torch::einsum("ai,eqajk->eqijk", {X, hessians}).abs().max().template item<double>() < 1e-12);
+        TORCH_CHECK((hessians.abs().max().template item<double>() == 0.) == (X.size(0) == 4));
+        if constexpr (std::is_same_v<T, torchfea::C3D20>)
+        {
+            const auto shape = runtime->get_shape_functions();
+            TORCH_CHECK(torch::linalg_matrix_rank(shape).template item<int64_t>() == 20);
+            const auto points = runtime->get_gaussian_points()[0];
+            for (int axis = 0; axis < 3; ++axis)
+            {
+                // Reproduce x^2*y*z and its cyclic permutations on the reference cube.
+                const auto values = X.prod(1) * X.select(1, axis);
+                const auto expected = points.prod(1) * points.select(1, axis);
+                TORCH_CHECK(torch::allclose(shape.matmul(values), expected, 1.e-12, 1.e-12));
+                const auto second = hessians[0].select(2, axis).select(2, axis).matmul(values);
+                TORCH_CHECK(torch::allclose(second, 2. * points.select(1, (axis + 1) % 3) *
+                                                       points.select(1, (axis + 2) % 3), 1.e-12, 1.e-12));
+            }
+            const auto response = runtime->get_force_and_tangent(torch::zeros({60}, X.options()));
+            const auto stiffness = torch::sparse_coo_tensor(response.m_indices, response.m_values, {60, 60}).to_dense();
+            TORCH_CHECK(torch::linalg_matrix_rank(stiffness).template item<int64_t>() == 54);
+        }
         auto jacobian = element->get_runtime().get_jacobian();
         jacobian.zero_();
         TORCH_CHECK(
@@ -121,7 +150,7 @@ namespace
         {
             node += X.size(0);
         }
-        const D batched_def({17, 29}, {connectivity, second_connectivity}, mat);
+        const D batched_def({connectivity, second_connectivity}, mat);
         const auto combined_nodes = torch::cat({X, X + 2.});
         const auto batched_assembly = torchfea::test::mesh_assembly(
             torchfea::test::solid_mesh(combined_nodes, std::make_shared<D>(batched_def)));
@@ -136,7 +165,7 @@ namespace
         TORCH_CHECK(force.m_values.slice(0, 0, X.numel()).eq(0.).all().template item<bool>());
         TORCH_CHECK(force.m_values.slice(0, X.numel()).abs().max().template item<double>() > 0.);
 
-        const D empty_def({}, {}, mat);
+        const D empty_def({}, mat);
         const auto empty_assembly = torchfea::test::mesh_assembly(
             torchfea::test::solid_mesh(X, std::make_shared<D>(empty_def)));
         auto *const empty = &dynamic_cast<T &>(empty_assembly->get_part("part").get_element("block"));
@@ -148,7 +177,7 @@ namespace
 
         auto short_connectivity = connectivity;
         short_connectivity.pop_back();
-        const D invalid_def({17, 29}, {connectivity, short_connectivity}, mat);
+        const D invalid_def({connectivity, short_connectivity}, mat);
         bool rejected = false;
         try
         {

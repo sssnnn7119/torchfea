@@ -59,18 +59,182 @@ namespace torchfea
         using Parent = void; ///< Root of the model tree.
 
         AssemblyParameters m_parameters;                                                               ///< Initial Assembly inputs.
-        std::map<std::string, std::shared_ptr<const PartDefinition>> m_parts_def;                      ///< Reference mesh definitions.
-        std::map<std::string, std::shared_ptr<const InstanceDefinition>> m_instances_def;              ///< Named placements.
-        std::map<std::string, std::shared_ptr<const ReferencePointDefinition>> m_reference_points_def; ///< Named reference points.
-        std::map<std::string, std::shared_ptr<const LoadDefinition>>
-            m_loads_def;                                                                      ///< Targets; values come from work conditions.
-        std::map<std::string, std::shared_ptr<const ConstraintDefinition>> m_constraints_def; ///< Kinematic relations.
-        std::map<std::string, std::shared_ptr<const BoundaryDefinition>> m_boundaries_def;    ///< Prescribed coordinates.
+
+        /// Adds a part to this definition.
+        /// @param[in] p_definition Concrete definition to store.
+        /// @param[in] p_name Optional unique name.
+        /// @return Assigned name, generated when omitted.
+        std::string add_part(PartDefinition p_definition, std::string p_name = {})
+        {
+            return _add(this->m_parts_def, std::move(p_definition), std::move(p_name));
+        }
+
+        /// Adds an instance to this definition.
+        /// @param[in] p_definition Concrete definition to store.
+        /// @param[in] p_name Optional unique name.
+        /// @return Assigned name, generated when omitted.
+        std::string add_instance(InstanceDefinition p_definition, std::string p_name = {})
+        {
+            return _add(this->m_instances_def, std::move(p_definition), std::move(p_name));
+        }
+
+        /// Adds a reference point to this definition.
+        /// @param[in] p_definition Concrete definition to store.
+        /// @param[in] p_name Optional unique name.
+        /// @return Assigned name, generated when omitted.
+        std::string add_reference_point(ReferencePointDefinition p_definition, std::string p_name = {})
+        {
+            return _add(this->m_reference_points_def, std::move(p_definition), std::move(p_name));
+        }
+
+        /// Adds a load to this definition.
+        /// @param[in] p_definition Concrete definition to store.
+        /// @param[in] p_name Optional unique name.
+        /// @return Assigned name, generated when omitted.
+        template<class D>
+        std::string add_load(D p_definition, std::string p_name = {})
+        {
+            return _add(this->m_loads_def, std::move(p_definition), std::move(p_name));
+        }
+
+        /// Adds a constraint to this definition.
+        /// @param[in] p_definition Concrete definition to store.
+        /// @param[in] p_name Optional unique name.
+        /// @return Assigned name, generated when omitted.
+        template<class D>
+        std::string add_constraint(D p_definition, std::string p_name = {})
+        {
+            return _add(this->m_constraints_def, std::move(p_definition), std::move(p_name));
+        }
+
+        /// Adds a boundary to this definition.
+        /// @param[in] p_definition Concrete definition to store.
+        /// @param[in] p_name Optional unique name.
+        /// @return Assigned name, generated when omitted.
+        template<class D>
+        std::string add_boundary(D p_definition, std::string p_name = {})
+        {
+            return _add(this->m_boundaries_def, std::move(p_definition), std::move(p_name));
+        }
+
+        /// @return Read-only registry of named parts.
+        const auto &get_parts() const noexcept { return this->m_parts_def; }
+
+        /// Retains an existing immutable part definition, replacing the named entry.
+        /// @param[in] p_definition Shared definition from an archive or binding.
+        /// @param[in] p_name Explicit child name.
+        void set_part(std::shared_ptr<const PartDefinition> p_definition, const std::string &p_name)
+        {
+            TORCH_CHECK(p_definition && !p_name.empty(), "Expected a named part definition.");
+            this->m_parts_def.insert_or_assign(p_name, std::move(p_definition));
+        }
+
+        /// @param[in] p_name Child to remove.
+        /// @return Whether the named part existed.
+        bool delete_part(const std::string &p_name) { return this->m_parts_def.erase(p_name) != 0; }
+
+        /// @return Read-only registry of named instances.
+        const auto &get_instances() const noexcept { return this->m_instances_def; }
+
+        /// Retains an existing immutable instance definition, replacing the named entry.
+        /// @param[in] p_definition Shared definition from an archive or binding.
+        /// @param[in] p_name Explicit child name.
+        void set_instance(std::shared_ptr<const InstanceDefinition> p_definition, const std::string &p_name)
+        {
+            TORCH_CHECK(p_definition && !p_name.empty(), "Expected a named instance definition.");
+            this->m_instances_def.insert_or_assign(p_name, std::move(p_definition));
+        }
+
+        /// @param[in] p_name Child to remove.
+        /// @return Whether the named instance existed.
+        bool delete_instance(const std::string &p_name) { return this->m_instances_def.erase(p_name) != 0; }
+
+        /// @return Read-only registry of named reference points.
+        const auto &get_reference_points() const noexcept { return this->m_reference_points_def; }
+
+        /// Retains an existing immutable reference point definition, replacing the named entry.
+        /// @param[in] p_definition Shared definition from an archive or binding.
+        /// @param[in] p_name Explicit child name.
+        void set_reference_point(std::shared_ptr<const ReferencePointDefinition> p_definition, const std::string &p_name)
+        {
+            TORCH_CHECK(p_definition && !p_name.empty(), "Expected a named reference_point definition.");
+            this->m_reference_points_def.insert_or_assign(p_name, std::move(p_definition));
+        }
+
+        /// @param[in] p_name Child to remove.
+        /// @return Whether the named reference point existed.
+        bool delete_reference_point(const std::string &p_name) { return this->m_reference_points_def.erase(p_name) != 0; }
+
+        /// @return Read-only registry of named constraints.
+        const auto &get_constraints() const noexcept { return this->m_constraints_def; }
+
+        /// Retains an existing immutable constraint definition, replacing the named entry.
+        /// @param[in] p_definition Shared definition from an archive or binding.
+        /// @param[in] p_name Explicit child name.
+        void set_constraint(std::shared_ptr<const ConstraintDefinition> p_definition, const std::string &p_name)
+        {
+            TORCH_CHECK(p_definition && !p_name.empty(), "Expected a named constraint definition.");
+            this->m_constraints_def.insert_or_assign(p_name, std::move(p_definition));
+        }
+
+        /// @param[in] p_name Child to remove.
+        /// @return Whether the named constraint existed.
+        bool delete_constraint(const std::string &p_name) { return this->m_constraints_def.erase(p_name) != 0; }
+
+        /// @return Read-only registry of named boundaries.
+        const auto &get_boundaries() const noexcept { return this->m_boundaries_def; }
+
+        /// Retains an existing immutable boundary definition, replacing the named entry.
+        /// @param[in] p_definition Shared definition from an archive or binding.
+        /// @param[in] p_name Explicit child name.
+        void set_boundary(std::shared_ptr<const BoundaryDefinition> p_definition, const std::string &p_name)
+        {
+            TORCH_CHECK(p_definition && !p_name.empty(), "Expected a named boundary definition.");
+            this->m_boundaries_def.insert_or_assign(p_name, std::move(p_definition));
+        }
+
+        /// @param[in] p_name Child to remove.
+        /// @return Whether the named boundary existed.
+        bool delete_boundary(const std::string &p_name) { return this->m_boundaries_def.erase(p_name) != 0; }
+
+        /// @return Read-only registry of named loads.
+        const auto &get_loads() const noexcept { return this->m_loads_def; }
+
+        /// Retains an existing immutable load definition, replacing the named entry.
+        /// @param[in] p_definition Shared definition from an archive or binding.
+        /// @param[in] p_name Explicit child name.
+        void set_load(std::shared_ptr<const LoadDefinition> p_definition, const std::string &p_name)
+        {
+            TORCH_CHECK(p_definition && !p_name.empty(), "Expected a named load definition.");
+            this->m_loads_def.insert_or_assign(p_name, std::move(p_definition));
+        }
+
+        /// @param[in] p_name Child to remove.
+        /// @return Whether the named load existed.
+        bool delete_load(const std::string &p_name) { return this->m_loads_def.erase(p_name) != 0; }
 
         /// Creates the assembly and all its child models. Call bind_parents() before preparing runtimes.
         ///
         /// @return An unnumbered model retaining the definition or a copy of a standalone definition.
         std::shared_ptr<Assembly> create_component() const;
+
+        /// Writes the persistent fields of AssemblyDefinition in archive order.
+        /// @param[in,out] p_out Destination archive member.
+        void serialize(archive::Writer &p_out) const;
+
+        /// Restores AssemblyDefinition from its saved fields.
+        /// @param[in,out] p_in Archive member positioned at this record.
+        /// @return Restored inputs without any runtime state.
+        static AssemblyDefinition deserialize(archive::Reader &p_in);
+
+    private:
+        std::map<std::string, std::shared_ptr<const PartDefinition>> m_parts_def;                      ///< Reference mesh definitions.
+        std::map<std::string, std::shared_ptr<const InstanceDefinition>> m_instances_def;              ///< Named placements.
+        std::map<std::string, std::shared_ptr<const ReferencePointDefinition>> m_reference_points_def; ///< Named reference points.
+        std::map<std::string, std::shared_ptr<const ConstraintDefinition>> m_constraints_def; ///< Kinematic relations.
+        std::map<std::string, std::shared_ptr<const BoundaryDefinition>> m_boundaries_def;    ///< Prescribed coordinates.
+        std::map<std::string, std::shared_ptr<const LoadDefinition>>
+            m_loads_def;                                                                      ///< Targets; values come from work conditions.
     };
 
     /// Owns the resolved device tree and performs global assembly independently of the source model.
@@ -104,6 +268,9 @@ namespace torchfea
         {
             return static_cast<uint64_t>(this->m_state.m_free.numel());
         }
+
+        /// @return Independent int64 vector mapping each GC row to its full RGC coordinate.
+        torch::Tensor get_free_rgc_indices() const { return this->m_state.m_free.clone(); }
 
         /// Locates an instance or reference point in the full vector, before constraint and boundary elimination.
         ///

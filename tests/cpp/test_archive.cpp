@@ -1,7 +1,10 @@
 #include "assembly/loads/pressure.h"
+#include "assembly/loads/single_dof_joint.h"
 #include "controller.h"
 #include "part/elements/dimension3/c3d4.h"
+#include "part/elements/materials/arruda_boyce.h"
 #include "part/elements/materials/linear_elastic.h"
+#include "serialization/definition.h"
 
 #include <fstream>
 
@@ -23,6 +26,24 @@ namespace
         TORCH_CHECK(false, "An invalid archive was accepted.");
     }
 
+    /// Checks that both Arruda-Boyce volume modes survive a material round trip.
+    void check_volume_modes()
+    {
+        const auto &materials = archive::registry().m_materials;
+        for (const bool abaqus : {false, true})
+        {
+            const ArrudaBoyceParameters parameters(torch::tensor(1.), torch::tensor(8.), torch::tensor(15.));
+            archive::Writer current;
+            materials.write(current, ArrudaBoyceDefinition(parameters, abaqus));
+            archive::Reader restored(current.m_data);
+            const auto law = materials.read(restored);
+            restored.finish();
+            const auto &definition = dynamic_cast<const ArrudaBoyceDefinition &>(*law);
+            TORCH_CHECK(definition.m_abaqus_volume == abaqus);
+            TORCH_CHECK(definition.m_parameters.m_N.item<double>() == 8.);
+        }
+    }
+
     /// @param[in] p_name Registered step name.
     /// @param[in] p_value Pressure magnitude.
     /// @return One absolute target for the pressure surface.
@@ -35,6 +56,7 @@ namespace
 int main(int argc, char **argv)
 {
     using namespace torchfea;
+    check_volume_modes();
     TORCH_CHECK(argc == 2, "Provide the test output directory.");
     const std::filesystem::path directory(argv[1]);
     std::filesystem::create_directories(directory);
@@ -42,24 +64,35 @@ int main(int argc, char **argv)
     const auto result_path = directory / "step.tres";
     const auto nodes = torch::cat({torch::zeros({1, 3}, torch::kDouble), torch::eye(3, torch::kDouble)});
     const auto modulus = torch::tensor({{10.f}}, torch::kFloat).requires_grad_(true);
-    const auto material = std::make_shared<LinearElasticDefinition>(
-        LinearElasticParameters(modulus, torch::tensor(.25, torch::kDouble)));
-    auto mesh = std::make_shared<PartDefinition>(PartParameters(nodes));
-    mesh->m_elements_def["tet"] = std::make_shared<C3D4Definition>(
-        std::vector<int64_t>{27}, std::vector<std::vector<int64_t>>{{0, 1, 2, 3}}, material);
-    mesh->m_node_sets["base"] = {0, 1, 2};
-    mesh->m_node_sets["tip"] = {3};
-    mesh->m_surfaces["face"] = {{{27}, 2}};
+    C3D4Definition tet(std::vector<std::vector<int64_t>>{{0, 1, 2, 3}});
+    const LinearElasticDefinition material(LinearElasticParameters(modulus, torch::tensor(.25, torch::kDouble)));
+    TORCH_CHECK(tet.add_material(material, {}, std::vector<int64_t>{0}) == "material_0");
+    PartDefinition mesh{PartParameters(nodes)};
+    mesh.add_element(tet, "tet");
+    mesh.set_node_set({0, 1, 2}, "base");
+    mesh.set_node_set({3}, "tip");
+    mesh.add_surface(SurfaceDefinition({{"tet", {0}, 2}}), "face");
 
     AssemblyDefinition definition;
-    definition.m_parts_def["part"] = mesh;
-    definition.m_instances_def["ins"] = std::make_shared<InstanceDefinition>(
-        "part", InstanceParameters(torch::tensor({0., 0., .15}, torch::kDouble)));
-    definition.m_loads_def["p"] = std::make_shared<PressureDefinition>("ins", "face");
-    definition.m_boundaries_def["base"] = std::make_shared<BoundaryConditionDefinition>(
-        "ins", "base", std::vector<int64_t>{0, 1, 2});
-    definition.m_boundaries_def["guide"] = std::make_shared<BoundaryConditionDefinition>(
-        "ins", "tip", std::vector<int64_t>{0, 1});
+    definition.add_part(std::move(mesh), "part");
+    definition.add_instance(InstanceDefinition(
+        "part", InstanceParameters(torch::tensor({0., 0., .15}, torch::kDouble))), "ins");
+    definition.add_load(PressureDefinition("ins", "face"), "p");
+    definition.add_boundary(BoundaryConditionDefinition("ins", "base", {0, 1, 2}), "base");
+    definition.add_boundary(BoundaryConditionDefinition("ins", "tip", {0, 1}), "guide");
+
+    // Generated names start at zero per type and skip explicit names.
+    auto copy = definition;
+    const PressureDefinition pressure("ins", "face");
+    TORCH_CHECK(copy.add_reference_point(ReferencePointDefinition(
+        ReferencePointParameters(torch::zeros({3}, torch::kDouble)))) == "ReferencePoint_0");
+    TORCH_CHECK(copy.add_load(SingleDoFJointDefinition("a", "b")) == "SingleDoFJoint_0");
+    TORCH_CHECK(copy.add_load(pressure) == "Pressure_0");
+    copy.add_load(pressure, "Pressure_1");
+    TORCH_CHECK(copy.add_load(pressure) == "Pressure_2");
+    rejects([&] { copy.add_load(pressure, "Pressure_1"); });
+    PartDefinition extra{PartParameters(nodes)};
+    TORCH_CHECK(extra.add_element(tet) == "C3D4_0");
 
     // A CPU-only machine can edit an archive from another device and choose its own workers.
     StaticOptions options;
@@ -83,11 +116,11 @@ int main(int argc, char **argv)
     TORCH_CHECK(!restored.get_parent("root") && !restored.get_parent("partial"));
     TORCH_CHECK(restored.get_parent("sibling") == "root" && restored.get_parent("skipped") == "partial");
     TORCH_CHECK(restored.get_options().m_initial_increment == .25 && restored.get_results().empty());
-    const auto &part = *loaded->get_definition().m_parts_def.at("part");
-    const auto &elastic = dynamic_cast<const LinearElasticDefinition &>(*part.m_elements_def.at("tet")->m_material_def);
+    const auto &part = *loaded->get_definition().get_parts().at("part");
+    const auto &elastic = dynamic_cast<const LinearElasticDefinition &>(*part.get_elements().at("tet")->get_materials().at("material_0"));
     const auto &E = elastic.m_parameters.m_E;
     TORCH_CHECK(E.scalar_type() == torch::kFloat && E.equal(modulus) && !E.requires_grad());
-    const auto &placement = loaded->get_definition().m_instances_def.at("ins")->m_parameters;
+    const auto &placement = loaded->get_definition().get_instances().at("ins")->m_parameters;
     TORCH_CHECK(!placement.m_rotation.defined() && placement.m_translation[2].item<double>() == .15);
     const auto results = loaded->solve();
     TORCH_CHECK(results.size() == 4 && results[0].m_converged && results[3].m_converged);

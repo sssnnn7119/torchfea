@@ -1,0 +1,192 @@
+#include "assembly_fixture.h"
+#include "controller.h"
+#include "inp/inp.h"
+#include "part/elements/dimension3/c3d8.h"
+#include "part/elements/materials/linear_elastic.h"
+#include "part/elements/materials/ogden.h"
+#include "serialization/definition.h"
+#include "topology/weighted_material.h"
+
+#include <torch/csrc/autograd/autograd.h>
+
+#include <limits>
+
+namespace
+{
+    using namespace torchfea;
+    using namespace torchfea::topology;
+
+    torch::Tensor scalar(const double p_x)
+    {
+        return torch::tensor(p_x, torch::kDouble);
+    }
+
+    void reject(const auto &p_action, const std::string &p_message)
+    {
+        try
+        {
+            p_action();
+        }
+        catch (const std::exception &error)
+        {
+            TORCH_CHECK(std::string(error.what()).find(p_message) != std::string::npos, error.what());
+            return;
+        }
+        TORCH_CHECK(false, "Expected rejection: ", p_message);
+    }
+
+    // Three distinct cells with volumes 1, 1 and 8. Two materials overlap on rows 0 and 2.
+    PartDefinition mesh(const torch::Tensor &p_ratio = {}, const bool p_empty = false)
+    {
+        const auto cube = torch::tensor({{0., 0., 0.},
+                                         {1., 0., 0.},
+                                         {1., 1., 0.},
+                                         {0., 1., 0.},
+                                         {0., 0., 1.},
+                                         {1., 0., 1.},
+                                         {1., 1., 1.},
+                                         {0., 1., 1.}},
+                                        torch::kDouble);
+        PartDefinition part{PartParameters(torch::cat({cube, cube + 2., 2. * cube + 4.}))};
+        C3D8Definition block(
+            {{0, 1, 2, 3, 4, 5, 6, 7}, {8, 9, 10, 11, 12, 13, 14, 15}, {16, 17, 18, 19, 20, 21, 22, 23}});
+        const LinearElasticDefinition material(LinearElasticParameters(scalar(12.), scalar(.25)));
+        block.add_material(material, "fiber");
+        const auto rows = p_empty ? std::vector<int64_t>{} : std::vector<int64_t>{2, 0};
+        if (p_ratio.defined())
+        {
+            block.add_material(WeightedMaterialDefinition(material, WeightedMaterialParameters(p_ratio)), "matrix",
+                               rows);
+        }
+        else
+        {
+            block.add_material(material, "matrix", rows);
+        }
+        part.add_element(std::move(block), "block");
+        return part;
+    }
+
+    C3D8 &solid(Assembly &p_assembly)
+    {
+        return dynamic_cast<C3D8 &>(p_assembly.get_part("part").get_element("block"));
+    }
+
+    void check_hyperelastic()
+    {
+        const OgdenDefinition law(OgdenParameters(scalar(2.), scalar(1.7), scalar(10.)));
+        const auto definition =
+            std::make_shared<WeightedMaterialDefinition>(law, WeightedMaterialParameters(scalar(.35)));
+        const auto assembly = test::mesh_assembly(test::material_mesh(definition));
+        assembly->build_runtimes();
+        const auto &element = dynamic_cast<const C3D4 &>(assembly->get_part("part").get_element("block"));
+        const auto &material = dynamic_cast<const WeightedMaterial &>(element.get_material());
+        const auto &weighted = material.get_runtime();
+        const auto &base = material.get_material().get_runtime();
+        const auto F = torch::tensor({{1.1, .2, .0}, {.0, .95, .1}, {.0, .0, 1.}}, torch::kDouble).view({1, 1, 3, 3});
+        TORCH_CHECK(torch::allclose(weighted.strain_energy_density_C3(F), .35 * base.strain_energy_density_C3(F)));
+        const auto [stress, tangent] = base.material_Constitutive_C3(F, true);
+        const auto [weighted_stress, weighted_tangent] = weighted.material_Constitutive_C3(F, true);
+        TORCH_CHECK(torch::allclose(weighted_stress, .35 * stress));
+        TORCH_CHECK(torch::allclose(weighted_tangent, .35 * tangent));
+        TORCH_CHECK(!weighted.material_Constitutive_C3(F, false).second.defined());
+    }
+}
+
+int main()
+{
+    check_hyperelastic();
+    const auto ones = torch::ones({3, 8}, torch::kDouble);
+    const auto design = ones.clone();
+    design[2][3] = .25;
+    design.requires_grad_(true);
+    const auto reference = test::mesh_assembly(mesh());
+    reference->build_runtimes();
+    const auto &base = solid(*reference).get_runtime();
+    const auto assembly = test::mesh_assembly(mesh(design));
+    auto &element = solid(*assembly);
+    auto &field = dynamic_cast<WeightedMaterial &>(element.get_material("matrix"));
+    TORCH_CHECK(!field.get_parameters().m_material_ratio.requires_grad());
+    TORCH_CHECK(field.get_parent().lock().get() == &element);
+    field.set_parameters(WeightedMaterialParameters(design));
+    assembly->build_runtimes();
+    const auto &runtime = element.get_runtime();
+    const auto snapshot = field.get_shared_runtime();
+    TORCH_CHECK(runtime.m_materials_runtime.at("matrix").get() == snapshot.get());
+    TORCH_CHECK(field.get_material().get_parent().lock().get() == &element);
+    TORCH_CHECK(field.get_material().get_runtime().get_device() == runtime.get_device());
+    const auto rows = torch::tensor({0, 2}, torch::kLong);
+    TORCH_CHECK(torch::equal(snapshot->get_material_ratio(), design.index_select(0, rows)));
+    const auto volume = field.get_volume_fraction(design);
+    TORCH_CHECK(torch::allclose(volume, scalar(1. - .75 / 9.)));
+    const auto gradient = torch::autograd::grad({volume}, {design}, {}, true).front();
+    TORCH_CHECK(torch::allclose(gradient, (ones * torch::tensor({1., 0., 8.}, ones.options()).view({3, 1})) / 72.));
+    const auto u = (.03 * torch::arange(72, torch::kDouble).cos()).requires_grad_(true);
+    const auto ratio = (1. + design) / 2.;
+    const auto energy = base.get_strain_energy_density(u) * ratio;
+    TORCH_CHECK(torch::allclose(runtime.get_strain_energy_density(u), energy));
+    TORCH_CHECK(
+        torch::allclose(runtime.get_first_piola_stress(u), base.get_first_piola_stress(u) * ratio.view({3, 8, 1, 1})));
+    const auto expected = (energy * base.get_weights()).sum();
+    TORCH_CHECK(torch::allclose(runtime.get_potential_energy(u), expected));
+    const auto force = torch::autograd::grad({expected}, {u}, {}, true, true).front();
+    const auto direction = u.detach().sin();
+    const auto action = torch::autograd::grad({force.dot(direction)}, {u}).front();
+    const auto response = runtime.get_force_and_tangent(u);
+    TORCH_CHECK(torch::allclose(response.m_force.m_values, force, 1.e-10, 1.e-12));
+    TORCH_CHECK(torch::allclose(runtime.get_force(u).m_values, force, 1.e-10, 1.e-12));
+    const auto actual = torch::zeros_like(u).index_add(
+        0, response.m_indices[0], response.m_values * direction.index_select(0, response.m_indices[1]));
+    TORCH_CHECK(torch::allclose(actual, action, 1.e-10, 1.e-12));
+
+    for (const double weight : {0., .5, 1.})
+    {
+        field.set_parameters(WeightedMaterialParameters(scalar(weight)));
+        assembly->build_runtimes();
+        const auto factor = torch::tensor({(1. + weight) / 2., 1., (1. + weight) / 2.}, ones.options());
+        TORCH_CHECK(torch::allclose(element.get_runtime().get_strain_energy_density(u),
+                                    base.get_strain_energy_density(u) * factor.unsqueeze(1)));
+    }
+    TORCH_CHECK(torch::equal(snapshot->get_material_ratio(), design.index_select(0, rows)));
+    field.set_parameters(WeightedMaterialParameters(design.pow(3)));
+    assembly->build_runtimes();
+    TORCH_CHECK(torch::allclose(field.get_runtime().get_material_ratio(), design.index_select(0, rows).pow(3)));
+    TORCH_CHECK(torch::allclose(field.get_volume_fraction(design), volume));
+    reject([&] { test::mesh_assembly(mesh(ones, true))->build_runtimes(); }, "Empty");
+    for (const auto &bad : {ones[0], ones.slice(1, 0, 7)})
+    {
+        reject([&] { test::mesh_assembly(mesh(bad))->build_runtimes(); }, "Material ratio must be a floating scalar");
+    }
+    for (const auto &bad : {scalar(-.1), scalar(1.1), scalar(std::numeric_limits<double>::quiet_NaN())})
+    {
+        reject([&] { test::mesh_assembly(mesh(bad))->build_runtimes(); }, "Material ratio must be in [0,1]");
+    }
+    // Editing the base law only changes new snapshots, and its graph survives the wrapper.
+    const auto modulus = scalar(24.).requires_grad_(true);
+    field.get_material().set_parameters(LinearElasticParameters(modulus, scalar(.25)));
+    assembly->build_runtimes();
+    const auto weighted_energy = element.get_runtime().get_potential_energy(u);
+    const auto dE = torch::autograd::grad({weighted_energy}, {modulus}).front();
+    TORCH_CHECK(dE.item<double>() > 0.);
+    TORCH_CHECK(torch::equal(snapshot->get_material_ratio(), design.index_select(0, rows)));
+
+    AssemblyDefinition def;
+    def.add_part(mesh(design), "part");
+    def.add_instance(InstanceDefinition("part"), "instance");
+    auto data = archive::write_definition(def);
+    const auto restored = archive::read_definition(data);
+    const auto &block = *restored.get_parts().at("part")->get_elements().at("block");
+    const auto &matrix = dynamic_cast<const WeightedMaterialDefinition &>(*block.get_materials().at("matrix"));
+    const auto &law = dynamic_cast<const LinearElasticDefinition &>(*matrix.m_material_def);
+    TORCH_CHECK(torch::equal(law.m_parameters.m_E, scalar(12.)));
+    TORCH_CHECK(torch::equal(law.m_parameters.m_nu, scalar(.25)));
+    TORCH_CHECK(torch::equal(matrix.m_parameters.m_material_ratio, design));
+    TORCH_CHECK(!matrix.m_parameters.m_material_ratio.requires_grad());
+    const auto model = restored.create_component();
+    model->bind_parents();
+    model->build_runtimes();
+    const auto &weight = dynamic_cast<const WeightedMaterial &>(solid(*model).get_material("matrix"));
+    TORCH_CHECK(torch::equal(weight.get_runtime().get_material_ratio(), design.index_select(0, rows)));
+    data.at(data.find("WeightedMaterial")) = 'X';
+    reject([&] { archive::read_definition(data); }, "Unknown archive type: XeightedMaterial");
+    reject([&] { inp::FeaInp::from_controller(FEAController(def)); }, "Unsupported material in INP export");
+}
