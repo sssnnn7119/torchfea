@@ -46,6 +46,8 @@ class PartDefinition(ComponentDefinition):
         self.node_sets[name] = indices(node_indices).clone()
 
     def add_surface(self, surface: SurfaceDefinition, name: str | None = None) -> str:
+        if name == "part_extern":
+            raise ValueError("Surface name part_extern is reserved for the part exterior.")
         return _add(self.surfaces, surface, name, SurfaceDefinition)
 
     def get_surface(self, name: str) -> SurfaceDefinition:
@@ -97,7 +99,7 @@ class PartRuntime(Runtime):
     def get_surface(self, name: str) -> SurfaceRuntime:
         return SurfaceRuntime(
             call("PartRuntime_get_surface", self._handle, name),
-            self._definition.surfaces[name],
+            self._definition.surfaces.get(name),
             self.device,
         )
 
@@ -145,9 +147,8 @@ class Part(Component):
         return _model(block, 1)(handle, block, self, name)
 
     def get_surface(self, name: str) -> Surface:
-        return Surface(
-            call("Part_get_surface", self._handle, name),
-            self._definition.surfaces[name],
-            self,
-            name,
-        )
+        handle = call("Part_get_surface", self._handle, name)
+        definition = self._definition.surfaces.get(name)
+        if definition is None:
+            definition = SurfaceDefinition._read(call("Surface_get_definition", handle))
+        return Surface(handle, definition, self, name)

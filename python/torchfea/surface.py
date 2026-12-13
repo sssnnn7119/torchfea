@@ -70,6 +70,10 @@ class SurfaceDefinition(ComponentDefinition):
 class SurfaceRuntime(Runtime):
     """Device tensors grouped by face interpolation type."""
 
+    def get_triangle_mesh(self) -> torch.Tensor:
+        """Part-local triangle indices [triangle, 3] including midside nodes."""
+        return call("SurfaceRuntime_get_triangle_mesh", self._handle)
+
     def get_group_count(self) -> int:
         return call("SurfaceRuntime_get_group_count", self._handle)
 
@@ -97,3 +101,7 @@ class Surface(Component):
     Parameters = SurfaceParameters
     Runtime = SurfaceRuntime
     _lookup = "get_surface"
+
+    def get_triangle_mesh(self) -> torch.Tensor:
+        """Part-local triangle indices [triangle, 3] including midside nodes."""
+        return call("Surface_get_triangle_mesh", self._handle)

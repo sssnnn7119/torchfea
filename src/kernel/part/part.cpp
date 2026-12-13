@@ -8,9 +8,11 @@
 #include "part/elements/dimension3/c3d8.h"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace torchfea
@@ -105,6 +107,78 @@ namespace torchfea
                     }
                 }
             }
+        }
+
+        /// Counts faces across every block, ignoring winding but retaining all midside nodes.
+        /// @param[in] p_elements Working element blocks after any quadratic promotion.
+        /// @return Exterior rows grouped by block and local face, in deterministic order.
+        SurfaceDefinition exterior(const std::map<std::string, std::shared_ptr<BaseElement>> &p_elements)
+        {
+            struct FaceHash
+            {
+                std::size_t operator()(const std::array<int64_t, 8> &p_nodes) const noexcept
+                {
+                    std::size_t hash = 0;
+                    for (const auto node : p_nodes)
+                    {
+                        hash ^= std::hash<int64_t>{}(node) + 0x9e3779b9U + (hash << 6) + (hash >> 2);
+                    }
+                    return hash;
+                }
+            };
+
+            std::unordered_map<std::array<int64_t, 8>, std::size_t, FaceHash> first;
+            std::vector<bool> unique;
+            for (const auto &[name, element] : p_elements)
+            {
+                const auto &rows = element->get_definition().m_elems;
+                for (const auto side : element->get_surface_nodes())
+                {
+                    TORCH_CHECK(side.size() <= 8, "Unsupported face width in ", name);
+                    for (const auto &row : rows)
+                    {
+                        std::array<int64_t, 8> key;
+                        key.fill(-1);
+                        for (std::size_t i = 0; i < side.size(); ++i)
+                        {
+                            TORCH_CHECK(static_cast<std::size_t>(side[i]) < row.size() && row[side[i]] >= 0,
+                                        "Invalid face connectivity in ", name);
+                            key[i] = row[side[i]];
+                        }
+                        std::sort(key.begin(), key.begin() + side.size());
+                        const auto [it, inserted] = first.try_emplace(key, unique.size());
+                        unique.push_back(inserted);
+                        if (!inserted)
+                        {
+                            unique[it->second] = false;
+                        }
+                    }
+                }
+            }
+
+            SurfaceDefinition result;
+            std::size_t index = 0;
+            for (const auto &[name, element] : p_elements)
+            {
+                const auto count = element->get_definition().m_elems.size();
+                const auto sides = element->get_surface_nodes();
+                for (std::size_t face = 0; face < sides.size(); ++face)
+                {
+                    std::vector<int64_t> rows;
+                    for (std::size_t row = 0; row < count; ++row)
+                    {
+                        if (unique[index++])
+                        {
+                            rows.push_back(static_cast<int64_t>(row));
+                        }
+                    }
+                    if (!rows.empty())
+                    {
+                        result.m_groups.push_back({name, std::move(rows), static_cast<int64_t>(face)});
+                    }
+                }
+            }
+            return result;
         }
 
     } // namespace
@@ -225,9 +299,13 @@ namespace torchfea
                 this->m_elements.emplace(name, std::move(element));
             }
         }
+        const auto boundary = std::make_shared<SurfaceDefinition>(exterior(this->m_elements));
+        this->m_surfaces.emplace(m_exterior_name, boundary->create_component(*this));
         for (const auto &[name, selection] : this->m_definiition->get_surfaces())
         {
             TORCH_CHECK(selection, "Missing surface definition: ", name);
+            TORCH_CHECK(name != m_exterior_name, "Surface name part_extern is reserved for the part exterior.");
+            TORCH_CHECK(!selection->m_groups.empty(), "A surface requires at least one face.");
             this->m_surfaces.emplace(name, selection->create_component(*this));
         }
     }

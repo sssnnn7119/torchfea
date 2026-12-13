@@ -202,9 +202,15 @@ class StaticImplicitSolver:
         return self.get_results()
 
     def solve(
-        self, assembly: Assembly, gc0: torch.Tensor | None = None
+        self,
+        assembly: Assembly,
+        gc0: torch.Tensor | dict[str, torch.Tensor] | None = None,
     ) -> list[StaticResult]:
-        """Run on edited working parameters without recreating the Assembly."""
+        """Solve on the working assembly, preserving edited parameters.
+
+        gc0 accepts one float64 vector or a dictionary keyed only by root name.
+        Missing roots start at zero. Children inherit their parent solution.
+        """
         controller = assembly._handle.owner
         if controller is None:
             raise ValueError("A design callback cannot run a solver")
@@ -213,7 +219,17 @@ class StaticImplicitSolver:
             call("FEAController_set_solver", controller, self.options._native())
             solver = self._register(controller)
             assembly._invalidate_runtimes()
-            call("StaticImplicitSolver_solve", solver, assembly._handle, gc0)
+            if isinstance(gc0, dict):
+                call(
+                    "StaticImplicitSolver_solve_with_initial_gc",
+                    solver,
+                    assembly._handle,
+                    list(gc0),
+                    list(gc0.values()),
+                    len(gc0),
+                )
+            else:
+                call("StaticImplicitSolver_solve", solver, assembly._handle, gc0)
             return self._collect(solver)
 
 

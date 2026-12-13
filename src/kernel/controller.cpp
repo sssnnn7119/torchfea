@@ -150,4 +150,9 @@ namespace torchfea
         auto &assembly = this->build_assembly();
         return this->m_solver->solve(assembly, std::move(p_gc0));
     }
+
+    std::vector<StaticResult> FEAController::solve(std::map<std::string, torch::Tensor> p_gc0)
+    {
+        return this->m_solver->solve(this->build_assembly(), std::move(p_gc0));
+    }
 }  // namespace torchfea

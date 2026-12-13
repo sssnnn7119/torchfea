@@ -49,7 +49,7 @@ namespace
     /// @param[in] p_corners Reference corner coordinates [corner,3].
     /// @param[in] p_edges Corner pairs defining midside nodes in the original order.
     /// @param[in] p_faces Original local face-node rows copied from the pre-refactor implementation.
-    /// @param[in] p_volume Reference surface-volume integral from the pre-refactor implementation.
+    /// @param[in] p_volume Geometric volume of one reference solid.
     /// @param[in] p_energy Deformed pressure energy evaluated independently with the original determinant
     /// rule.
     template <class D>
@@ -89,6 +89,16 @@ namespace
         definition.add_surface(SurfaceDefinition({{"a_other", {0}, 0}, {"z_selected", {0}, 0}}), "both");
         const auto selection_part = definition.create_component();
         TORCH_CHECK(selection_part);
+        const auto triangles = selection_part->get_surface("part_extern").get_triangle_mesh();
+        int64_t count_triangles = 0;
+        for (const auto &face : p_faces)
+        {
+            count_triangles += 2 * (static_cast<int64_t>(face.size()) - 2);
+        }
+        TORCH_CHECK(triangles.size(0) == count_triangles && triangles.size(1) == 3);
+        const auto vertices = coordinates.index_select(0, triangles.flatten()).view({-1, 3, 3});
+        const auto volume = torch::linalg_det(vertices).sum().template item<double>() / 6.;
+        TORCH_CHECK(std::abs(volume - 2. * p_volume) < 1e-10);
         for (std::size_t face = 0; face < p_faces.size(); ++face)
         {
             auto extracted = selection_part->get_surface_connectivity(std::to_string(face));
@@ -131,6 +141,7 @@ namespace
         auto *const pressure = &dynamic_cast<Pressure &>(controller.get_assembly().get_load("pressure"));
         pressure->set_parameters(PressureParameters(magnitude));
         controller.get_assembly().build_runtimes();
+        TORCH_CHECK(torch::equal(triangles, part->get_surface("part_extern").get_runtime().get_triangle_mesh()));
         for (const auto &surface : pressure->get_runtime().get_surfaces())
         {
             const auto count = surface->m_shape.size(2);
@@ -339,15 +350,14 @@ int main()
     check<C3D10Definition>(tet, {{0, 1}, {1, 2}, {2, 0}, {0, 3}, {1, 3}, {2, 3}},
                  {{0, 2, 1, 6, 5, 4}, {0, 1, 3, 4, 8, 7}, {1, 2, 3, 5, 9, 8}, {0, 3, 2, 7, 9, 6}}, 1. / 6.,
                  -.10790802213877529);
-    // Retain the legacy C3D15 S1 midside-node order and its 11/9 integral for this translated reference
-    // wedge.
+    // S1 follows edges 0-2, 2-1, 1-0, so its midside nodes are 8, 7, 6.
     check<C3D15Definition>(wedge, {{0, 1}, {1, 2}, {2, 0}, {3, 4}, {4, 5}, {5, 3}, {0, 3}, {1, 4}, {2, 5}},
-                 {{0, 2, 1, 6, 7, 8},
+                 {{0, 2, 1, 8, 7, 6},
                   {3, 4, 5, 9, 10, 11},
                   {0, 1, 4, 3, 6, 13, 9, 12},
                   {1, 2, 5, 4, 7, 14, 10, 13},
                   {2, 0, 3, 5, 8, 12, 11, 14}},
-                 11. / 9., -.82881494461208083);
+                 1., -.6872235966969564);
     check<C3D20Definition>(
         hex, {{0, 1}, {1, 2}, {2, 3}, {3, 0}, {4, 5}, {5, 6}, {6, 7}, {7, 4}, {0, 4}, {1, 5}, {2, 6}, {3, 7}},
         {{0, 3, 2, 1, 11, 10, 9, 8},

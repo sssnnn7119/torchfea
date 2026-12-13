@@ -8,9 +8,9 @@ namespace torchfea
 {
     namespace
     {
-        /// Original local node rows for faces with 6 nodes.
+        /// Midside nodes follow the directed edges of each triangular face.
         constexpr std::array<std::array<int64_t, 6>, 2> triangular_faces{
-            {{0, 2, 1, 6, 7, 8}, {3, 4, 5, 9, 10, 11}}};
+            {{0, 2, 1, 8, 7, 6}, {3, 4, 5, 9, 10, 11}}};
         /// Original local node rows for faces with 8 nodes.
         constexpr std::array<std::array<int64_t, 8>, 3> quadrilateral_faces{
             {{0, 1, 4, 3, 6, 13, 9, 12}, {1, 2, 5, 4, 7, 14, 10, 13}, {2, 0, 3, 5, 8, 12, 11, 14}}};

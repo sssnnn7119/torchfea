@@ -63,13 +63,23 @@ Controller 自带默认 Solver。调用方可直接通过 `get_solver().add_step
 
 ## 材料与单元
 
-单元支持 C3D4、C3D6、C3D8、C3D10、C3D15 和 C3D20，形函数、面节点顺序与积分规则沿用现有实现。材料支持 LinearElastic 和可压缩 NeoHookean。INP 的 `*Hyperelastic, neo hooke` 参数转换为：
+支持 C3D4、C3D6、C3D8、C3D10、C3D15 和 C3D20。压力或接触引用 `part_extern` 时，导出器会写入对应的单元集和曲面。导入时会检查同名曲面是否恰好覆盖全部只出现一次的面，随后由 Part 在构建时重新生成。
 
-\[
-\mu = 2 C_{10}, \qquad \kappa = 2 / D_1.
-\]
+| TorchFEA 材料 | INP 材料卡和参数 |
+| --- | --- |
+| LinearElastic | `*ELASTIC`，E、ν |
+| NeoHookean | `NEO HOOKE`，C10 = μ/2、D1。也接受一阶 `REDUCED POLYNOMIAL` |
+| MooneyRivlin | `MOONEY-RIVLIN`，C10、C01、D1。也接受一阶 `POLYNOMIAL` |
+| Yeoh | `YEOH`，C10、C20、C30、D1 至 D3。也接受三阶 `REDUCED POLYNOMIAL` |
+| Ogden | `OGDEN, N=n`，按项交替排列 μ、α，后接 D1 至 Dn。支持 1 至 6 项，α 不能为零 |
+| ArrudaBoyce | 默认写为五阶 `REDUCED POLYNOMIAL`，仅当系数与八链展开式一致时才按该模型导入 |
+| ArrudaBoyce，`abaqus_volume=True` | `ARRUDA-BOYCE`，μ、√N、D |
+| NeoHookeanLnJ | `USER, TYPE=COMPRESSIBLE, PROPERTIES=2`，μ、κ |
+| Gent | `USER, TYPE=COMPRESSIBLE, PROPERTIES=3`，μ、Jm、κ |
 
-NeoHookeanRuntime 沿用原等容分解与体积能量形式，参数复制保留自动微分关系。材料分区通过源单元块表示，跨区域的面选择按块名拆分并转换为局部行号。
+表中超弹性模型均使用 [*HYPERELASTIC](https://docs.software.vt.edu/abaqusv2026/English/SIMACAEKEYRefMap/simakey-r-hyperelastic.htm)。内置可压缩模型取 D1 或 D = 2/κ，其余体积系数为零。默认 ArrudaBoyce 的体积能为 `κ (J−1)² / 2`，五阶多项式保留这个形式。直接导入 Abaqus 八链模型会启用 `abaqus_volume`，按其[能量定义](https://docs.software.vt.edu/abaqusv2026/English/SIMACAEMATRefMap/simamat-c-hyperelastic.htm)使用 `κ ((J²−1)/2 − ln J) / 2`。`.tfea` 一并保存该选项。
+
+两种 USER 模型通过材料名前缀 `TF_NeoHookeanLnJ_` 和 `TF_Gent_` 识别。TorchFEA 自身可直接读写这两种材料。在 Abaqus/Standard 中运行时，请将 [UHYPER 子程序](../example/abaqus/torchfea_uhyper.for) 放到作业目录，执行 `abaqus job=model user=torchfea_uhyper.for`。其他用户自定义材料无法自动推断本构关系。
 
 ## 导出与原文写回
 

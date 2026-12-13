@@ -6,6 +6,7 @@ graft src
 graft thirdparty
 global-exclude __pycache__ *.py[cod] *.o *.obj *.so *.so.* *.dll *.pyd *.dylib
 
+recursive-include example/abaqus *.for
 recursive-include example/c *.c *.h
 recursive-include example/kernel *.cpp *.h
 recursive-include example/models *.inp

@@ -260,6 +260,9 @@ namespace torchfea
             return static_cast<uint64_t>(this->m_state.m_free.numel());
         }
 
+        /// @return Independent int64 vector mapping each GC row to its full RGC coordinate.
+        torch::Tensor get_free_rgc_indices() const { return this->m_state.m_free.clone(); }
+
         /// Locates an instance or reference point in the full vector, before constraint and boundary elimination.
         ///
         /// @param[in] p_name Registered instance or reference point name.

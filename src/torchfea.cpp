@@ -21,8 +21,14 @@
 #include "part/elements/dimension3/c3d4.h"
 #include "part/elements/dimension3/c3d6.h"
 #include "part/elements/dimension3/c3d8.h"
+#include "part/elements/materials/arruda_boyce.h"
+#include "part/elements/materials/gent.h"
 #include "part/elements/materials/linear_elastic.h"
+#include "part/elements/materials/mooney_rivlin.h"
 #include "part/elements/materials/neo_hookean.h"
+#include "part/elements/materials/neo_hookean_lnj.h"
+#include "part/elements/materials/ogden.h"
+#include "part/elements/materials/yeoh.h"
 #include "solver/sparse_solver.h"
 
 #include <algorithm>
@@ -289,6 +295,19 @@ namespace
     const torch::Tensor &tensor(const torchfea_handle_tensor *p_tensor)
     {
         return required(p_tensor).m_value;
+    }
+
+    std::map<std::string, torch::Tensor> initial_gc(const char *const *p_names,
+                                                    const torchfea_handle_tensor *const *p_values,
+                                                    const size_t p_count)
+    {
+        require(!p_count || (p_names && p_values), "Missing initial GC names or values.");
+        std::map<std::string, torch::Tensor> guesses;
+        for (size_t i = 0; i < p_count; ++i)
+        {
+            require(guesses.emplace(name(p_names[i]), tensor(p_values[i])).second, "Duplicate initial GC name.");
+        }
+        return guesses;
     }
 
     torchfea_handle_tensor *owned(torch::Tensor p_value)
@@ -772,6 +791,96 @@ extern "C"
         });
     }
 
+    torchfea_status torchfea_create_NeoHookeanLnJDefinition(
+        const torchfea_handle_tensor *p_mu,
+        const torchfea_handle_tensor *p_kappa,
+        torchfea_handle_material_definition **p_out_material)
+    {
+        return output(p_out_material, [&]
+        {
+            return new torchfea_handle_material_definition{std::make_shared<torchfea::NeoHookeanLnJDefinition>(
+                torchfea::NeoHookeanLnJParameters(tensor(p_mu), tensor(p_kappa)))};
+        });
+    }
+
+    torchfea_status torchfea_create_MooneyRivlinDefinition(
+        const torchfea_handle_tensor *p_c10,
+        const torchfea_handle_tensor *p_c01,
+        const torchfea_handle_tensor *p_kappa,
+        torchfea_handle_material_definition **p_out_material)
+    {
+        return output(p_out_material, [&]
+        {
+            return new torchfea_handle_material_definition{std::make_shared<torchfea::MooneyRivlinDefinition>(
+                torchfea::MooneyRivlinParameters(tensor(p_c10), tensor(p_c01), tensor(p_kappa)))};
+        });
+    }
+
+    torchfea_status torchfea_create_YeohDefinition(
+        const torchfea_handle_tensor *p_c1,
+        const torchfea_handle_tensor *p_c2,
+        const torchfea_handle_tensor *p_c3,
+        const torchfea_handle_tensor *p_kappa,
+        torchfea_handle_material_definition **p_out_material)
+    {
+        return output(p_out_material, [&]
+        {
+            return new torchfea_handle_material_definition{std::make_shared<torchfea::YeohDefinition>(
+                torchfea::YeohParameters(tensor(p_c1), tensor(p_c2), tensor(p_c3), tensor(p_kappa)))};
+        });
+    }
+
+    torchfea_status torchfea_create_GentDefinition(
+        const torchfea_handle_tensor *p_mu,
+        const torchfea_handle_tensor *p_Jm,
+        const torchfea_handle_tensor *p_kappa,
+        torchfea_handle_material_definition **p_out_material)
+    {
+        return output(p_out_material, [&]
+        {
+            return new torchfea_handle_material_definition{std::make_shared<torchfea::GentDefinition>(
+                torchfea::GentParameters(tensor(p_mu), tensor(p_Jm), tensor(p_kappa)))};
+        });
+    }
+
+    torchfea_status torchfea_create_ArrudaBoyceDefinition(
+        const torchfea_handle_tensor *p_mu,
+        const torchfea_handle_tensor *p_N,
+        const torchfea_handle_tensor *p_kappa,
+        int32_t p_abaqus_volume,
+        torchfea_handle_material_definition **p_out_material)
+    {
+        return output(p_out_material, [&]
+        {
+            return new torchfea_handle_material_definition{std::make_shared<torchfea::ArrudaBoyceDefinition>(
+                torchfea::ArrudaBoyceParameters(tensor(p_mu), tensor(p_N), tensor(p_kappa)), p_abaqus_volume != 0)};
+        });
+    }
+
+    torchfea_status torchfea_function_ArrudaBoyceDefinition_get_abaqus_volume(
+        const torchfea_handle_material_definition *p_definition,
+        int32_t *p_out_enabled)
+    {
+        return output(p_out_enabled, [&]
+        {
+            return dynamic_cast<const torchfea::ArrudaBoyceDefinition &>(
+                *required(p_definition).m_value).m_abaqus_volume;
+        });
+    }
+
+    torchfea_status torchfea_create_OgdenDefinition(
+        const torchfea_handle_tensor *p_mu,
+        const torchfea_handle_tensor *p_alpha,
+        const torchfea_handle_tensor *p_kappa,
+        torchfea_handle_material_definition **p_out_material)
+    {
+        return output(p_out_material, [&]
+        {
+            return new torchfea_handle_material_definition{std::make_shared<torchfea::OgdenDefinition>(
+                torchfea::OgdenParameters(tensor(p_mu), tensor(p_alpha), tensor(p_kappa)))};
+        });
+    }
+
     torchfea_status torchfea_function_MaterialDefinition_get_type(
         const torchfea_handle_material_definition *p_definition,
         const char **p_out_type)
@@ -782,6 +891,30 @@ extern "C"
             if (dynamic_cast<const torchfea::NeoHookeanDefinition *>(definition))
             {
                 return "NeoHookean";
+            }
+            if (dynamic_cast<const torchfea::NeoHookeanLnJDefinition *>(definition))
+            {
+                return "NeoHookeanLnJ";
+            }
+            if (dynamic_cast<const torchfea::MooneyRivlinDefinition *>(definition))
+            {
+                return "MooneyRivlin";
+            }
+            if (dynamic_cast<const torchfea::YeohDefinition *>(definition))
+            {
+                return "Yeoh";
+            }
+            if (dynamic_cast<const torchfea::GentDefinition *>(definition))
+            {
+                return "Gent";
+            }
+            if (dynamic_cast<const torchfea::ArrudaBoyceDefinition *>(definition))
+            {
+                return "ArrudaBoyce";
+            }
+            if (dynamic_cast<const torchfea::OgdenDefinition *>(definition))
+            {
+                return "Ogden";
             }
             if (dynamic_cast<const torchfea::LinearElasticDefinition *>(definition))
             {
@@ -831,6 +964,204 @@ extern "C"
         return output(p_out_value, [&]
         {
             const auto &value = dynamic_cast<const torchfea::NeoHookeanDefinition &>(*required(p_definition).m_value);
+            return owned(value.m_parameters.m_kappa.clone());
+        });
+    }
+
+    torchfea_status torchfea_function_NeoHookeanLnJDefinition_get_mu(
+        const torchfea_handle_material_definition *p_definition,
+        torchfea_handle_tensor **p_out_value)
+    {
+        return output(p_out_value, [&]
+        {
+            const auto &value = dynamic_cast<const torchfea::NeoHookeanLnJDefinition &>(*required(p_definition).m_value);
+            return owned(value.m_parameters.m_mu.clone());
+        });
+    }
+
+    torchfea_status torchfea_function_NeoHookeanLnJDefinition_get_kappa(
+        const torchfea_handle_material_definition *p_definition,
+        torchfea_handle_tensor **p_out_value)
+    {
+        return output(p_out_value, [&]
+        {
+            const auto &value = dynamic_cast<const torchfea::NeoHookeanLnJDefinition &>(*required(p_definition).m_value);
+            return owned(value.m_parameters.m_kappa.clone());
+        });
+    }
+
+    torchfea_status torchfea_function_MooneyRivlinDefinition_get_c10(
+        const torchfea_handle_material_definition *p_definition,
+        torchfea_handle_tensor **p_out_value)
+    {
+        return output(p_out_value, [&]
+        {
+            const auto &value = dynamic_cast<const torchfea::MooneyRivlinDefinition &>(*required(p_definition).m_value);
+            return owned(value.m_parameters.m_c10.clone());
+        });
+    }
+
+    torchfea_status torchfea_function_MooneyRivlinDefinition_get_c01(
+        const torchfea_handle_material_definition *p_definition,
+        torchfea_handle_tensor **p_out_value)
+    {
+        return output(p_out_value, [&]
+        {
+            const auto &value = dynamic_cast<const torchfea::MooneyRivlinDefinition &>(*required(p_definition).m_value);
+            return owned(value.m_parameters.m_c01.clone());
+        });
+    }
+
+    torchfea_status torchfea_function_MooneyRivlinDefinition_get_kappa(
+        const torchfea_handle_material_definition *p_definition,
+        torchfea_handle_tensor **p_out_value)
+    {
+        return output(p_out_value, [&]
+        {
+            const auto &value = dynamic_cast<const torchfea::MooneyRivlinDefinition &>(*required(p_definition).m_value);
+            return owned(value.m_parameters.m_kappa.clone());
+        });
+    }
+
+    torchfea_status torchfea_function_YeohDefinition_get_c1(
+        const torchfea_handle_material_definition *p_definition,
+        torchfea_handle_tensor **p_out_value)
+    {
+        return output(p_out_value, [&]
+        {
+            const auto &value = dynamic_cast<const torchfea::YeohDefinition &>(*required(p_definition).m_value);
+            return owned(value.m_parameters.m_c1.clone());
+        });
+    }
+
+    torchfea_status torchfea_function_YeohDefinition_get_c2(
+        const torchfea_handle_material_definition *p_definition,
+        torchfea_handle_tensor **p_out_value)
+    {
+        return output(p_out_value, [&]
+        {
+            const auto &value = dynamic_cast<const torchfea::YeohDefinition &>(*required(p_definition).m_value);
+            return owned(value.m_parameters.m_c2.clone());
+        });
+    }
+
+    torchfea_status torchfea_function_YeohDefinition_get_c3(
+        const torchfea_handle_material_definition *p_definition,
+        torchfea_handle_tensor **p_out_value)
+    {
+        return output(p_out_value, [&]
+        {
+            const auto &value = dynamic_cast<const torchfea::YeohDefinition &>(*required(p_definition).m_value);
+            return owned(value.m_parameters.m_c3.clone());
+        });
+    }
+
+    torchfea_status torchfea_function_YeohDefinition_get_kappa(
+        const torchfea_handle_material_definition *p_definition,
+        torchfea_handle_tensor **p_out_value)
+    {
+        return output(p_out_value, [&]
+        {
+            const auto &value = dynamic_cast<const torchfea::YeohDefinition &>(*required(p_definition).m_value);
+            return owned(value.m_parameters.m_kappa.clone());
+        });
+    }
+
+    torchfea_status torchfea_function_GentDefinition_get_mu(
+        const torchfea_handle_material_definition *p_definition,
+        torchfea_handle_tensor **p_out_value)
+    {
+        return output(p_out_value, [&]
+        {
+            const auto &value = dynamic_cast<const torchfea::GentDefinition &>(*required(p_definition).m_value);
+            return owned(value.m_parameters.m_mu.clone());
+        });
+    }
+
+    torchfea_status torchfea_function_GentDefinition_get_jm(
+        const torchfea_handle_material_definition *p_definition,
+        torchfea_handle_tensor **p_out_value)
+    {
+        return output(p_out_value, [&]
+        {
+            const auto &value = dynamic_cast<const torchfea::GentDefinition &>(*required(p_definition).m_value);
+            return owned(value.m_parameters.m_Jm.clone());
+        });
+    }
+
+    torchfea_status torchfea_function_GentDefinition_get_kappa(
+        const torchfea_handle_material_definition *p_definition,
+        torchfea_handle_tensor **p_out_value)
+    {
+        return output(p_out_value, [&]
+        {
+            const auto &value = dynamic_cast<const torchfea::GentDefinition &>(*required(p_definition).m_value);
+            return owned(value.m_parameters.m_kappa.clone());
+        });
+    }
+
+    torchfea_status torchfea_function_ArrudaBoyceDefinition_get_mu(
+        const torchfea_handle_material_definition *p_definition,
+        torchfea_handle_tensor **p_out_value)
+    {
+        return output(p_out_value, [&]
+        {
+            const auto &value = dynamic_cast<const torchfea::ArrudaBoyceDefinition &>(*required(p_definition).m_value);
+            return owned(value.m_parameters.m_mu.clone());
+        });
+    }
+
+    torchfea_status torchfea_function_ArrudaBoyceDefinition_get_n(
+        const torchfea_handle_material_definition *p_definition,
+        torchfea_handle_tensor **p_out_value)
+    {
+        return output(p_out_value, [&]
+        {
+            const auto &value = dynamic_cast<const torchfea::ArrudaBoyceDefinition &>(*required(p_definition).m_value);
+            return owned(value.m_parameters.m_N.clone());
+        });
+    }
+
+    torchfea_status torchfea_function_ArrudaBoyceDefinition_get_kappa(
+        const torchfea_handle_material_definition *p_definition,
+        torchfea_handle_tensor **p_out_value)
+    {
+        return output(p_out_value, [&]
+        {
+            const auto &value = dynamic_cast<const torchfea::ArrudaBoyceDefinition &>(*required(p_definition).m_value);
+            return owned(value.m_parameters.m_kappa.clone());
+        });
+    }
+
+    torchfea_status torchfea_function_OgdenDefinition_get_mu(
+        const torchfea_handle_material_definition *p_definition,
+        torchfea_handle_tensor **p_out_value)
+    {
+        return output(p_out_value, [&]
+        {
+            const auto &value = dynamic_cast<const torchfea::OgdenDefinition &>(*required(p_definition).m_value);
+            return owned(value.m_parameters.m_mu.clone());
+        });
+    }
+
+    torchfea_status torchfea_function_OgdenDefinition_get_alpha(
+        const torchfea_handle_material_definition *p_definition,
+        torchfea_handle_tensor **p_out_value)
+    {
+        return output(p_out_value, [&]
+        {
+            const auto &value = dynamic_cast<const torchfea::OgdenDefinition &>(*required(p_definition).m_value);
+            return owned(value.m_parameters.m_alpha.clone());
+        });
+    }
+
+    torchfea_status torchfea_function_OgdenDefinition_get_kappa(
+        const torchfea_handle_material_definition *p_definition,
+        torchfea_handle_tensor **p_out_value)
+    {
+        return output(p_out_value, [&]
+        {
+            const auto &value = dynamic_cast<const torchfea::OgdenDefinition &>(*required(p_definition).m_value);
             return owned(value.m_parameters.m_kappa.clone());
         });
     }
@@ -1330,6 +1661,39 @@ extern "C"
         {
             return reinterpret_cast<const torchfea_handle_surface_runtime *>(
                 borrow<const torchfea::PartRuntime>(p_runtime).m_surfaces_runtime.at(name(p_name)).get());
+        });
+    }
+
+    torchfea_status torchfea_function_Surface_get_definition(
+        const torchfea_handle_surface *p_surface,
+        torchfea_handle_surface_definition **p_out_surface)
+    {
+        return output(p_out_surface, [&]
+        {
+            const auto &value = borrow<const torchfea::Surface>(p_surface);
+            return new torchfea_handle_surface_definition{value.get_definition()};
+        });
+    }
+
+    torchfea_status torchfea_function_Surface_get_triangle_mesh(
+        const torchfea_handle_surface *p_surface,
+        torchfea_handle_tensor **p_out_tensor)
+    {
+        return output(p_out_tensor, [&]
+        {
+            const auto &value = borrow<const torchfea::Surface>(p_surface);
+            return owned(value.get_triangle_mesh());
+        });
+    }
+
+    torchfea_status torchfea_function_SurfaceRuntime_get_triangle_mesh(
+        const torchfea_handle_surface_runtime *p_runtime,
+        torchfea_handle_tensor **p_out_tensor)
+    {
+        return output(p_out_tensor, [&]
+        {
+            const auto &value = borrow<const torchfea::SurfaceRuntime>(p_runtime);
+            return owned(value.get_triangle_mesh());
         });
     }
 
@@ -2618,6 +2982,18 @@ extern "C"
         });
     }
 
+    torchfea_status torchfea_function_FEAController_solve_with_initial_gc(
+        torchfea_handle_fea_controller *p_controller,
+        const char *const *p_names,
+        const torchfea_handle_tensor *const *p_values,
+        const size_t p_count)
+    {
+        return invoke_api([&]
+        {
+            required(p_controller).m_value->solve(initial_gc(p_names, p_values, p_count));
+        });
+    }
+
     torchfea_status torchfea_function_FEAController_has_assembly(
         const torchfea_handle_fea_controller *p_controller,
         int32_t *p_out_built)
@@ -3246,6 +3622,20 @@ extern "C"
         });
     }
 
+    torchfea_status torchfea_function_StaticImplicitSolver_solve_with_initial_gc(
+        torchfea_handle_static_implicit_solver *p_solver,
+        torchfea_handle_assembly *p_assembly,
+        const char *const *p_names,
+        const torchfea_handle_tensor *const *p_values,
+        const size_t p_count)
+    {
+        return invoke_api([&]
+        {
+            borrow<torchfea::StaticImplicitSolver>(p_solver).solve(
+                borrow<torchfea::Assembly>(p_assembly), initial_gc(p_names, p_values, p_count));
+        });
+    }
+
     torchfea_status torchfea_function_StaticResult_load(
         const char *p_path,
         torchfea_handle_static_result **p_out_result)
@@ -3305,6 +3695,42 @@ extern "C"
     }
 
     // Working components
+
+    torchfea_status torchfea_function_Element3D_get_surface_count(
+        const torchfea_handle_element_3d *p_element,
+        size_t *p_out_count)
+    {
+        return output(p_out_count, [&]
+        {
+            const auto &value = borrow<const torchfea::Element3D>(p_element);
+            return value.get_surface_nodes().size();
+        });
+    }
+
+    torchfea_status torchfea_function_Element3D_get_surface_nodes(
+        const torchfea_handle_element_3d *p_element,
+        size_t p_index,
+        torchfea_handle_tensor **p_out_tensor)
+    {
+        return output(p_out_tensor, [&]
+        {
+            const auto &value = borrow<const torchfea::Element3D>(p_element);
+            const auto faces = value.get_surface_nodes();
+            require(p_index < faces.size(), "Invalid local element face.");
+            const auto nodes = faces[p_index];
+            return owned(torch::tensor(c10::ArrayRef<int64_t>(nodes.data(), nodes.size()), torch::kLong));
+        });
+    }
+
+    torchfea_status torchfea_function_Element3D_get_gaussian_points(
+        const torchfea_handle_element_3d *p_element,
+        torchfea_handle_tensor **p_out_value)
+    {
+        return output(p_out_value, [&]
+        {
+            return owned(borrow<const torchfea::Element3D>(p_element).get_gaussian_points());
+        });
+    }
 
     torchfea_status torchfea_function_Element3D_get_definition(
         const torchfea_handle_element_3d *p_element,
@@ -3539,6 +3965,84 @@ extern "C"
         });
     }
 
+    torchfea_status torchfea_function_NeoHookeanLnJ_set_parameters(
+        torchfea_handle_materials_base *p_material,
+        const torchfea_handle_tensor *p_mu,
+        const torchfea_handle_tensor *p_kappa)
+    {
+        return invoke_api([&]
+        {
+            borrow<torchfea::MaterialsBase>(p_material).set_parameters(
+                torchfea::NeoHookeanLnJParameters(tensor(p_mu), tensor(p_kappa)));
+        });
+    }
+
+    torchfea_status torchfea_function_MooneyRivlin_set_parameters(
+        torchfea_handle_materials_base *p_material,
+        const torchfea_handle_tensor *p_c10,
+        const torchfea_handle_tensor *p_c01,
+        const torchfea_handle_tensor *p_kappa)
+    {
+        return invoke_api([&]
+        {
+            borrow<torchfea::MaterialsBase>(p_material).set_parameters(
+                torchfea::MooneyRivlinParameters(tensor(p_c10), tensor(p_c01), tensor(p_kappa)));
+        });
+    }
+
+    torchfea_status torchfea_function_Yeoh_set_parameters(
+        torchfea_handle_materials_base *p_material,
+        const torchfea_handle_tensor *p_c1,
+        const torchfea_handle_tensor *p_c2,
+        const torchfea_handle_tensor *p_c3,
+        const torchfea_handle_tensor *p_kappa)
+    {
+        return invoke_api([&]
+        {
+            borrow<torchfea::MaterialsBase>(p_material).set_parameters(
+                torchfea::YeohParameters(tensor(p_c1), tensor(p_c2), tensor(p_c3), tensor(p_kappa)));
+        });
+    }
+
+    torchfea_status torchfea_function_Gent_set_parameters(
+        torchfea_handle_materials_base *p_material,
+        const torchfea_handle_tensor *p_mu,
+        const torchfea_handle_tensor *p_Jm,
+        const torchfea_handle_tensor *p_kappa)
+    {
+        return invoke_api([&]
+        {
+            borrow<torchfea::MaterialsBase>(p_material).set_parameters(
+                torchfea::GentParameters(tensor(p_mu), tensor(p_Jm), tensor(p_kappa)));
+        });
+    }
+
+    torchfea_status torchfea_function_ArrudaBoyce_set_parameters(
+        torchfea_handle_materials_base *p_material,
+        const torchfea_handle_tensor *p_mu,
+        const torchfea_handle_tensor *p_N,
+        const torchfea_handle_tensor *p_kappa)
+    {
+        return invoke_api([&]
+        {
+            borrow<torchfea::MaterialsBase>(p_material).set_parameters(
+                torchfea::ArrudaBoyceParameters(tensor(p_mu), tensor(p_N), tensor(p_kappa)));
+        });
+    }
+
+    torchfea_status torchfea_function_Ogden_set_parameters(
+        torchfea_handle_materials_base *p_material,
+        const torchfea_handle_tensor *p_mu,
+        const torchfea_handle_tensor *p_alpha,
+        const torchfea_handle_tensor *p_kappa)
+    {
+        return invoke_api([&]
+        {
+            borrow<torchfea::MaterialsBase>(p_material).set_parameters(
+                torchfea::OgdenParameters(tensor(p_mu), tensor(p_alpha), tensor(p_kappa)));
+        });
+    }
+
     torchfea_status torchfea_function_NeoHookean_get_mu(
         const torchfea_handle_materials_base *p_material,
         torchfea_handle_tensor **p_out_tensor)
@@ -3557,6 +4061,204 @@ extern "C"
         return output(p_out_tensor, [&]
         {
             return owned(dynamic_cast<const torchfea::NeoHookean &>(
+                borrow<const torchfea::MaterialsBase>(p_material)).get_parameters().m_kappa);
+        });
+    }
+
+    torchfea_status torchfea_function_NeoHookeanLnJ_get_mu(
+        const torchfea_handle_materials_base *p_material,
+        torchfea_handle_tensor **p_out_tensor)
+    {
+        return output(p_out_tensor, [&]
+        {
+            return owned(dynamic_cast<const torchfea::NeoHookeanLnJ &>(
+                borrow<const torchfea::MaterialsBase>(p_material)).get_parameters().m_mu);
+        });
+    }
+
+    torchfea_status torchfea_function_NeoHookeanLnJ_get_kappa(
+        const torchfea_handle_materials_base *p_material,
+        torchfea_handle_tensor **p_out_tensor)
+    {
+        return output(p_out_tensor, [&]
+        {
+            return owned(dynamic_cast<const torchfea::NeoHookeanLnJ &>(
+                borrow<const torchfea::MaterialsBase>(p_material)).get_parameters().m_kappa);
+        });
+    }
+
+    torchfea_status torchfea_function_MooneyRivlin_get_c10(
+        const torchfea_handle_materials_base *p_material,
+        torchfea_handle_tensor **p_out_tensor)
+    {
+        return output(p_out_tensor, [&]
+        {
+            return owned(dynamic_cast<const torchfea::MooneyRivlin &>(
+                borrow<const torchfea::MaterialsBase>(p_material)).get_parameters().m_c10);
+        });
+    }
+
+    torchfea_status torchfea_function_MooneyRivlin_get_c01(
+        const torchfea_handle_materials_base *p_material,
+        torchfea_handle_tensor **p_out_tensor)
+    {
+        return output(p_out_tensor, [&]
+        {
+            return owned(dynamic_cast<const torchfea::MooneyRivlin &>(
+                borrow<const torchfea::MaterialsBase>(p_material)).get_parameters().m_c01);
+        });
+    }
+
+    torchfea_status torchfea_function_MooneyRivlin_get_kappa(
+        const torchfea_handle_materials_base *p_material,
+        torchfea_handle_tensor **p_out_tensor)
+    {
+        return output(p_out_tensor, [&]
+        {
+            return owned(dynamic_cast<const torchfea::MooneyRivlin &>(
+                borrow<const torchfea::MaterialsBase>(p_material)).get_parameters().m_kappa);
+        });
+    }
+
+    torchfea_status torchfea_function_Yeoh_get_c1(
+        const torchfea_handle_materials_base *p_material,
+        torchfea_handle_tensor **p_out_tensor)
+    {
+        return output(p_out_tensor, [&]
+        {
+            return owned(dynamic_cast<const torchfea::Yeoh &>(
+                borrow<const torchfea::MaterialsBase>(p_material)).get_parameters().m_c1);
+        });
+    }
+
+    torchfea_status torchfea_function_Yeoh_get_c2(
+        const torchfea_handle_materials_base *p_material,
+        torchfea_handle_tensor **p_out_tensor)
+    {
+        return output(p_out_tensor, [&]
+        {
+            return owned(dynamic_cast<const torchfea::Yeoh &>(
+                borrow<const torchfea::MaterialsBase>(p_material)).get_parameters().m_c2);
+        });
+    }
+
+    torchfea_status torchfea_function_Yeoh_get_c3(
+        const torchfea_handle_materials_base *p_material,
+        torchfea_handle_tensor **p_out_tensor)
+    {
+        return output(p_out_tensor, [&]
+        {
+            return owned(dynamic_cast<const torchfea::Yeoh &>(
+                borrow<const torchfea::MaterialsBase>(p_material)).get_parameters().m_c3);
+        });
+    }
+
+    torchfea_status torchfea_function_Yeoh_get_kappa(
+        const torchfea_handle_materials_base *p_material,
+        torchfea_handle_tensor **p_out_tensor)
+    {
+        return output(p_out_tensor, [&]
+        {
+            return owned(dynamic_cast<const torchfea::Yeoh &>(
+                borrow<const torchfea::MaterialsBase>(p_material)).get_parameters().m_kappa);
+        });
+    }
+
+    torchfea_status torchfea_function_Gent_get_mu(
+        const torchfea_handle_materials_base *p_material,
+        torchfea_handle_tensor **p_out_tensor)
+    {
+        return output(p_out_tensor, [&]
+        {
+            return owned(dynamic_cast<const torchfea::Gent &>(
+                borrow<const torchfea::MaterialsBase>(p_material)).get_parameters().m_mu);
+        });
+    }
+
+    torchfea_status torchfea_function_Gent_get_jm(
+        const torchfea_handle_materials_base *p_material,
+        torchfea_handle_tensor **p_out_tensor)
+    {
+        return output(p_out_tensor, [&]
+        {
+            return owned(dynamic_cast<const torchfea::Gent &>(
+                borrow<const torchfea::MaterialsBase>(p_material)).get_parameters().m_Jm);
+        });
+    }
+
+    torchfea_status torchfea_function_Gent_get_kappa(
+        const torchfea_handle_materials_base *p_material,
+        torchfea_handle_tensor **p_out_tensor)
+    {
+        return output(p_out_tensor, [&]
+        {
+            return owned(dynamic_cast<const torchfea::Gent &>(
+                borrow<const torchfea::MaterialsBase>(p_material)).get_parameters().m_kappa);
+        });
+    }
+
+    torchfea_status torchfea_function_ArrudaBoyce_get_mu(
+        const torchfea_handle_materials_base *p_material,
+        torchfea_handle_tensor **p_out_tensor)
+    {
+        return output(p_out_tensor, [&]
+        {
+            return owned(dynamic_cast<const torchfea::ArrudaBoyce &>(
+                borrow<const torchfea::MaterialsBase>(p_material)).get_parameters().m_mu);
+        });
+    }
+
+    torchfea_status torchfea_function_ArrudaBoyce_get_n(
+        const torchfea_handle_materials_base *p_material,
+        torchfea_handle_tensor **p_out_tensor)
+    {
+        return output(p_out_tensor, [&]
+        {
+            return owned(dynamic_cast<const torchfea::ArrudaBoyce &>(
+                borrow<const torchfea::MaterialsBase>(p_material)).get_parameters().m_N);
+        });
+    }
+
+    torchfea_status torchfea_function_ArrudaBoyce_get_kappa(
+        const torchfea_handle_materials_base *p_material,
+        torchfea_handle_tensor **p_out_tensor)
+    {
+        return output(p_out_tensor, [&]
+        {
+            return owned(dynamic_cast<const torchfea::ArrudaBoyce &>(
+                borrow<const torchfea::MaterialsBase>(p_material)).get_parameters().m_kappa);
+        });
+    }
+
+    torchfea_status torchfea_function_Ogden_get_mu(
+        const torchfea_handle_materials_base *p_material,
+        torchfea_handle_tensor **p_out_tensor)
+    {
+        return output(p_out_tensor, [&]
+        {
+            return owned(dynamic_cast<const torchfea::Ogden &>(
+                borrow<const torchfea::MaterialsBase>(p_material)).get_parameters().m_mu);
+        });
+    }
+
+    torchfea_status torchfea_function_Ogden_get_alpha(
+        const torchfea_handle_materials_base *p_material,
+        torchfea_handle_tensor **p_out_tensor)
+    {
+        return output(p_out_tensor, [&]
+        {
+            return owned(dynamic_cast<const torchfea::Ogden &>(
+                borrow<const torchfea::MaterialsBase>(p_material)).get_parameters().m_alpha);
+        });
+    }
+
+    torchfea_status torchfea_function_Ogden_get_kappa(
+        const torchfea_handle_materials_base *p_material,
+        torchfea_handle_tensor **p_out_tensor)
+    {
+        return output(p_out_tensor, [&]
+        {
+            return owned(dynamic_cast<const torchfea::Ogden &>(
                 borrow<const torchfea::MaterialsBase>(p_material)).get_parameters().m_kappa);
         });
     }
@@ -3864,6 +4566,16 @@ extern "C"
         });
     }
 
+    torchfea_status torchfea_function_AssemblyRuntime_get_free_rgc_indices(
+        const torchfea_handle_assembly_runtime *p_runtime,
+        torchfea_handle_tensor **p_out_value)
+    {
+        return output(p_out_value, [&]
+        {
+            return owned(borrow<const torchfea::AssemblyRuntime>(p_runtime).get_free_rgc_indices());
+        });
+    }
+
     torchfea_status torchfea_function_AssemblyRuntime_get_initial_gc(
         const torchfea_handle_assembly_runtime *p_runtime,
         torchfea_handle_tensor **p_out_tensor)
@@ -4079,6 +4791,59 @@ extern "C"
         });
     }
 
+    torchfea_status torchfea_function_Element3DRuntime_get_gaussian_points(
+        const torchfea_handle_element_runtime *p_runtime,
+        torchfea_handle_tensor **p_out_value)
+    {
+        return output(p_out_value, [&]
+        {
+            return owned(borrow<const torchfea::Element3DRuntime>(p_runtime).get_gaussian_points());
+        });
+    }
+
+    torchfea_status torchfea_function_Element3DRuntime_get_shape_functions(
+        const torchfea_handle_element_runtime *p_runtime,
+        torchfea_handle_tensor **p_out_value)
+    {
+        return output(p_out_value, [&]
+        {
+            return owned(borrow<const torchfea::Element3DRuntime>(p_runtime).get_shape_functions());
+        });
+    }
+
+    torchfea_status torchfea_function_Element3DRuntime_get_deformation_gradient(
+        const torchfea_handle_element_runtime *p_runtime,
+        const torchfea_handle_tensor *p_displacement,
+        torchfea_handle_tensor **p_out_value)
+    {
+        return output(p_out_value, [&]
+        {
+            return owned(borrow<const torchfea::Element3DRuntime>(p_runtime).get_deformation_gradient(tensor(p_displacement)));
+        });
+    }
+
+    torchfea_status torchfea_function_Element3DRuntime_get_strain_energy_density(
+        const torchfea_handle_element_runtime *p_runtime,
+        const torchfea_handle_tensor *p_displacement,
+        torchfea_handle_tensor **p_out_value)
+    {
+        return output(p_out_value, [&]
+        {
+            return owned(borrow<const torchfea::Element3DRuntime>(p_runtime).get_strain_energy_density(tensor(p_displacement)));
+        });
+    }
+
+    torchfea_status torchfea_function_Element3DRuntime_get_first_piola_stress(
+        const torchfea_handle_element_runtime *p_runtime,
+        const torchfea_handle_tensor *p_displacement,
+        torchfea_handle_tensor **p_out_value)
+    {
+        return output(p_out_value, [&]
+        {
+            return owned(borrow<const torchfea::Element3DRuntime>(p_runtime).get_first_piola_stress(tensor(p_displacement)));
+        });
+    }
+
     torchfea_status torchfea_function_Element3DRuntime_get_num_nodes_per_element(
         const torchfea_handle_element_runtime *p_runtime,
         int64_t *p_out_value)
@@ -4149,6 +4914,204 @@ extern "C"
         return output(p_out_value, [&]
         {
             return owned(dynamic_cast<const torchfea::NeoHookeanRuntime &>(
+                borrow<const torchfea::MaterialsBaseRuntime>(p_runtime)).m_kappa.clone());
+        });
+    }
+
+    torchfea_status torchfea_function_NeoHookeanLnJRuntime_get_mu(
+        const torchfea_handle_material_runtime *p_runtime,
+        torchfea_handle_tensor **p_out_value)
+    {
+        return output(p_out_value, [&]
+        {
+            return owned(dynamic_cast<const torchfea::NeoHookeanLnJRuntime &>(
+                borrow<const torchfea::MaterialsBaseRuntime>(p_runtime)).m_mu.clone());
+        });
+    }
+
+    torchfea_status torchfea_function_NeoHookeanLnJRuntime_get_kappa(
+        const torchfea_handle_material_runtime *p_runtime,
+        torchfea_handle_tensor **p_out_value)
+    {
+        return output(p_out_value, [&]
+        {
+            return owned(dynamic_cast<const torchfea::NeoHookeanLnJRuntime &>(
+                borrow<const torchfea::MaterialsBaseRuntime>(p_runtime)).m_kappa.clone());
+        });
+    }
+
+    torchfea_status torchfea_function_MooneyRivlinRuntime_get_c10(
+        const torchfea_handle_material_runtime *p_runtime,
+        torchfea_handle_tensor **p_out_value)
+    {
+        return output(p_out_value, [&]
+        {
+            return owned(dynamic_cast<const torchfea::MooneyRivlinRuntime &>(
+                borrow<const torchfea::MaterialsBaseRuntime>(p_runtime)).m_c10.clone());
+        });
+    }
+
+    torchfea_status torchfea_function_MooneyRivlinRuntime_get_c01(
+        const torchfea_handle_material_runtime *p_runtime,
+        torchfea_handle_tensor **p_out_value)
+    {
+        return output(p_out_value, [&]
+        {
+            return owned(dynamic_cast<const torchfea::MooneyRivlinRuntime &>(
+                borrow<const torchfea::MaterialsBaseRuntime>(p_runtime)).m_c01.clone());
+        });
+    }
+
+    torchfea_status torchfea_function_MooneyRivlinRuntime_get_kappa(
+        const torchfea_handle_material_runtime *p_runtime,
+        torchfea_handle_tensor **p_out_value)
+    {
+        return output(p_out_value, [&]
+        {
+            return owned(dynamic_cast<const torchfea::MooneyRivlinRuntime &>(
+                borrow<const torchfea::MaterialsBaseRuntime>(p_runtime)).m_kappa.clone());
+        });
+    }
+
+    torchfea_status torchfea_function_YeohRuntime_get_c1(
+        const torchfea_handle_material_runtime *p_runtime,
+        torchfea_handle_tensor **p_out_value)
+    {
+        return output(p_out_value, [&]
+        {
+            return owned(dynamic_cast<const torchfea::YeohRuntime &>(
+                borrow<const torchfea::MaterialsBaseRuntime>(p_runtime)).m_c1.clone());
+        });
+    }
+
+    torchfea_status torchfea_function_YeohRuntime_get_c2(
+        const torchfea_handle_material_runtime *p_runtime,
+        torchfea_handle_tensor **p_out_value)
+    {
+        return output(p_out_value, [&]
+        {
+            return owned(dynamic_cast<const torchfea::YeohRuntime &>(
+                borrow<const torchfea::MaterialsBaseRuntime>(p_runtime)).m_c2.clone());
+        });
+    }
+
+    torchfea_status torchfea_function_YeohRuntime_get_c3(
+        const torchfea_handle_material_runtime *p_runtime,
+        torchfea_handle_tensor **p_out_value)
+    {
+        return output(p_out_value, [&]
+        {
+            return owned(dynamic_cast<const torchfea::YeohRuntime &>(
+                borrow<const torchfea::MaterialsBaseRuntime>(p_runtime)).m_c3.clone());
+        });
+    }
+
+    torchfea_status torchfea_function_YeohRuntime_get_kappa(
+        const torchfea_handle_material_runtime *p_runtime,
+        torchfea_handle_tensor **p_out_value)
+    {
+        return output(p_out_value, [&]
+        {
+            return owned(dynamic_cast<const torchfea::YeohRuntime &>(
+                borrow<const torchfea::MaterialsBaseRuntime>(p_runtime)).m_kappa.clone());
+        });
+    }
+
+    torchfea_status torchfea_function_GentRuntime_get_mu(
+        const torchfea_handle_material_runtime *p_runtime,
+        torchfea_handle_tensor **p_out_value)
+    {
+        return output(p_out_value, [&]
+        {
+            return owned(dynamic_cast<const torchfea::GentRuntime &>(
+                borrow<const torchfea::MaterialsBaseRuntime>(p_runtime)).m_mu.clone());
+        });
+    }
+
+    torchfea_status torchfea_function_GentRuntime_get_jm(
+        const torchfea_handle_material_runtime *p_runtime,
+        torchfea_handle_tensor **p_out_value)
+    {
+        return output(p_out_value, [&]
+        {
+            return owned(dynamic_cast<const torchfea::GentRuntime &>(
+                borrow<const torchfea::MaterialsBaseRuntime>(p_runtime)).m_Jm.clone());
+        });
+    }
+
+    torchfea_status torchfea_function_GentRuntime_get_kappa(
+        const torchfea_handle_material_runtime *p_runtime,
+        torchfea_handle_tensor **p_out_value)
+    {
+        return output(p_out_value, [&]
+        {
+            return owned(dynamic_cast<const torchfea::GentRuntime &>(
+                borrow<const torchfea::MaterialsBaseRuntime>(p_runtime)).m_kappa.clone());
+        });
+    }
+
+    torchfea_status torchfea_function_ArrudaBoyceRuntime_get_mu(
+        const torchfea_handle_material_runtime *p_runtime,
+        torchfea_handle_tensor **p_out_value)
+    {
+        return output(p_out_value, [&]
+        {
+            return owned(dynamic_cast<const torchfea::ArrudaBoyceRuntime &>(
+                borrow<const torchfea::MaterialsBaseRuntime>(p_runtime)).m_mu.clone());
+        });
+    }
+
+    torchfea_status torchfea_function_ArrudaBoyceRuntime_get_n(
+        const torchfea_handle_material_runtime *p_runtime,
+        torchfea_handle_tensor **p_out_value)
+    {
+        return output(p_out_value, [&]
+        {
+            return owned(dynamic_cast<const torchfea::ArrudaBoyceRuntime &>(
+                borrow<const torchfea::MaterialsBaseRuntime>(p_runtime)).m_N.clone());
+        });
+    }
+
+    torchfea_status torchfea_function_ArrudaBoyceRuntime_get_kappa(
+        const torchfea_handle_material_runtime *p_runtime,
+        torchfea_handle_tensor **p_out_value)
+    {
+        return output(p_out_value, [&]
+        {
+            return owned(dynamic_cast<const torchfea::ArrudaBoyceRuntime &>(
+                borrow<const torchfea::MaterialsBaseRuntime>(p_runtime)).m_kappa.clone());
+        });
+    }
+
+    torchfea_status torchfea_function_OgdenRuntime_get_mu(
+        const torchfea_handle_material_runtime *p_runtime,
+        torchfea_handle_tensor **p_out_value)
+    {
+        return output(p_out_value, [&]
+        {
+            return owned(dynamic_cast<const torchfea::OgdenRuntime &>(
+                borrow<const torchfea::MaterialsBaseRuntime>(p_runtime)).m_mu.clone());
+        });
+    }
+
+    torchfea_status torchfea_function_OgdenRuntime_get_alpha(
+        const torchfea_handle_material_runtime *p_runtime,
+        torchfea_handle_tensor **p_out_value)
+    {
+        return output(p_out_value, [&]
+        {
+            return owned(dynamic_cast<const torchfea::OgdenRuntime &>(
+                borrow<const torchfea::MaterialsBaseRuntime>(p_runtime)).m_alpha.clone());
+        });
+    }
+
+    torchfea_status torchfea_function_OgdenRuntime_get_kappa(
+        const torchfea_handle_material_runtime *p_runtime,
+        torchfea_handle_tensor **p_out_value)
+    {
+        return output(p_out_value, [&]
+        {
+            return owned(dynamic_cast<const torchfea::OgdenRuntime &>(
                 borrow<const torchfea::MaterialsBaseRuntime>(p_runtime)).m_kappa.clone());
         });
     }

@@ -378,6 +378,10 @@ class AssemblyRuntime(Runtime):
     def get_rgc_slice(self, name: str) -> tuple[int, int]:
         return call("AssemblyRuntime_get_rgc_slice", self._handle, name)
 
+    def get_free_rgc_indices(self) -> torch.Tensor:
+        """Independent GC-to-RGC index vector."""
+        return call("AssemblyRuntime_get_free_rgc_indices", self._handle)
+
     def get_initial_gc(self) -> torch.Tensor:
         return call("AssemblyRuntime_get_initial_gc", self._handle)
 

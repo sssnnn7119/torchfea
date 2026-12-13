@@ -14,14 +14,13 @@
 #include "assembly/loads/spring_rp_point.h"
 #include "assembly/loads/spring_rp_rp.h"
 #include "inp/parse.h"
+#include "inp/material.h"
 #include "part/elements/dimension3/c3d10.h"
 #include "part/elements/dimension3/c3d15.h"
 #include "part/elements/dimension3/c3d20.h"
 #include "part/elements/dimension3/c3d4.h"
 #include "part/elements/dimension3/c3d6.h"
 #include "part/elements/dimension3/c3d8.h"
-#include "part/elements/materials/linear_elastic.h"
-#include "part/elements/materials/neo_hookean.h"
 #include "utils/rotation.h"
 
 #include <array>
@@ -117,7 +116,12 @@ namespace torchfea::inp
         torch::Tensor element_field(const torch::Tensor &p_value, const int64_t p_count,
                                     const int64_t p_quadrature)
         {
-            const auto values = torch::broadcast_to(numeric(p_value), {p_count, p_quadrature});
+            auto field = numeric(p_value);
+            if (field.dim() == 1 && field.numel() == p_count && p_count != p_quadrature)
+            {
+                field = field.unsqueeze(1);
+            }
+            const auto values = torch::broadcast_to(field, {p_count, p_quadrature});
             TORCH_CHECK((values == values.slice(1, 0, 1)).all().item<bool>(),
                         "INP material export requires constants uniform within each element.");
             return values.select(1, 0).clone();
@@ -152,6 +156,29 @@ namespace torchfea::inp
                 this->m_records = text::parse("*Heading\nTorchFEA static analysis\n"
                                               "** Coordinates and constants use the model's original units.\n"
                                               "*Preprint,echo=NO,model=NO,history=NO,contact=NO\n");
+                const auto include_surface = [&](const std::string &p_instance, const std::string &p_surface)
+                {
+                    if (p_surface == torchfea::Part::m_exterior_name)
+                    {
+                        this->m_exterior_parts.insert(this->m_assembly_def.get_instances().at(p_instance)->m_part_name);
+                    }
+                };
+                for (const auto &[name, load] : this->m_assembly_def.get_loads())
+                {
+                    if (const auto *pressure = dynamic_cast<const PressureDefinition *>(load.get()))
+                    {
+                        include_surface(pressure->m_instance_name, pressure->m_surface_name);
+                    }
+                    else if (const auto *pair = dynamic_cast<const ContactDefinition *>(load.get()))
+                    {
+                        include_surface(pair->m_instance_name1, pair->m_surface_name1);
+                        include_surface(pair->m_instance_name2, pair->m_surface_name2);
+                    }
+                    else if (const auto *self = dynamic_cast<const ContactSelfDefinition *>(load.get()))
+                    {
+                        include_surface(self->m_instance_name, self->m_surface_name);
+                    }
+                }
                 for (const auto &[name, part] : this->m_assembly_def.get_parts())
                 {
                     this->_part(name, this->m_assembly.get_part(name));
@@ -196,12 +223,13 @@ namespace torchfea::inp
             std::set<std::pair<std::string, int64_t>> m_coupled_nodes; ///< Dependent instance rows.
             std::map<std::string, std::pair<std::string, int64_t>> m_penalties; ///< CLOAD targets by penalty.
             std::set<std::pair<std::string, std::string>> m_contact_pairs; ///< Unordered surface pairs.
+            std::set<std::string> m_exterior_parts; ///< Parts whose automatic exterior is referenced.
             std::set<std::string> m_notices; ///< Conversion notes included once per job.
             RecordList m_records;                    ///< Owned document under construction.
             std::map<std::string, std::map<std::string, int64_t>>
                 m_offsets; ///< First one-based INP label of each part and element block.
             int64_t m_name_count = 0;  ///< Counter for generated material, section and coupling names.
-            std::map<std::tuple<std::string, double, double>, std::string>
+            std::map<std::pair<std::string, std::vector<double>>, std::string>
                 m_material_names;  ///< Deduplicated constitutive constants.
             std::vector<std::unique_ptr<Material>>
                 m_materials;                                ///< Material records emitted after the parts.
@@ -225,29 +253,20 @@ namespace torchfea::inp
             /// Creates or reuses a material record for uniform element constants.
             ///
             /// @param[in] p_type Supported constitutive law name.
-            /// @param[in] p_first Young's modulus or shear modulus.
-            /// @param[in] p_second Poisson ratio or bulk modulus.
+            /// @param[in] p_values Uniform material constants in native parameter order.
             /// @return Material name referenced by a solid section.
-            std::string _material(const std::string &p_type, const double p_first, const double p_second)
+            std::string _material(const std::string &p_type, const std::vector<double> &p_values)
             {
-                const auto key = std::tuple{p_type, p_first, p_second};
-                if (const auto found = this->m_material_names.find(key);
-                    found != this->m_material_names.end())
+                const auto key = std::pair{p_type, p_values};
+                if (const auto found = this->m_material_names.find(key); found != this->m_material_names.end())
                 {
                     return found->second;
                 }
-                const auto name = this->_new_name("Material");
-                auto material = std::make_unique<Material>(name);
-                if (p_type == "Elastic")
+                const auto name = this->_new_name(p_type);
+                auto material = export_material(name, p_type, p_values);
+                if (p_type == "NeoHookeanLnJ" || p_type == "Gent")
                 {
-                    material->m_content.emplace<Elastic>(p_first, p_second);
-                }
-                else
-                {
-                    TORCH_CHECK(p_first > 0 && p_second > 0,
-                                "Neo-Hookean moduli must be positive for INP export.");
-                    material->m_content.emplace<Hyperelastic>("NEO HOOKE", 1,
-                                                              std::vector<double>{p_first / 2, 2 / p_second});
+                    this->m_notices.insert("Use Abaqus/Standard with user=torchfea_uhyper.for for USER hyperelasticity.");
                 }
                 this->m_material_names.emplace(key, name);
                 this->m_materials.push_back(std::move(material));
@@ -327,44 +346,51 @@ namespace torchfea::inp
                         {
                             continue;
                         }
-                        std::string type;
-                        torch::Tensor first;
-                        torch::Tensor second;
-                        if (const auto elastic = dynamic_cast<const LinearElastic *>(&solid->get_material(material_name)))
+                        auto [type, fields] = material_fields(solid->get_material(material_name));
+                        for (auto &field : fields)
                         {
-                            const auto parameters = elastic->get_parameters();
-                            type = "Elastic";
-                            first = element_field(parameters.m_E, size, quadrature);
-                            second = element_field(parameters.m_nu, size, quadrature);
+                            field = element_field(field, size, quadrature).contiguous();
                         }
-                        else if (const auto neo = dynamic_cast<const NeoHookean *>(&solid->get_material(material_name)))
-                        {
-                            const auto parameters = neo->get_parameters();
-                            type = "NeoHookean";
-                            first = element_field(parameters.m_mu, size, quadrature);
-                            second = element_field(parameters.m_kappa, size, quadrature);
-                        }
-                        else
-                        {
-                            TORCH_CHECK(false, "Unsupported material in INP export.");
-                        }
-                        std::map<std::pair<double, double>, std::vector<std::string>> regions;
+                        std::map<std::vector<double>, std::vector<std::string>> regions;
+                        std::vector<double> values(fields.size());
                         for (int64_t row = 0; row < size; ++row)
                         {
                             const auto local = full ? row : region->second.at(row);
                             TORCH_CHECK(!assigned.at(local), "INP cannot encode superposed materials. Use .tfea instead.");
                             assigned[local] = true;
-                            regions.try_emplace({first[row].item<double>(), second[row].item<double>()})
-                                .first->second.push_back(std::to_string(offset + local));
+                            for (size_t i = 0; i < fields.size(); ++i)
+                            {
+                                values[i] = fields[i].data_ptr<double>()[row];
+                            }
+                            regions[values].push_back(std::to_string(offset + local));
                         }
                         for (const auto &[constants, members] : regions)
                         {
                             const auto set = this->_new_name("Section");
                             part.m_content.emplace<ElementSet>(set, members);
                             part.m_content.emplace<SolidSection>(
-                                set, this->_material(type, constants.first, constants.second));
+                                set, this->_material(type, constants));
                         }
                     }
+                }
+                // Emit the derived exterior only if an assembly load references it.
+                if (this->m_exterior_parts.contains(p_name))
+                {
+                    const auto &exterior = p_part.get_surface(torchfea::Part::m_exterior_name).get_definition();
+                    std::vector<SurfaceEntry> entries;
+                    for (const auto &[block, rows, face] : exterior.m_groups)
+                    {
+                        std::vector<std::string> members;
+                        for (const auto row : rows)
+                        {
+                            members.push_back(std::to_string(offsets.at(block) + row));
+                        }
+                        const auto set = this->_new_name("Exterior");
+                        part.m_content.emplace<ElementSet>(set, members);
+                        entries.push_back({set, "S" + std::to_string(face + 1), {}});
+                    }
+                    TORCH_CHECK(!entries.empty(), "Cannot export a load on an empty part exterior.");
+                    part.m_content.emplace<Surface>(torchfea::Part::m_exterior_name, "ELEMENT", entries);
                 }
                 for (const auto &[name, surface] : definition.get_surfaces())
                 {
@@ -397,7 +423,8 @@ namespace torchfea::inp
             std::string _surface(const std::string &p_instance, const std::string &p_name) const
             {
                 const auto &part = this->m_assembly_def.get_instances().at(p_instance)->m_part_name;
-                TORCH_CHECK(this->m_assembly_def.get_parts().at(part)->get_surfaces().contains(p_name),
+                TORCH_CHECK(p_name == torchfea::Part::m_exterior_name ||
+                                this->m_assembly_def.get_parts().at(part)->get_surfaces().contains(p_name),
                             "Unknown contact surface: ", p_instance, ".", p_name);
                 return p_instance + "." + p_name;
             }

@@ -139,6 +139,8 @@ assembly.build_runtimes();
 
 `part/surface` 下的 `SurfaceDefinition`、`SurfaceParameters`、`Surface` 和 `SurfaceRuntime` 表示一个命名曲面。每个 `SurfaceGroup` 选取一个单元块的一组行和一个局部面号，面号从零开始，`0` 对应 Abaqus 的 `S1`。不同块的第零行独立寻址。全局单元标签和单元集只在 INP 转换中使用。
 
+Part 本体在升阶完成后跨块统计所有面的完整节点集合，忽略绕序。只出现一次的面按原有绕序生成 `part_extern`。该曲面与用户定义曲面共享相同的本体和运行态协议，每次构建重新提取，持久化定义中只保留引用它的名称。`get_triangle_mesh()` 以零件节点为索引，按面型分组返回三角形。
+
 `Surface` 在单元升阶后按面节点顺序提取连接表，并按 T3、T6、Q4、Q8 分组。PartRuntime 按名称持有 SurfaceRuntime，后者持有各组的 `BaseSurfaceRuntime`。自由度编号后，各组准备形函数、积分权重、雅可比、面积因子、积分点、法向及局部自由度索引。压力和接触通过 `PartRuntime::get_surfaces(name)` 获取面组并保存弱引用。
 
 每个设备上，同一 Part 的所有实例通过 `weak_ptr<const PartRuntime>` 访问同一个 PartRuntime。PartRuntime 的 `m_elements_runtime` 持有各单元块的运行态。材料或几何更新后，已经保留的快照继续使用原有单元和材料数据。
@@ -160,7 +162,7 @@ assembly.build_runtimes();
 
 单元类型固定的节点数、面数、面节点顺序、形函数系数和积分表使用 `constexpr` 常量及 STL 数组，C3D20 的三维积分表生成循环在编译期完成。实体单元在积分点处的自然坐标导数，以及 T3 / T6 / Q4 / Q8 的形函数值与自然坐标导数，也由原有多项式在编译期求值并保存为固定表。面节点查询通过只读 `std::span` 借用静态数组；运行期将预计算表复制为共享的 Tensor 规则。Part 根据 PartParameters 将参考节点复制到运行设备，各块的 `create_runtime()` 登记连接表和积分规则，实体块同时取得同设备的材料 Runtime。单元和曲面只使用 Part 局部编号，创建时暂存节点张量句柄，保留自动微分关系。编号后，`PartRuntime::initialize()` 逐个调用子节点的无参 `initialize()` 计算积分几何。`InstanceRuntime` 将位移转入 Part 坐标系，调用共享单元 Runtime，再将力与切线转回装配坐标系并添加编号偏移，沿用旧实现的坐标变换。依赖模型节点坐标的雅可比、物理坐标梯度及体积或面积积分数据在运行期计算并保留设计灵敏度关系，原有等参映射、数值积分和本构计算公式继续沿用。
 
-材料模型根据自身类型和参数构造 `LinearElasticRuntime` 或 `NeoHookeanRuntime`，由材料 Runtime 提供应变能密度、第一类 Piola 应力 `P` 和一致本构切线。`LinearElasticRuntime` 准备弹性常数并独立完成本构计算，沿用原有 Lamé 常数和应力、切线公式。`NeoHookeanRuntime` 准备剪切模量和体积模量，沿用原有可压缩等容分解的能量、应力和切线，按当前单元的轴顺序返回计算结果。装配构建完成后，通过 `material.get_runtime(device)` 读取本构数据并求值。参考点通过 `ReferencePointRuntime` 准备并查询坐标，`CoupleRuntime` 独立完成刚性运动和力、切线映射。从工作参数构建 Runtime 时保留设计变量的自动微分关系。
+材料模型根据自身类型和参数构造对应的 Runtime，由材料 Runtime 提供应变能密度、第一类 Piola 应力 `P` 和一致本构切线。`LinearElasticRuntime` 准备弹性常数并独立完成本构计算，沿用原有 Lamé 常数和应力、切线公式。`NeoHookeanRuntime` 准备剪切模量和体积模量，沿用原有可压缩等容分解的能量、应力和切线，按当前单元的轴顺序返回计算结果。装配构建完成后，通过 `material.get_runtime(device)` 读取本构数据并求值。参考点通过 `ReferencePointRuntime` 准备并查询坐标，`CoupleRuntime` 独立完成刚性运动和力、切线映射。从工作参数构建 Runtime 时保留设计变量的自动微分关系。
 
 ### 2.3 Assembly 与实例
 
@@ -359,11 +361,15 @@ const auto root = torchfea::StaticResult::load("root.tres");
 
 `_line_search` 从 `alpha = 1` 开始。势能非有限、未满足充分下降条件或位移增量超过 `m_maximum_step_length` 时，步长减半。步长低于 `1e-12` 时退回本轮初始位移，残差超过容差则本次增量失败。对非零步长，另一个计数器 `low_alpha` 在 `alpha < 0.1` 时加一，否则减五且下限为零。计数超过 10 时放弃本次增量。
 
+线搜索接受非零步长后，本轮更新前的残差最大绝对值和未缩放的 Newton 位移修正量最大绝对值都小于 `StaticOptions.m_tolerance` 时，当前载荷增量收敛。Python 对应选项为 `StaticOptions(tolerance=...)`，默认值为 `1e-5`。该选项独立于上表中的 CG 容差。
+
 `_solve_with_cutback` 在失败时恢复最后接受的载荷和位移。默认将失败增量减半，成功后将增量放大至 1.5 倍，并限制在剩余加载范围内。一个工况内失败次数累计达到 12 次或当前失败增量已达到最小值 `1e-4` 时停止重试。
 
 ### 工作线程与工况调度
 
 `StaticOptions::m_worker_devices` 的每一项对应一个工作线程。例如 `{torch::Device("cpu"), torch::Device("cpu"), torch::Device("cuda:0")}` 分配两个 CPU 线程和一个 GPU 线程。空列表在 CPU 上由调用线程执行。
+
+`FEAController::solve` 与 `StaticImplicitSolver::solve` 可接收 `std::map<std::string, torch::Tensor>` 作为初始 GC。键只能是已登记的根工况名，未列出的根从零启动。传单个 Tensor 时所有根共用此初值。求解器在分派任务前检查名称、形状、float64 类型及有限性。初始位移不会改变加载路径，也不会写入模型定义。
 
 每次求解先按设备去重并准备 Runtime。所有根工况立即就绪，就绪工况按注册顺序领取。空闲线程按进入等待队列的先后顺序领取工作，刚发布子工况的线程要排到已有等待者之后。父工况的收敛位移作为子工况的初值，跨设备时将位移传到目标设备。同设备线程共享 Part、曲面、材料、装配编号和约束，独立持有载荷状态、RGC 和 Newton 迭代数据。并行 CUDA 线程各自使用计算流，发布父工况位移前等待该流完成。父工况失败时跳过其后代，其他分支继续求解。
 
@@ -455,11 +461,11 @@ obj_total = obj_part_x + obj_part_y
 
 `part/`、`assembly/`、`solver/` 和 `serialization/` 分别位于头文件和实现目录下，具体类型采用配对的同名头文件与源文件。共用协议位于 `src/include/`，其中能量贡献的非内联实现位于 `src/kernel/energy_provider.cpp`。
 
-当前 CMake 构建 C++20 静态库 `torchfea_kernel`，依赖外部 LibTorch。已接入 C3D4、C3D6、C3D8、C3D10、C3D15、C3D20，`LinearElastic` 和 `NeoHookean` 材料、随动压力、参考点刚性耦合，以及节点和参考点的零位移边界。当前 `LinearElastic` 采用 Green–Lagrange 应变的 St. Venant–Kirchhoff 能量形式。
+当前 CMake 构建 C++20 静态库 `torchfea_kernel`，依赖外部 LibTorch。已接入 C3D4、C3D6、C3D8、C3D10、C3D15、C3D20，`LinearElastic` 和[七种超弹性材料](PYTHON.md#超弹性材料)、随动压力、参考点刚性耦合，以及节点和参考点的零位移边界。当前 `LinearElastic` 采用 Green–Lagrange 应变的 St. Venant–Kirchhoff 能量形式。
 
 现有 CTest 包含 `solid_elements`、`surfaces`、`couple`、`static_kernel`、`component_parameters`、`neo_hookean`、`inp`、`archive` 和 `loads` 九组验证，覆盖积分体积、形函数梯度、有限转动耦合、能量与力的一致性、切线差分、分支步骤，以及材料和几何设计的伴随差分对照。曲面验证覆盖六种实体单元的原有面节点顺序、跨单元块的局部行选择、T3 / T6 / Q4 / Q8 压力积分及其几何和载荷参数梯度，并与重构前的行列式积分结果对照；进一步验证同一 Part 跨实例共享参考面、不同实例的放置和索引独立，以及几何与选择更新后的快照隔离。参数与运行态验证覆盖输入和查询副本隔离、原始 Tensor 的梯度回传、单元块共享所有权、子本体的父指针及定义生命周期，以及同一 Part 的多实例共享计算快照。旋转实例的力和切线分别与能量自动微分和差分对照；不同 Controller 的运行代保留各自的快照，并验证每次求解前清理旧设备树并重新取得 AssemblyRuntime，以及 Assembly 独立构造、更新、求解和销毁时的生命周期；独立单元 Runtime 在源单元与材料模型销毁后仍可计算能量、力、切线和参数梯度。
 
-旧面表的核对记录：`C3D15` 第一面使用 `{0, 2, 1, 6, 7, 8}`。对于角点为 `(0,0,±1)`、`(1,0,±1)`、`(0,1,±1)`、中间节点取边中点且整体平移 `(2,2,2)` 的参考楔体，旧面表得到的封闭面体积积分为 `11/9`，几何体积为 `1`。本次迁移保留旧表及其数值结果，这处节点顺序另行核对。
+`C3D15` 第一面按角点 `0, 2, 1` 的绕序使用中点 `8, 7, 6`。标准楔体平移后的封闭面体积积分与三角网格有向体积均为 1。
 
 扩展具体单元时提供自然坐标积分规则；扩展材料时提供能量、应力、切线和运行参数构建；扩展载荷时提供目标定义、参数插值与能量响应；扩展约束时提供自由度依赖、运动学重建及力与切线映射。
 
@@ -471,7 +477,7 @@ obj_total = obj_part_x + obj_part_y
 
 | 环节 | 当前实现 | 接续工作 |
 | --- | --- | --- |
-| INP 与模型转换 | Part 与 Assembly 的支持组件已接入导入和导出，包括集合、Abaqus 曲面、材料分区、实例姿态、固定边界、耦合、压力、参考点力与力矩、体力、罚载荷、弹簧、关节与接触。关节与接触的近似规则见 [INP 转换](INP.md)。材料支持 LinearElastic 与 NeoHookean，Solver 及工况由调用方配置 | 随内核组件扩展材料与载荷映射 |
+| INP 与模型转换 | Part 与 Assembly 的支持组件已接入导入和导出，包括集合、Abaqus 曲面、材料分区、实例姿态、固定边界、耦合、压力、参考点力与力矩、体力、罚载荷、弹簧、关节与接触。关节与接触的近似规则见 [INP 转换](INP.md)。材料支持线弹性和七种超弹性模型，Solver 及工况由调用方配置 | 随内核组件扩展材料与载荷映射 |
 | 装配与静力求解 | 从 INP 导入原网格、NeoHookean、压力定义、底部固定与顶部参考点耦合，再由调用方配置静力求解器与工况，完整 CPU 算例已收敛 | 后续扩大不同设备与更多载荷的验证范围 |
 | 形状灵敏度 | 通过参考点全坐标切片取得绕 y 轴转角，原算例全部节点的 `[20723,3]` 梯度已导出。支持多工况联合标量目标及载荷 Jacobian 灵敏度 | 扩展至其他载荷类型 |
 | 结果读取与后处理 | 可按工况名查询 StaticResult，Runtime 提供全位移重建和残差组装 | 支持自动恢复载荷状态、实例节点结果和积分点物理量查询 |

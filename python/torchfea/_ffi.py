@@ -52,6 +52,7 @@ Objective = ct.CFUNCTYPE(ct.c_int, ct.POINTER(Ptr), ct.c_size_t, Ptr, ct.POINTER
 _types = {
     "string": ct.c_char_p,
     "strings": ct.POINTER(ct.c_char_p),
+    "tensors": ct.POINTER(Ptr),
     "indices": ct.POINTER(ct.c_int64),
     "doubles": ct.POINTER(ct.c_double),
     "int32_t": ct.c_int32,
@@ -234,6 +235,8 @@ def indices(values):
 def _input(kind, value, temporary):
     if value is None:
         return None
+    if kind == "tensors":
+        return (Ptr * len(value))(*(_input("tensor", t, temporary) for t in value))
     if kind == "tensor":
         result = tensor_handle(value)
         temporary.append(result)

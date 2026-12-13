@@ -8,8 +8,14 @@
 #include "part/elements/dimension3/c3d4.h"
 #include "part/elements/dimension3/c3d6.h"
 #include "part/elements/dimension3/c3d8.h"
+#include "part/elements/materials/arruda_boyce.h"
+#include "part/elements/materials/gent.h"
 #include "part/elements/materials/linear_elastic.h"
+#include "part/elements/materials/mooney_rivlin.h"
 #include "part/elements/materials/neo_hookean.h"
+#include "part/elements/materials/neo_hookean_lnj.h"
+#include "part/elements/materials/ogden.h"
+#include "part/elements/materials/yeoh.h"
 #include "serialization/archive.h"
 #include "serialization/load.h"
 
@@ -104,6 +110,48 @@ namespace torchfea::archive
                     p_out.tensor(neo->m_parameters.m_mu);
                     p_out.tensor(neo->m_parameters.m_kappa);
                 }
+                else if (const auto *material = dynamic_cast<const NeoHookeanLnJDefinition *>(&p_material))
+                {
+                    p_out.text("NeoHookeanLnJ");
+                    p_out.tensor(material->m_parameters.m_mu);
+                    p_out.tensor(material->m_parameters.m_kappa);
+                }
+                else if (const auto *material = dynamic_cast<const MooneyRivlinDefinition *>(&p_material))
+                {
+                    p_out.text("MooneyRivlin");
+                    p_out.tensor(material->m_parameters.m_c10);
+                    p_out.tensor(material->m_parameters.m_c01);
+                    p_out.tensor(material->m_parameters.m_kappa);
+                }
+                else if (const auto *material = dynamic_cast<const YeohDefinition *>(&p_material))
+                {
+                    p_out.text("Yeoh");
+                    p_out.tensor(material->m_parameters.m_c1);
+                    p_out.tensor(material->m_parameters.m_c2);
+                    p_out.tensor(material->m_parameters.m_c3);
+                    p_out.tensor(material->m_parameters.m_kappa);
+                }
+                else if (const auto *material = dynamic_cast<const GentDefinition *>(&p_material))
+                {
+                    p_out.text("Gent");
+                    p_out.tensor(material->m_parameters.m_mu);
+                    p_out.tensor(material->m_parameters.m_Jm);
+                    p_out.tensor(material->m_parameters.m_kappa);
+                }
+                else if (const auto *material = dynamic_cast<const ArrudaBoyceDefinition *>(&p_material))
+                {
+                    p_out.text(material->m_abaqus_volume ? "ArrudaBoyceAbaqus" : "ArrudaBoyce");
+                    p_out.tensor(material->m_parameters.m_mu);
+                    p_out.tensor(material->m_parameters.m_N);
+                    p_out.tensor(material->m_parameters.m_kappa);
+                }
+                else if (const auto *material = dynamic_cast<const OgdenDefinition *>(&p_material))
+                {
+                    p_out.text("Ogden");
+                    p_out.tensor(material->m_parameters.m_mu);
+                    p_out.tensor(material->m_parameters.m_alpha);
+                    p_out.tensor(material->m_parameters.m_kappa);
+                }
                 else
                 {
                     TORCH_CHECK(false, "Missing or unsupported material definition.");
@@ -149,6 +197,36 @@ namespace torchfea::archive
                 {
                     material = std::make_shared<NeoHookeanDefinition>(
                         NeoHookeanParameters{p_in.tensor(), p_in.tensor()});
+                }
+                else if (tag == "NeoHookeanLnJ")
+                {
+                    material = std::make_shared<NeoHookeanLnJDefinition>(
+                        NeoHookeanLnJParameters{p_in.tensor(), p_in.tensor()});
+                }
+                else if (tag == "MooneyRivlin")
+                {
+                    material = std::make_shared<MooneyRivlinDefinition>(
+                        MooneyRivlinParameters{p_in.tensor(), p_in.tensor(), p_in.tensor()});
+                }
+                else if (tag == "Yeoh")
+                {
+                    material = std::make_shared<YeohDefinition>(
+                        YeohParameters{p_in.tensor(), p_in.tensor(), p_in.tensor(), p_in.tensor()});
+                }
+                else if (tag == "Gent")
+                {
+                    material = std::make_shared<GentDefinition>(
+                        GentParameters{p_in.tensor(), p_in.tensor(), p_in.tensor()});
+                }
+                else if (tag == "ArrudaBoyce" || tag == "ArrudaBoyceAbaqus")
+                {
+                    material = std::make_shared<ArrudaBoyceDefinition>(
+                        ArrudaBoyceParameters{p_in.tensor(), p_in.tensor(), p_in.tensor()}, tag == "ArrudaBoyceAbaqus");
+                }
+                else if (tag == "Ogden")
+                {
+                    material = std::make_shared<OgdenDefinition>(
+                        OgdenParameters{p_in.tensor(), p_in.tensor(), p_in.tensor()});
                 }
                 else
                 {

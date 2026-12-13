@@ -15,6 +15,26 @@
 
 namespace torchfea
 {
+    namespace
+    {
+        torch::Tensor connectivity(const ElementDefinition &p_definition, const SolidQuadrature &p_rule,
+                                   const torch::Tensor &p_nodes)
+        {
+            const auto node_count = p_rule.m_derivatives.size(1);
+            const auto element_count = static_cast<int64_t>(p_definition.m_elems.size());
+            std::vector<int64_t> connectivity;
+            connectivity.reserve(p_definition.m_elems.size() * static_cast<std::size_t>(node_count));
+            for (const auto &element : p_definition.m_elems)
+            {
+                TORCH_CHECK(element.size() == static_cast<std::size_t>(node_count),
+                            "Solid connectivity row width must match the element type.");
+                connectivity.insert(connectivity.end(), element.begin(), element.end());
+            }
+            return torch::tensor(connectivity, torch::TensorOptions().dtype(torch::kLong).device(p_nodes.device()))
+                .reshape({element_count, node_count});
+        }
+    }  // namespace
+
     Element3DRuntime::Element3DRuntime(std::shared_ptr<const Element3DDefinition> p_definition,
                                        const torch::Tensor &p_nodes,
                                        const SolidQuadrature &p_rule,
@@ -50,21 +70,9 @@ namespace torchfea
 
     void Element3DRuntime::initialize()
     {
-        const auto reference_nodes = std::move(this->m_reference_nodes);
+        const auto &reference_nodes = this->m_reference_nodes;
         const auto &rule = this->m_quadrature;
-        const auto node_count = rule.m_derivatives.size(1);
-        const auto element_count = static_cast<int64_t>(this->m_element_def->m_elems.size());
-        std::vector<int64_t> connectivity;
-        connectivity.reserve(this->m_element_def->m_elems.size() * static_cast<std::size_t>(node_count));
-        for (const auto &element : this->m_element_def->m_elems)
-        {
-            TORCH_CHECK(element.size() == static_cast<std::size_t>(node_count),
-                        "Solid connectivity row width must match the element type.");
-            connectivity.insert(connectivity.end(), element.begin(), element.end());
-        }
-        const auto nodes =
-            torch::tensor(connectivity, torch::TensorOptions().dtype(torch::kLong).device(reference_nodes.device()))
-                .reshape({element_count, node_count});
+        const auto nodes = connectivity(*this->m_element_def, rule, reference_nodes);
         const auto element_nodes =
             reference_nodes.index_select(0, nodes.flatten()).view({nodes.size(0), nodes.size(1), 3});
         const auto derivatives = rule.m_derivatives.to(reference_nodes);
@@ -111,25 +119,64 @@ namespace torchfea
         return this->m_weights.clone();
     }
 
-    torch::Tensor Element3DRuntime::get_potential_energy(const torch::Tensor &p_rgc) const
+    torch::Tensor Element3D::get_gaussian_points() const
     {
-        const auto F = this->_deformation(p_rgc);
+        const auto part = this->get_parent().lock();
+        TORCH_CHECK(part, "The element requires its parent part.");
+        const auto nodes = part->get_reference_mesh(torch::kCPU).first;
+        const auto &rule = this->quadrature();
+        TORCH_CHECK(rule.m_shape.defined(), "No interpolation values for this element.");
+        const auto rows = connectivity(this->get_definition(), rule, nodes);
+        const auto element_nodes = nodes.index_select(0, rows.flatten()).view({rows.size(0), rows.size(1), 3});
+        return torch::einsum("qa,eai->eqi", {rule.m_shape.to(nodes), element_nodes});
+    }
+
+    torch::Tensor Element3DRuntime::get_gaussian_points() const
+    {
+        TORCH_CHECK(this->m_quadrature.m_shape.defined(), "No interpolation values for this element.");
+        const auto nodes = this->m_reference_nodes.flatten().index({this->m_force_indices});
+        return torch::einsum("qa,eai->eqi", {this->m_quadrature.m_shape, nodes});
+    }
+
+    torch::Tensor Element3DRuntime::get_shape_functions() const
+    {
+        TORCH_CHECK(this->m_quadrature.m_shape.defined(), "No interpolation values for this element.");
+        return this->m_quadrature.m_shape.clone();
+    }
+
+    torch::Tensor Element3DRuntime::get_strain_energy_density(const torch::Tensor &p_displacement) const
+    {
+        const auto F = this->get_deformation_gradient(p_displacement);
         torch::Tensor energy;
         for (const auto &[name, material] : this->m_materials_runtime)
         {
             const auto region = this->m_material_element_indices.find(name);
-            const bool full = region == this->m_material_element_indices.end();
-            if (!full && !region->second.numel())
+            if (region == this->m_material_element_indices.end())
             {
-                continue;
+                const auto density = material->strain_energy_density_C3(F);
+                energy = energy.defined() ? energy + density : density;
             }
-            const auto density = material->strain_energy_density_C3(
-                full ? F : F.index_select(0, region->second));
-            const auto weights = full ? this->m_weights : this->m_weights.index_select(0, region->second);
-            const auto contribution = (density * weights).sum();
-            energy = energy.defined() ? energy + contribution : contribution;
+            else if (region->second.numel())
+            {
+                const auto density = material->strain_energy_density_C3(F.index_select(0, region->second));
+                if (!energy.defined())
+                {
+                    energy = torch::zeros_like(this->m_weights);
+                }
+                energy = energy.index_add(0, region->second, density);
+            }
         }
         return energy;
+    }
+
+    torch::Tensor Element3DRuntime::get_first_piola_stress(const torch::Tensor &p_displacement) const
+    {
+        return this->_constitutive(this->get_deformation_gradient(p_displacement), false).first;
+    }
+
+    torch::Tensor Element3DRuntime::get_potential_energy(const torch::Tensor &p_rgc) const
+    {
+        return (this->get_strain_energy_density(p_rgc) * this->m_weights).sum();
     }
 
     ForceContribution Element3DRuntime::get_force(const torch::Tensor &p_rgc) const
@@ -142,15 +189,20 @@ namespace torchfea
         return this->_evaluate(p_rgc, true);
     }
 
-    torch::Tensor Element3DRuntime::_deformation(const torch::Tensor &p_rgc) const
+    torch::Tensor Element3DRuntime::get_deformation_gradient(const torch::Tensor &p_displacement) const
     {
-        const auto u = p_rgc.index({this->m_force_indices});
+        TORCH_CHECK((p_displacement.dim() == 1 || p_displacement.sizes() == this->m_reference_nodes.sizes()) &&
+                        p_displacement.numel() == this->m_reference_nodes.numel() &&
+                        p_displacement.device() == this->m_device && p_displacement.scalar_type() == torch::kDouble,
+                    "Expected part-local float64 displacements [3*nodes] or [nodes,3] on the runtime device.");
+        const auto u = p_displacement.flatten().index({this->m_force_indices});
         return torch::eye(3, u.options()) + torch::einsum("eai,eqaj->eqij", {u, this->m_gradients});
     }
 
-    ForceAndTangent Element3DRuntime::_evaluate(const torch::Tensor &p_rgc, const bool p_tangent) const
+    std::pair<torch::Tensor, torch::Tensor> Element3DRuntime::_constitutive(const torch::Tensor &p_F,
+                                                                          const bool p_tangent) const
     {
-        const auto F = this->_deformation(p_rgc);
+        const auto &F = p_F;
         torch::Tensor stress, constitutive_tangent;
         for (const auto &[name, material] : this->m_materials_runtime)
         {
@@ -184,6 +236,13 @@ namespace torchfea
                 accumulate(constitutive_tangent, C);
             }
         }
+        return {stress, constitutive_tangent};
+    }
+
+    ForceAndTangent Element3DRuntime::_evaluate(const torch::Tensor &p_rgc, const bool p_tangent) const
+    {
+        const auto [stress, constitutive_tangent] =
+            this->_constitutive(this->get_deformation_gradient(p_rgc), p_tangent);
         const auto &gradients = this->m_gradients;
         const auto force =
             torch::einsum("eqij,eqaj,eq->eai", {stress, gradients, this->m_weights}).flatten();

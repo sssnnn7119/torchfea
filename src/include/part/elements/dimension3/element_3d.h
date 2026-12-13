@@ -80,6 +80,24 @@ namespace torchfea
         /// @return Independent graph-connected reference-volume weights [element,q].
         torch::Tensor get_weights() const;
 
+        /// @return Reference integration points [element,q,3] in part coordinates.
+        torch::Tensor get_gaussian_points() const;
+
+        /// @return Independent interpolation values [q,node].
+        torch::Tensor get_shape_functions() const;
+
+        /// @param[in] p_displacement Part-local nodal displacements, flat or [node,3].
+        /// @return Deformation gradients [element,q,3,3].
+        torch::Tensor get_deformation_gradient(const torch::Tensor &p_displacement) const;
+
+        /// @param[in] p_displacement Part-local nodal displacements, flat or [node,3].
+        /// @return Stored energy per reference volume [element,q], summed over active materials.
+        torch::Tensor get_strain_energy_density(const torch::Tensor &p_displacement) const;
+
+        /// @param[in] p_displacement Part-local nodal displacements, flat or [node,3].
+        /// @return First Piola stress P [element,q,3,3] in part coordinates.
+        torch::Tensor get_first_piola_stress(const torch::Tensor &p_displacement) const;
+
         /// Integrates the material strain energy over the reference volume at the block's quadrature points.
         ///
         /// @param[in] p_rgc Part-local displacement vector.
@@ -111,13 +129,13 @@ namespace torchfea
 
     private:
         std::shared_ptr<const Element3DDefinition> m_element_def; ///< Shared topology for this snapshot.
-        torch::Tensor m_reference_nodes; ///< Input tensor handle consumed when integration data is built.
+        torch::Tensor m_reference_nodes; ///< Shared reference coordinates for on-demand point interpolation.
 
-        /// Evaluates deformation gradients using the current full displacements.
-        ///
-        /// @param[in] p_rgc Part-local displacement vector.
-        /// @return Deformation gradients [element,q,3,3].
-        torch::Tensor _deformation(const torch::Tensor &p_rgc) const;
+        /// Combines constitutive contributions from all named regions.
+        /// @param[in] p_F Deformation gradients [element,q,3,3].
+        /// @param[in] p_tangent Whether to compute the consistent tangent.
+        /// @return First Piola stress and optional tangent in part coordinates.
+        std::pair<torch::Tensor, torch::Tensor> _constitutive(const torch::Tensor &p_F, bool p_tangent) const;
 
         /// Evaluates force and the optional consistent tangent at one configuration.
         ///
@@ -157,6 +175,10 @@ namespace torchfea
         /// @return Read-only integration data for this block.
         /// @throws std::out_of_range If this device has no prepared runtime.
         const Element3DRuntime &get_runtime(torch::Device p_device = torch::kCPU) const override = 0;
+
+        /// Interpolates reference points before runtime creation, including promoted midside nodes.
+        /// @return Graph-connected CPU coordinates [element,q,3] from the current part parameters.
+        torch::Tensor get_gaussian_points() const;
 
         /// Selects a working law for parameter edits.
         /// @param[in] p_name Name, optional only for a single law.

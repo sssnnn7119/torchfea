@@ -46,6 +46,21 @@ namespace torchfea
         /// @return First Piola stress [e,q,i,J] and optional derivative [e,q,i,J,k,L].
         virtual std::pair<torch::Tensor, torch::Tensor> material_Constitutive_C3(const torch::Tensor &p_F,
                                                                                  bool p_tangent) const = 0;
+
+    protected:
+        /// Broadcasts a material input on the element and quadrature axes.
+        /// @param[in] p_value Scalar, per-point, per-element or two-dimensional field.
+        /// @param[in] p_reference Scalar field [element,quadrature] defining dtype and device.
+        /// @return Parameter values [element,quadrature]. A matching point count takes precedence.
+        static torch::Tensor _field(const torch::Tensor &p_value, const torch::Tensor &p_reference)
+        {
+            auto value = p_value.to(p_reference);
+            if (value.dim() == 1 && value.size(0) != p_reference.size(1) && value.size(0) == p_reference.size(0))
+            {
+                value = value.unsqueeze(1);
+            }
+            return value.expand_as(p_reference);
+        }
     };
 
     /// Constitutive inputs preparing independent calculation runtimes for element blocks.

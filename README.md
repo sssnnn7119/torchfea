@@ -162,12 +162,13 @@ See the [multi-step sensitivity example](docs/ARCHITECTURE.md#6-设计变量与�
 | Area | Current support |
 | --- | --- |
 | Solid interpolation | C3D4, C3D6, C3D8, C3D10, C3D15, C3D20 |
-| Surface interpolation | T3, T6, Q4, Q8; Part-owned reference surface runtimes |
-| Materials | LinearElastic using Green–Lagrange strain; compressible isochoric NeoHookean |
+| Surface interpolation | T3, T6, Q4, Q8 with [face topology, automatic `part_extern` and triangle meshes](docs/PYTHON.md#面拓扑与三角网格) |
+| Materials | LinearElastic, NeoHookean, NeoHookeanLnJ, MooneyRivlin, Yeoh, Gent, ArrudaBoyce, Ogden |
 | Assembly | Shared-part instances, reference points, rigid coupling, zero node and reference-point boundaries |
 | Applied loads | Follower pressure, reference-point force and moment, volume force, scalar coordinate penalty |
 | Mechanical interactions | Reference-point and fixed-point springs, spherical and single-DoF joints, surface contact and self-contact |
-| Static solver | Named work-condition tree, Newton iteration, line search and load cutback |
+| Static solver | Named work-condition tree with per-root initial displacements, Newton iteration, line search and load cutback |
+| Postprocessing | Reference Gauss points, shape functions, integration weights, deformation gradients, strain energy density, first Piola stress, GC to RGC indices |
 | Sensitivity | Load Jacobians and adjoint gradients of scalar objectives combining displacements and Jacobians across selected work conditions |
 | INP | Part and assembly import, static job export, springs, scalar penalties, opt-in ideal joint connectors and frictionless hard contact |
 

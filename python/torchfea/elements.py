@@ -94,7 +94,9 @@ class ElementDefinition(ComponentDefinition):
             if not isinstance(mat, MaterialDefinition):
                 raise TypeError("Expected a MaterialDefinition")
             if element_indices is not None:
-                self.material_element_indices[name] = self._region(name, element_indices)
+                self.material_element_indices[name] = self._region(
+                    name, element_indices
+                )
             self.materials[name] = mat
             return
         self.add_material(mat, name, element_indices)
@@ -174,6 +176,32 @@ class Element3DRuntime(BaseElementRuntime):
     def get_weights(self) -> torch.Tensor:
         return call("Element3DRuntime_get_weights", self._handle)
 
+    def get_gaussian_points(self) -> torch.Tensor:
+        """Reference integration points [element,q,3]."""
+        return call("Element3DRuntime_get_gaussian_points", self._handle)
+
+    def get_shape_functions(self) -> torch.Tensor:
+        """Interpolation values [q,node]."""
+        return call("Element3DRuntime_get_shape_functions", self._handle)
+
+    def get_deformation_gradient(self, displacement: torch.Tensor) -> torch.Tensor:
+        """Deformation gradients [element,q,3,3]."""
+        return call(
+            "Element3DRuntime_get_deformation_gradient", self._handle, displacement
+        )
+
+    def get_strain_energy_density(self, displacement: torch.Tensor) -> torch.Tensor:
+        """Energy per reference volume [element,q]."""
+        return call(
+            "Element3DRuntime_get_strain_energy_density", self._handle, displacement
+        )
+
+    def get_first_piola_stress(self, displacement: torch.Tensor) -> torch.Tensor:
+        """First Piola stress [element,q,3,3]."""
+        return call(
+            "Element3DRuntime_get_first_piola_stress", self._handle, displacement
+        )
+
     def get_num_elements(self) -> int:
         return call("Element3DRuntime_get_num_elements", self._handle)
 
@@ -193,6 +221,17 @@ class Element3DRuntime(BaseElementRuntime):
 
 
 class Element3D(BaseElement):
+    def get_surface_nodes(self) -> tuple[tuple[int, ...], ...]:
+        """Local node indices for each face in Abaqus face order."""
+        return tuple(
+            tuple(call("Element3D_get_surface_nodes", self._handle, i).tolist())
+            for i in range(call("Element3D_get_surface_count", self._handle))
+        )
+
+    def get_gaussian_points(self) -> torch.Tensor:
+        """Current reference integration points [element,q,3] before runtime construction."""
+        return call("Element3D_get_gaussian_points", self._handle)
+
     @property
     def materials(self) -> dict[str, MaterialsBase]:
         return {key: self.get_material(key) for key in self._definition.materials}

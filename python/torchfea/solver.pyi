@@ -75,7 +75,9 @@ class StaticImplicitSolver:
     def get_result(self, name: str) -> StaticResult: ...
     def get_options(self) -> StaticOptions: ...
     def solve(
-        self, assembly: Assembly, gc0: torch.Tensor | None = None
+        self,
+        assembly: Assembly,
+        gc0: torch.Tensor | dict[str, torch.Tensor] | None = None,
     ) -> list[StaticResult]: ...
 
 class StaticSensitivityState:

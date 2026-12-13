@@ -92,6 +92,23 @@ namespace
             return p_result.m_backend == "pardiso" || p_result.m_backend == "sparselu";
         };
 
+        // The initial residual is 5e-7. Limit the step so a single update cannot reach equilibrium.
+        options.m_maximum_iteration = 0;
+        options.m_maximum_step_length = 1e-7;
+        options.m_tolerance = 1e-6;
+        TORCH_CHECK(solve(3e-6).m_converged);
+        options.m_tolerance = 1e-12;
+        TORCH_CHECK(!solve(3e-6).m_converged);
+        options.m_maximum_iteration = 100;
+        const auto strict = solve(3e-6);
+        TORCH_CHECK(strict.m_converged);
+        auto &runtime = model->get_runtime(p_device);
+        runtime.apply(nullptr, strict.m_work_condition, 1.);
+        TORCH_CHECK(runtime.assemble_gc_force(strict.m_gc.to(p_device)).abs().max().item<double>() <
+                    options.m_tolerance);
+        options.m_maximum_step_length = StaticOptions{}.m_maximum_step_length;
+        options.m_tolerance = StaticOptions{}.m_tolerance;
+
         // The first quarter converges. The next trial at 0.625 fails and restores the quarter load.
         options.m_initial_increment = .25;
         options.m_maximum_iteration = 1;
@@ -418,6 +435,24 @@ int main()
     cold_solver.add_step(root);
     check_close(cold_solver.solve(*cold).front().m_gc, results.front().m_gc);
     TORCH_CHECK(cold->get_runtime(torch::kCPU).get_revision() == 0);
+
+    // Map entries only apply to roots. A child inherits its parent's accepted GC.
+    limited.m_initial_increment = 1.;
+    limited.m_maximum_iteration = 0;
+    FEAController warm(cold_def, limited);
+    warm.get_solver().add_step(root);
+    warm.get_solver().add_step(step("independent", .04));
+    warm.get_solver().add_step(step("repeat", .02), "preload");
+    warm.get_solver().add_step(step("zero", 0.));
+    const auto restarted = warm.solve({{"independent", results[1].m_gc}, {"preload", results[0].m_gc}});
+    for (const auto &state : restarted)
+    {
+        TORCH_CHECK(state.m_converged);
+    }
+    check_close(restarted[0].m_gc, results[0].m_gc);
+    check_close(restarted[1].m_gc, results[1].m_gc);
+    check_close(restarted[2].m_gc, results[0].m_gc);
+    check_close(restarted[3].m_gc, torch::zeros_like(results[0].m_gc));
 
     StaticImplicitSolver invalid_target(threaded_options);
     invalid_target.add_step(root);

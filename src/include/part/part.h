@@ -211,6 +211,8 @@ namespace torchfea
     class Part final : public Component, public std::enable_shared_from_this<Part>
     {
     public:
+        static constexpr auto m_exterior_name = "part_extern"; ///< Generated single-occurrence faces.
+
         using Model = Part;                ///< Concrete model.
         using Definition = PartDefinition; ///< Persistent inputs.
         using Parameters = PartParameters; ///< Working inputs.

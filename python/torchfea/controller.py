@@ -98,9 +98,20 @@ class FEAController:
         """Build components, number coordinates and prepare solver devices."""
         return self._build("initialize")
 
-    def solve(self, gc0: torch.Tensor | None = None) -> list[StaticResult]:
-        """Solve every registered step, returning results in insertion order."""
-        assembly = self._build("solve", gc0)
+    def solve(
+        self, gc0: torch.Tensor | dict[str, torch.Tensor] | None = None
+    ) -> list[StaticResult]:
+        """Solve the tree and return results in registration order.
+
+        gc0 may map root names to float64 vectors or provide one vector for all
+        roots. Missing roots start at zero. Children inherit their parent solution.
+        """
+        if isinstance(gc0, dict):
+            assembly = self._build(
+                "solve_with_initial_gc", list(gc0), list(gc0.values()), len(gc0)
+            )
+        else:
+            assembly = self._build("solve", gc0)
         return self.solver._collect(
             call("FEAController_get_solver", assembly._handle.owner)
         )

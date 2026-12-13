@@ -48,6 +48,10 @@ namespace torchfea
         using Model = Surface; ///< Owning component.
         std::vector<std::shared_ptr<BaseSurfaceRuntime>> m_faces_runtime; ///< T3, T6, Q4 and Q8 groups.
 
+        /// Triangulates every face group without inserting additional vertices.
+        /// @return Part-local int64 node indices [triangle,3] on the runtime device.
+        torch::Tensor get_triangle_mesh() const;
+
     private:
         /// Integrates each group after the assembly has numbered the coordinates.
         void initialize() override;
@@ -74,6 +78,9 @@ namespace torchfea
         std::weak_ptr<const Part> get_parent() const noexcept { return this->m_parent; }
         /// @return Face-node rows in definition order, including promoted midside nodes.
         std::vector<std::vector<int64_t>> get_connectivity() const;
+        /// Triangulates the working topology before runtime construction.
+        /// @return Part-local int64 node indices [triangle,3] on CPU, including midside nodes.
+        torch::Tensor get_triangle_mesh() const;
         /// @param[in] p_device Previously prepared device.
         /// @return Mutable surface snapshot.
         Runtime &get_runtime(torch::Device p_device = torch::kCPU) override;

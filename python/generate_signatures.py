@@ -10,6 +10,7 @@ types = {
     "void*": "pointer",
     "char*": "string",
     "char**": "strings",
+    "tensor*": "tensors",
     "double*": "doubles",
     "int64_t*": "indices",
     "torchfea_log_level": "int32_t",

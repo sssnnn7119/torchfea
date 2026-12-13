@@ -15,14 +15,13 @@
 #include "assembly/loads/spring_rp_rp.h"
 #include "inp/mesh.h"
 #include "inp/text.h"
+#include "inp/material.h"
 #include "part/elements/dimension3/c3d10.h"
 #include "part/elements/dimension3/c3d15.h"
 #include "part/elements/dimension3/c3d20.h"
 #include "part/elements/dimension3/c3d4.h"
 #include "part/elements/dimension3/c3d6.h"
 #include "part/elements/dimension3/c3d8.h"
-#include "part/elements/materials/linear_elastic.h"
-#include "part/elements/materials/neo_hookean.h"
 #include "utils/rotation.h"
 
 #include <algorithm>
@@ -58,36 +57,6 @@ namespace torchfea::inp
                 return {};
             }
             return {values.data_ptr<int64_t>(), values.data_ptr<int64_t>() + values.numel()};
-        }
-
-        /// Imports the supported material law from the last typed property of a material block.
-        ///
-        /// @param[in] p_material Material record referenced by a solid section.
-        /// @return Material inputs using the original Elastic or compressible Neo-Hookean formulas.
-        std::shared_ptr<const MaterialDefinition> import_material(const Material &p_material)
-        {
-            const auto elastic = p_material.m_content.select<Elastic>();
-            if (!elastic.empty())
-            {
-                return std::make_shared<LinearElasticDefinition>(
-                    LinearElasticParameters(torch::tensor(elastic.back()->m_young_modulus, torch::kDouble),
-                                            torch::tensor(elastic.back()->m_poisson_ratio, torch::kDouble)));
-            }
-            const auto hyperelastic = p_material.m_content.select<Hyperelastic>();
-            if (!hyperelastic.empty() && text::upper(hyperelastic.back()->m_model) == "NEO HOOKE")
-            {
-                const auto &constants = hyperelastic.back()->m_constants;
-                if (constants.size() < 2 || !std::isfinite(constants[0]) || !std::isfinite(constants[1]) ||
-                    constants[0] <= 0 || constants[1] <= 0)
-                {
-                    throw std::invalid_argument(
-                        "Compressible Neo-Hookean import requires positive C10 and D1.");
-                }
-                return std::make_shared<NeoHookeanDefinition>(
-                    NeoHookeanParameters(torch::tensor(2 * constants[0], torch::kDouble),
-                                         torch::tensor(2 / constants[1], torch::kDouble)));
-            }
-            throw std::invalid_argument("Unsupported solver material '" + p_material.m_name + "'.");
         }
 
         /// Dispatches Abaqus input to the corresponding native solid type.
@@ -265,6 +234,27 @@ namespace torchfea::inp
                     {
                         surface.m_groups.push_back({block, std::move(rows), face});
                     }
+                }
+                if (p_name == torchfea::Part::m_exterior_name)
+                {
+                    // The generated selection must not become stale when the imported mesh changes.
+                    const auto selections = [](const SurfaceDefinition &p_surface)
+                    {
+                        std::vector<std::tuple<std::string, int64_t, int64_t>> result;
+                        for (const auto &[block, rows, side] : p_surface.m_groups)
+                        {
+                            for (const auto row : rows)
+                            {
+                                result.emplace_back(block, row, side);
+                            }
+                        }
+                        std::sort(result.begin(), result.end());
+                        return result;
+                    };
+                    const auto model = definition.create_component();
+                    TORCH_CHECK(selections(surface) == selections(model->get_surface(p_name).get_definition()),
+                                "Reserved surface part_extern does not match the part exterior.");
+                    return;
                 }
                 definition.add_surface(std::move(surface), p_name);
             };

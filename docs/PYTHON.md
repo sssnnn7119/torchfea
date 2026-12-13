@@ -108,6 +108,78 @@ results = controller.solve()
 
 `controller.build_assembly()` 创建本体并绑定父引用。`controller.initialize()` 还会为配置的设备准备运行时。每次 `controller.solve()` 都从定义重新构建，旧本体及运行时视图失效。要用修改后的工作参数直接求解，调用 `controller.solver.solve(controller.assembly)`。仅重建缓存可用 `controller.assembly.build_runtimes(["cpu"])`，之后需重新取得运行时。若要在某一工况下手动装配，先调用 `runtime.apply(None, result.work_condition)`。多工况下请明确选择需要的工况。
 
+## 多根工况的初始 GC
+
+`controller.solve(gc0=...)` 和 `controller.solver.solve(assembly, gc0=...)` 都接受按根工况名称索引的字典。每个值必须是有限的一维 `torch.float64` 张量，长度等于当前模型的独立自由度数。复用历史结果前，请确认自由度排列一致。
+
+```python
+controller.solver.add_step(fe.WorkCondition("other", {"load": fe.PressureParameters(0.03)}))
+previous = controller.solver.get_result("first").gc
+results = controller.solve(gc0={"first": previous})
+```
+
+这里 `first` 使用已有解，`other` 从零启动。`second` 和 `release` 都继承本次 `first` 的收敛解。指定子工况或未知名称会报错。传单个张量会给所有根使用同一初值，省略或传空字典时所有根都从零启动。初值只影响本次求解的位移猜测，载荷插值仍按原工况树执行。
+
+## 超弹性材料
+
+与 `NeoHookean` 一样，材料通过定义添加到单元块，例如 `fe.NeoHookeanLnJDefinition(fe.NeoHookeanLnJParameters(mu=0.45, kappa=4.5))`。工作本体上的 `element.get_material("matrix").set_parameters(...)` 保留计算图。修改后需重新构建运行时。
+
+| 材料 | 参数顺序 |
+| --- | --- |
+| `NeoHookeanLnJ` | `mu, kappa`，体积能使用 `log(J)` 的平方 |
+| `MooneyRivlin` | `c10, c01, kappa` |
+| `Yeoh` | `c1, c2, c3, kappa` |
+| `Gent` | `mu, Jm, kappa` |
+| `ArrudaBoyce` | `mu, N, kappa` |
+| `Ogden` | `mu, alpha, kappa`，前两项为标量或等长的一维展开系数，`alpha` 各项必须非零 |
+
+这六种材料的空间参数可用标量或可广播到 `[单元数, 积分点数]` 的张量。分区时单元数取该材料实际覆盖的行数。一维向量优先匹配积分点，逐单元指定建议显式使用 `[单元数, 1]`。Ogden 的 `mu` 和 `alpha` 表示展开项。这些材料都支持 `.tfea` 和 [INP 转换](INP.md#材料与单元)。`ArrudaBoyceDefinition(parameters, abaqus_volume=True)` 使用 Abaqus 八链模型的体积能，默认值为 `False`，使用二次体积能。
+
+## 面拓扑与三角网格
+
+构建 Part 本体时，内核在所有单元块中统计每个面的出现次数。只出现一次的面组成 `part_extern`，包括封闭空腔的壁面。这里比较面上的全部节点编号，忽略绕序。坐标重合但编号不同的面仍分别保留。`part_extern` 是保留名称，直接用于载荷、接触或查询，无需在 PartDefinition 中添加。
+
+```python
+part = controller.assembly.get_part("P")
+faces = part.get_element("solid").get_surface_nodes()
+skin = part.get_surface("part_extern")
+groups = skin.definition.groups
+triangles = skin.get_triangle_mesh()
+runtime = part.get_runtime("cpu")
+points = runtime.nodes[runtime.get_surface("part_extern").get_triangle_mesh()]
+```
+
+`faces[i]` 给出第 i 个面的单元局部节点顺序，`faces[0]` 对应 S1。`groups` 给出块名、块内行号和面号。普通命名曲面也提供同样的三角网格查询。T3、Q4、T6、Q8 分别拆成 1、2、4、6 个三角形。
+
+`get_triangle_mesh()` 返回形状为 `[三角形数, 3]` 的 int64 零件节点索引。本体在构建 Runtime 前就能返回 CPU 索引，Runtime 返回所在设备的索引。升阶后请用 `runtime.nodes` 取坐标。上例中的 `points` 形状为 `[三角形数, 3, 3]`，保留坐标计算图。
+
+## 高斯点与后处理
+
+`element.get_gaussian_points()` 直接从 Part 的当前参数计算局部参考坐标，构建 Runtime 前即可使用，支持自动升阶和节点求导。构建后，`element.get_runtime(device).get_gaussian_points()` 读取该设备快照对应的积分点，形状均为 `[单元数, 积分点数, 3]`。
+
+以下代码接续直接建模示例。先将已有解从 GC 展开为 RGC，再把实例位移转到零件局部坐标。形函数、参考体积权重、变形梯度、应变能密度和第一类 Piola 应力按相同的积分点顺序返回。
+
+```python
+runtime = controller.assembly.get_runtime("cpu")
+instance = runtime.get_instance("ins")
+element = controller.assembly.get_part("P").get_element("solid")
+block = element.get_runtime("cpu")
+gc = controller.solver.get_result("second").gc
+rgc = runtime.gc_to_rgc(gc)
+start, end = instance.get_rgc_slice()
+rotation = instance.get_rotation_matrix()
+u = rgc[start:end].reshape(-1, 3) @ rotation
+points = block.get_gaussian_points() @ rotation.T + instance.get_translation()
+shape = block.get_shape_functions()  # [q, node]
+weights = block.get_weights()         # [element, q]
+F = block.get_deformation_gradient(u)
+P = block.get_first_piola_stress(u)
+density = block.get_strain_energy_density(u)
+energy = (density * weights).sum()
+```
+
+`F` 和 `P` 均为零件局部坐标下的 `[element, q, 3, 3]` 张量。输入位移应覆盖升阶后的全部节点，并与运行时在同一设备。应变能密度和应力已包含同一单元上叠加的各材料贡献。`runtime.get_free_rgc_indices()[i]` 给出第 `i` 个 GC 对应的完整坐标索引，适合对照载荷 Jacobian 的行号。
+
 ## 灵敏度
 
 以下代码接续直接建模示例。每个工况的状态包含工作运行时和对应的广义坐标。回调只在分析期间借用工作本体和运行时。请在回调中使用传入的对象，目标函数返回单个标量张量。
