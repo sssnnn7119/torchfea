@@ -1,11 +1,40 @@
 #include "assembly/assembly.h"
 
+#include "serialization/definition.h"
+
 #include <algorithm>
 #include <limits>
 #include <stdexcept>
 
 namespace torchfea
 {
+
+    void AssemblyDefinition::serialize(archive::Writer &p_out) const
+    {
+        const auto &types = archive::registry();
+        p_out.named(this->m_parts_def, [&](const auto &p_part) { p_part->serialize(p_out); });
+        p_out.named(this->m_instances_def, [&](const auto &p_instance) { p_instance->serialize(p_out); });
+        p_out.named(this->m_reference_points_def, [&](const auto &p_point) { p_point->serialize(p_out); });
+        p_out.named(this->m_loads_def, [&](const auto &p_load) { types.m_loads.write(p_out, *p_load); });
+        p_out.named(this->m_constraints_def, [&](const auto &p_constraint)
+        {
+            types.m_constraints.write(p_out, *p_constraint);
+        });
+        p_out.named(this->m_boundaries_def, [&](const auto &p_boundary) { types.m_boundaries.write(p_out, *p_boundary); });
+    }
+
+    AssemblyDefinition AssemblyDefinition::deserialize(archive::Reader &p_in)
+    {
+        const auto &types = archive::registry();
+        AssemblyDefinition definition;
+        p_in.named(definition.m_parts_def, [&] { return PartDefinition::deserialize(p_in); });
+        p_in.named(definition.m_instances_def, [&] { return InstanceDefinition::deserialize(p_in); });
+        p_in.named(definition.m_reference_points_def, [&] { return ReferencePointDefinition::deserialize(p_in); });
+        p_in.named(definition.m_loads_def, [&] { return types.m_loads.read(p_in); });
+        p_in.named(definition.m_constraints_def, [&] { return types.m_constraints.read(p_in); });
+        p_in.named(definition.m_boundaries_def, [&] { return types.m_boundaries.read(p_in); });
+        return definition;
+    }
 
     std::shared_ptr<Assembly> AssemblyDefinition::create_component() const
     {

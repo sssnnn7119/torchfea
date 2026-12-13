@@ -1,11 +1,14 @@
 #include "weighted_material.h"
 
 #include "part/elements/dimension3/element_3d.h"
+#include "serialization/definition.h"
 
 namespace torchfea::topology
 {
     namespace
     {
+        const bool registered = archive::registry().m_materials.add<WeightedMaterialDefinition>("WeightedMaterial");
+
         inline torch::Tensor point_values(const torch::Tensor &p_values, const int64_t p_elements,
                                           const int64_t p_points, const torch::Device p_device, const char *p_name)
         {
@@ -19,6 +22,20 @@ namespace torchfea::topology
             return values.expand({p_elements, p_points});
         }
     } // namespace
+
+    void WeightedMaterialDefinition::serialize(archive::Writer &p_out) const
+    {
+        TORCH_CHECK(this->m_material_def, "Missing base material in WeightedMaterial.");
+        p_out.tensor(this->m_parameters.m_material_ratio);
+        archive::registry().m_materials.write(p_out, *this->m_material_def);
+    }
+
+    std::shared_ptr<const MaterialDefinition> WeightedMaterialDefinition::deserialize(archive::Reader &p_in)
+    {
+        WeightedMaterialParameters parameters(p_in.tensor());
+        return std::make_shared<WeightedMaterialDefinition>(
+            archive::registry().m_materials.read(p_in), std::move(parameters));
+    }
 
     std::shared_ptr<MaterialsBase> WeightedMaterialDefinition::create_component() const
     {

@@ -9,6 +9,8 @@ if(MSVC)
 endif()
 
 add_library(torchfea_topology STATIC $<TARGET_OBJECTS:torchfea_topology_objects>)
+# Link the registration units even when the executable only reads a model.
+target_sources(torchfea_topology INTERFACE $<TARGET_OBJECTS:torchfea_topology_objects>)
 target_include_directories(torchfea_topology PUBLIC "${PROJECT_SOURCE_DIR}/modules")
 target_link_libraries(torchfea_topology PUBLIC torchfea_kernel)
 
@@ -20,4 +22,10 @@ if(BUILD_TESTING)
         add_test(NAME ${test_name} COMMAND test_${test_name})
         set_tests_properties(${test_name} PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1")
     endforeach()
+    if(TARGET torchfea_cli AND Python3_Interpreter_FOUND)
+        set_tests_properties(topology_sensitivity PROPERTIES FIXTURES_SETUP topology_model)
+        add_test(NAME topology_cli COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_topology_cli.py"
+            "$<TARGET_FILE:torchfea_cli>" "${CMAKE_CURRENT_BINARY_DIR}/topology.tfea")
+        set_tests_properties(topology_cli PROPERTIES FIXTURES_REQUIRED topology_model ENVIRONMENT "OMP_NUM_THREADS=1")
+    endif()
 endif()

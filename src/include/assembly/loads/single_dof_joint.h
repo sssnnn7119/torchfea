@@ -70,6 +70,15 @@ namespace torchfea
         {
             return SingleDoFJointParameters(this->m_k, this->m_connection_point, this->m_free_direction);
         }
+
+        /// Writes the persistent fields of SingleDoFJointParameters in archive order.
+        /// @param[in,out] p_out Destination archive member.
+        void serialize(archive::Writer &p_out) const;
+
+        /// Restores SingleDoFJointParameters from its saved fields.
+        /// @param[in,out] p_in Archive member positioned at this record.
+        /// @return Restored inputs without any runtime state.
+        static std::shared_ptr<const LoadParameters> deserialize(archive::Reader &p_in);
     };
 
     /// Joint with one free relative screw direction.
@@ -92,6 +101,15 @@ namespace torchfea
         ///
         /// @return Model retaining this definition or an independent copy.
         std::shared_ptr<BaseLoad> create_component() const override;
+
+        /// Writes the persistent fields of SingleDoFJointDefinition in archive order.
+        /// @param[in,out] p_out Destination archive member.
+        void serialize(archive::Writer &p_out) const;
+
+        /// Restores SingleDoFJointDefinition from its saved fields.
+        /// @param[in,out] p_in Archive member positioned at this record.
+        /// @return Restored inputs without any runtime state.
+        static std::shared_ptr<const LoadDefinition> deserialize(archive::Reader &p_in);
     };
 
     /// Prepared geometry and per-worker inputs for SingleDoFJoint.

@@ -1,9 +1,25 @@
 #include "fskew_penalty.h"
 
 #include "part/elements/dimension3/element_3d.h"
+#include "serialization/definition.h"
 
 namespace torchfea::topology
 {
+    namespace
+    {
+        const bool registered = archive::registry().m_energies.add<FSkewPenaltyDefinition>("FSkewPenalty");
+    }  // namespace
+
+    void FSkewPenaltyDefinition::serialize(archive::Writer &p_out) const
+    {
+        p_out.tensor(this->m_parameters.m_penalty_factor);
+    }
+
+    std::shared_ptr<const ElementEnergyDefinition> FSkewPenaltyDefinition::deserialize(archive::Reader &p_in)
+    {
+        return std::make_shared<FSkewPenaltyDefinition>(FSkewPenaltyParameters(p_in.tensor()));
+    }
+
     std::shared_ptr<ElementEnergy> FSkewPenaltyDefinition::create_component() const
     {
         auto definition = this->weak_from_this().lock();

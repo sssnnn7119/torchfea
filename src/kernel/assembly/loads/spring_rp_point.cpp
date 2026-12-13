@@ -1,9 +1,36 @@
 #include "assembly/loads/spring_rp_point.h"
 
 #include "assembly/assembly.h"
+#include "serialization/archive.h"
 
 namespace torchfea
 {
+    void SpringRpPointParameters::serialize(archive::Writer &p_out) const
+    {
+        p_out.tensor(this->m_k);
+        p_out.tensor(this->m_point);
+        p_out.tensor(this->m_rest_length);
+    }
+
+    std::shared_ptr<const LoadParameters> SpringRpPointParameters::deserialize(archive::Reader &p_in)
+    {
+        const auto k = p_in.tensor();
+        const auto point = p_in.tensor();
+        const auto rest_length = p_in.tensor();
+        return std::make_shared<SpringRpPointParameters>(k, point, rest_length);
+    }
+
+    void SpringRpPointDefinition::serialize(archive::Writer &p_out) const
+    {
+        p_out.text(this->m_rp_name);
+    }
+
+    std::shared_ptr<const LoadDefinition> SpringRpPointDefinition::deserialize(archive::Reader &p_in)
+    {
+        const auto rp_name = p_in.text();
+        return std::make_shared<SpringRpPointDefinition>(rp_name);
+    }
+
     std::shared_ptr<BaseLoad> SpringRpPointDefinition::create_component() const
     {
         auto definition = this->weak_from_this().lock();

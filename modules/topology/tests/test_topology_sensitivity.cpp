@@ -32,9 +32,10 @@ namespace
                                          torch::kDouble);
         C3D8Definition block({{0, 1, 2, 3, 4, 5, 6, 7}});
         const LinearElasticDefinition law(LinearElasticParameters(scalar(10.), scalar(.3)));
+        const auto field = torch::linspace(.42, .84, 8, torch::kDouble).reshape({1, 8});
         if (p_weight)
         {
-            block.add_material(WeightedMaterialDefinition(law, WeightedMaterialParameters(scalar(1.))), "law");
+            block.add_material(WeightedMaterialDefinition(law, WeightedMaterialParameters(field)), "law");
         }
         else
         {
@@ -42,7 +43,7 @@ namespace
         }
         if (p_stabilize)
         {
-            block.add_energy(FSkewPenaltyDefinition(FSkewPenaltyParameters(scalar(0.))), "void");
+            block.add_energy(FSkewPenaltyDefinition(FSkewPenaltyParameters(.2 * (1. - field).square())), "void");
         }
         PartDefinition part{PartParameters(nodes)};
         part.add_element(std::move(block), "block");
@@ -70,6 +71,19 @@ namespace
                              {{"left", std::make_shared<PressureParameters>(scalar(p))},
                               {"right", std::make_shared<PressureParameters>(scalar(p * .7))}}});
         }
+        if (p_device.is_cpu() && p_weight && p_stabilize)
+        {
+            controller.save_model("topology.tfea");
+            const auto restored = FEAController::load_model("topology.tfea");
+            const auto expected = controller.solve();
+            const auto actual = restored->solve();
+            TORCH_CHECK(expected.size() == 2 && actual.size() == expected.size());
+            for (size_t i = 0; i < expected.size(); ++i)
+            {
+                TORCH_CHECK(expected[i].m_converged && actual[i].m_converged);
+                TORCH_CHECK(torch::allclose(expected[i].m_gc, actual[i].m_gc, 1.e-10, 1.e-12));
+            }
+        }
         const auto apply = [&](Assembly &p_assembly, const torch::Tensor &p_design)
         {
             auto &solid = dynamic_cast<C3D8 &>(p_assembly.get_part("part").get_element("block"));
@@ -93,7 +107,7 @@ namespace
             return steps[0].m_gc.square().sum() + steps[1].m_gc.square().sum();
         };
 
-        const auto x = torch::linspace(.42, .84, 8, torch::kDouble).reshape({1, 8});
+        const auto &x = field;
         const auto direction = torch::linspace(.2, 1., 8, x.options()).reshape_as(x);
         solve(x);
         const auto &analyzer = controller.get_sensitivity_analyzer();

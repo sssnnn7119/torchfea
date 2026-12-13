@@ -170,8 +170,23 @@ int main()
     TORCH_CHECK(torch::equal(snapshot->get_material_ratio(), design.index_select(0, rows)));
 
     AssemblyDefinition def;
-    def.add_part(mesh(ones), "part");
+    def.add_part(mesh(design), "part");
     def.add_instance(InstanceDefinition("part"), "instance");
-    reject([&] { archive::write_definition(def); }, "unsupported material definition");
+    auto data = archive::write_definition(def);
+    const auto restored = archive::read_definition(data);
+    const auto &block = *restored.get_parts().at("part")->get_elements().at("block");
+    const auto &matrix = dynamic_cast<const WeightedMaterialDefinition &>(*block.get_materials().at("matrix"));
+    const auto &law = dynamic_cast<const LinearElasticDefinition &>(*matrix.m_material_def);
+    TORCH_CHECK(torch::equal(law.m_parameters.m_E, scalar(12.)));
+    TORCH_CHECK(torch::equal(law.m_parameters.m_nu, scalar(.25)));
+    TORCH_CHECK(torch::equal(matrix.m_parameters.m_material_ratio, design));
+    TORCH_CHECK(!matrix.m_parameters.m_material_ratio.requires_grad());
+    const auto model = restored.create_component();
+    model->bind_parents();
+    model->build_runtimes();
+    const auto &weight = dynamic_cast<const WeightedMaterial &>(solid(*model).get_material("matrix"));
+    TORCH_CHECK(torch::equal(weight.get_runtime().get_material_ratio(), design.index_select(0, rows)));
+    data.at(data.find("WeightedMaterial")) = 'X';
+    reject([&] { archive::read_definition(data); }, "Unknown archive type: XeightedMaterial");
     reject([&] { inp::FeaInp::from_controller(FEAController(def)); }, "Unsupported material in INP export");
 }

@@ -51,6 +51,15 @@ namespace torchfea
         ///
         /// @return Model retaining this definition or a copy of a standalone definition.
         std::shared_ptr<BaseBoundary> create_component() const override;
+
+        /// Writes the persistent fields of BoundaryConditionRpDefinition in archive order.
+        /// @param[in,out] p_out Destination archive member.
+        void serialize(archive::Writer &p_out) const;
+
+        /// Restores BoundaryConditionRpDefinition from its saved fields.
+        /// @param[in,out] p_in Archive member positioned at this record.
+        /// @return Restored inputs without any runtime state.
+        static std::shared_ptr<const BoundaryDefinition> deserialize(archive::Reader &p_in);
     };
 
     /// Resolved full-coordinate indices for BoundaryConditionRp.

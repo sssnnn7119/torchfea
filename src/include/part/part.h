@@ -173,6 +173,15 @@ namespace torchfea
         /// @return Model retaining this definition or a copy of a standalone definition.
         std::shared_ptr<Part> create_component() const;
 
+        /// Writes the persistent fields of PartDefinition in archive order.
+        /// @param[in,out] p_out Destination archive member.
+        void serialize(archive::Writer &p_out) const;
+
+        /// Restores PartDefinition from its saved fields.
+        /// @param[in,out] p_in Archive member positioned at this record.
+        /// @return Restored inputs without any runtime state.
+        static std::shared_ptr<const PartDefinition> deserialize(archive::Reader &p_in);
+
     private:
         std::map<std::string, std::vector<int64_t>> m_node_sets; ///< Zero-based local node indices.
         std::map<std::string, std::shared_ptr<const ElementDefinition>>

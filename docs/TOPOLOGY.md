@@ -14,7 +14,7 @@ build/native/topology_test
 
 Visual Studio 多配置构建使用 `build/native/Release/topology_test.exe`。示例在一个 C3D8 的八个高斯点设置不同密度，求得体积分数 0.65，位移范数约 0.036165，并输出该范数对八个密度的梯度。
 
-**使用范围**　目前提供 C++ 接口。含加权材料或独立能量项的模型暂不支持写入 `.tfea` 或导出 INP，导出时会报错以防丢失定义。线性 C3D4 的形函数二阶导数恒为零，FSkew 对它没有作用。可在 Part 定义上设置 `m_order = 2` 升阶为 C3D10。
+**使用范围**　目前提供 C++ 建模接口。含加权材料或独立能量项的模型支持保存为 `.tfea` 并交给命令行求解器。INP 导出会拒绝这两种定义，避免丢失计算项。线性 C3D4 的形函数二阶导数恒为零，FSkew 对它没有作用。可在 Part 定义上设置 `m_order = 2` 升阶为 C3D10。
 
 ## 1. 从一个单元块看使用方式
 
@@ -40,7 +40,13 @@ block.add_energy(FSkewPenaltyDefinition(FSkewPenaltyParameters(gamma)), "void");
 
 ## 2. 文件与编译边界
 
-仓库内 C++ 程序链接 `torchfea_topology`。默认开启模组，在构建 C API 共享库时将模组目标文件一同链接。没有增加 C API 导出、Python 绑定或独立的插件动态库。配置 `-DTORCHFEA_ENABLE_TOPOLOGY=OFF` 可独立编译内核。
+仓库内 C++ 程序链接 `torchfea_topology`。默认开启模组，命令行求解器和 C API 共享库都链接模组目标文件。没有增加拓扑专用 C API 导出、Python 绑定或独立的插件动态库。配置 `-DTORCHFEA_ENABLE_TOPOLOGY=OFF` 可独立编译内核，此时读取包含拓扑定义的文件会报告未注册的类型名。
+
+### 保存和恢复
+
+调用 `controller.save_model("model.tfea")` 保存[定义树](ARCHITECTURE.md#定义树的读写)。`WeightedMaterialDefinition` 保存最终的 `m_material_ratio` 和被包装材料的完整定义。材料分区由单元块保存，比例张量仍按整个单元块的行顺序存储。`FSkewPenaltyDefinition` 保存 `m_penalty_factor`，同一块上的多个能量项各自保留名称。
+
+读取后可以直接求解。若要保存优化中的某一步，请先将该步的比例和惩罚系数写入定义。仅通过本体的 `set_parameters()` 施加的临时值、外部插值函数及其计算图不会写入文件。
 
 | 位置 | 职责 |
 | --- | --- |
@@ -212,7 +218,7 @@ const auto gradient = controller.get_sensitivity_analyzer().get_sensitivity(
 
 ```sh
 cmake --build build/native --config Release --parallel 4
-ctest --test-dir build/native -C Release --output-on-failure -R '^(solid_elements|solid_hessian|weighted_material|fskew|topology_sensitivity)$'
+ctest --test-dir build/native -C Release --output-on-failure -R '^(solid_elements|solid_hessian|weighted_material|fskew|topology_sensitivity|topology_cli)$'
 ```
 
 | 序号 | 测试范围 | 通过条件 |
@@ -222,6 +228,7 @@ ctest --test-dir build/native -C Release --output-on-failure -R '^(solid_element
 | 3 | `test_solid_elements.cpp` 与 `test_solid_hessian.cpp` | 六种单元检查 $H_a=H_a^T$、$\sum_a H_a=0$、$\sum_a X_{ai}H_a=0$。用物理坐标中心差分验证畸变 C3D8 和曲边 C3D10，模组关闭时也运行 |
 | 4 | [`test_fskew.cpp`](../modules/topology/tests/test_fskew.cpp) | 无材料时可叠加多个能量项。C3D4 贡献为零。对非仿射位移验证 C3D10 等单元有非零贡献。仿射位移惩罚为零。对照能量的一、二阶自动微分及方向差分，检查切线对称、重复节点归并和实例旋转 |
 | 5 | [`test_topology_sensitivity.cpp`](../modules/topology/tests/test_topology_sensitivity.cpp) 与 `topology_test.cpp` | 材料、惩罚分别和联合启用，比较收敛结果的伴随梯度与重新求解的中心差分。覆盖多根工况、同一 Part 多实例、重复重建、CPU 和可用的 CUDA 设备 |
+| 6 | `topology_sensitivity` 与 `topology_cli` | 同时保存逐点权重、原材料和空单元惩罚，比较恢复前后两个工况的广义坐标，再用独立命令行程序读取模型并求解 |
 
 对端到端梯度，选取内部设计点与单位方向 $d$，比较 $\nabla J\cdot d$ 和 $[J(x+hd)-J(x-hd)]/(2h)$。两侧各自重建并收敛至相同目标载荷，扫描多个步长，避免把求解误差、接触状态切换或裁剪拐点误判为导数错误。
 

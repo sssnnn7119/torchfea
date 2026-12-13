@@ -1,7 +1,25 @@
 #include "part/elements/materials/arruda_boyce.h"
 
+#include "serialization/archive.h"
+
 namespace torchfea
 {
+    void ArrudaBoyceDefinition::serialize(archive::Writer &p_out) const
+    {
+        p_out.tensor(this->m_parameters.m_mu);
+        p_out.tensor(this->m_parameters.m_N);
+        p_out.tensor(this->m_parameters.m_kappa);
+        p_out.integer(this->m_abaqus_volume);
+    }
+
+    std::shared_ptr<const MaterialDefinition> ArrudaBoyceDefinition::deserialize(archive::Reader &p_in)
+    {
+        const ArrudaBoyceParameters parameters{p_in.tensor(), p_in.tensor(), p_in.tensor()};
+        const auto abaqus = p_in.integer();
+        TORCH_CHECK(abaqus == 0 || abaqus == 1, "Invalid ArrudaBoyce volume mode.");
+        return std::make_shared<ArrudaBoyceDefinition>(parameters, abaqus == 1);
+    }
+
     std::shared_ptr<MaterialsBase> ArrudaBoyceDefinition::create_component() const
     {
         auto definition = this->weak_from_this().lock();

@@ -218,6 +218,15 @@ namespace torchfea
         /// @return An unnumbered model retaining the definition or a copy of a standalone definition.
         std::shared_ptr<Assembly> create_component() const;
 
+        /// Writes the persistent fields of AssemblyDefinition in archive order.
+        /// @param[in,out] p_out Destination archive member.
+        void serialize(archive::Writer &p_out) const;
+
+        /// Restores AssemblyDefinition from its saved fields.
+        /// @param[in,out] p_in Archive member positioned at this record.
+        /// @return Restored inputs without any runtime state.
+        static AssemblyDefinition deserialize(archive::Reader &p_in);
+
     private:
         std::map<std::string, std::shared_ptr<const PartDefinition>> m_parts_def;                      ///< Reference mesh definitions.
         std::map<std::string, std::shared_ptr<const InstanceDefinition>> m_instances_def;              ///< Named placements.

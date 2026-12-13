@@ -6,6 +6,7 @@
 #include "part/elements/dimension3/c3d4.h"
 #include "part/elements/dimension3/c3d6.h"
 #include "part/elements/dimension3/c3d8.h"
+#include "serialization/definition.h"
 
 #include <algorithm>
 #include <array>
@@ -182,6 +183,28 @@ namespace torchfea
         }
 
     } // namespace
+
+    void PartDefinition::serialize(archive::Writer &p_out) const
+    {
+        p_out.tensor(this->m_parameters.m_nodes);
+        p_out.integer(this->m_order);
+        const auto &elements = archive::registry().m_elements;
+        p_out.named(this->m_elements_def, [&](const auto &p_block) { elements.write(p_out, *p_block); });
+        p_out.named(this->m_node_sets, [&](const auto &p_rows) { p_out.indices(p_rows); });
+        p_out.named(this->m_surfaces_def, [&](const auto &p_surface) { p_surface->serialize(p_out); });
+    }
+
+    std::shared_ptr<const PartDefinition> PartDefinition::deserialize(archive::Reader &p_in)
+    {
+        const auto nodes = p_in.tensor();
+        const auto order = p_in.integer();
+        TORCH_CHECK(order >= 0 && order <= UINT8_MAX, "Invalid part order.");
+        auto part = std::make_shared<PartDefinition>(PartParameters(nodes), static_cast<uint8_t>(order));
+        p_in.named(part->m_elements_def, [&] { return archive::registry().m_elements.read(p_in); });
+        p_in.named(part->m_node_sets, [&] { return p_in.indices(); });
+        p_in.named(part->m_surfaces_def, [&] { return SurfaceDefinition::deserialize(p_in); });
+        return part;
+    }
 
     std::shared_ptr<Part> PartDefinition::create_component() const
     {

@@ -2,6 +2,7 @@
 
 #include "part/elements/materials/base.h"
 #include "part/part.h"
+#include "serialization/definition.h"
 
 #include <c10/util/ArrayRef.h>
 
@@ -15,6 +16,51 @@
 
 namespace torchfea
 {
+    void Element3DDefinition::serialize(archive::Writer &p_out) const
+    {
+        p_out.integer(this->m_elems.size());
+        for (const auto &row : this->m_elems)
+        {
+            p_out.indices(row);
+        }
+        const auto &types = archive::registry();
+        p_out.named(this->get_materials(), [&](const auto &p_material)
+        {
+            types.m_materials.write(p_out, *p_material);
+        });
+        p_out.named(this->get_material_element_indices(), [&](const auto &p_rows) { p_out.indices(p_rows); });
+        p_out.named(this->m_energies_def, [&](const auto &p_energy) { types.m_energies.write(p_out, *p_energy); });
+    }
+
+    void Element3DDefinition::deserialize(archive::Reader &p_in)
+    {
+        TORCH_CHECK(this->m_elems.empty() && this->get_materials().empty() && this->m_energies_def.empty(),
+                    "A solid archive requires an empty block.");
+        for (auto n = p_in.count(); n; --n)
+        {
+            this->m_elems.emplace_back(p_in.indices());
+        }
+        const auto &types = archive::registry();
+        std::map<std::string, std::shared_ptr<const MaterialDefinition>> materials;
+        std::map<std::string, std::vector<int64_t>> regions;
+        p_in.named(materials, [&] { return types.m_materials.read(p_in); });
+        p_in.named(regions, [&] { return p_in.indices(); });
+        for (auto &[key, material] : materials)
+        {
+            auto region = regions.extract(key);
+            if (region.empty())
+            {
+                this->add_material(std::move(material), key);
+            }
+            else
+            {
+                this->add_material(std::move(material), key, std::move(region.mapped()));
+            }
+        }
+        TORCH_CHECK(regions.empty(), "Unknown material in archived selection.");
+        p_in.named(this->m_energies_def, [&] { return types.m_energies.read(p_in); });
+    }
+
     namespace
     {
         torch::Tensor connectivity(const ElementDefinition &p_definition, const SolidQuadrature &p_rule,

@@ -14,7 +14,6 @@ add_library(torchfea_kernel STATIC
     src/kernel/controller.cpp
     src/kernel/serialization/archive.cpp
     src/kernel/serialization/definition.cpp
-    src/kernel/serialization/load.cpp
     src/kernel/solver/static/result.cpp
     src/kernel/energy_provider.cpp
     src/kernel/part/part.cpp
@@ -215,5 +214,8 @@ if(TORCHFEA_ENABLE_TOPOLOGY)
     endif()
     if(TARGET torchfea_capi)
         target_sources(torchfea_capi PRIVATE $<TARGET_OBJECTS:torchfea_topology_objects>)
+    endif()
+    if(TARGET torchfea_cli)
+        target_sources(torchfea_cli PRIVATE $<TARGET_OBJECTS:torchfea_topology_objects>)
     endif()
 endif()

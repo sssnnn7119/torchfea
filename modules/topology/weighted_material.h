@@ -65,12 +65,30 @@ namespace torchfea::topology
         template <class D>
             requires std::is_base_of_v<MaterialDefinition, D>
         WeightedMaterialDefinition(D p_material, WeightedMaterialParameters p_parameters)
-            : m_material_def(std::make_shared<D>(std::move(p_material))), m_parameters(std::move(p_parameters))
+            : WeightedMaterialDefinition(std::make_shared<D>(std::move(p_material)), std::move(p_parameters))
         {
+        }
+
+        /// @param[in] p_material Polymorphic base law restored from an archive.
+        /// @param[in] p_parameters Final material ratios in full block row order.
+        WeightedMaterialDefinition(std::shared_ptr<const MaterialDefinition> p_material,
+                                   WeightedMaterialParameters p_parameters)
+            : m_material_def(std::move(p_material)), m_parameters(std::move(p_parameters))
+        {
+            TORCH_CHECK(this->m_material_def, "WeightedMaterial requires a base law.");
         }
 
         /// @return Working material owning the base law and independent weight parameters.
         std::shared_ptr<MaterialsBase> create_component() const override;
+
+        /// Writes the persistent fields of WeightedMaterialDefinition in archive order.
+        /// @param[in,out] p_out Destination archive member.
+        void serialize(archive::Writer &p_out) const;
+
+        /// Restores WeightedMaterialDefinition from its saved fields.
+        /// @param[in,out] p_in Archive member positioned at this record.
+        /// @return Restored inputs without any runtime state.
+        static std::shared_ptr<const MaterialDefinition> deserialize(archive::Reader &p_in);
     };
 
     /// Applies the multiplier after computing the original material response.

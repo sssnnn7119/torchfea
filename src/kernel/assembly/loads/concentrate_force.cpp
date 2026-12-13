@@ -1,9 +1,32 @@
 #include "assembly/loads/concentrate_force.h"
 
 #include "assembly/assembly.h"
+#include "serialization/archive.h"
 
 namespace torchfea
 {
+    void ConcentrateForceParameters::serialize(archive::Writer &p_out) const
+    {
+        p_out.tensor(this->m_force);
+    }
+
+    std::shared_ptr<const LoadParameters> ConcentrateForceParameters::deserialize(archive::Reader &p_in)
+    {
+        const auto force = p_in.tensor();
+        return std::make_shared<ConcentrateForceParameters>(force);
+    }
+
+    void ConcentrateForceDefinition::serialize(archive::Writer &p_out) const
+    {
+        p_out.text(this->m_rp_name);
+    }
+
+    std::shared_ptr<const LoadDefinition> ConcentrateForceDefinition::deserialize(archive::Reader &p_in)
+    {
+        const auto rp_name = p_in.text();
+        return std::make_shared<ConcentrateForceDefinition>(rp_name);
+    }
+
     std::shared_ptr<BaseLoad> ConcentrateForceDefinition::create_component() const
     {
         auto definition = this->weak_from_this().lock();

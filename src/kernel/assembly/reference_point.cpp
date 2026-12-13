@@ -1,7 +1,19 @@
 #include "assembly/reference_point.h"
 
+#include "serialization/archive.h"
+
 namespace torchfea
 {
+
+    void ReferencePointDefinition::serialize(archive::Writer &p_out) const
+    {
+        p_out.tensor(this->m_parameters.m_node);
+    }
+
+    std::shared_ptr<const ReferencePointDefinition> ReferencePointDefinition::deserialize(archive::Reader &p_in)
+    {
+        return std::make_shared<ReferencePointDefinition>(ReferencePointParameters(p_in.tensor()));
+    }
 
     std::shared_ptr<ReferencePoint> ReferencePointDefinition::create_component() const
     {

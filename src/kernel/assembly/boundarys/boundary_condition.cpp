@@ -1,9 +1,25 @@
 #include "assembly/boundarys/boundary_condition.h"
 
 #include "assembly/assembly.h"
+#include "serialization/archive.h"
 
 namespace torchfea
 {
+
+    void BoundaryConditionDefinition::serialize(archive::Writer &p_out) const
+    {
+        p_out.text(this->m_instance_name);
+        p_out.text(this->m_node_set_name);
+        p_out.indices(this->m_components);
+    }
+
+    std::shared_ptr<const BoundaryDefinition> BoundaryConditionDefinition::deserialize(archive::Reader &p_in)
+    {
+        const auto instance_name = p_in.text();
+        const auto node_set_name = p_in.text();
+        const auto components = p_in.indices();
+        return std::make_shared<BoundaryConditionDefinition>(instance_name, node_set_name, components);
+    }
 
     std::shared_ptr<BaseBoundary> BoundaryConditionDefinition::create_component() const
     {

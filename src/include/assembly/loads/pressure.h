@@ -69,6 +69,15 @@ namespace torchfea
         {
             return PressureParameters(this->m_pressure);
         }
+
+        /// Writes the persistent fields of PressureParameters in archive order.
+        /// @param[in,out] p_out Destination archive member.
+        void serialize(archive::Writer &p_out) const;
+
+        /// Restores PressureParameters from its saved fields.
+        /// @param[in,out] p_in Archive member positioned at this record.
+        /// @return Restored inputs without any runtime state.
+        static std::shared_ptr<const LoadParameters> deserialize(archive::Reader &p_in);
     };
 
     /// Selects an oriented surface of an instance.
@@ -92,6 +101,15 @@ namespace torchfea
         ///
         /// @return Model retaining this definition or a copy of a standalone definition.
         std::shared_ptr<BaseLoad> create_component() const override;
+
+        /// Writes the persistent fields of PressureDefinition in archive order.
+        /// @param[in,out] p_out Destination archive member.
+        void serialize(archive::Writer &p_out) const;
+
+        /// Restores PressureDefinition from its saved fields.
+        /// @param[in,out] p_in Archive member positioned at this record.
+        /// @return Restored inputs without any runtime state.
+        static std::shared_ptr<const LoadDefinition> deserialize(archive::Reader &p_in);
     };
 
     /// Follower-pressure calculations with shared reference surfaces and independent load state.

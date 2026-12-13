@@ -342,8 +342,16 @@ const auto root = torchfea::StaticResult::load("root.tres");
 - 模型文件保存 `AssemblyDefinition` 树、定义中的初始参数、求解选项、工况注册顺序和父子关系。升阶 Part 保存原始节点、连接表和 `m_order`，中间节点在构造运行态时重新生成。仅通过本体 `set_parameters()` 修改的临时值不会写回定义。
 - 读取模型后，调用 `initialize()` 或 `solve()` 构造本体和 Runtime。省略设备列表时沿用文件中的配置。示例中显式指定 CPU，可以读取在 CUDA 上保存的模型。
 - 每个结果文件保存一份 `StaticResult`，可单独读取。重建部分加载的状态时，对相同模型的运行态调用 `runtime.apply(parent, result.m_work_condition, result.m_factor)`，其中 `parent` 指向父工况的目标快照，根工况传 `nullptr`。将 `result.m_gc` 转到运行设备后即可组装力或重建全位移。
-- 两类文件均为带类型和版本标识的 ZIP，使用当前内核的内置组件类型。张量保留形状和数据类型，读回时使用独立的 CPU 存储。存档不包含计算图、运行态缓存、矩阵分解或源码。当前格式不兼容旧版。
+- 两类文件均为带类型和版本标识的 ZIP。张量保留形状和数据类型，读回时使用独立的 CPU 存储。存档不包含计算图、运行态缓存、矩阵分解或源码。
 - 读取结果不会自动关联求解器或校验模型身份。在确认自由度布局一致后，可将 `root.m_gc` 传给 `model->solve()` 作为根工况初值。灵敏度分析依赖当前求解器和本体的求解记录。
+
+#### 定义树的读写
+
+`.tfea` 包含 `format`、`definition`、`solver` 和 `work_conditions` 四个成员。模型只读写 `TorchFEA.Model.3`，版本不匹配时直接报错。`.tres` 沿用原格式。
+
+- [AssemblyDefinition](../src/kernel/assembly/assembly.cpp) 从根节点开始，按名称读写各类子定义。每个 Definition 的 `serialize` 和 `deserialize` 负责自身字段及子节点。六种三维实体单元复用 [Element3DDefinition](../src/kernel/part/elements/dimension3/element_3d.cpp) 的连接表、材料、分区和能量项布局。
+- 同一集合允许多个具体类型时，[注册表](../src/include/serialization/definition.h) 用稳定的类型标签选择读写方法。内置类型在 [Registry 构造函数](../src/kernel/serialization/definition.cpp) 注册。可选模组在自己的源文件注册，内核无需引用模组头文件。遇到未注册的类型会停止读写并报告类型。
+- 载荷的作用对象由 LoadDefinition 保存。各工况的载荷值由对应的 LoadParameters 读写。两者使用独立的注册表，允许共用同一标签，例如 `Pressure`。
 
 ### 静力迭代与回退
 

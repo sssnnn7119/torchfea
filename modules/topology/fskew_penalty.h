@@ -59,6 +59,15 @@ namespace torchfea::topology
 
         /// @return Working model initialized from a detached copy of the inputs.
         std::shared_ptr<ElementEnergy> create_component() const override;
+
+        /// Writes the persistent fields of FSkewPenaltyDefinition in archive order.
+        /// @param[in,out] p_out Destination archive member.
+        void serialize(archive::Writer &p_out) const;
+
+        /// Restores FSkewPenaltyDefinition from its saved fields.
+        /// @param[in,out] p_in Archive member positioned at this record.
+        /// @return Restored inputs without any runtime state.
+        static std::shared_ptr<const ElementEnergyDefinition> deserialize(archive::Reader &p_in);
     };
 
     /// Prepared device data of FSkewPenalty, shared by all instances of the part.

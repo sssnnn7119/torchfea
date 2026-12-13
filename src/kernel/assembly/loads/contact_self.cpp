@@ -1,9 +1,57 @@
 #include "assembly/loads/contact_self.h"
 
 #include "assembly/assembly.h"
+#include "serialization/archive.h"
 
 namespace torchfea
 {
+    void ContactSelfParameters::serialize(archive::Writer &p_out) const
+    {
+        p_out.tensor(this->m_penalty_distance_f);
+        p_out.tensor(this->m_penalty_factor_f);
+        p_out.tensor(this->m_penalty_start_g);
+        p_out.tensor(this->m_penalty_end_g);
+        p_out.tensor(this->m_penalty_threshold_h);
+        p_out.tensor(this->m_penalty_ratio_h);
+    }
+
+    std::shared_ptr<const LoadParameters> ContactSelfParameters::deserialize(archive::Reader &p_in)
+    {
+        const auto penalty_distance_f = p_in.tensor();
+        const auto penalty_factor_f = p_in.tensor();
+        const auto penalty_start_g = p_in.tensor();
+        const auto penalty_end_g = p_in.tensor();
+        const auto penalty_threshold_h = p_in.tensor();
+        const auto penalty_ratio_h = p_in.tensor();
+        return std::make_shared<ContactSelfParameters>(penalty_distance_f, penalty_factor_f, penalty_start_g,
+                                                       penalty_end_g, penalty_threshold_h, penalty_ratio_h);
+    }
+
+    void ContactSelfDefinition::serialize(archive::Writer &p_out) const
+    {
+        p_out.text(this->m_instance_name);
+        p_out.text(this->m_surface_name);
+        p_out.real(this->m_ignore_min_normal);
+        p_out.real(this->m_ignore_max_normal);
+        p_out.real(this->m_initial_detect_ratio);
+        p_out.real(this->m_mesh_size);
+        p_out.integer(this->m_pair_batch_size);
+    }
+
+    std::shared_ptr<const LoadDefinition> ContactSelfDefinition::deserialize(archive::Reader &p_in)
+    {
+        const auto instance_name = p_in.text();
+        const auto surface_name = p_in.text();
+        const auto ignore_min_normal = p_in.real();
+        const auto ignore_max_normal = p_in.real();
+        const auto initial_detect_ratio = p_in.real();
+        const auto mesh_size = p_in.real();
+        const auto pair_batch_size = p_in.integer();
+        return std::make_shared<ContactSelfDefinition>(instance_name, surface_name, ignore_min_normal,
+                                                       ignore_max_normal, initial_detect_ratio, mesh_size,
+                                                       pair_batch_size);
+    }
+
     std::shared_ptr<BaseLoad> ContactSelfDefinition::create_component() const
     {
         auto definition = this->weak_from_this().lock();

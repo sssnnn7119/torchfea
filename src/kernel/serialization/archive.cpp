@@ -1,6 +1,7 @@
 #include "serialization/archive.h"
 
-#include "serialization/load.h"
+#include "assembly/work_condition.h"
+#include "serialization/definition.h"
 
 #include <zip.h>
 
@@ -60,13 +61,10 @@ namespace torchfea::archive
     void Writer::condition(const WorkCondition &p_step)
     {
         this->text(p_step.m_name);
-        this->integer(p_step.m_load_parameters.size());
-        for (const auto &[name, parameters] : p_step.m_load_parameters)
+        this->named(p_step.m_load_parameters, [&](const auto &p_parameters)
         {
-            TORCH_CHECK(parameters, "Missing load parameters: ", name);
-            this->text(name);
-            write_parameters(*this, *parameters);
-        }
+            registry().m_parameters.write(*this, *p_parameters);
+        });
     }
 
     int64_t Reader::integer()
@@ -135,12 +133,7 @@ namespace torchfea::archive
     WorkCondition Reader::condition()
     {
         WorkCondition step{this->text(), {}};
-        for (auto n = this->count(); n; --n)
-        {
-            const auto name = this->text();
-            const auto parameters = read_parameters(*this);
-            TORCH_CHECK(step.m_load_parameters.emplace(name, parameters).second, "Duplicate load: ", name);
-        }
+        this->named(step.m_load_parameters, [&] { return registry().m_parameters.read(*this); });
         return step;
     }
 
@@ -178,7 +171,7 @@ namespace torchfea::archive
     }
 
     std::map<std::string, std::string> load(const std::filesystem::path &p_path, const std::string_view p_format,
-                                             const std::vector<std::string> &p_names)
+                                           const std::vector<std::string> &p_names)
     {
         const auto path = p_path.u8string();
         std::unique_ptr<zip_t, decltype(&zip_discard)> file(

@@ -1,6 +1,7 @@
 #include "assembly/loads/pressure.h"
 
 #include "assembly/assembly.h"
+#include "serialization/archive.h"
 
 #include <cstdint>
 #include <tuple>
@@ -8,6 +9,17 @@
 
 namespace torchfea
 {
+    void PressureParameters::serialize(archive::Writer &p_out) const
+    {
+        p_out.tensor(this->m_pressure);
+    }
+
+    std::shared_ptr<const LoadParameters> PressureParameters::deserialize(archive::Reader &p_in)
+    {
+        const auto pressure = p_in.tensor();
+        return std::make_shared<PressureParameters>(pressure);
+    }
+
     namespace
     {
         /// Forms the skew matrix of each input vector.
@@ -23,6 +35,19 @@ namespace torchfea
             return torch::stack({zero, -z, y, z, zero, -x, -y, x, zero}, 1).reshape({-1, 3, 3});
         }
     }  // namespace
+
+    void PressureDefinition::serialize(archive::Writer &p_out) const
+    {
+        p_out.text(this->m_instance_name);
+        p_out.text(this->m_surface_name);
+    }
+
+    std::shared_ptr<const LoadDefinition> PressureDefinition::deserialize(archive::Reader &p_in)
+    {
+        const auto instance_name = p_in.text();
+        const auto surface_name = p_in.text();
+        return std::make_shared<PressureDefinition>(instance_name, surface_name);
+    }
 
     std::shared_ptr<BaseLoad> PressureDefinition::create_component() const
     {

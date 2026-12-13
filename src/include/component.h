@@ -17,6 +17,12 @@
 
 namespace torchfea
 {
+    namespace archive
+    {
+        struct Writer;
+        class Reader;
+    }
+
     class AssemblyRuntime;
 
     class Assembly;

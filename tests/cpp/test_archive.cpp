@@ -2,7 +2,9 @@
 #include "assembly/loads/single_dof_joint.h"
 #include "controller.h"
 #include "part/elements/dimension3/c3d4.h"
+#include "part/elements/materials/arruda_boyce.h"
 #include "part/elements/materials/linear_elastic.h"
+#include "serialization/definition.h"
 
 #include <fstream>
 
@@ -24,6 +26,24 @@ namespace
         TORCH_CHECK(false, "An invalid archive was accepted.");
     }
 
+    /// Checks that both Arruda-Boyce volume modes survive a material round trip.
+    void check_volume_modes()
+    {
+        const auto &materials = archive::registry().m_materials;
+        for (const bool abaqus : {false, true})
+        {
+            const ArrudaBoyceParameters parameters(torch::tensor(1.), torch::tensor(8.), torch::tensor(15.));
+            archive::Writer current;
+            materials.write(current, ArrudaBoyceDefinition(parameters, abaqus));
+            archive::Reader restored(current.m_data);
+            const auto law = materials.read(restored);
+            restored.finish();
+            const auto &definition = dynamic_cast<const ArrudaBoyceDefinition &>(*law);
+            TORCH_CHECK(definition.m_abaqus_volume == abaqus);
+            TORCH_CHECK(definition.m_parameters.m_N.item<double>() == 8.);
+        }
+    }
+
     /// @param[in] p_name Registered step name.
     /// @param[in] p_value Pressure magnitude.
     /// @return One absolute target for the pressure surface.
@@ -36,6 +56,7 @@ namespace
 int main(int argc, char **argv)
 {
     using namespace torchfea;
+    check_volume_modes();
     TORCH_CHECK(argc == 2, "Provide the test output directory.");
     const std::filesystem::path directory(argv[1]);
     std::filesystem::create_directories(directory);

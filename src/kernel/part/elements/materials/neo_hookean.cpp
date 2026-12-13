@@ -1,7 +1,21 @@
 #include "part/elements/materials/neo_hookean.h"
 
+#include "serialization/archive.h"
+
 namespace torchfea
 {
+
+    void NeoHookeanDefinition::serialize(archive::Writer &p_out) const
+    {
+        p_out.tensor(this->m_parameters.m_mu);
+        p_out.tensor(this->m_parameters.m_kappa);
+    }
+
+    std::shared_ptr<const MaterialDefinition> NeoHookeanDefinition::deserialize(archive::Reader &p_in)
+    {
+        return std::make_shared<NeoHookeanDefinition>(
+            NeoHookeanParameters{p_in.tensor(), p_in.tensor()});
+    }
 
     std::shared_ptr<MaterialsBase> NeoHookeanDefinition::create_component() const
     {

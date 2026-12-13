@@ -52,24 +52,24 @@ namespace
         const auto single = solid.get_runtime().get_force_and_tangent(u);
         TORCH_CHECK(torch::allclose(single.m_force.m_values, .25 * combined.m_force.m_values));
         TORCH_CHECK(torch::allclose(single.m_values, .25 * combined.m_values));
-        for (const bool inp_export : {false, true})
+        const auto restored = archive::read_definition(archive::write_definition(def)).create_component();
+        restored->bind_parents();
+        restored->build_runtimes();
+        const auto &block_model = dynamic_cast<const Element3D &>(restored->get_part("part").get_element("block"));
+        const auto &saved = block_model.get_runtime();
+        TORCH_CHECK(saved.get_energy(name).get_parent().lock() == block_model.get_shared_runtime());
+        TORCH_CHECK(torch::allclose(saved.get_potential_energy(u), energy));
+        const auto response = saved.get_force_and_tangent(u);
+        TORCH_CHECK(torch::allclose(response.m_force.m_values, combined.m_force.m_values));
+        TORCH_CHECK(torch::allclose(response.m_values, combined.m_values));
+        try
         {
-            try
-            {
-                if (inp_export)
-                {
-                    inp::FeaInp::from_controller(FEAController(def));
-                }
-                else
-                {
-                    archive::write_definition(def);
-                }
-                TORCH_CHECK(false, "Unexpected energy export.");
-            }
-            catch (const c10::Error &error)
-            {
-                TORCH_CHECK(std::string(error.what()).find("element energies on block: block") != std::string::npos);
-            }
+            inp::FeaInp::from_controller(FEAController(def));
+            TORCH_CHECK(false, "Unexpected energy export.");
+        }
+        catch (const c10::Error &error)
+        {
+            TORCH_CHECK(std::string(error.what()).find("element energies on block: block") != std::string::npos);
         }
     }
 

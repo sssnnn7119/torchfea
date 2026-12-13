@@ -94,6 +94,15 @@ namespace torchfea
         ///
         /// @return Model retaining this definition or a copy of a standalone definition.
         std::shared_ptr<Instance> create_component() const;
+
+        /// Writes the persistent fields of InstanceDefinition in archive order.
+        /// @param[in,out] p_out Destination archive member.
+        void serialize(archive::Writer &p_out) const;
+
+        /// Restores InstanceDefinition from its saved fields.
+        /// @param[in,out] p_in Archive member positioned at this record.
+        /// @return Restored inputs without any runtime state.
+        static std::shared_ptr<const InstanceDefinition> deserialize(archive::Reader &p_in);
     };
 
     /// Placement, coordinate mapping, strain energy, force and tangent of one part instance.

@@ -1,7 +1,22 @@
 #include "part/elements/materials/gent.h"
 
+#include "serialization/archive.h"
+
 namespace torchfea
 {
+    void GentDefinition::serialize(archive::Writer &p_out) const
+    {
+        p_out.tensor(this->m_parameters.m_mu);
+        p_out.tensor(this->m_parameters.m_Jm);
+        p_out.tensor(this->m_parameters.m_kappa);
+    }
+
+    std::shared_ptr<const MaterialDefinition> GentDefinition::deserialize(archive::Reader &p_in)
+    {
+        return std::make_shared<GentDefinition>(
+            GentParameters{p_in.tensor(), p_in.tensor(), p_in.tensor()});
+    }
+
     std::shared_ptr<MaterialsBase> GentDefinition::create_component() const
     {
         auto definition = this->weak_from_this().lock();

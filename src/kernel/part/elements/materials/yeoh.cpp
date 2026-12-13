@@ -1,7 +1,23 @@
 #include "part/elements/materials/yeoh.h"
 
+#include "serialization/archive.h"
+
 namespace torchfea
 {
+    void YeohDefinition::serialize(archive::Writer &p_out) const
+    {
+        p_out.tensor(this->m_parameters.m_c1);
+        p_out.tensor(this->m_parameters.m_c2);
+        p_out.tensor(this->m_parameters.m_c3);
+        p_out.tensor(this->m_parameters.m_kappa);
+    }
+
+    std::shared_ptr<const MaterialDefinition> YeohDefinition::deserialize(archive::Reader &p_in)
+    {
+        return std::make_shared<YeohDefinition>(
+            YeohParameters{p_in.tensor(), p_in.tensor(), p_in.tensor(), p_in.tensor()});
+    }
+
     std::shared_ptr<MaterialsBase> YeohDefinition::create_component() const
     {
         auto definition = this->weak_from_this().lock();

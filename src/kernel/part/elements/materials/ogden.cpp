@@ -1,7 +1,22 @@
 #include "part/elements/materials/ogden.h"
 
+#include "serialization/archive.h"
+
 namespace torchfea
 {
+    void OgdenDefinition::serialize(archive::Writer &p_out) const
+    {
+        p_out.tensor(this->m_parameters.m_mu);
+        p_out.tensor(this->m_parameters.m_alpha);
+        p_out.tensor(this->m_parameters.m_kappa);
+    }
+
+    std::shared_ptr<const MaterialDefinition> OgdenDefinition::deserialize(archive::Reader &p_in)
+    {
+        return std::make_shared<OgdenDefinition>(
+            OgdenParameters{p_in.tensor(), p_in.tensor(), p_in.tensor()});
+    }
+
     std::shared_ptr<MaterialsBase> OgdenDefinition::create_component() const
     {
         auto definition = this->weak_from_this().lock();

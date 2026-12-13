@@ -49,6 +49,14 @@ namespace torchfea
         /// @return Named energy terms independent of material regions.
         const auto &get_energies() const noexcept { return this->m_energies_def; }
 
+        /// Writes connectivity, named materials, material regions and independent energies.
+        /// @param[in,out] p_out Destination archive member.
+        void serialize(archive::Writer &p_out) const;
+
+        /// Restores the common solid fields into a newly created empty block.
+        /// @param[in,out] p_in Archive member positioned after the solid type tag.
+        void deserialize(archive::Reader &p_in);
+
     private:
         std::map<std::string, std::shared_ptr<const ElementEnergyDefinition>> m_energies_def; ///< Block energies.
 

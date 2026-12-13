@@ -2,6 +2,7 @@
 
 #include "part/surface/surfaces.h"
 #include "part/part.h"
+#include "serialization/archive.h"
 
 namespace torchfea
 {
@@ -75,6 +76,27 @@ namespace torchfea
     std::vector<std::vector<int64_t>> Part::get_surface_connectivity(const std::string &p_name) const
     {
         return connectivity(*this, this->get_surface(p_name).get_definition());
+    }
+
+    void SurfaceDefinition::serialize(archive::Writer &p_out) const
+    {
+        p_out.integer(this->m_groups.size());
+        for (const auto &[block, rows, face] : this->m_groups)
+        {
+            p_out.text(block);
+            p_out.indices(rows);
+            p_out.integer(face);
+        }
+    }
+
+    std::shared_ptr<const SurfaceDefinition> SurfaceDefinition::deserialize(archive::Reader &p_in)
+    {
+        auto surface = std::make_shared<SurfaceDefinition>();
+        for (auto n = p_in.count(); n; --n)
+        {
+            surface->m_groups.push_back({p_in.text(), p_in.indices(), p_in.integer()});
+        }
+        return surface;
     }
 
     std::shared_ptr<Surface> SurfaceDefinition::create_component(const Part &p_part) const
