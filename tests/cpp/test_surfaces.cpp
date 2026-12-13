@@ -7,11 +7,11 @@
 #include "part/elements/dimension3/c3d4.h"
 #include "part/elements/dimension3/c3d6.h"
 #include "part/elements/dimension3/c3d8.h"
-#include "part/elements/dimension3/surfaces/q4.h"
-#include "part/elements/dimension3/surfaces/q8.h"
-#include "part/elements/dimension3/surfaces/surfaces.h"
-#include "part/elements/dimension3/surfaces/t3.h"
-#include "part/elements/dimension3/surfaces/t6.h"
+#include "part/surface/q4.h"
+#include "part/surface/q8.h"
+#include "part/surface/surfaces.h"
+#include "part/surface/t3.h"
+#include "part/surface/t6.h"
 #include "part/elements/materials/linear_elastic.h"
 
 #include <torch/csrc/autograd/autograd.h>
@@ -75,20 +75,18 @@ namespace
         const auto material = std::make_shared<LinearElasticDefinition>(
             LinearElasticParameters(torch::tensor(10.), torch::tensor(.25)));
         PartDefinition definition{PartParameters(coordinates)};
-        definition.m_elements_def.emplace(
-            "z_selected",
-            std::make_shared<D>(
-                std::vector<int64_t>{42}, std::vector<std::vector<int64_t>>{first_connectivity}, material));
-        definition.m_elements_def.emplace(
-            "a_other",
-            std::make_shared<D>(
-                std::vector<int64_t>{7}, std::vector<std::vector<int64_t>>{second_connectivity}, material));
-        for (std::size_t face = 0; face < p_faces.size(); ++face)
+        definition.add_element(D(
+                std::vector<std::vector<int64_t>>{first_connectivity}, material), "z_selected");
+        definition.add_element(D(
+                std::vector<std::vector<int64_t>>{second_connectivity}, material), "a_other");
+        SurfaceDefinition closed;
+        for (int64_t face = 0; face < static_cast<int64_t>(p_faces.size()); ++face)
         {
-            definition.m_surfaces["closed"].emplace_back(std::vector<int64_t>{42}, face);
-            definition.m_surfaces[std::to_string(face)].emplace_back(std::vector<int64_t>{42, 42, 999}, face);
+            closed.m_groups.push_back({"z_selected", {0}, face});
+            definition.add_surface(SurfaceDefinition({{"z_selected", {0}, face}}), std::to_string(face));
         }
-        definition.m_surfaces["both"].emplace_back(std::vector<int64_t>{42, 7}, 0);
+        definition.add_surface(std::move(closed), "closed");
+        definition.add_surface(SurfaceDefinition({{"a_other", {0}, 0}, {"z_selected", {0}, 0}}), "both");
         const auto selection_part = definition.create_component();
         TORCH_CHECK(selection_part);
         for (std::size_t face = 0; face < p_faces.size(); ++face)
@@ -106,10 +104,10 @@ namespace
         const std::vector<std::vector<int64_t>> expected_both{shifted_face, p_faces[0]};
         TORCH_CHECK(selection_part->get_surface_connectivity("both") == expected_both);
         for (const auto &[label, face] : std::array<std::pair<int64_t, int64_t>, 2>{
-                 {{999, 0}, {42, static_cast<int64_t>(p_faces.size())}}})
+                 {{999, 0}, {0, static_cast<int64_t>(p_faces.size())}}})
         {
             auto invalid = std::make_shared<PartDefinition>(definition);
-            invalid->m_surfaces["invalid"].emplace_back(std::vector<int64_t>{label}, face);
+            invalid->add_surface(SurfaceDefinition({{"z_selected", {label}, face}}), "invalid");
             bool rejected = false;
             try
             {
@@ -123,10 +121,9 @@ namespace
         }
 
         AssemblyDefinition assembly;
-        assembly.m_parts_def.emplace("part", std::make_shared<torchfea::PartDefinition>(definition));
-        assembly.m_instances_def.emplace(
-            "ins", std::make_shared<torchfea::InstanceDefinition>("part", InstanceParameters()));
-        assembly.m_loads_def.emplace("pressure", std::make_shared<PressureDefinition>("ins", "closed"));
+        assembly.add_part(torchfea::PartDefinition(definition), "part");
+        assembly.add_instance(torchfea::InstanceDefinition("part", InstanceParameters()), "ins");
+        assembly.add_load(PressureDefinition("ins", "closed"), "pressure");
         FEAController controller(std::move(assembly));
         auto *const part = &controller.build_assembly().get_part("part");
         part->set_parameters(PartParameters(coordinates));
@@ -201,21 +198,19 @@ namespace
         const auto material = std::make_shared<LinearElasticDefinition>(
             LinearElasticParameters(torch::tensor(10.), torch::tensor(.25)));
         PartDefinition definition{PartParameters(nodes)};
-        definition.m_elements_def.emplace(
-            "tet", std::make_shared<C3D4Definition>(
-                       std::vector<int64_t>{9}, std::vector<std::vector<int64_t>>{{0, 1, 2, 3}}, material));
-        definition.m_surfaces["closed"] = {{{9}, 0}, {{9}, 1}, {{9}, 2}, {{9}, 3}};
+        definition.add_element(C3D4Definition(
+                       std::vector<std::vector<int64_t>>{{0, 1, 2, 3}}, material), "tet");
+        definition.add_surface(SurfaceDefinition({{"tet", {0}, 0}, {"tet", {0}, 1}, {"tet", {0}, 2}, {"tet", {0}, 3}}), "closed");
 
         const auto rotation = torch::tensor({.1, -.2, .3}, torch::kDouble).requires_grad_(true);
         const auto translation = torch::tensor({1., -.2, .5}, torch::kDouble).requires_grad_(true);
         AssemblyDefinition assembly;
-        assembly.m_parts_def.emplace("part", std::make_shared<torchfea::PartDefinition>(definition));
-        assembly.m_instances_def.emplace(
-            "first", std::make_shared<torchfea::InstanceDefinition>("part", InstanceParameters()));
-        assembly.m_instances_def.emplace("second", std::make_shared<torchfea::InstanceDefinition>(
-                                                       "part", InstanceParameters(translation, rotation)));
-        assembly.m_loads_def.emplace("p1", std::make_shared<PressureDefinition>("first", "closed"));
-        assembly.m_loads_def.emplace("p2", std::make_shared<PressureDefinition>("second", "closed"));
+        assembly.add_part(torchfea::PartDefinition(definition), "part");
+        assembly.add_instance(torchfea::InstanceDefinition("part", InstanceParameters()), "first");
+        assembly.add_instance(torchfea::InstanceDefinition(
+                                                       "part", InstanceParameters(translation, rotation)), "second");
+        assembly.add_load(PressureDefinition("first", "closed"), "p1");
+        assembly.add_load(PressureDefinition("second", "closed"), "p2");
         FEAController controller(std::move(assembly));
         auto *const part = &controller.build_assembly().get_part("part");
         part->set_parameters(PartParameters(nodes));
@@ -238,10 +233,9 @@ namespace
             torch::allclose(cache.m_det_jacobian.square(), cache.m_normals.square().sum(2), 1e-12, 1e-12));
         TORCH_CHECK(cache.m_indices.max().item<int64_t>() < 12);
         PartDefinition independent_definition{PartParameters(nodes)};
-        independent_definition.m_elements_def.emplace(
-            "tet", std::make_shared<C3D4Definition>(
-                       std::vector<int64_t>{9}, std::vector<std::vector<int64_t>>{{0, 1, 2, 3}}, material));
-        independent_definition.m_surfaces = part->get_definition().m_surfaces;
+        independent_definition.add_element(C3D4Definition(
+                       std::vector<std::vector<int64_t>>{{0, 1, 2, 3}}, material), "tet");
+        independent_definition.add_surface(*part->get_definition().get_surfaces().at("closed"), "closed");
         const auto independent_assembly = test::mesh_assembly(std::move(independent_definition));
         independent_assembly->build_runtimes();
         const auto *independent = &independent_assembly->get_part("part");
@@ -305,10 +299,9 @@ namespace
                              .7 / 6. * 1.1 * 1.1 * 1.1) < 1e-12);
 
         PartDefinition changed_definition(part->get_parameters());
-        changed_definition.m_elements_def.emplace(
-            "tet", std::make_shared<C3D4Definition>(
-                       std::vector<int64_t>{9}, std::vector<std::vector<int64_t>>{{0, 1, 2, 3}}, material));
-        changed_definition.m_surfaces["closed"] = {{{9}, 2}};
+        changed_definition.add_element(C3D4Definition(
+                       std::vector<std::vector<int64_t>>{{0, 1, 2, 3}}, material), "tet");
+        changed_definition.add_surface(SurfaceDefinition({{"tet", {0}, 2}}), "closed");
         const auto changed_assembly = test::mesh_assembly(std::move(changed_definition));
         changed_assembly->build_runtimes();
         const auto *changed_part = &changed_assembly->get_part("part");

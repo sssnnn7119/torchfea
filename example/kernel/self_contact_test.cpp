@@ -26,14 +26,13 @@ int main(const int p_argc, char **p_argv)
 
         const auto deck = inp::FeaInp::from_inp(input);
         AssemblyDefinition assembly;
-        assembly.m_parts_def["final_model"] = deck.to_part("final_model");
-        assembly.m_instances_def["final_model"] = std::make_shared<InstanceDefinition>("final_model");
-        assembly.m_boundaries_def["base"] =
-            std::make_shared<BoundaryConditionDefinition>("final_model", "surface_0_Bottom");
-        assembly.m_reference_points_def["RP1"] = std::make_shared<ReferencePointDefinition>(
-            ReferencePointParameters(torch::tensor({0., 0., 70.}, torch::kDouble)));
-        assembly.m_constraints_def["head"] = std::make_shared<CoupleDefinition>("final_model", "surface_0_Head", "RP1");
-        assembly.m_loads_def["pressure"] = std::make_shared<PressureDefinition>("final_model", "surface_1_All");
+        assembly.add_part(deck.to_part("final_model"), "final_model");
+        assembly.add_instance(InstanceDefinition("final_model"), "final_model");
+        assembly.add_boundary(BoundaryConditionDefinition("final_model", "surface_0_Bottom"), "base");
+        assembly.add_reference_point(ReferencePointDefinition(
+            ReferencePointParameters(torch::tensor({0., 0., 70.}, torch::kDouble))), "RP1");
+        assembly.add_constraint(CoupleDefinition("final_model", "surface_0_Head", "RP1"), "head");
+        assembly.add_load(PressureDefinition("final_model", "surface_1_All"), "pressure");
 
         WorkCondition step{"self_contact", {}};
         step.m_load_parameters["pressure"] = std::make_shared<PressureParameters>(torch::tensor(0.06, torch::kDouble));
@@ -41,7 +40,7 @@ int main(const int p_argc, char **p_argv)
         {
             const auto name = "self_contact_" + std::to_string(i);
             const auto surface = "surface_" + std::to_string(i) + "_All";
-            assembly.m_loads_def[name] = std::make_shared<ContactSelfDefinition>("final_model", surface);
+            assembly.add_load(ContactSelfDefinition("final_model", surface), name);
             step.m_load_parameters[name] = std::make_shared<ContactSelfParameters>();
         }
 

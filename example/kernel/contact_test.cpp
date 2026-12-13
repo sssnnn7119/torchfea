@@ -26,21 +26,19 @@ int main(const int p_argc, char **p_argv)
 
         const auto deck = inp::FeaInp::from_inp(input);
         AssemblyDefinition assembly;
-        assembly.m_parts_def["final_model"] = deck.to_part("final_model");
-        assembly.m_instances_def["final_model"] = std::make_shared<InstanceDefinition>("final_model");
+        assembly.add_part(deck.to_part("final_model"), "final_model");
+        assembly.add_instance(InstanceDefinition("final_model"), "final_model");
         const InstanceParameters placement(torch::tensor({0., 0., 40.}, torch::kDouble),
                                            torch::tensor({0., 0., 0.1}, torch::kDouble));
-        assembly.m_parts_def["Part-2"] = deck.to_part("Part-2");
-        assembly.m_instances_def["Part-2"] = std::make_shared<InstanceDefinition>("Part-2", placement);
-        assembly.m_boundaries_def["fixed_block"] = std::make_shared<BoundaryConditionDefinition>("Part-2", "fix");
-        assembly.m_boundaries_def["base"] =
-            std::make_shared<BoundaryConditionDefinition>("final_model", "surface_0_Bottom");
-        assembly.m_reference_points_def["RP1"] = std::make_shared<ReferencePointDefinition>(
-            ReferencePointParameters(torch::tensor({0., 0., 80.}, torch::kDouble)));
-        assembly.m_constraints_def["head"] = std::make_shared<CoupleDefinition>("final_model", "surface_0_Head", "RP1");
-        assembly.m_loads_def["pressure"] = std::make_shared<PressureDefinition>("final_model", "surface_1_All");
-        assembly.m_loads_def["contact"] =
-            std::make_shared<ContactDefinition>("final_model", "Part-2", "surface_0_All", "surfaceblock");
+        assembly.add_part(deck.to_part("Part-2"), "Part-2");
+        assembly.add_instance(InstanceDefinition("Part-2", placement), "Part-2");
+        assembly.add_boundary(BoundaryConditionDefinition("Part-2", "fix"), "fixed_block");
+        assembly.add_boundary(BoundaryConditionDefinition("final_model", "surface_0_Bottom"), "base");
+        assembly.add_reference_point(ReferencePointDefinition(
+            ReferencePointParameters(torch::tensor({0., 0., 80.}, torch::kDouble))), "RP1");
+        assembly.add_constraint(CoupleDefinition("final_model", "surface_0_Head", "RP1"), "head");
+        assembly.add_load(PressureDefinition("final_model", "surface_1_All"), "pressure");
+        assembly.add_load(ContactDefinition("final_model", "Part-2", "surface_0_All", "surfaceblock"), "contact");
 
         WorkCondition step{"contact", {}};
         step.m_load_parameters["pressure"] = std::make_shared<PressureParameters>(torch::tensor(0.02, torch::kDouble));

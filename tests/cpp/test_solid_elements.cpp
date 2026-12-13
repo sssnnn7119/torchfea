@@ -43,15 +43,15 @@ namespace
                                           {0., 0., 1.}, {0., 0., -1.}}, torch::kDouble);
         const auto material = std::make_shared<LinearElasticDefinition>(
             LinearElasticParameters(torch::tensor(10., torch::kDouble), torch::tensor(.25, torch::kDouble)));
-        const C3D4Definition definition({1, 2}, {{0, 1, 2, 3}, {0, 2, 1, 4}}, material);
+        const C3D4Definition definition({{0, 1, 2, 3}, {0, 2, 1, 4}}, material);
         constexpr int64_t offset = 6;
         AssemblyDefinition model;
-        model.m_parts_def.emplace("prefix", std::make_shared<PartDefinition>(
-            PartParameters(torch::zeros({2, 3}, nodes.options()))));
-        model.m_parts_def.emplace("part", std::make_shared<PartDefinition>(
-            test::solid_mesh(nodes, std::make_shared<C3D4Definition>(definition))));
-        model.m_instances_def.emplace("a", std::make_shared<InstanceDefinition>("prefix"));
-        model.m_instances_def.emplace("b", std::make_shared<InstanceDefinition>("part"));
+        model.add_part(PartDefinition(
+            PartParameters(torch::zeros({2, 3}, nodes.options()))), "prefix");
+        model.add_part(PartDefinition(
+            test::solid_mesh(nodes, std::make_shared<C3D4Definition>(definition))), "part");
+        model.add_instance(InstanceDefinition("prefix"), "a");
+        model.add_instance(InstanceDefinition("part"), "b");
         const auto assembly = model.create_component();
         assembly->bind_parents();
         assembly->build_runtimes();
@@ -96,7 +96,7 @@ namespace
             torchfea::LinearElasticParameters(torch::tensor(10.), torch::tensor(.25)));
         std::vector<int64_t> connectivity(static_cast<std::size_t>(X.size(0)));
         std::iota(connectivity.begin(), connectivity.end(), int64_t{0});
-        const D element_def({17}, {connectivity}, mat);
+        const D element_def({connectivity}, mat);
         const auto element_assembly = torchfea::test::mesh_assembly(
             torchfea::test::solid_mesh(X, std::make_shared<D>(element_def)));
         auto *const element = &dynamic_cast<T &>(element_assembly->get_part("part").get_element("block"));
@@ -121,7 +121,7 @@ namespace
         {
             node += X.size(0);
         }
-        const D batched_def({17, 29}, {connectivity, second_connectivity}, mat);
+        const D batched_def({connectivity, second_connectivity}, mat);
         const auto combined_nodes = torch::cat({X, X + 2.});
         const auto batched_assembly = torchfea::test::mesh_assembly(
             torchfea::test::solid_mesh(combined_nodes, std::make_shared<D>(batched_def)));
@@ -136,7 +136,7 @@ namespace
         TORCH_CHECK(force.m_values.slice(0, 0, X.numel()).eq(0.).all().template item<bool>());
         TORCH_CHECK(force.m_values.slice(0, X.numel()).abs().max().template item<double>() > 0.);
 
-        const D empty_def({}, {}, mat);
+        const D empty_def({}, mat);
         const auto empty_assembly = torchfea::test::mesh_assembly(
             torchfea::test::solid_mesh(X, std::make_shared<D>(empty_def)));
         auto *const empty = &dynamic_cast<T &>(empty_assembly->get_part("part").get_element("block"));
@@ -148,7 +148,7 @@ namespace
 
         auto short_connectivity = connectivity;
         short_connectivity.pop_back();
-        const D invalid_def({17, 29}, {connectivity, short_connectivity}, mat);
+        const D invalid_def({connectivity, short_connectivity}, mat);
         bool rejected = false;
         try
         {

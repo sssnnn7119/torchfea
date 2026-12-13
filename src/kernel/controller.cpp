@@ -11,7 +11,7 @@ namespace torchfea
 {
     namespace
     {
-        constexpr std::string_view model_format = "TorchFEA.Model.1";
+        constexpr std::string_view model_format = "TorchFEA.Model.2";
     }
 
     FEAController::FEAController(AssemblyDefinition p_definition,

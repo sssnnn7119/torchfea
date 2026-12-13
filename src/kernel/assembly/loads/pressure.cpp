@@ -48,7 +48,7 @@ namespace torchfea
         const auto &instance = assembly->get_instance(this->m_load_def->m_instance_name);
         const auto rotation = instance.get_rotation_matrix();
         const auto part = instance.get_part_runtime();
-        const auto &surfaces = part->m_surfaces_runtime.at(this->m_load_def->m_surface_name);
+        const auto surfaces = part->get_surfaces(this->m_load_def->m_surface_name);
         this->m_surfaces_runtime.assign(surfaces.begin(), surfaces.end());
         this->m_rotation_matrix = rotation;
         this->m_translation = instance.get_translation();
@@ -74,9 +74,9 @@ namespace torchfea
         }
     }
 
-    std::vector<std::shared_ptr<const SurfaceRuntime>> PressureRuntime::get_surfaces() const
+    std::vector<std::shared_ptr<const BaseSurfaceRuntime>> PressureRuntime::get_surfaces() const
     {
-        std::vector<std::shared_ptr<const SurfaceRuntime>> surfaces;
+        std::vector<std::shared_ptr<const BaseSurfaceRuntime>> surfaces;
         surfaces.reserve(this->m_surfaces_runtime.size());
         for (const auto &link : this->m_surfaces_runtime)
         {
@@ -145,7 +145,7 @@ namespace torchfea
         return std::make_shared<PressureParameters>(p_alpha == 1. ? end : torch::lerp(begin, end, p_alpha));
     }
 
-    torch::Tensor PressureRuntime::_positions(const SurfaceRuntime &p_surface,
+    torch::Tensor PressureRuntime::_positions(const BaseSurfaceRuntime &p_surface,
                                               const torch::Tensor &p_rgc) const
     {
         TORCH_CHECK(this->m_parameter_values.defined(), "Apply the pressure work condition before assembly.");

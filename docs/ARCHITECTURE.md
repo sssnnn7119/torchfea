@@ -65,9 +65,9 @@ flowchart LR
 
 本体显式声明三个类型别名，三个记录各用 `Model` 指回本体。例如 `Pressure::Parameters` 和 `PressureRuntime::Model::Parameters` 都是 `PressureParameters`。
 
-三层沿相同的所属关系展开。父定义通过 `std::shared_ptr<const D>` 共享只读子定义，复制注册表也会共享这些节点。父本体对所有直接子本体统一持有共享指针，包括材料、载荷、约束、边界和曲面。每个子本体用指向直接父本体类别的弱指针记录父节点，查询时调用 `get_parent().lock()`。材料、单元、曲面、载荷、约束和边界定义各自提供一个公共虚工厂 `create_component()`。具体定义直接覆写它并返回领域基类的共享指针，例如 `LinearElasticDefinition` 创建 `LinearElastic` 并返回 `std::shared_ptr<MaterialsBase>`。载荷的初始工作参数通过 `assembly.get_load(name).set_parameters(parameters)` 设置。父 Runtime 与子本体的设备表登记同一个子 Runtime。各 Runtime 的张量、索引和编号是本层的值成员。
+三层沿相同的所属关系展开。父定义通过 `std::shared_ptr<const D>` 共享只读子定义，复制注册表也会共享这些节点。父本体对所有直接子本体统一持有共享指针，包括材料、载荷、约束、边界和曲面。每个子本体用指向直接父本体类别的弱指针记录父节点，查询时调用 `get_parent().lock()`。材料、单元、面插值、载荷、约束和边界定义各自提供一个公共虚工厂 `create_component()`。具体定义直接覆写它并返回领域基类的共享指针，例如 `LinearElasticDefinition` 创建 `LinearElastic` 并返回 `std::shared_ptr<MaterialsBase>`。载荷的初始工作参数通过 `assembly.get_load(name).set_parameters(parameters)` 设置。父 Runtime 与子本体的设备表登记同一个子 Runtime。各 Runtime 的张量、索引和编号是本层的值成员。
 
-在组件树中，只有直接父节点以 `shared_ptr` 持有子节点。向上及跨分支的链接均使用 `weak_ptr`。例如，AssemblyRuntime 持有 PartRuntime 和 InstanceRuntime，InstanceRuntime 弱引用 PartRuntime。PartRuntime 持有 SurfaceRuntime，压力及接触载荷弱引用选中的 SurfaceRuntime。使用弱引用时先调用 `lock()`，在本次操作期间保留返回的强引用。目标过期时明确报错，不从本体的设备表查找替代对象。
+在组件树中，只有直接父节点以 `shared_ptr` 持有子节点。向上及跨分支的链接均使用 `weak_ptr`。例如，AssemblyRuntime 持有 PartRuntime 和 InstanceRuntime，InstanceRuntime 弱引用 PartRuntime。PartRuntime 持有 SurfaceRuntime，后者持有各插值组的 BaseSurfaceRuntime。压力及接触载荷弱引用选中的插值组。使用弱引用时先调用 `lock()`，在本次操作期间保留返回的强引用。目标过期时明确报错，不从本体的设备表查找替代对象。
 
 需要跨重建继续计算时，通过 `assembly.get_shared_runtime(device)` 保留整棵设备树。只保留一个实例或载荷不会延长其他分支的生命周期。组件自身的只读定义、工作参数及设备表仍由本体管理。
 
@@ -95,17 +95,17 @@ flowchart LR
 | --- | --- |
 | `PartDefinition::m_order` | `uint8_t`，默认 1。大于 1 时将支持的一次实体单元升为二次单元 |
 | `PartDefinition::m_elements_def` | 按块名保存 `std::shared_ptr<const ElementDefinition>`，连接表使用局部节点编号 |
-| `ElementDefinition::m_material_def` | 保存指向具体材料定义的只读共享指针，初始参数属于该定义，允许无材料的自定义单元使用空值 |
-| `ElementDefinition::m_element_labels` | `std::vector<int64_t>`，按连接表行序保存 Part 内的单元标签，供集合和曲面引用 |
-| `PartDefinition::m_node_sets` | 按名称保存的 `std::vector<int64_t>`，表示零起始的局部节点索引集合 |
-| `PartDefinition::m_element_sets` | 按名称保存的 `std::vector<int64_t>`，表示 Part 内的单元标签集合 |
-| `PartDefinition::m_surfaces` | 按名称保存的 `std::vector<std::pair<std::vector<int64_t>, int64_t>>`，每项由单元标签集合和局部面号组成，沿用原有 Abaqus 面选择规则 |
+| `ElementDefinition::m_elems` | 零起始连接表，行号就是块内局部单元编号 |
+| `ElementDefinition::m_materials_def` | 按名称保存的只读材料定义 |
+| `ElementDefinition::m_material_element_indices` | 按材料名保存作用行号，省略时覆盖整个块 |
+| `PartDefinition::m_node_sets` | 节点集名称及零起始的局部节点行号 |
+| `PartDefinition::m_surfaces_def` | 按名称保存的 `SurfaceDefinition`，每组包含单元块名、局部行号列表和面号 |
 | `PartParameters::m_nodes` | 用户提供的原始参考坐标 Tensor，形状 `[node, 3]`，保留几何设计变量的计算图 |
 | `PartRuntime::m_nodes` | 求解使用的参考坐标，包含升阶生成的边中点 |
 
 构造 Part 前设置 `part_def->m_order = 2`，或直接使用 `PartDefinition(PartParameters(nodes), 2)`。大于 1 的值都只升阶一次，支持 C3D4 → C3D10、C3D6 → C3D15、C3D8 → C3D20。已有二次单元和自定义单元保持原样。
 
-Part 在解析曲面前对所有待升阶单元的无向边去重，按较小端点编号、较大端点编号的顺序为新中点编号。相邻单元共用中点，遇到已有二次单元的同一条边时沿用其中点。两个端点都属于同一个节点集时，中点也加入运行时的该节点集。块名、单元标签、材料和局部面号保持不变。
+Part 在解析曲面前对所有待升阶单元的无向边去重，按较小端点编号、较大端点编号的顺序为新中点编号。相邻单元共用中点，遇到已有二次单元的同一条边时沿用其中点。两个端点都属于同一个节点集时，中点也加入运行时的该节点集。块名、块内行号、材料分区和局部面号保持不变。
 
 `Part::get_nodes()` 和 `get_parameters().m_nodes` 始终返回原始节点。只有用户调用 `set_parameters()` 才会更新本体参数。每次构建 PartRuntime 时，按当前端点坐标计算中点并追加到 `m_nodes`，梯度通过均值运算回传到原始节点。读取求解结果时用 `part.get_runtime(device).m_nodes` 对齐节点位移。INP 导出和 PartRuntime 构建共用 `Part::get_reference_mesh(device)` 计算节点和节点集。导出不创建 Runtime，写出完整二次网格，重新导入后其中的中点属于输入节点。
 
@@ -116,14 +116,15 @@ Part 在解析曲面前对所有待升阶单元的无向边去重，按较小端
 下面用一个四节点单元构造模型。`nodes` 是形状为 `[4, 3]` 的参考坐标，`E`、`nu` 为标量 Tensor。
 
 ```cpp
-const auto material_def = std::make_shared<LinearElasticDefinition>(LinearElasticParameters(E, nu));
-auto part_def = std::make_shared<PartDefinition>(PartParameters(nodes));
-part_def->m_elements_def.emplace("solid", std::make_shared<C3D4Definition>(
-    std::vector<int64_t>{0}, std::vector<std::vector<int64_t>>{{0, 1, 2, 3}}, material_def));
+C3D4Definition block(std::vector<std::vector<int64_t>>{{0, 1, 2, 3}});
+block.add_material(LinearElasticDefinition(LinearElasticParameters(E, nu)), "matrix");
+PartDefinition part_def{PartParameters(nodes)};
+part_def.add_element(std::move(block), "solid");
+part_def.add_surface(SurfaceDefinition({{"solid", {0}, 2}}), "face");
 
 AssemblyDefinition assembly_def;
-assembly_def.m_parts_def.emplace("mesh", std::move(part_def));
-assembly_def.m_instances_def.emplace("mesh-1", std::make_shared<InstanceDefinition>("mesh"));
+assembly_def.add_part(std::move(part_def), "mesh");
+assembly_def.add_instance(InstanceDefinition("mesh"), "mesh-1");
 FEAController controller(std::move(assembly_def));
 
 auto &assembly = controller.build_assembly();
@@ -132,11 +133,13 @@ solid.get_material().set_parameters(LinearElasticParameters(E, nu));
 assembly.build_runtimes();
 ```
 
-曲面中的单元标签对应 `m_element_labels`，面号沿用原内核的零起始约定：`0` 对应 Abaqus `S1`，`1` 对应 `S2`，依此类推。`get_surface_connectivity()` 根据单元类型和连接关系提取面节点，保留原有三角形、四边形及二次单元中间节点顺序。压力积分使用原有 T3、Q4、T6、Q8 形函数与积分规则；用于显示的三角化连接表属于派生数据。
+对定义树使用 `add_*(definition, name)`。父定义接收具体类型的值并在内部保存共享指针。省略名称时，`_add` 在编译期从具体定义类名去除命名空间和 `Definition` 后缀，保留原有大小写。运行时从零开始选择可用编号，例如 `ReferencePointDefinition` 生成 `ReferencePoint_0`。自定义类沿用相同规则。显式名称重复会报错。只读查询使用 `get_elements()`、`get_materials()` 等接口。
 
-面单元沿用 `BaseSurface → T3 / T6 / Q4 / Q8` 的分层。Part 从命名 Abaqus 选择中提取面节点，按 T3、T6、Q4、Q8 顺序组织面单元模型。`Part::create_runtime` 在装配构建期间将设备上的参考节点传给各组面单元，将返回的 `SurfaceRuntime` 链接到该设备的 PartRuntime。定义保存提取后的 STL 连接表；Runtime 保存 Part 参考坐标下的面节点、形函数、积分权重、雅可比、面积因子、积分点、法向及局部自由度索引。
+实体单元允许先定义网格，再添加材料。调用 `block.add_material(material, "coating", std::vector<int64_t>{0, 3})` 可限制材料作用范围。每种材料按去重、升序排列的局部行号计算，重叠部分的能量、应力和切线相加。构建本体时检查所有单元行都有材料。多个材料须通过 `get_material(name)` 指定目标。
 
-`PartRuntime::m_surfaces_runtime` 按名称持有各组面单元的 Runtime。编号后，PartRuntime 在原对象上准备参考几何。`PartRuntime::get_surfaces(name)` 返回一组 `shared_ptr<const SurfaceRuntime>`，调用方可在使用期间持有这些面。压力和接触载荷仅保存弱引用。
+`part/surface` 下的 `SurfaceDefinition`、`SurfaceParameters`、`Surface` 和 `SurfaceRuntime` 表示一个命名曲面。每个 `SurfaceGroup` 选取一个单元块的一组行和一个局部面号，面号从零开始，`0` 对应 Abaqus 的 `S1`。不同块的第零行独立寻址。全局单元标签和单元集只在 INP 转换中使用。
+
+`Surface` 在单元升阶后按面节点顺序提取连接表，并按 T3、T6、Q4、Q8 分组。PartRuntime 按名称持有 SurfaceRuntime，后者持有各组的 `BaseSurfaceRuntime`。自由度编号后，各组准备形函数、积分权重、雅可比、面积因子、积分点、法向及局部自由度索引。压力和接触通过 `PartRuntime::get_surfaces(name)` 获取面组并保存弱引用。
 
 每个设备上，同一 Part 的所有实例通过 `weak_ptr<const PartRuntime>` 访问同一个 PartRuntime。PartRuntime 的 `m_elements_runtime` 持有各单元块的运行态。材料或几何更新后，已经保留的快照继续使用原有单元和材料数据。
 
@@ -185,7 +188,7 @@ Assembly 按名称提供六个子对象查询：`get_part`、`get_instance`、`g
 
 ### 载荷与相互作用
 
-在 `AssemblyDefinition::m_loads_def` 注册作用对象。每个 `WorkCondition::m_load_parameters` 按同名键提供参数。下表按构造函数顺序列出字段，参数张量依次展平后就是载荷 Jacobian 的列顺序。完整用例见 [test_loads.cpp](../tests/cpp/test_loads.cpp)。
+通过 `AssemblyDefinition::add_load` 注册作用对象。每个 `WorkCondition::m_load_parameters` 按同名键提供参数。下表按构造函数顺序列出字段，参数张量依次展平后就是载荷 Jacobian 的列顺序。完整用例见 [test_loads.cpp](../tests/cpp/test_loads.cpp)。
 
 | 本体 | Definition 输入 | Parameters 输入 |
 | --- | --- | --- |
@@ -202,7 +205,7 @@ Assembly 按名称提供六个子对象查询：`get_part`、`get_instance`、`g
 | `ContactSelf` | 实例名、曲面名、初始法向筛选下限与上限、初始搜索倍率、搜索余量、分批大小 | 同 `Contact`，默认法向点积过渡起点为 −0.8 |
 
 ```cpp
-definition.m_loads_def["pull"] = std::make_shared<torchfea::ConcentrateForceDefinition>("tip");
+definition.add_load(torchfea::ConcentrateForceDefinition("tip"), "pull");
 torchfea::WorkCondition step{"pull_step", {}};
 step.m_load_parameters["pull"] = std::make_shared<torchfea::ConcentrateForceParameters>(
     torch::tensor({1., 0., 0.}, torch::kDouble));
@@ -269,7 +272,7 @@ Runtime 按数据依赖归属。PartRuntime 持有参考单元与面数据，供
 | --- | --- |
 | 参考节点 | `[node, 3]` |
 | 运行时单元连接矩阵 | 由 STL 拓扑生成，`[element, node]`，`int64`，零起始局部节点索引 |
-| 运行时曲面连接矩阵 | 按单元标签与局部面号提取，`[face, node]`，`int64`，面类型为 T3、Q4、T6 或 Q8，原有节点顺序决定方向 |
+| 运行时曲面连接矩阵 | 按块名、局部行号与面号提取，`[face, node]`，`int64`，面类型为 T3、Q4、T6 或 Q8，原有节点顺序决定方向 |
 | GC / RGC | 一维 `float64` 向量，位于运行态指定的 device |
 | 等参映射雅可比 | `[element, quadrature, 3, 3]` |
 | 参考形函数梯度 | `[element, quadrature, node, 3]` |
@@ -454,7 +457,7 @@ obj_total = obj_part_x + obj_part_y
 
 当前 CMake 构建 C++20 静态库 `torchfea_kernel`，依赖外部 LibTorch。已接入 C3D4、C3D6、C3D8、C3D10、C3D15、C3D20，`LinearElastic` 和 `NeoHookean` 材料、随动压力、参考点刚性耦合，以及节点和参考点的零位移边界。当前 `LinearElastic` 采用 Green–Lagrange 应变的 St. Venant–Kirchhoff 能量形式。
 
-现有 CTest 包含 `solid_elements`、`surfaces`、`couple`、`static_kernel`、`component_parameters`、`neo_hookean`、`inp`、`archive` 和 `loads` 九组验证，覆盖积分体积、形函数梯度、有限转动耦合、能量与力的一致性、切线差分、分支步骤，以及材料和几何设计的伴随差分对照。曲面验证覆盖六种实体单元的原有面节点顺序、跨单元块的标签选择、T3 / T6 / Q4 / Q8 压力积分及其几何和载荷参数梯度，并与重构前的行列式积分结果对照；进一步验证同一 Part 跨实例共享参考面、不同实例的放置和索引独立，以及几何与选择更新后的快照隔离。参数与运行态验证覆盖输入和查询副本隔离、原始 Tensor 的梯度回传、单元块共享所有权、子本体的父指针及定义生命周期，以及同一 Part 的多实例共享计算快照。旋转实例的力和切线分别与能量自动微分和差分对照；不同 Controller 的运行代保留各自的快照，并验证每次求解前清理旧设备树并重新取得 AssemblyRuntime，以及 Assembly 独立构造、更新、求解和销毁时的生命周期；独立单元 Runtime 在源单元与材料模型销毁后仍可计算能量、力、切线和参数梯度。
+现有 CTest 包含 `solid_elements`、`surfaces`、`couple`、`static_kernel`、`component_parameters`、`neo_hookean`、`inp`、`archive` 和 `loads` 九组验证，覆盖积分体积、形函数梯度、有限转动耦合、能量与力的一致性、切线差分、分支步骤，以及材料和几何设计的伴随差分对照。曲面验证覆盖六种实体单元的原有面节点顺序、跨单元块的局部行选择、T3 / T6 / Q4 / Q8 压力积分及其几何和载荷参数梯度，并与重构前的行列式积分结果对照；进一步验证同一 Part 跨实例共享参考面、不同实例的放置和索引独立，以及几何与选择更新后的快照隔离。参数与运行态验证覆盖输入和查询副本隔离、原始 Tensor 的梯度回传、单元块共享所有权、子本体的父指针及定义生命周期，以及同一 Part 的多实例共享计算快照。旋转实例的力和切线分别与能量自动微分和差分对照；不同 Controller 的运行代保留各自的快照，并验证每次求解前清理旧设备树并重新取得 AssemblyRuntime，以及 Assembly 独立构造、更新、求解和销毁时的生命周期；独立单元 Runtime 在源单元与材料模型销毁后仍可计算能量、力、切线和参数梯度。
 
 旧面表的核对记录：`C3D15` 第一面使用 `{0, 2, 1, 6, 7, 8}`。对于角点为 `(0,0,±1)`、`(1,0,±1)`、`(0,1,±1)`、中间节点取边中点且整体平移 `(2,2,2)` 的参考楔体，旧面表得到的封闭面体积积分为 `11/9`，几何体积为 `1`。本次迁移保留旧表及其数值结果，这处节点顺序另行核对。
 

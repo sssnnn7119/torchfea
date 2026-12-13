@@ -1,4 +1,4 @@
-#include "part/elements/dimension3/surfaces/t6.h"
+#include "part/surface/t6.h"
 
 #include <array>
 
@@ -32,7 +32,7 @@ namespace torchfea
         return *this->m_runtimes.at(resolve_device(p_device));
     }
 
-    std::shared_ptr<const SurfaceRuntime> T6::get_shared_runtime(const torch::Device p_device) const
+    std::shared_ptr<const BaseSurfaceRuntime> T6::get_shared_runtime(const torch::Device p_device) const
     {
         return this->m_runtimes.at(resolve_device(p_device));
     }

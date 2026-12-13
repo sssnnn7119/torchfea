@@ -1,104 +1,104 @@
 #pragma once
 
-#include "part/elements/dimension3/surfaces/base_surface.h"
+#include "part/surface/base_surface.h"
 
 #include <cstdint>
 #include <unordered_map>
 
 namespace torchfea
 {
-    class T3;
+    class Q8;
 
-    /// Continuous inputs of T3, currently empty.
-    struct T3Parameters final : SurfaceParameters
+    /// Continuous inputs of Q8, currently empty.
+    struct Q8Parameters final : BaseSurfaceParameters
     {
-        using Model = T3; ///< Model accepting these inputs.
+        using Model = Q8; ///< Model accepting these inputs.
 
         /// Creates an empty record for a working parameter copy.
         ///
         /// @return Independent working parameters.
-        T3Parameters clone() const { return *this; }
+        Q8Parameters clone() const { return *this; }
 
         /// Creates an empty record for model initialization.
         ///
         /// @return Independent initial parameters.
-        T3Parameters detached() const { return *this; }
+        Q8Parameters detached() const { return *this; }
     };
 
-    /// Part-local face connectivity for T3.
-    struct T3Definition final : SurfaceDefinition, std::enable_shared_from_this<T3Definition>
+    /// Part-local face connectivity for Q8.
+    struct Q8Definition final : BaseSurfaceDefinition, std::enable_shared_from_this<Q8Definition>
     {
-        using Model = T3; ///< Model created by this definition.
+        using Model = Q8; ///< Model created by this definition.
 
-        T3Parameters m_parameters; ///< Initial T3 inputs.
+        Q8Parameters m_parameters; ///< Initial Q8 inputs.
 
-        using SurfaceDefinition::SurfaceDefinition;
+        using BaseSurfaceDefinition::BaseSurfaceDefinition;
 
-        /// Creates the T3 face group model and initializes its working parameters from the definition.
+        /// Creates the Q8 face group model and initializes its working parameters from the definition.
         ///
         /// @return Model retaining this definition or a copy of a standalone definition.
         std::shared_ptr<BaseSurface> create_component() const override;
     };
 
-    /// Prepared integration data for T3.
-    class T3Runtime final : public SurfaceRuntime
+    /// Prepared integration data for Q8.
+    class Q8Runtime final : public BaseSurfaceRuntime
     {
     public:
-        using Model = T3; ///< Model preparing this snapshot.
+        using Model = Q8; ///< Model preparing this snapshot.
 
-        using SurfaceRuntime::SurfaceRuntime;
+        using BaseSurfaceRuntime::BaseSurfaceRuntime;
 
-        friend class T3;
+        friend class Q8;
     };
 
-    /// Original 3-node surface interpolation and natural integration rule.
-    class T3 final : public BaseSurface
+    /// Original 8-node surface interpolation and natural integration rule.
+    class Q8 final : public BaseSurface
     {
     public:
-        using Model = T3; ///< Concrete model.
-        using Definition = T3Definition; ///< Persistent inputs.
-        using Parameters = T3Parameters; ///< Working inputs.
-        using Runtime = T3Runtime; ///< Prepared snapshot.
+        using Model = Q8; ///< Concrete model.
+        using Definition = Q8Definition; ///< Persistent inputs.
+        using Parameters = Q8Parameters; ///< Working inputs.
+        using Runtime = Q8Runtime; ///< Prepared snapshot.
 
-        static constexpr int64_t m_num_nodes_per_elem = 3;  ///< Fixed nodes per surface element.
-        static constexpr int64_t m_num_gaussian = 1;        ///< Fixed natural integration points.
+        static constexpr int64_t m_num_nodes_per_elem = 8;  ///< Fixed nodes per surface element.
+        static constexpr int64_t m_num_gaussian = 9;        ///< Fixed natural integration points.
 
         /// Reads the face connectivity in part-local node order.
         ///
         /// @return Borrowed persistent inputs retained by the model.
         const Definition &get_definition() const override { return *this->m_definiition; }
 
-        /// Returns the empty parameter record used by this T3 face group.
+        /// Returns the empty parameter record used by this Q8 face group.
         ///
         /// @return A separate parameter record with no continuous fields.
         Parameters get_parameters() const { return this->m_parameters.clone(); }
 
-        /// Accepts the empty input record for this T3 face group without changing its topology.
+        /// Accepts the empty input record for this Q8 face group without changing its topology.
         ///
         /// @param[in] p_parameters Empty parameter record for this component type.
         /// @throws c10::Error If the record does not match this model's Parameters type.
         void set_parameters(const ComponentParameters &p_parameters) override;
 
-        /// Accesses the existing T3 face group runtime for updates on the requested device.
+        /// Accesses the existing Q8 face group runtime for updates on the requested device.
         ///
         /// @param[in] p_device Prepared calculation device.
         /// @return Mutable runtime borrowed until the device slot is cleared or replaced.
         /// @throws std::out_of_range If this device has no prepared runtime.
         Runtime &get_runtime(torch::Device p_device = torch::kCPU) override;
 
-        /// Reads the prepared T3 face group for the requested device without rebuilding it.
+        /// Reads the prepared Q8 face group for the requested device without rebuilding it.
         ///
         /// @param[in] p_device Prepared calculation device.
         /// @return Read-only runtime borrowed until the device slot is cleared or replaced.
         /// @throws std::out_of_range If this device has no prepared runtime.
         const Runtime &get_runtime(torch::Device p_device = torch::kCPU) const override;
 
-        /// Keeps this device's T3 face group runtime alive across later rebuilds.
+        /// Keeps this device's Q8 face group runtime alive across later rebuilds.
         ///
         /// @param[in] p_device Prepared calculation device.
         /// @return Shared snapshot retained across subsequent builds.
         /// @throws std::out_of_range If this device has no prepared runtime.
-        std::shared_ptr<const SurfaceRuntime> get_shared_runtime(torch::Device p_device = torch::kCPU) const override;
+        std::shared_ptr<const BaseSurfaceRuntime> get_shared_runtime(torch::Device p_device = torch::kCPU) const override;
 
         /// Releases the prepared snapshots of this model.
         void clear_runtimes() override { this->m_runtimes.clear(); }
@@ -109,14 +109,14 @@ namespace torchfea
         const SurfaceQuadrature &quadrature() const override;
 
     private:
-        std::shared_ptr<const T3Definition> m_definiition; ///< Retained topology.
-        T3Parameters m_parameters; ///< Independent working inputs.
-        std::unordered_map<torch::Device, std::shared_ptr<T3Runtime>> m_runtimes; ///< Snapshots by device.
+        std::shared_ptr<const Q8Definition> m_definiition; ///< Retained topology.
+        Q8Parameters m_parameters; ///< Independent working inputs.
+        std::unordered_map<torch::Device, std::shared_ptr<Q8Runtime>> m_runtimes; ///< Snapshots by device.
 
-        /// Retains the T3 face group definition and initializes its working inputs.
+        /// Retains the Q8 face group definition and initializes its working inputs.
         ///
         /// @param[in] p_definition Topology and initial inputs retained by this model.
-        explicit T3(std::shared_ptr<const T3Definition> p_definition)
+        explicit Q8(std::shared_ptr<const Q8Definition> p_definition)
             : m_definiition(std::move(p_definition)),
               m_parameters(this->m_definiition->m_parameters.detached()) {}
 
@@ -124,7 +124,7 @@ namespace torchfea
         ///
         /// @param[in] p_nodes Complete part coordinates on the calculation device.
         /// @return Shared face runtime awaiting integration.
-        std::shared_ptr<SurfaceRuntime> create_runtime(const torch::Tensor &p_nodes) override
+        std::shared_ptr<BaseSurfaceRuntime> create_runtime(const torch::Tensor &p_nodes) override
         {
             const auto runtime = std::shared_ptr<Runtime>(
                 new Runtime(this->get_definition(), p_nodes, this->quadrature()));
@@ -132,6 +132,6 @@ namespace torchfea
             return runtime;
         }
 
-        friend struct T3Definition;
+        friend struct Q8Definition;
     };
 }  // namespace torchfea

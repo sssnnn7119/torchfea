@@ -43,6 +43,9 @@ typedef struct torchfea_handle_work_condition torchfea_handle_work_condition;
 typedef struct torchfea_handle_load_parameters torchfea_handle_load_parameters;
 typedef struct torchfea_handle_static_result torchfea_handle_static_result;
 typedef struct torchfea_handle_assembly torchfea_handle_assembly;
+typedef struct torchfea_handle_surface_definition torchfea_handle_surface_definition;
+typedef struct torchfea_handle_surface torchfea_handle_surface;
+typedef struct torchfea_handle_surface_runtime torchfea_handle_surface_runtime;
 typedef struct torchfea_handle_part torchfea_handle_part;
 typedef struct torchfea_handle_assembly_runtime torchfea_handle_assembly_runtime;
 typedef struct torchfea_handle_static_sensitivity_analyzer torchfea_handle_static_sensitivity_analyzer;
@@ -501,16 +504,12 @@ TORCHFEA_API void torchfea_destroy_MaterialDefinition(
 
 /// Defines a C3D4 block with copied connectivity and a shared material.
 ///
-/// @param[in] p_labels Part-local element labels. Copied on input, NULL only for an empty list.
-/// @param[in] p_count Number of entries.
 /// @param[in] p_connectivity Required row-major zero-based node indices [count,4].
 /// @param[in] p_size Number of indices, count times 4.
-/// @param[in] p_material Required live material definition handle.
+/// @param[in] p_material Initial material or NULL to assign materials later.
 /// @param[out] p_out_element Required slot. Owned handle on success, NULL on failure.
 /// @return TORCHFEA_OK on success, otherwise an error status.
 TORCHFEA_API torchfea_status torchfea_create_C3D4Definition(
-    const int64_t *p_labels,
-    size_t p_count,
     const int64_t *p_connectivity,
     size_t p_size,
     const torchfea_handle_material_definition *p_material,
@@ -518,16 +517,12 @@ TORCHFEA_API torchfea_status torchfea_create_C3D4Definition(
 
 /// Defines a C3D6 block with copied connectivity and a shared material.
 ///
-/// @param[in] p_labels Part-local element labels. Copied on input, NULL only for an empty list.
-/// @param[in] p_count Number of entries.
 /// @param[in] p_connectivity Required row-major zero-based node indices [count,6].
 /// @param[in] p_size Number of indices, count times 6.
-/// @param[in] p_material Required live material definition handle.
+/// @param[in] p_material Initial material or NULL to assign materials later.
 /// @param[out] p_out_element Required slot. Owned handle on success, NULL on failure.
 /// @return TORCHFEA_OK on success, otherwise an error status.
 TORCHFEA_API torchfea_status torchfea_create_C3D6Definition(
-    const int64_t *p_labels,
-    size_t p_count,
     const int64_t *p_connectivity,
     size_t p_size,
     const torchfea_handle_material_definition *p_material,
@@ -535,16 +530,12 @@ TORCHFEA_API torchfea_status torchfea_create_C3D6Definition(
 
 /// Defines a C3D8 block with copied connectivity and a shared material.
 ///
-/// @param[in] p_labels Part-local element labels. Copied on input, NULL only for an empty list.
-/// @param[in] p_count Number of entries.
 /// @param[in] p_connectivity Required row-major zero-based node indices [count,8].
 /// @param[in] p_size Number of indices, count times 8.
-/// @param[in] p_material Required live material definition handle.
+/// @param[in] p_material Initial material or NULL to assign materials later.
 /// @param[out] p_out_element Required slot. Owned handle on success, NULL on failure.
 /// @return TORCHFEA_OK on success, otherwise an error status.
 TORCHFEA_API torchfea_status torchfea_create_C3D8Definition(
-    const int64_t *p_labels,
-    size_t p_count,
     const int64_t *p_connectivity,
     size_t p_size,
     const torchfea_handle_material_definition *p_material,
@@ -552,16 +543,12 @@ TORCHFEA_API torchfea_status torchfea_create_C3D8Definition(
 
 /// Defines a C3D10 block with copied connectivity and a shared material.
 ///
-/// @param[in] p_labels Part-local element labels. Copied on input, NULL only for an empty list.
-/// @param[in] p_count Number of entries.
 /// @param[in] p_connectivity Required row-major zero-based node indices [count,10].
 /// @param[in] p_size Number of indices, count times 10.
-/// @param[in] p_material Required live material definition handle.
+/// @param[in] p_material Initial material or NULL to assign materials later.
 /// @param[out] p_out_element Required slot. Owned handle on success, NULL on failure.
 /// @return TORCHFEA_OK on success, otherwise an error status.
 TORCHFEA_API torchfea_status torchfea_create_C3D10Definition(
-    const int64_t *p_labels,
-    size_t p_count,
     const int64_t *p_connectivity,
     size_t p_size,
     const torchfea_handle_material_definition *p_material,
@@ -569,16 +556,12 @@ TORCHFEA_API torchfea_status torchfea_create_C3D10Definition(
 
 /// Defines a C3D15 block with copied connectivity and a shared material.
 ///
-/// @param[in] p_labels Part-local element labels. Copied on input, NULL only for an empty list.
-/// @param[in] p_count Number of entries.
 /// @param[in] p_connectivity Required row-major zero-based node indices [count,15].
 /// @param[in] p_size Number of indices, count times 15.
-/// @param[in] p_material Required live material definition handle.
+/// @param[in] p_material Initial material or NULL to assign materials later.
 /// @param[out] p_out_element Required slot. Owned handle on success, NULL on failure.
 /// @return TORCHFEA_OK on success, otherwise an error status.
 TORCHFEA_API torchfea_status torchfea_create_C3D15Definition(
-    const int64_t *p_labels,
-    size_t p_count,
     const int64_t *p_connectivity,
     size_t p_size,
     const torchfea_handle_material_definition *p_material,
@@ -586,29 +569,16 @@ TORCHFEA_API torchfea_status torchfea_create_C3D15Definition(
 
 /// Defines a C3D20 block with copied connectivity and a shared material.
 ///
-/// @param[in] p_labels Part-local element labels. Copied on input, NULL only for an empty list.
-/// @param[in] p_count Number of entries.
 /// @param[in] p_connectivity Required row-major zero-based node indices [count,20].
 /// @param[in] p_size Number of indices, count times 20.
-/// @param[in] p_material Required live material definition handle.
+/// @param[in] p_material Initial material or NULL to assign materials later.
 /// @param[out] p_out_element Required slot. Owned handle on success, NULL on failure.
 /// @return TORCHFEA_OK on success, otherwise an error status.
 TORCHFEA_API torchfea_status torchfea_create_C3D20Definition(
-    const int64_t *p_labels,
-    size_t p_count,
     const int64_t *p_connectivity,
     size_t p_size,
     const torchfea_handle_material_definition *p_material,
     torchfea_handle_element_definition **p_out_element);
-
-/// Copies the int64 element labels in connectivity order.
-///
-/// @param[in] p_element Required live element definition handle.
-/// @param[out] p_out_tensor Required slot. Owned handle on success, NULL on failure.
-/// @return TORCHFEA_OK on success, otherwise an error status.
-TORCHFEA_API torchfea_status torchfea_function_ElementDefinition_get_labels(
-    const torchfea_handle_element_definition *p_element,
-    torchfea_handle_tensor **p_out_tensor);
 
 /// Copies zero-based int64 connectivity [element,node].
 ///
@@ -622,10 +592,12 @@ TORCHFEA_API torchfea_status torchfea_function_ElementDefinition_get_connectivit
 /// Retains the assigned material independently of the element.
 ///
 /// @param[in] p_element Required live element definition handle.
+/// @param[in] p_name Material name.
 /// @param[out] p_out_material Required slot. Owned handle on success, NULL on failure.
 /// @return TORCHFEA_OK on success, otherwise an error status.
 TORCHFEA_API torchfea_status torchfea_function_ElementDefinition_get_material(
     const torchfea_handle_element_definition *p_element,
+    const char *p_name,
     torchfea_handle_material_definition **p_out_material);
 
 /// Reports the concrete built-in element class for an imported or constructed definition.
@@ -727,45 +699,6 @@ TORCHFEA_API torchfea_status torchfea_function_PartDefinition_get_node_set(
     const char *p_name,
     torchfea_handle_tensor **p_out_tensor);
 
-/// Adds or replaces a named element set.
-///
-/// @param[in,out] p_part Editable part definition.
-/// @param[in] p_name Nonempty UTF-8 name.
-/// @param[in] p_members Element labels. Copied on input, NULL only for an empty list.
-/// @param[in] p_count Number of entries.
-/// @return TORCHFEA_OK on success, otherwise an error status.
-TORCHFEA_API torchfea_status torchfea_function_PartDefinition_set_element_set(
-    torchfea_handle_part_definition *p_part,
-    const char *p_name,
-    const int64_t *p_members,
-    size_t p_count);
-
-/// Reads the named element set as int64 entries.
-///
-/// @param[in] p_part Required live part definition handle.
-/// @param[in] p_name Nonempty UTF-8 name.
-/// @param[out] p_out_tensor Required slot. Owned handle on success, NULL on failure.
-/// @return TORCHFEA_OK on success, otherwise an error status.
-TORCHFEA_API torchfea_status torchfea_function_PartDefinition_get_element_set(
-    const torchfea_handle_part_definition *p_part,
-    const char *p_name,
-    torchfea_handle_tensor **p_out_tensor);
-
-/// Appends one group of element faces to a named surface.
-///
-/// @param[in,out] p_part Editable part definition.
-/// @param[in] p_name Nonempty UTF-8 name.
-/// @param[in] p_labels Element labels. Copied on input, NULL only for an empty list.
-/// @param[in] p_count Number of entries.
-/// @param[in] p_face Zero-based Abaqus face number, S1 is zero.
-/// @return TORCHFEA_OK on success, otherwise an error status.
-TORCHFEA_API torchfea_status torchfea_function_PartDefinition_add_surface(
-    torchfea_handle_part_definition *p_part,
-    const char *p_name,
-    const int64_t *p_labels,
-    size_t p_count,
-    int64_t p_face);
-
 /// Counts registered element entries.
 ///
 /// @param[in] p_part Required live part definition handle.
@@ -806,26 +739,6 @@ TORCHFEA_API torchfea_status torchfea_function_PartDefinition_get_node_set_name(
     size_t p_index,
     const char **p_out_name);
 
-/// Counts registered element set entries.
-///
-/// @param[in] p_part Required live part definition handle.
-/// @param[out] p_out_count Required slot. Entry count, zero on failure.
-/// @return TORCHFEA_OK on success, otherwise an error status.
-TORCHFEA_API torchfea_status torchfea_function_PartDefinition_get_element_set_count(
-    const torchfea_handle_part_definition *p_part,
-    size_t *p_out_count);
-
-/// Reads a registered element set name.
-///
-/// @param[in] p_part Required live part definition handle.
-/// @param[in] p_index Zero-based index in map order.
-/// @param[out] p_out_name Required slot. Borrowed until mutation or destruction of the definition, NULL on failure.
-/// @return TORCHFEA_OK on success, otherwise an error status.
-TORCHFEA_API torchfea_status torchfea_function_PartDefinition_get_element_set_name(
-    const torchfea_handle_part_definition *p_part,
-    size_t p_index,
-    const char **p_out_name);
-
 /// Counts registered surface entries.
 ///
 /// @param[in] p_part Required live part definition handle.
@@ -857,42 +770,219 @@ TORCHFEA_API torchfea_status torchfea_function_PartDefinition_get_element(
     const char *p_name,
     torchfea_handle_element_definition **p_out_element);
 
-/// Counts element-label groups in a surface.
-///
-/// @param[in] p_part Required live part definition handle.
+/// Assigns a law before sharing the block with a part.
+/// @param[in] p_element Live element definition handle.
+/// @param[in] p_material Live material definition handle.
 /// @param[in] p_name Nonempty UTF-8 name.
-/// @param[out] p_out_count Required slot. Group count, zero on failure.
+/// @param[in] p_restricted Nonzero for an explicit region, zero for all rows.
+/// @param[in] p_rows Zero-based local element rows.
+/// @param[in] p_count Number of rows.
 /// @return TORCHFEA_OK on success, otherwise an error status.
-TORCHFEA_API torchfea_status torchfea_function_PartDefinition_get_surface_group_count(
-    const torchfea_handle_part_definition *p_part,
+TORCHFEA_API torchfea_status torchfea_function_ElementDefinition_add_material(
+    torchfea_handle_element_definition *p_element,
+    const torchfea_handle_material_definition *p_material,
     const char *p_name,
+    int32_t p_restricted,
+    const int64_t *p_rows,
+    size_t p_count);
+
+/// Counts all material assignments.
+/// @param[in] p_element Live element definition handle.
+/// @param[out] p_out_count Number of entries.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_ElementDefinition_get_material_count(
+    const torchfea_handle_element_definition *p_element,
     size_t *p_out_count);
 
-/// Reads the int64 element labels of one surface group.
-///
-/// @param[in] p_part Required live part definition handle.
-/// @param[in] p_name Nonempty UTF-8 name.
-/// @param[in] p_index Zero-based group index in insertion order.
-/// @param[out] p_out_tensor Required slot. Owned handle on success, NULL on failure.
+/// Reads a material name.
+/// @param[in] p_element Live element definition handle.
+/// @param[in] p_index Zero-based entry index.
+/// @param[out] p_out_name Name borrowed until mutation or destruction.
 /// @return TORCHFEA_OK on success, otherwise an error status.
-TORCHFEA_API torchfea_status torchfea_function_PartDefinition_get_surface_labels(
-    const torchfea_handle_part_definition *p_part,
+TORCHFEA_API torchfea_status torchfea_function_ElementDefinition_get_material_name(
+    const torchfea_handle_element_definition *p_element,
+    size_t p_index,
+    const char **p_out_name);
+
+/// Reads a region, returning NULL for a whole-block material.
+/// @param[in] p_element Live element definition handle.
+/// @param[in] p_name Nonempty UTF-8 name.
+/// @param[out] p_out_tensor Owned tensor on success.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_ElementDefinition_get_material_indices(
+    const torchfea_handle_element_definition *p_element,
     const char *p_name,
+    torchfea_handle_tensor **p_out_tensor);
+
+/// Creates an empty face selection.
+/// @param[out] p_out_surface Owned surface definition.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_create_SurfaceDefinition(
+    torchfea_handle_surface_definition **p_out_surface);
+
+/// Appends a group of local faces.
+/// @param[in] p_surface Live surface definition handle.
+/// @param[in] p_block Name of the element block.
+/// @param[in] p_rows Zero-based local element rows.
+/// @param[in] p_count Number of rows.
+/// @param[in] p_face Zero-based local face number.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_SurfaceDefinition_add_group(
+    torchfea_handle_surface_definition *p_surface,
+    const char *p_block,
+    const int64_t *p_rows,
+    size_t p_count,
+    int64_t p_face);
+
+/// Counts face groups.
+/// @param[in] p_surface Live surface definition handle.
+/// @param[out] p_out_count Number of entries.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_SurfaceDefinition_get_group_count(
+    const torchfea_handle_surface_definition *p_surface,
+    size_t *p_out_count);
+
+/// Reads the selected block name.
+/// @param[in] p_surface Live surface definition handle.
+/// @param[in] p_index Zero-based entry index.
+/// @param[out] p_out_name Name borrowed until mutation or destruction.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_SurfaceDefinition_get_element_name(
+    const torchfea_handle_surface_definition *p_surface,
+    size_t p_index,
+    const char **p_out_name);
+
+/// Reads the selected local rows.
+/// @param[in] p_surface Live surface definition handle.
+/// @param[in] p_index Zero-based entry index.
+/// @param[out] p_out_tensor Owned tensor on success.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_SurfaceDefinition_get_indices(
+    const torchfea_handle_surface_definition *p_surface,
     size_t p_index,
     torchfea_handle_tensor **p_out_tensor);
 
-/// Reads the zero-based face index of one surface group.
-///
-/// @param[in] p_part Required live part definition handle.
-/// @param[in] p_name Nonempty UTF-8 name.
-/// @param[in] p_index Zero-based group index in insertion order.
-/// @param[out] p_out_face Required slot. Zero-based face index, zero on failure.
+/// Reads the local face number.
+/// @param[in] p_surface Live surface definition handle.
+/// @param[in] p_index Zero-based entry index.
+/// @param[out] p_out_face Zero-based face.
 /// @return TORCHFEA_OK on success, otherwise an error status.
-TORCHFEA_API torchfea_status torchfea_function_PartDefinition_get_surface_face(
-    const torchfea_handle_part_definition *p_part,
-    const char *p_name,
+TORCHFEA_API torchfea_status torchfea_function_SurfaceDefinition_get_face(
+    const torchfea_handle_surface_definition *p_surface,
     size_t p_index,
     int64_t *p_out_face);
+
+/// Stores an independent surface selection.
+/// @param[in] p_part Live part definition handle.
+/// @param[in] p_name Nonempty UTF-8 name.
+/// @param[in] p_surface Live surface definition handle.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_PartDefinition_set_surface(
+    torchfea_handle_part_definition *p_part,
+    const char *p_name,
+    const torchfea_handle_surface_definition *p_surface);
+
+/// Copies a named surface selection.
+/// @param[in] p_part Live part definition handle.
+/// @param[in] p_name Nonempty UTF-8 name.
+/// @param[out] p_out_surface Owned surface definition.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_PartDefinition_get_surface(
+    const torchfea_handle_part_definition *p_part,
+    const char *p_name,
+    torchfea_handle_surface_definition **p_out_surface);
+
+/// Borrows the named surface from a working part.
+/// @param[in] p_part Live part handle.
+/// @param[in] p_name Nonempty UTF-8 name.
+/// @param[out] p_out_view Borrowed surface.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_Part_get_surface(
+    torchfea_handle_part *p_part,
+    const char *p_name,
+    torchfea_handle_surface **p_out_view);
+
+/// Borrows the named surface snapshot.
+/// @param[in] p_runtime Live part runtime handle.
+/// @param[in] p_name Nonempty UTF-8 name.
+/// @param[out] p_out_view Borrowed surface snapshot.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_PartRuntime_get_surface(
+    const torchfea_handle_part_runtime *p_runtime,
+    const char *p_name,
+    const torchfea_handle_surface_runtime **p_out_view);
+
+/// Counts interpolation families on the device.
+/// @param[in] p_runtime Live surface runtime handle.
+/// @param[out] p_out_count Number of entries.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_SurfaceRuntime_get_group_count(
+    const torchfea_handle_surface_runtime *p_runtime,
+    size_t *p_out_count);
+
+/// Copies the connectivity of one interpolation family.
+/// @param[in] p_runtime Live surface runtime handle.
+/// @param[in] p_index Zero-based entry index.
+/// @param[out] p_out_tensor Owned tensor on success.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_SurfaceRuntime_get_connectivity(
+    const torchfea_handle_surface_runtime *p_runtime,
+    size_t p_index,
+    torchfea_handle_tensor **p_out_tensor);
+
+/// Copies the normals of one interpolation family.
+/// @param[in] p_runtime Live surface runtime handle.
+/// @param[in] p_index Zero-based entry index.
+/// @param[out] p_out_tensor Owned tensor on success.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_SurfaceRuntime_get_normals(
+    const torchfea_handle_surface_runtime *p_runtime,
+    size_t p_index,
+    torchfea_handle_tensor **p_out_tensor);
+
+/// Copies the points of one interpolation family.
+/// @param[in] p_runtime Live surface runtime handle.
+/// @param[in] p_index Zero-based entry index.
+/// @param[out] p_out_tensor Owned tensor on success.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_SurfaceRuntime_get_points(
+    const torchfea_handle_surface_runtime *p_runtime,
+    size_t p_index,
+    torchfea_handle_tensor **p_out_tensor);
+
+/// Copies the weights of one interpolation family.
+/// @param[in] p_runtime Live surface runtime handle.
+/// @param[in] p_index Zero-based entry index.
+/// @param[out] p_out_tensor Owned tensor on success.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_SurfaceRuntime_get_weights(
+    const torchfea_handle_surface_runtime *p_runtime,
+    size_t p_index,
+    torchfea_handle_tensor **p_out_tensor);
+
+/// Copies the jacobian of one interpolation family.
+/// @param[in] p_runtime Live surface runtime handle.
+/// @param[in] p_index Zero-based entry index.
+/// @param[out] p_out_tensor Owned tensor on success.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_SurfaceRuntime_get_jacobian(
+    const torchfea_handle_surface_runtime *p_runtime,
+    size_t p_index,
+    torchfea_handle_tensor **p_out_tensor);
+
+/// Copies the det jacobian of one interpolation family.
+/// @param[in] p_runtime Live surface runtime handle.
+/// @param[in] p_index Zero-based entry index.
+/// @param[out] p_out_tensor Owned tensor on success.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_SurfaceRuntime_get_det_jacobian(
+    const torchfea_handle_surface_runtime *p_runtime,
+    size_t p_index,
+    torchfea_handle_tensor **p_out_tensor);
+
+/// Releases a surface definition.
+/// @param[in] p_handle Owned surface handle or NULL.
+TORCHFEA_API void torchfea_destroy_SurfaceDefinition(torchfea_handle_surface_definition *p_handle);
 
 /// Releases an owned PartDefinition handle.
 ///
@@ -2601,10 +2691,12 @@ TORCHFEA_API torchfea_status torchfea_function_ReferencePoint_get_node(
 /// Accesses the material of the active solid block.
 ///
 /// @param[in,out] p_element Required live element 3d handle.
+/// @param[in] p_name Material name.
 /// @param[out] p_out_view Required slot. Borrowed until the owner is rebuilt or destroyed, NULL on failure.
 /// @return TORCHFEA_OK on success, otherwise an error status.
 TORCHFEA_API torchfea_status torchfea_function_Element3D_get_material(
     torchfea_handle_element_3d *p_element,
+    const char *p_name,
     torchfea_handle_materials_base **p_out_view);
 
 /// Sets graph-connected parameters on the matching material.
@@ -2997,10 +3089,12 @@ TORCHFEA_API torchfea_status torchfea_function_PartRuntime_get_element(
 /// Reads the prepared material.
 ///
 /// @param[in] p_runtime Borrowed runtime.
+/// @param[in] p_name Material name.
 /// @param[out] p_out_value Borrowed until runtime destruction, NULL on failure.
 /// @return TORCHFEA_OK on success, otherwise an error status.
 TORCHFEA_API torchfea_status torchfea_function_Element3DRuntime_get_material(
     const torchfea_handle_element_runtime *p_runtime,
+    const char *p_name,
     const torchfea_handle_material_runtime **p_out_value);
 
 /// Reads prepared jacobian.

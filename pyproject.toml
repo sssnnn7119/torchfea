@@ -11,6 +11,7 @@ requires-python = ">=3.12"
 dependencies = [
     "torch==2.9.1",
     "mkl>=2025.0; (sys_platform == 'win32' and platform_machine == 'AMD64') or (sys_platform == 'linux' and platform_machine == 'x86_64')",
+    "numpy>=2.0.0",
 ]
 
 [tool.setuptools.packages.find]

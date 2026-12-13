@@ -14,6 +14,7 @@
 #include "serialization/load.h"
 
 #include <algorithm>
+#include <set>
 #include <typeindex>
 #include <utility>
 
@@ -26,18 +27,16 @@ namespace torchfea::archive
         {
             std::string_view m_name;
             std::type_index m_type;
-            std::shared_ptr<const ElementDefinition> (*m_create)(
-                std::vector<int64_t>, std::vector<std::vector<int64_t>>, std::shared_ptr<const MaterialDefinition>);
+            std::shared_ptr<ElementDefinition> (*m_create)(std::vector<std::vector<int64_t>>);
         };
 
         template <class T>
         SolidType solid_type(const std::string_view p_name)
         {
             return {p_name, typeid(T),
-                    [](std::vector<int64_t> p_labels, std::vector<std::vector<int64_t>> p_elems,
-                       std::shared_ptr<const MaterialDefinition> p_material) -> std::shared_ptr<const ElementDefinition>
+                    [](std::vector<std::vector<int64_t>> p_elems) -> std::shared_ptr<ElementDefinition>
                     {
-                        return std::make_shared<T>(std::move(p_labels), std::move(p_elems), std::move(p_material));
+                        return std::make_shared<T>(std::move(p_elems));
                     }};
         }
 
@@ -66,6 +65,18 @@ namespace torchfea::archive
             }
         }
 
+        /// Reads complete children through the owning definition's named setter.
+        void read_children(Reader &p_in, auto &p_parent, const auto p_set, const auto &p_read)
+        {
+            std::set<std::string> names;
+            for (auto n = p_in.count(); n; --n)
+            {
+                const auto name = p_in.text();
+                TORCH_CHECK(names.insert(name).second, "Duplicate archive key: ", name);
+                (p_parent.*p_set)(p_read(), name);
+            }
+        }
+
         void write_element(Writer &p_out, const ElementDefinition &p_element)
         {
             const auto type = std::find_if(std::begin(solids), std::end(solids), [&](const SolidType &p_type)
@@ -74,28 +85,35 @@ namespace torchfea::archive
             });
             TORCH_CHECK(type != std::end(solids), "Unsupported element definition.");
             p_out.text(type->m_name);
-            p_out.indices(p_element.m_element_labels);
             p_out.integer(p_element.m_elems.size());
             for (const auto &row : p_element.m_elems)
             {
                 p_out.indices(row);
             }
-            const auto *material = p_element.m_material_def.get();
-            if (const auto *elastic = dynamic_cast<const LinearElasticDefinition *>(material))
+            write_named(p_out, p_element.get_materials(), [&](const MaterialDefinition &p_material)
             {
-                p_out.text("LinearElastic");
-                p_out.tensor(elastic->m_parameters.m_E);
-                p_out.tensor(elastic->m_parameters.m_nu);
-            }
-            else if (const auto *neo = dynamic_cast<const NeoHookeanDefinition *>(material))
+                if (const auto *elastic = dynamic_cast<const LinearElasticDefinition *>(&p_material))
+                {
+                    p_out.text("LinearElastic");
+                    p_out.tensor(elastic->m_parameters.m_E);
+                    p_out.tensor(elastic->m_parameters.m_nu);
+                }
+                else if (const auto *neo = dynamic_cast<const NeoHookeanDefinition *>(&p_material))
+                {
+                    p_out.text("NeoHookean");
+                    p_out.tensor(neo->m_parameters.m_mu);
+                    p_out.tensor(neo->m_parameters.m_kappa);
+                }
+                else
+                {
+                    TORCH_CHECK(false, "Missing or unsupported material definition.");
+                }
+            });
+            p_out.integer(p_element.get_material_element_indices().size());
+            for (const auto &[name, rows] : p_element.get_material_element_indices())
             {
-                p_out.text("NeoHookean");
-                p_out.tensor(neo->m_parameters.m_mu);
-                p_out.tensor(neo->m_parameters.m_kappa);
-            }
-            else
-            {
-                TORCH_CHECK(false, "Missing or unsupported material definition.");
+                p_out.text(name);
+                p_out.indices(rows);
             }
         }
 
@@ -107,9 +125,7 @@ namespace torchfea::archive
                 return p_type.m_name == name;
             });
             TORCH_CHECK(type != std::end(solids), "Unknown element definition: ", name);
-            auto labels = p_in.indices();
             const auto count = p_in.count();
-            TORCH_CHECK(count == labels.size(), "Element labels and connectivity have different sizes.");
             std::vector<std::vector<int64_t>> elems;
             elems.reserve(count);
             for (size_t i = 0; i < count; ++i)
@@ -117,53 +133,71 @@ namespace torchfea::archive
                 elems.push_back(p_in.indices());
             }
 
-            const auto tag = p_in.text();
-            std::shared_ptr<const MaterialDefinition> material;
-            if (tag == "LinearElastic")
+            auto block = type->m_create(std::move(elems));
+            std::map<std::string, std::shared_ptr<const MaterialDefinition>> materials;
+            std::map<std::string, std::vector<int64_t>> regions;
+            read_named(p_in, materials, [&]
             {
-                material = std::make_shared<LinearElasticDefinition>(
-                    LinearElasticParameters{p_in.tensor(), p_in.tensor()});
-            }
-            else if (tag == "NeoHookean")
+                const auto tag = p_in.text();
+                std::shared_ptr<const MaterialDefinition> material;
+                if (tag == "LinearElastic")
+                {
+                    material = std::make_shared<LinearElasticDefinition>(
+                        LinearElasticParameters{p_in.tensor(), p_in.tensor()});
+                }
+                else if (tag == "NeoHookean")
+                {
+                    material = std::make_shared<NeoHookeanDefinition>(
+                        NeoHookeanParameters{p_in.tensor(), p_in.tensor()});
+                }
+                else
+                {
+                    TORCH_CHECK(false, "Unknown material definition: ", tag);
+                }
+                return material;
+            });
+            read_named(p_in, regions, [&] { return p_in.indices(); });
+            for (auto &[key, material] : materials)
             {
-                material = std::make_shared<NeoHookeanDefinition>(
-                    NeoHookeanParameters{p_in.tensor(), p_in.tensor()});
+                TORCH_CHECK(!key.empty(), "Empty material name in archive.");
+                auto region = regions.extract(key);
+                if (region.empty())
+                {
+                    block->add_material(std::move(material), key);
+                }
+                else
+                {
+                    block->add_material(std::move(material), key, std::move(region.mapped()));
+                }
             }
-            else
-            {
-                TORCH_CHECK(false, "Unknown material definition: ", tag);
-            }
-            return type->m_create(std::move(labels), std::move(elems), std::move(material));
+            TORCH_CHECK(regions.empty(), "Unknown material in archived selection.");
+            return block;
         }
 
         void write_part(Writer &p_out, const PartDefinition &p_part)
         {
             p_out.tensor(p_part.m_parameters.m_nodes);
             p_out.integer(p_part.m_order);
-            write_named(p_out, p_part.m_elements_def, [&](const ElementDefinition &p_element)
+            write_named(p_out, p_part.get_elements(), [&](const ElementDefinition &p_element)
             {
                 write_element(p_out, p_element);
             });
-            for (const auto *sets : {&p_part.m_node_sets, &p_part.m_element_sets})
-            {
-                p_out.integer(sets->size());
-                for (const auto &[name, members] : *sets)
-                {
-                    p_out.text(name);
-                    p_out.indices(members);
-                }
-            }
-            p_out.integer(p_part.m_surfaces.size());
-            for (const auto &[name, groups] : p_part.m_surfaces)
+            p_out.integer(p_part.get_node_sets().size());
+            for (const auto &[name, members] : p_part.get_node_sets())
             {
                 p_out.text(name);
-                p_out.integer(groups.size());
-                for (const auto &[labels, face] : groups)
+                p_out.indices(members);
+            }
+            write_named(p_out, p_part.get_surfaces(), [&](const SurfaceDefinition &p_surface)
+            {
+                p_out.integer(p_surface.m_groups.size());
+                for (const auto &[block, rows, face] : p_surface.m_groups)
                 {
-                    p_out.indices(labels);
+                    p_out.text(block);
+                    p_out.indices(rows);
                     p_out.integer(face);
                 }
-            }
+            });
         }
 
         std::shared_ptr<PartDefinition> read_part(Reader &p_in)
@@ -172,18 +206,16 @@ namespace torchfea::archive
             const auto order = p_in.integer();
             TORCH_CHECK(order >= 0 && order <= UINT8_MAX, "Invalid part order.");
             auto part = std::make_shared<PartDefinition>(PartParameters(nodes), static_cast<uint8_t>(order));
-            read_named(p_in, part->m_elements_def, [&] { return read_element(p_in); });
-            read_named(p_in, part->m_node_sets, [&] { return p_in.indices(); });
-            read_named(p_in, part->m_element_sets, [&] { return p_in.indices(); });
-            read_named(p_in, part->m_surfaces, [&]
+            read_children(p_in, *part, &PartDefinition::set_element, [&] { return read_element(p_in); });
+            read_children(p_in, *part, &PartDefinition::set_node_set, [&] { return p_in.indices(); });
+            read_children(p_in, *part, &PartDefinition::set_surface, [&]
             {
-                std::vector<std::pair<std::vector<int64_t>, int64_t>> groups;
+                auto surface = std::make_shared<SurfaceDefinition>();
                 for (auto n = p_in.count(); n; --n)
                 {
-                    auto labels = p_in.indices();
-                    groups.emplace_back(std::move(labels), p_in.integer());
+                    surface->m_groups.push_back({p_in.text(), p_in.indices(), p_in.integer()});
                 }
-                return groups;
+                return surface;
             });
             return part;
         }
@@ -192,25 +224,25 @@ namespace torchfea::archive
     std::string write_definition(const AssemblyDefinition &p_definition)
     {
         Writer out;
-        write_named(out, p_definition.m_parts_def, [&](const PartDefinition &p_part)
+        write_named(out, p_definition.get_parts(), [&](const PartDefinition &p_part)
         {
             write_part(out, p_part);
         });
-        write_named(out, p_definition.m_instances_def, [&](const InstanceDefinition &p_instance)
+        write_named(out, p_definition.get_instances(), [&](const InstanceDefinition &p_instance)
         {
             out.text(p_instance.m_part_name);
             out.tensor(p_instance.m_parameters.m_translation);
             out.tensor(p_instance.m_parameters.m_rotation);
         });
-        write_named(out, p_definition.m_reference_points_def, [&](const ReferencePointDefinition &p_point)
+        write_named(out, p_definition.get_reference_points(), [&](const ReferencePointDefinition &p_point)
         {
             out.tensor(p_point.m_parameters.m_node);
         });
-        write_named(out, p_definition.m_loads_def, [&](const LoadDefinition &p_load)
+        write_named(out, p_definition.get_loads(), [&](const LoadDefinition &p_load)
         {
             write_load(out, p_load);
         });
-        write_named(out, p_definition.m_constraints_def, [&](const ConstraintDefinition &p_constraint)
+        write_named(out, p_definition.get_constraints(), [&](const ConstraintDefinition &p_constraint)
         {
             const auto *couple = dynamic_cast<const CoupleDefinition *>(&p_constraint);
             TORCH_CHECK(couple, "Unsupported constraint definition.");
@@ -219,7 +251,7 @@ namespace torchfea::archive
             out.text(couple->m_node_set_name);
             out.text(couple->m_rp_name);
         });
-        write_named(out, p_definition.m_boundaries_def, [&](const BoundaryDefinition &p_boundary)
+        write_named(out, p_definition.get_boundaries(), [&](const BoundaryDefinition &p_boundary)
         {
             if (const auto *bc = dynamic_cast<const BoundaryConditionDefinition *>(&p_boundary))
             {
@@ -246,25 +278,25 @@ namespace torchfea::archive
     {
         Reader in(p_data);
         AssemblyDefinition definition;
-        read_named(in, definition.m_parts_def, [&] { return read_part(in); });
-        read_named(in, definition.m_instances_def, [&]
+        read_children(in, definition, &AssemblyDefinition::set_part, [&] { return read_part(in); });
+        read_children(in, definition, &AssemblyDefinition::set_instance, [&]
         {
             const auto part = in.text();
             return std::make_shared<InstanceDefinition>(part, InstanceParameters{in.tensor(), in.tensor()});
         });
-        read_named(in, definition.m_reference_points_def, [&]
+        read_children(in, definition, &AssemblyDefinition::set_reference_point, [&]
         {
             return std::make_shared<ReferencePointDefinition>(ReferencePointParameters(in.tensor()));
         });
-        read_named(in, definition.m_loads_def, [&] { return read_load(in); });
-        read_named(in, definition.m_constraints_def, [&]
+        read_children(in, definition, &AssemblyDefinition::set_load, [&] { return read_load(in); });
+        read_children(in, definition, &AssemblyDefinition::set_constraint, [&]
         {
             TORCH_CHECK(in.text() == "Couple", "Unknown constraint definition.");
             const auto instance = in.text();
             const auto set = in.text();
             return std::make_shared<CoupleDefinition>(instance, set, in.text());
         });
-        read_named(in, definition.m_boundaries_def, [&]() -> std::shared_ptr<const BoundaryDefinition>
+        read_children(in, definition, &AssemblyDefinition::set_boundary, [&]() -> std::shared_ptr<const BoundaryDefinition>
         {
             const auto tag = in.text();
             const auto target = in.text();

@@ -1,9 +1,9 @@
-#include "part/elements/dimension3/surfaces/surfaces.h"
+#include "part/surface/surfaces.h"
 
-#include "part/elements/dimension3/surfaces/q4.h"
-#include "part/elements/dimension3/surfaces/q8.h"
-#include "part/elements/dimension3/surfaces/t3.h"
-#include "part/elements/dimension3/surfaces/t6.h"
+#include "part/surface/q4.h"
+#include "part/surface/q8.h"
+#include "part/surface/t3.h"
+#include "part/surface/t6.h"
 
 #include <algorithm>
 #include <array>
@@ -11,7 +11,7 @@
 
 namespace torchfea
 {
-    std::vector<std::shared_ptr<const SurfaceDefinition>>
+    std::vector<std::shared_ptr<const BaseSurfaceDefinition>>
     create_surface_definitions(std::vector<std::vector<int64_t>> p_faces)
     {
         static constexpr std::array<std::size_t, 4> node_counts{
@@ -24,7 +24,7 @@ namespace torchfea
             groups[family - node_counts.begin()].push_back(std::move(face));
         }
 
-        std::vector<std::shared_ptr<const SurfaceDefinition>> surfaces;
+        std::vector<std::shared_ptr<const BaseSurfaceDefinition>> surfaces;
         if (!groups[0].empty())
         {
             surfaces.push_back(std::make_shared<T3Definition>(std::move(groups[0])));

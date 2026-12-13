@@ -15,6 +15,7 @@ from .component import (
     Runtime,
     _add,
 )
+from .surface import Surface, SurfaceDefinition, SurfaceRuntime
 from .elements import Element3D, Element3DRuntime, ElementDefinition, _model
 
 
@@ -31,8 +32,7 @@ class PartDefinition(ComponentDefinition):
     order: int = 1
     elements: dict[str, ElementDefinition] = field(default_factory=dict)
     node_sets: dict[str, torch.Tensor] = field(default_factory=dict)
-    element_sets: dict[str, torch.Tensor] = field(default_factory=dict)
-    surfaces: dict[str, list[tuple[torch.Tensor, int]]] = field(default_factory=dict)
+    surfaces: dict[str, SurfaceDefinition] = field(default_factory=dict)
 
     def add_element(self, element: ElementDefinition, name: str | None = None) -> str:
         return _add(self.elements, element, name, ElementDefinition)
@@ -45,43 +45,27 @@ class PartDefinition(ComponentDefinition):
     ) -> None:
         self.node_sets[name] = indices(node_indices).clone()
 
-    def add_element_set(
-        self, name: str, element_labels: Sequence[int] | torch.Tensor
-    ) -> None:
-        self.element_sets[name] = indices(element_labels).clone()
+    def add_surface(self, surface: SurfaceDefinition, name: str | None = None) -> str:
+        return _add(self.surfaces, surface, name, SurfaceDefinition)
 
-    def add_surface(
-        self, name: str, element_labels: Sequence[int] | torch.Tensor, face: int
-    ) -> None:
-        """Append a group of faces. S1 is zero, S2 is one."""
-        self.surfaces.setdefault(name, []).append(
-            (indices(element_labels).clone(), face)
-        )
-
-    def add_surface_set(
-        self, name: str, elements: Sequence[tuple[Sequence[int] | torch.Tensor, int]]
-    ) -> None:
-        self.surfaces[name] = [
-            (indices(labels).clone(), face) for labels, face in elements
-        ]
+    def get_surface(self, name: str) -> SurfaceDefinition:
+        return self.surfaces[name]
 
     def _native(self):
         part = call("create_PartDefinition", self.parameters.nodes, self.order)
         for name, block in self.elements.items():
+            if not block.materials:
+                raise ValueError(
+                    f"Element block {name!r} has no material. Call add_material() before building."
+                )
             call("PartDefinition_set_element", part, name, block._native())
-        for kind, groups in [
-            ("node_set", self.node_sets),
-            ("element_set", self.element_sets),
-        ]:
-            for name, values in groups.items():
-                data = indices(values)
-                call("PartDefinition_set_" + kind, part, name, data, data.numel())
-        for name, groups in self.surfaces.items():
-            if not groups:
+        for name, values in self.node_sets.items():
+            data = indices(values)
+            call("PartDefinition_set_node_set", part, name, data, data.numel())
+        for name, surface in self.surfaces.items():
+            if not surface.groups:
                 raise ValueError(f"Surface {name!r} has no faces")
-            for labels, face in groups:
-                data = indices(labels)
-                call("PartDefinition_add_surface", part, name, data, data.numel(), face)
+            call("PartDefinition_set_surface", part, name, surface._native())
         return part
 
     @classmethod
@@ -91,28 +75,32 @@ class PartDefinition(ComponentDefinition):
             call("PartDefinition_get_order", handle),
         )
         for name in names(handle, "PartDefinition_get_element"):
-            part.elements[name] = ElementDefinition._read(
-                call("PartDefinition_get_element", handle, name)
+            part.add_element(
+                ElementDefinition._read(
+                    call("PartDefinition_get_element", handle, name)
+                ),
+                name,
             )
-        for kind, groups in [
-            ("node_set", part.node_sets),
-            ("element_set", part.element_sets),
-        ]:
-            for name in names(handle, "PartDefinition_get_" + kind):
-                groups[name] = call("PartDefinition_get_" + kind, handle, name)
+        for name in names(handle, "PartDefinition_get_node_set"):
+            part.node_sets[name] = call("PartDefinition_get_node_set", handle, name)
         for name in names(handle, "PartDefinition_get_surface"):
-            count = call("PartDefinition_get_surface_group_count", handle, name)
-            part.surfaces[name] = [
-                (
-                    call("PartDefinition_get_surface_labels", handle, name, i),
-                    call("PartDefinition_get_surface_face", handle, name, i),
-                )
-                for i in range(count)
-            ]
+            part.add_surface(
+                SurfaceDefinition._read(
+                    call("PartDefinition_get_surface", handle, name)
+                ),
+                name,
+            )
         return part
 
 
 class PartRuntime(Runtime):
+    def get_surface(self, name: str) -> SurfaceRuntime:
+        return SurfaceRuntime(
+            call("PartRuntime_get_surface", self._handle, name),
+            self._definition.surfaces[name],
+            self.device,
+        )
+
     def get_nodes(self) -> torch.Tensor:
         """Reference coordinates including any generated quadratic nodes."""
         return call("PartRuntime_get_nodes", self._handle)
@@ -155,3 +143,11 @@ class Part(Component):
         if self._definition.order > 1:
             block = ElementDefinition._read(call("Element3D_get_definition", handle))
         return _model(block, 1)(handle, block, self, name)
+
+    def get_surface(self, name: str) -> Surface:
+        return Surface(
+            call("Part_get_surface", self._handle, name),
+            self._definition.surfaces[name],
+            self,
+            name,
+        )

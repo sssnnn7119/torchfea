@@ -64,7 +64,7 @@ class MaterialsBase(Component):
         )
 
     def get_runtime(self, device: Device = "cpu") -> MaterialsBaseRuntime:
-        return self._parent.get_runtime(device).get_material()
+        return self._parent.get_runtime(device).get_material(self._name)
 
 
 @dataclass

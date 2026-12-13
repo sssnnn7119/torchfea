@@ -6,13 +6,13 @@
 
 本次重构仅调整架构本身，包括职责划分、接口、数据组织、对象所有权和生命周期。算法沿用重构前的旧实现，保持原有计算公式、求解策略和数值语义，并通过旧实现算例与数值对照验证等价性。算法优化或替换作为独立任务讨论和实施。具体范围见[新内核架构](ARCHITECTURE.md#重构范围)。
 
-每个具体本体在自己的头文件的 private 区依次声明三个成员。只读定义共享指针命名为 `m_definiition`，工作参数值命名为 `m_parameters`，按设备持有具体运行时共享指针的表命名为 `m_runtimes`。子定义沿用 `_def` 后缀，如 `m_elements_def`。运行态引用子快照时沿用 `_runtime` 后缀，如 `m_elements_runtime`。本体的子组件按领域名称命名，如 `m_elements` 和 `m_material`。
+每个具体本体在自己的头文件的 private 区依次声明三个成员。只读定义共享指针命名为 `m_definiition`，工作参数值命名为 `m_parameters`，按设备持有具体运行时共享指针的表命名为 `m_runtimes`。子定义沿用 `_def` 后缀，如 `m_elements_def`。运行态引用子快照时沿用 `_runtime` 后缀，如 `m_elements_runtime`。本体的子组件按领域名称命名，如 `m_elements` 和 `m_materials`。
 
 组件定义中，按名称引用实例、节点集、曲面、参考点时，分别使用 `m_instance_name`、`m_node_set_name`、`m_surface_name`、`m_rp_name`。多个同类目标在名称末尾编号，例如 `m_rp_name1` 和 `m_rp_name2`。已解析的对象直接用自己的 `get_rgc_slice()` 查询区间。Runtime 缓存的力和切线装配索引分别命名为 `m_force_indices` 和 `m_tangent_indices`。返回结果中的索引由所属记录区分，保留 `ForceContribution::m_indices` 和 `ForceAndTangent::m_indices`。
 
 父定义通过 `std::shared_ptr<const 子定义类型>` 持有子定义。实例用 Part 注册名表达跨分支引用。拓扑和集合使用 STL，初始数值放在具体的 Parameters 值成员中。载荷定义保存作用目标，载荷数值归工况管理。
 
-存储类型和布局的调整保留原有数据语义、选择标识、编号约定、节点顺序及积分规则。例如曲面继续用“单元标签集合 + Abaqus 局部面号”定义，面号在内核中沿用零起始约定，面节点连接关系由运行时按单元类型提取。
+存储类型和布局的调整保留原有数据语义、选择标识、编号约定、节点顺序及积分规则。曲面用单元块名称、块内零起始行号和 Abaqus 局部面号定义，面号在内核中沿用零起始约定，面节点连接关系由运行时按单元类型提取。
 
 每个具体组件在同一个头文件中声明四个具名类型。例如 C3D4 对应 `C3D4Definition`、`C3D4Parameters`、`C3D4Runtime` 和 `C3D4`。没有连续输入时，仍声明继承 `EmptyParameters` 的具体参数结构体。参数的复制和分离均返回该具体类型。可复用的计算放在公共 Runtime 基类，构建时创建具体 Runtime，并将同一个快照登记到本体和父节点。
 
@@ -90,7 +90,7 @@
 - 目录按组件归属组织，并在 `src/include/` 与 `src/kernel/` 中保持对应。`part/` 保存 Part、单元、面单元和材料，`assembly/` 保存 Assembly、AssemblyRuntime、实例、参考点和装配条件。实体单元放在 `part/elements/dimension3/`，面单元在其 `surfaces/` 子目录，本构材料在 `part/elements/materials/`。载荷、约束和边界条件分别使用 `assembly/loads/`、`assembly/constraints/` 和 `assembly/boundarys/`。同一类别的公开基类放在该目录的 `base.h`，每个具体类型使用独立的同名头文件和源文件。
 - Part 与 Assembly 共用的 `Component` 和 `EnergyProvider` 协议分别位于 `src/include/component.h`、`src/include/energy_provider.h`，对应的非内联实现放在 `src/kernel/`。
 - 单元公共基类保留维度无关的抽象协议。运动学、几何映射、积分、本构调用及其 Runtime 按单元维度归属；三维实体的共享计算放在 `Element3D` 和 `Element3DRuntime` 中。
-- 参考面单元沿用 `BaseSurface`、`T3`、`T6`、`Q4`、`Q8` 分层，由 PartRuntime 持有，载荷通过 `weak_ptr<const SurfaceRuntime>` 只读访问。通用参考几何和积分缓存归入 `SurfaceRuntime`，实例放置、全局索引偏移及接触求解状态按各自上下文维护。内部共享缓存的只读借用与外部 Tensor 查询的副本隔离分别遵循各自接口契约。
+- 参考面单元沿用 `BaseSurface`、`T3`、`T6`、`Q4`、`Q8` 分层，由命名曲面的 SurfaceRuntime 持有，载荷通过 `weak_ptr<const BaseSurfaceRuntime>` 只读访问。通用参考几何和积分缓存归入 `BaseSurfaceRuntime`，实例放置、全局索引偏移及接触求解状态按各自上下文维护。内部共享缓存的只读借用与外部 Tensor 查询的副本隔离分别遵循各自接口契约。
 - 模型类与共享协议按类型组织头文件，Runtime 遵循与所属模型同文件的约定。例如，`src/include/part/part.h` 的非内联实现放在 `src/kernel/part/part.cpp`。只服务于一个类的辅助类型可放在该类的 `private` 区。
 - 每个实现文件首先包含自身对应的头文件。随后依次包含项目内头文件、LibTorch 等第三方头文件和标准库头文件，各组之间留一空行。私有头文件从 `src/include/` 根目录引用，如 `#include "part/part.h"`。
 - 头文件直接包含其声明所需的依赖。仅在实现中使用的依赖放进 `.cpp`。私有头文件使用 `#pragma once`，公开 C 头文件使用 `TORCHFEA_H` 宏保护。

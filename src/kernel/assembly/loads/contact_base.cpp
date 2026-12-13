@@ -26,7 +26,7 @@ namespace torchfea
             torch::Tensor m_det_Jacobian;
         };
 
-        SurfaceData surface_data(const SurfaceRuntime &p_surface)
+        SurfaceData surface_data(const BaseSurfaceRuntime &p_surface)
         {
             return {p_surface.m_connectivity,
                     {p_surface.m_shape.select(1, 0), p_surface.m_shape.slice(1, 1)},
@@ -503,7 +503,7 @@ namespace torchfea
         const auto assembly = this->get_assembly_runtime();
         const auto &instance = assembly->get_instance(p_instance);
         const auto part = instance.get_part_runtime();
-        const auto &surfaces = part->m_surfaces_runtime.at(p_surface);
+        const auto surfaces = part->get_surfaces(p_surface);
         return {instance.get_nodes(), instance.get_rgc_slice().first, {surfaces.begin(), surfaces.end()}};
     }
 
@@ -558,7 +558,7 @@ namespace torchfea
                     if (this->m_self)
                     {
                         // The initial normal filter is invariant to the shared rigid placement.
-                        const auto initial = [](const SurfaceRuntime &p_group)
+                        const auto initial = [](const BaseSurfaceRuntime &p_group)
                         {
                             const auto normals = p_group.m_normals.transpose(0, 1);
                             return SurfaceValues{p_group.m_points.transpose(0, 1), normals / normals.norm(2, -1, true)};

@@ -17,11 +17,10 @@ def model(height=1.0, order=1):
         fe.PartParameters([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, height]]), order
     )
     mat = fe.materials.NeoHookeanDefinition(fe.NeoHookeanParameters(0.45, 2 / 0.444444))
-    part.add_element(fe.elements.C3D4Definition([10], [[0, 1, 2, 3]], mat), "solid")
+    part.add_element(fe.elements.C3D4Definition([[0, 1, 2, 3]], mat), "solid")
     part.add_node_set("base", [0, 1, 2])
     part.add_node_set("tip", [3])
-    part.add_element_set("all", [10])
-    part.add_surface("face", [10], 2)
+    part.add_surface(fe.SurfaceDefinition([("solid", [0], 2)]), "face")
     d.add_part(part, "P")
     d.add_instance(fe.InstanceDefinition("P"), "ins")
     d.add_reference_point(
@@ -69,7 +68,7 @@ class Bindings(unittest.TestCase):
         part = deck.to_part("P")
         self.assertIsInstance(part, fe.PartDefinition)
         self.assertEqual(part.node_sets["tip"].tolist(), [3])
-        self.assertEqual(part.surfaces["face"][0][1], 2)
+        self.assertEqual(part.surfaces["face"].groups[0][2], 2)
         block = next(iter(part.elements.values()))
         self.assertIsInstance(block, fe.C3D4Definition)
         self.assertIsInstance(block.material, fe.NeoHookeanDefinition)
@@ -346,6 +345,144 @@ class Bindings(unittest.TestCase):
         self.assertNotEqual(first.gc.item(), result.gc.item())
         torch.testing.assert_close(c.definition.parts["P"].parameters.nodes, original)
 
+    def test_material_superposition_regions_and_graph(self):
+        nodes = [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1], [0, 0, -1]]
+        rows = [[0, 1, 2, 3], [0, 2, 1, 4]]
+        elastic = fe.LinearElasticDefinition(fe.LinearElasticParameters(2.0, 0.25))
+        rubber = fe.NeoHookeanDefinition(fe.NeoHookeanParameters(0.75, 3.0))
+
+        def build(blocks, order=1):
+            part = fe.PartDefinition(fe.PartParameters(nodes), order=order)
+            for name, block in blocks.items():
+                part.add_element(block, name)
+            definition = fe.AssemblyDefinition()
+            definition.add_part(part, "P")
+            definition.add_instance(fe.InstanceDefinition("P"), "body")
+            return fe.FEAController(definition)
+
+        def response(controller):
+            runtime = controller.initialize().get_runtime()
+            gc = torch.linspace(
+                0.0, 0.03, runtime.get_num_gc_dofs(), dtype=torch.float64
+            )
+            system = runtime.assemble_gc_system(gc)
+            torch.testing.assert_close(system.force, runtime.assemble_gc_force(gc))
+            return (
+                runtime.total_potential_energy(gc),
+                system.force,
+                system.stiffness.to_dense(),
+            )
+
+        block = fe.C3D4Definition(rows)
+        with self.assertRaisesRegex(ValueError, "has no material"):
+            build({"solid": block}).initialize()
+        with self.assertRaises(ValueError):
+            block.add_material(elastic, "bad", [2])
+        block.add_material(elastic, "matrix")
+        block.add_material(rubber, "overlay", [1, 1])
+        with self.assertRaises(ValueError):
+            block.set_materials(elastic, "overlay", [2])
+        self.assertIs(block.get_material("overlay"), rubber)
+        self.assertEqual(block.material_element_indices["overlay"].tolist(), [1])
+        subject = build({"solid": block})
+        expected = build(
+            {
+                "base": fe.C3D4Definition(rows, elastic),
+                "extra": fe.C3D4Definition([rows[1]], rubber),
+            }
+        )
+        for actual, ref in zip(response(subject), response(expected), strict=True):
+            torch.testing.assert_close(actual, ref)
+        with self.assertRaisesRegex(RuntimeError, "superposed"):
+            fe.FeaInp.from_controller(subject)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "multi.tfea"
+            subject.save_model(path)
+            restored = fe.load_model(path)
+        for actual, ref in zip(response(restored), response(expected), strict=True):
+            torch.testing.assert_close(actual, ref)
+        model = restored.assembly.get_part("P").get_element("solid")
+        self.assertEqual(
+            model.definition.material_element_indices["overlay"].tolist(), [1]
+        )
+        self.assertIsInstance(model.get_material("matrix"), fe.LinearElastic)
+        self.assertAlmostEqual(model.materials["overlay"].get_runtime().mu.item(), 0.75)
+        mu = torch.tensor(0.75, dtype=torch.float64, requires_grad=True)
+        model.get_material("overlay").parameters = fe.NeoHookeanParameters(mu, 3.0)
+        restored.assembly.build_runtimes()
+        runtime = restored.assembly.get_runtime()
+        gc = torch.linspace(0.0, 0.03, runtime.get_num_gc_dofs(), dtype=torch.float64)
+        energy = runtime.total_potential_energy(gc)
+        gradient = torch.autograd.grad(energy, mu)[0]
+
+        def evaluate(value):
+            model.get_material("overlay").parameters = fe.NeoHookeanParameters(
+                value, 3.0
+            )
+            restored.assembly.build_runtimes()
+            return restored.assembly.get_runtime().total_potential_energy(gc)
+
+        difference = (evaluate(0.75001) - evaluate(0.74999)) / 0.00002
+        self.assertGreater(abs(gradient.item()), 1e-8)
+        torch.testing.assert_close(gradient, difference, rtol=1e-6, atol=1e-10)
+        block.delete_material()
+        block.add_material(elastic, "left", [0])
+        block.add_material(rubber, "right", [1])
+        partitioned = build({"solid": block})
+        separate = build(
+            {
+                "left": fe.C3D4Definition([rows[0]], elastic),
+                "right": fe.C3D4Definition([rows[1]], rubber),
+            }
+        )
+        roundtrip = fe.FeaInp.from_controller(partitioned).to_controller()
+        for actual, ref, exported in zip(
+            response(partitioned), response(separate), response(roundtrip), strict=True
+        ):
+            torch.testing.assert_close(actual, ref)
+            torch.testing.assert_close(exported, ref)
+        promoted = (
+            build({"solid": block}, 2).initialize().get_part("P").get_element("solid")
+        )
+        self.assertIsInstance(promoted, fe.C3D10)
+        self.assertEqual(
+            promoted.definition.material_element_indices["right"].tolist(), [1]
+        )
+
+    def test_named_surface_and_inp_numbering(self):
+        part = fe.PartDefinition(
+            fe.PartParameters([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1], [0, 0, -1]])
+        )
+        for name, row in [("upper", [0, 1, 2, 3]), ("lower", [0, 2, 1, 4])]:
+            block = fe.C3D4Definition([row])
+            block.add_material(
+                fe.LinearElasticDefinition(fe.LinearElasticParameters(10.0, 0.2))
+            )
+            part.add_element(block, name)
+        surface = fe.SurfaceDefinition([("upper", [0], 1)])
+        surface.add_group("lower", [0], 2)
+        part.add_surface(surface, "skin")
+        assembly = fe.AssemblyDefinition()
+        assembly.add_part(part, "P")
+        assembly.add_instance(fe.InstanceDefinition("P"), "body")
+        name = assembly.add_load(fe.PressureDefinition("body", "skin"))
+        self.assertEqual(name, "Pressure_0")
+        source = fe.FEAController(assembly)
+        source.solver.add_step(fe.WorkCondition("loaded", {name: fe.PressureParameters(.01)}))
+        actual = source.initialize().get_part("P").get_surface("skin")
+        self.assertIsInstance(actual.parameters, fe.SurfaceParameters)
+        self.assertEqual(
+            actual.get_runtime().get_connectivity().tolist(), [[0, 1, 3], [2, 1, 4]]
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "named.inp"
+            fe.FeaInp.from_controller(source).to_inp(path)
+            restored = fe.FeaInp.from_inp(path).to_controller()
+        copied = restored.initialize().get_runtime().get_part("P").get_surface("skin")
+        torch.testing.assert_close(
+            actual.get_runtime().get_connectivity(), copied.get_connectivity()
+        )
+
     def test_bad_inputs(self):
         c = model()
         with self.assertRaises(ValueError):
@@ -356,7 +493,6 @@ class Bindings(unittest.TestCase):
             )
         with self.assertRaises(TypeError):
             fe.C3D4Definition(
-                [1],
                 [[0, 1, 2, 3.5]],
                 fe.LinearElasticDefinition(fe.LinearElasticParameters(2, 0.25)),
             )

@@ -16,11 +16,11 @@
 const auto deck = torchfea::inp::FeaInp::from_inp("example/models/pressure_c3d4.inp");
 const auto part = deck.to_part("final_model");
 torchfea::AssemblyDefinition assembly;
-assembly.m_parts_def.emplace("final_model", part);
-assembly.m_instances_def.emplace("final_model-1", std::make_shared<torchfea::InstanceDefinition>("final_model"));
+assembly.add_part(part, "final_model");
+assembly.add_instance(torchfea::InstanceDefinition("final_model"), "final_model-1");
 ```
 
-`to_part` 精确匹配 `*Part` 名称，返回独立的 `std::shared_ptr<torchfea::PartDefinition>`。零件保留节点、单元、材料分区、节点集、单元集和零件内的单元面。材料从文档的 `*Material` 记录解析。装配级集合、实例变换、载荷和边界由调用方另行定义。找不到名称时抛出 `std::out_of_range`。完整示例见 [C++ 压力算例](../example/kernel/pressure_test.cpp)。
+`to_part` 精确匹配 `*Part` 名称，返回独立的 `torchfea::PartDefinition`。零件保留节点、单元、材料分区、节点集和零件内的单元面。材料从文档的 `*Material` 记录解析。装配级集合、实例变换、载荷和边界由调用方另行定义。找不到名称时抛出 `std::out_of_range`。完整示例见 [C++ 压力算例](../example/kernel/pressure_test.cpp)。
 
 ## 导入整个模型与求解
 
@@ -30,7 +30,7 @@ assembly.m_instances_def.emplace("final_model-1", std::make_shared<torchfea::Ins
 
 const auto deck = torchfea::inp::FeaInp::from_inp("example/models/pressure_c3d4.inp");
 const auto controller = deck.to_controller();
-const auto &loads = controller->get_definition().m_loads_def;
+const auto &loads = controller->get_definition().get_loads();
 controller->get_solver().add_step({"pressure",
     {{loads.begin()->first, std::make_shared<torchfea::PressureParameters>(torch::tensor(.06, torch::kDouble))}}});
 const auto result = controller->solve().front();
@@ -47,9 +47,9 @@ Controller 自带默认 Solver。调用方可直接通过 `get_solver().add_step
 | INP 数据 | 内核表示 |
 | --- | --- |
 | `*Node` | Part 参考坐标；原始标签映射到零起始节点行号 |
-| `*Element` | STL 连接关系；原 Abaqus 单元标签减一，保留稀疏编号 |
-| `*Nset`、`*Elset` | 节点与单元集合；支持重复块、隐式集合、生成范围及嵌套引用 |
-| `*Surface, type=ELEMENT` | 单元标签集合与零起始 Abaqus 面号，`S1` 对应 `0` |
+| `*Element` | 导入时将原始单元标签映射为块名和零起始行号 |
+| `*Nset`、`*Elset` | 节点集保存在 Part，单元集仅在 INP 内解析材料分区、曲面和载荷，支持嵌套引用 |
+| `*Surface, type=ELEMENT` | 块名、局部行号列表和零起始面号，`S1` 对应 `0` |
 | `*Solid Section` | 按材料区域划分单元块，每个块持有一个材料模型 |
 | `*Instance` | 共享 Part、平移和轴角旋转转换得到的实例姿态 |
 | Assembly 中的 `*Node` | 参考点，优先使用对应单节点集合的名称 |
@@ -69,7 +69,7 @@ Controller 自带默认 Solver。调用方可直接通过 `get_solver().add_step
 \mu = 2 C_{10}, \qquad \kappa = 2 / D_1.
 \]
 
-NeoHookeanRuntime 沿用原等容分解与体积能量形式，参数复制保留自动微分关系。材料分区通过源单元块表示，跨区域的面选择继续按单元标签解析。
+NeoHookeanRuntime 沿用原等容分解与体积能量形式，参数复制保留自动微分关系。材料分区通过源单元块表示，跨区域的面选择按块名拆分并转换为局部行号。
 
 ## 导出与原文写回
 
@@ -77,6 +77,8 @@ NeoHookeanRuntime 沿用原等容分解与体积能量形式，参数复制保�
 const auto job = torchfea::inp::FeaInp::from_controller(*controller);
 job.to_inp("build/model.inp");
 ```
+
+从 Controller 导出时，每个 Part 内的所有单元块共用从 1 开始的连续编号。曲面、材料分区和载荷使用同一编号映射。导入后再导出可能改变原始标签和块名。互不重叠的材料分区会生成相应的 `*Elset` 和 `*Solid Section`。同一行上叠加多种材料时，导出会报错，请使用 `.tfea` 保存完整定义。
 
 导出读取模型输入，写出参考网格、材料分区、实例姿态、参考点、边界与耦合，并将 Solver 中已配置的顺序工况写为静力分析步。增量控制通过 `from_controller()` 的参数指定。材料可按单元变化，每个单元内使用统一的积分点常数；同一目标曲面上的多个压力贡献合并输出。参考点载荷按点及分量合并，体力按实例、单元标签和方向合并。
 

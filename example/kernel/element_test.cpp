@@ -14,6 +14,7 @@
 #include <memory>
 #include <string>
 #include <utility>
+#include <vector>
 
 int main(const int p_argc, char **p_argv)
 {
@@ -34,29 +35,32 @@ int main(const int p_argc, char **p_argv)
         {
             std::cout << "Solving " << element << std::endl;
             const auto name = "element_c3d" + element.substr(3);
-            const auto part = inp::FeaInp::from_inp(input / (name + ".inp")).to_part("Part-1");
-            const auto coordinates = part->m_parameters.m_nodes.select(1, 2);
+            auto part = inp::FeaInp::from_inp(input / (name + ".inp")).to_part("Part-1");
+            const auto coordinates = part.m_parameters.m_nodes.select(1, 2);
             const auto z = coordinates.accessor<double, 1>();
+            std::vector<int64_t> bottom, top;
             for (int64_t i = 0; i < z.size(0); ++i)
             {
                 if (std::abs(z[i]) < 0.1)
                 {
-                    part->m_node_sets["bottom"].push_back(i);
+                    bottom.push_back(i);
                 }
                 if (std::abs(z[i] - 100.) < 0.1)
                 {
-                    part->m_node_sets["top"].push_back(i);
+                    top.push_back(i);
                 }
             }
 
+            part.set_node_set(std::move(bottom), "bottom");
+            part.set_node_set(std::move(top), "top");
             AssemblyDefinition assembly;
-            assembly.m_parts_def["Part-1"] = part;
-            assembly.m_instances_def["Part-1"] = std::make_shared<InstanceDefinition>("Part-1");
-            assembly.m_boundaries_def["base"] = std::make_shared<BoundaryConditionDefinition>("Part-1", "bottom");
-            assembly.m_reference_points_def["RP1"] = std::make_shared<ReferencePointDefinition>(
-                ReferencePointParameters(torch::tensor({0., 0., 100.}, torch::kDouble)));
-            assembly.m_constraints_def["head"] = std::make_shared<CoupleDefinition>("Part-1", "top", "RP1");
-            assembly.m_loads_def["body_force"] = std::make_shared<BodyForceDefinition>("Part-1", element);
+            assembly.add_part(std::move(part), "Part-1");
+            assembly.add_instance(InstanceDefinition("Part-1"), "Part-1");
+            assembly.add_boundary(BoundaryConditionDefinition("Part-1", "bottom"), "base");
+            assembly.add_reference_point(ReferencePointDefinition(
+                ReferencePointParameters(torch::tensor({0., 0., 100.}, torch::kDouble))), "RP1");
+            assembly.add_constraint(CoupleDefinition("Part-1", "top", "RP1"), "head");
+            assembly.add_load(BodyForceDefinition("Part-1", element), "body_force");
 
             StaticOptions options;
             options.m_tolerance = 1e-6;

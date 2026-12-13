@@ -47,7 +47,8 @@ namespace torchfea
         torch::Tensor m_index_matrix_coalesce; ///< Local [element,a,b] to unique node-pair block.
         torch::Tensor m_gradients;        ///< Spatial shape gradients [element,q,node,3].
         torch::Tensor m_weights;          ///< Reference-volume weights [element,q].
-        std::shared_ptr<const MaterialsBaseRuntime> m_material_runtime;  ///< Independent constitutive calculations.
+        std::map<std::string, std::shared_ptr<const MaterialsBaseRuntime>> m_materials_runtime; ///< Named laws.
+        std::map<std::string, torch::Tensor> m_material_element_indices; ///< Device-local row selections.
 
         /// Activates all three translations of each node in the solid connectivity, including midside nodes.
         ///
@@ -103,10 +104,10 @@ namespace torchfea
         /// @param[in] p_definition Solid topology including any promoted midside nodes.
         /// @param[in] p_nodes Reference coordinates including promoted nodes on the calculation device.
         /// @param[in] p_rule Natural-coordinate derivatives and weights for this element type.
-        /// @param[in] p_material Constitutive snapshot shared on this device.
+        /// @param[in] p_materials Constitutive snapshots shared on this device.
         Element3DRuntime(std::shared_ptr<const Element3DDefinition> p_definition, const torch::Tensor &p_nodes,
                          const SolidQuadrature &p_rule,
-                         std::shared_ptr<const MaterialsBaseRuntime> p_material);
+                         std::map<std::string, std::shared_ptr<const MaterialsBaseRuntime>> p_materials);
 
     private:
         std::shared_ptr<const Element3DDefinition> m_element_def; ///< Shared topology for this snapshot.
@@ -157,21 +158,18 @@ namespace torchfea
         /// @throws std::out_of_range If this device has no prepared runtime.
         const Element3DRuntime &get_runtime(torch::Device p_device = torch::kCPU) const override = 0;
 
-        /// Accesses the constitutive model assigned to this solid element block.
-        ///
-        /// @return Material owned by this solid block.
-        MaterialsBase &get_material()
-        {
-            return *this->m_material;
-        }
+        /// Selects a working law for parameter edits.
+        /// @param[in] p_name Name, optional only for a single law.
+        /// @return Material owned by this block.
+        MaterialsBase &get_material(const std::string &p_name = {});
 
-        /// Accesses the constitutive model assigned to this solid element block.
-        ///
-        /// @return Read-only material owned by this solid block.
-        const MaterialsBase &get_material() const
-        {
-            return *this->m_material;
-        }
+        /// Reads one working law.
+        /// @param[in] p_name Name, optional only for a single law.
+        /// @return Read-only material owned by this block.
+        const MaterialsBase &get_material(const std::string &p_name = {}) const;
+
+        /// Clears all named constitutive snapshots for this block.
+        void clear_runtimes() override;
 
         /// Provides the natural-coordinate integration rule for this solid type.
         ///
@@ -183,7 +181,7 @@ namespace torchfea
         ///
         /// @param[in] p_device Device selected by the owning part.
         /// @return Constitutive data shared with the block runtime.
-        std::shared_ptr<const MaterialsBaseRuntime> _create_material_runtime(torch::Device p_device);
+        std::map<std::string, std::shared_ptr<const MaterialsBaseRuntime>> _create_material_runtimes(torch::Device p_device);
 
         /// Creates the material model associated with this solid element block.
         ///
@@ -269,7 +267,7 @@ namespace torchfea
                                          std::span<const double> p_weights);
 
     private:
-        std::shared_ptr<MaterialsBase> m_material; ///< Constitutive model owned by this element block.
+        std::map<std::string, std::shared_ptr<MaterialsBase>> m_materials; ///< Constitutive model owned by this element block.
 
         /// Binds this solid to its part and its material to this solid.
         ///

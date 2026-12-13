@@ -78,8 +78,8 @@ torchfea_status solve_model(const char *p_path, const char *p_step,
 
 [直接建模测试](../tests/c/test_capi.c) 中的 `test_definition_tree` 从坐标数组建立完整模型，并与 INP 导入的结果进行对照。
 
-1. 通过 `torchfea_create_Tensor` 输入行优先的双精度坐标与材料参数。材料可选 LinearElastic 和 NeoHookean。用材料定义、单元标签、连接表创建 C3D4、C3D6、C3D8、C3D10、C3D15 或 C3D20 单元块。
-2. 在 PartDefinition 上设置单元块、节点集、单元集和曲面。节点索引从零开始，单元集和曲面使用单元标签。面号从零开始，S1 对应 0。重复调用 `PartDefinition_add_surface` 可向同一曲面追加多组面。阶数为 1 时保留原网格，大于 1 时在 Runtime 中为线性单元生成中点。
+1. 通过 `torchfea_create_Tensor` 输入双精度坐标与材料参数。使用零起始节点连接表、索引总数和可选初始材料创建单元块。传入 `NULL` 可稍后通过 `torchfea_function_ElementDefinition_add_material` 添加材料。在将块交给 Part 前完成分配，`p_restricted` 非零时仅作用于指定的块内行号。
+2. 在 PartDefinition 上设置单元块和节点集。使用 `torchfea_create_SurfaceDefinition` 创建曲面，通过 `torchfea_function_SurfaceDefinition_add_group` 添加单元块名、块内行号列表和面号，再通过 `torchfea_function_PartDefinition_set_surface` 登记曲面。行号和面号从零开始，S1 对应 0。升阶会在 Runtime 中为线性单元生成中点。
 3. 创建 AssemblyDefinition，按名称设置 Part、Instance、ReferencePoint、Couple、两种边界和所需的载荷定义。设置 Part 时保存当前快照，后续修改源 PartDefinition 后需重新设置。其余只读子定义通过共享指针保留。
 4. 用 `torchfea_create_FEAController` 创建控制器，再添加工况。编辑已有模型时，先对控制器借出的定义调用 `AssemblyDefinition_clone`，可用 `AssemblyDefinition_get_part` 取得可编辑的 Part 副本。新控制器不继承旧控制器的工况树。
 

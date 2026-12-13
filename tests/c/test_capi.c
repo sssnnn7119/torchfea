@@ -85,7 +85,7 @@ static torchfea_handle_tensor *scalar(double p_value)
 static void test_definition_tree(const char *p_device, double p_expected)
 {
     const double coords[] = {0,0,0, 1,0,0, 0,1,0, 0,0,1};
-    const int64_t shape[] = {4,3}, connectivity[] = {0,1,2,3}, labels[] = {10};
+    const int64_t shape[] = {4,3}, connectivity[] = {0,1,2,3}, rows_local[] = {0};
     torchfea_handle_tensor *nodes, *mu = scalar(.45), *kappa = scalar(2. / .444444);
     torchfea_handle_material_definition *material;
     torchfea_handle_element_definition *block;
@@ -94,9 +94,10 @@ static void test_definition_tree(const char *p_device, double p_expected)
     OK(torchfea_create_NeoHookeanDefinition(mu, kappa, &material));
     torchfea_destroy_Tensor(mu);
     torchfea_destroy_Tensor(kappa);
-    CHECK(torchfea_create_C3D4Definition(labels, 1, connectivity, 3, material, &block) == TORCHFEA_INVALID_ARGUMENT);
+    CHECK(torchfea_create_C3D4Definition(connectivity, 3, material, &block) == TORCHFEA_INVALID_ARGUMENT);
     CHECK(!block);
-    OK(torchfea_create_C3D4Definition(labels, 1, connectivity, 4, material, &block));
+    OK(torchfea_create_C3D4Definition(connectivity, 4, NULL, &block));
+    OK(torchfea_function_ElementDefinition_add_material(block, material, "rubber", 0, NULL, 0));
     torchfea_destroy_MaterialDefinition(material);
     OK(torchfea_create_PartDefinition(nodes, 1, &part));
     torchfea_destroy_Tensor(nodes);
@@ -104,8 +105,11 @@ static void test_definition_tree(const char *p_device, double p_expected)
     torchfea_destroy_ElementDefinition(block);
     OK(torchfea_function_PartDefinition_set_node_set(part, "base", connectivity, 3));
     OK(torchfea_function_PartDefinition_set_node_set(part, "tip", connectivity + 3, 1));
-    OK(torchfea_function_PartDefinition_set_element_set(part, "solid", labels, 1));
-    OK(torchfea_function_PartDefinition_add_surface(part, "face", labels, 1, 2));
+    torchfea_handle_surface_definition *surface;
+    OK(torchfea_create_SurfaceDefinition(&surface));
+    OK(torchfea_function_SurfaceDefinition_add_group(surface, "C3D4", rows_local, 1, 2));
+    OK(torchfea_function_PartDefinition_set_surface(part, "face", surface));
+    torchfea_destroy_SurfaceDefinition(surface);
 
     torchfea_handle_assembly_definition *model;
     torchfea_handle_instance_definition *instance;
@@ -157,18 +161,20 @@ static void test_definition_tree(const char *p_device, double p_expected)
     OK(torchfea_function_PartDefinition_get_order(part, &order));
     CHECK(order == 1);
     OK(torchfea_function_PartDefinition_get_element(part, "C3D4", &block));
-    torchfea_handle_tensor *surface_labels;
+    torchfea_handle_tensor *surface_rows;
     int64_t face, label;
-    OK(torchfea_function_PartDefinition_get_surface_face(part, "face", 0, &face));
-    OK(torchfea_function_PartDefinition_get_surface_labels(part, "face", 0, &surface_labels));
-    OK(torchfea_function_Tensor_copy_indices_to_cpu(surface_labels, &label, 1));
-    CHECK(face == 2 && label == 10);
-    torchfea_destroy_Tensor(surface_labels);
+    OK(torchfea_function_PartDefinition_get_surface(part, "face", &surface));
+    OK(torchfea_function_SurfaceDefinition_get_face(surface, 0, &face));
+    OK(torchfea_function_SurfaceDefinition_get_indices(surface, 0, &surface_rows));
+    torchfea_destroy_SurfaceDefinition(surface);
+    OK(torchfea_function_Tensor_copy_indices_to_cpu(surface_rows, &label, 1));
+    CHECK(face == 2 && label == 0);
+    torchfea_destroy_Tensor(surface_rows);
     torchfea_destroy_PartDefinition(part);
     const char *type;
     OK(torchfea_function_ElementDefinition_get_type(block, &type));
     CHECK(strcmp(type, "C3D4") == 0);
-    OK(torchfea_function_ElementDefinition_get_material(block, &material));
+    OK(torchfea_function_ElementDefinition_get_material(block, "rubber", &material));
     OK(torchfea_function_MaterialDefinition_get_type(material, &type));
     CHECK(strcmp(type, "NeoHookean") == 0);
     torchfea_destroy_MaterialDefinition(material);
@@ -260,7 +266,10 @@ static torchfea_handle_fea_controller *make_controller(double p_height, const ch
     OK(torchfea_function_FeaInp_to_controller(inp, 1, &controller));
     torchfea_destroy_FeaInp(inp);
     int64_t imported_face;
-    OK(torchfea_function_PartDefinition_get_surface_face(imported_part, "face", 0, &imported_face));
+    torchfea_handle_surface_definition *surface;
+    OK(torchfea_function_PartDefinition_get_surface(imported_part, "face", &surface));
+    OK(torchfea_function_SurfaceDefinition_get_face(surface, 0, &imported_face));
+    torchfea_destroy_SurfaceDefinition(surface);
     CHECK(imported_face == 2);
     torchfea_destroy_PartDefinition(imported_part);
     OK(torchfea_function_StaticOptions_get_defaults(&options));

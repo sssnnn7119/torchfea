@@ -110,7 +110,7 @@ namespace torchfea
         void clear_runtimes() override
         {
             this->m_runtimes.clear();
-            this->get_material().clear_runtimes();
+            this->Element3D::clear_runtimes();
         }
 
         /// Provides this solid type's original Abaqus face node ordering.
@@ -145,7 +145,7 @@ namespace torchfea
         std::shared_ptr<BaseElementRuntime> create_runtime(const torch::Tensor &p_nodes) override
         {
             const auto runtime = std::shared_ptr<Runtime>(new Runtime(
-                this->m_definiition, p_nodes, this->quadrature(), this->_create_material_runtime(p_nodes.device())));
+                this->m_definiition, p_nodes, this->quadrature(), this->_create_material_runtimes(p_nodes.device())));
             this->m_runtimes.insert_or_assign(runtime->get_device(), runtime);
             return runtime;
         }

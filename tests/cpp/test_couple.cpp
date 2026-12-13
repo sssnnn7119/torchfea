@@ -116,7 +116,7 @@ namespace
     void check_extra_dofs()
     {
         AssemblyDefinition invalid;
-        invalid.m_constraints_def["broken"] = std::make_shared<MissingConstraintDefinition>();
+        invalid.set_constraint(std::make_shared<MissingConstraintDefinition>(), "broken");
         bool rejected = false;
         try
         {
@@ -129,10 +129,10 @@ namespace
         TORCH_CHECK(rejected);
 
         AssemblyDefinition definition;
-        definition.m_reference_points_def["point"] = std::make_shared<ReferencePointDefinition>(
-            ReferencePointParameters(torch::zeros({3}, torch::kDouble)));
-        definition.m_constraints_def["point"] = std::make_shared<DriverDefinition>();
-        definition.m_loads_def["target"] = std::make_shared<PenaltyDofDefinition>("point", 0, "rp");
+        definition.set_reference_point(std::make_shared<ReferencePointDefinition>(
+            ReferencePointParameters(torch::zeros({3}, torch::kDouble))), "point");
+        definition.set_constraint(std::make_shared<DriverDefinition>(), "point");
+        definition.set_load(std::make_shared<PenaltyDofDefinition>("point", 0, "rp"), "target");
         FEAController controller(definition);
         auto &assembly = controller.build_assembly();
         const auto &driver = assembly.get_constraint("point");
@@ -169,7 +169,7 @@ namespace
 
         auto oversized = std::make_shared<DriverDefinition>();
         oversized->m_count = std::numeric_limits<uint64_t>::max();
-        definition.m_constraints_def["point"] = oversized;
+        definition.set_constraint(oversized, "point");
         try
         {
             FEAController invalid(definition);
@@ -231,19 +231,16 @@ int main()
     auto mat = std::make_shared<LinearElasticDefinition>(
         LinearElasticParameters(torch::tensor(8.), torch::tensor(.2)));
     PartDefinition mesh{PartParameters(X)};
-    mesh.m_elements_def.emplace(
-        "tet", std::make_shared<C3D4Definition>(
-                   std::vector<int64_t>{0}, std::vector<std::vector<int64_t>>{{0, 1, 2, 3}}, mat));
-    mesh.m_node_sets.emplace("tip", std::vector<int64_t>{1, 3});
-    mesh.m_surfaces.emplace("face", std::vector<std::pair<std::vector<int64_t>, int64_t>>{{{0}, 2}});
+    mesh.add_element(C3D4Definition(
+                   std::vector<std::vector<int64_t>>{{0, 1, 2, 3}}, mat), "tet");
+    mesh.set_node_set({1, 3}, "tip");
+    mesh.add_surface(torchfea::SurfaceDefinition({{"tet", {0}, 2}}), "face");
     AssemblyDefinition def;
-    def.m_parts_def.emplace("part", std::make_shared<torchfea::PartDefinition>(std::move(mesh)));
-    def.m_instances_def.emplace(
-        "ins", std::make_shared<torchfea::InstanceDefinition>("part", InstanceParameters()));
-    def.m_reference_points_def.emplace(
-        "rp", std::make_shared<ReferencePointDefinition>(ReferencePointParameters(X[0])));
-    def.m_constraints_def.emplace("rigid", std::make_shared<CoupleDefinition>("ins", "tip", "rp"));
-    def.m_loads_def.emplace("p", std::make_shared<PressureDefinition>("ins", "face"));
+    def.add_part(torchfea::PartDefinition(std::move(mesh)), "part");
+    def.add_instance(torchfea::InstanceDefinition("part", InstanceParameters()), "ins");
+    def.add_reference_point(ReferencePointDefinition(ReferencePointParameters(X[0])), "rp");
+    def.add_constraint(CoupleDefinition("ins", "tip", "rp"), "rigid");
+    def.add_load(PressureDefinition("ins", "face"), "p");
     FEAController controller(std::move(def));
     auto *const runtime = &controller.initialize().get_runtime();
     runtime->apply(nullptr, {"p", {{"p", std::make_shared<PressureParameters>(torch::tensor(.2))}}}, 1.);
@@ -266,7 +263,7 @@ int main()
     check_extra_dofs();
 
     AssemblyDefinition invalid_definition;
-    invalid_definition.m_instances_def.emplace("ins", std::make_shared<InstanceDefinition>("unregistered"));
+    invalid_definition.add_instance(InstanceDefinition("unregistered"), "ins");
     const auto revision = runtime->get_revision();
     bool rejected = false;
     try

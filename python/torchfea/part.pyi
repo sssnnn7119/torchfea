@@ -11,6 +11,7 @@ from .component import (
     Runtime,
     TensorLike,
 )
+from .surface import Surface, SurfaceDefinition, SurfaceRuntime
 from .elements import Element3D, Element3DRuntime, ElementDefinition
 
 class PartParameters(ComponentParameters):
@@ -24,16 +25,14 @@ class PartDefinition(ComponentDefinition):
     order: int
     elements: dict[str, ElementDefinition]
     node_sets: dict[str, torch.Tensor]
-    element_sets: dict[str, torch.Tensor]
-    surfaces: dict[str, list[tuple[torch.Tensor, int]]]
+    surfaces: dict[str, SurfaceDefinition]
     def __init__(
         self,
         parameters: PartParameters,
         order: int = 1,
         elements: dict[str, ElementDefinition] = ...,
         node_sets: dict[str, torch.Tensor] = ...,
-        element_sets: dict[str, torch.Tensor] = ...,
-        surfaces: dict[str, list[tuple[torch.Tensor, int]]] = ...,
+        surfaces: dict[str, SurfaceDefinition] = ...,
     ) -> None: ...
     def add_element(
         self, element: ElementDefinition, name: str | None = None
@@ -42,17 +41,13 @@ class PartDefinition(ComponentDefinition):
     def add_node_set(
         self, name: str, node_indices: Sequence[int] | torch.Tensor
     ) -> None: ...
-    def add_element_set(
-        self, name: str, element_labels: Sequence[int] | torch.Tensor
-    ) -> None: ...
     def add_surface(
-        self, name: str, element_labels: Sequence[int] | torch.Tensor, face: int
-    ) -> None: ...
-    def add_surface_set(
-        self, name: str, elements: Sequence[tuple[Sequence[int] | torch.Tensor, int]]
-    ) -> None: ...
+        self, surface: SurfaceDefinition, name: str | None = None
+    ) -> str: ...
+    def get_surface(self, name: str) -> SurfaceDefinition: ...
 
 class PartRuntime(Runtime):
+    def get_surface(self, name: str) -> SurfaceRuntime: ...
     def get_nodes(self) -> torch.Tensor: ...
     @property
     def nodes(self) -> torch.Tensor: ...
@@ -76,3 +71,4 @@ class Part(Component[PartParameters]):
     @property
     def nodes(self) -> torch.Tensor: ...
     def get_element(self, name: str) -> Element3D: ...
+    def get_surface(self, name: str) -> Surface: ...

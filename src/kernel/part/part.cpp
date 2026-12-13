@@ -6,7 +6,6 @@
 #include "part/elements/dimension3/c3d4.h"
 #include "part/elements/dimension3/c3d6.h"
 #include "part/elements/dimension3/c3d8.h"
-#include "part/elements/dimension3/surfaces/surfaces.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -29,7 +28,7 @@ namespace torchfea
         /// Target block and local edge ordering for one linear solid type.
         struct QuadraticBlock
         {
-            std::shared_ptr<ElementDefinition> m_definition; ///< New topology with the original labels and material.
+            std::shared_ptr<ElementDefinition> m_definition; ///< New topology with the original row order and materials.
             std::span<const std::pair<int64_t, int64_t>> m_edges; ///< Local endpoints in midside-node order.
             std::size_t m_corners; ///< Expected number of linear nodes.
         };
@@ -38,22 +37,20 @@ namespace torchfea
         /// @return Empty quadratic connectivity for a linear solid, or no target for other blocks.
         QuadraticBlock quadratic_block(const ElementDefinition &p_block)
         {
-            const auto &labels = p_block.m_element_labels;
-            const auto &material = p_block.m_material_def;
             std::vector<std::vector<int64_t>> rows;
             if (dynamic_cast<const C3D4Definition *>(&p_block))
             {
-                return {std::make_shared<C3D10Definition>(labels, std::move(rows), material),
+                return {std::make_shared<C3D10Definition>(std::move(rows)),
                         tetrahedron_edges, C3D4::m_num_nodes_per_elem};
             }
             if (dynamic_cast<const C3D6Definition *>(&p_block))
             {
-                return {std::make_shared<C3D15Definition>(labels, std::move(rows), material),
+                return {std::make_shared<C3D15Definition>(std::move(rows)),
                         wedge_edges, C3D6::m_num_nodes_per_elem};
             }
             if (dynamic_cast<const C3D8Definition *>(&p_block))
             {
-                return {std::make_shared<C3D20Definition>(labels, std::move(rows), material),
+                return {std::make_shared<C3D20Definition>(std::move(rows)),
                         hexahedron_edges, C3D8::m_num_nodes_per_elem};
             }
             return {};
@@ -67,7 +64,7 @@ namespace torchfea
                              std::map<std::pair<int64_t, int64_t>, int64_t> &p_midpoints)
         {
             const auto node_count = p_definition.m_parameters.m_nodes.size(0);
-            for (const auto &[name, block] : p_definition.m_elements_def)
+            for (const auto &[name, block] : p_definition.get_elements())
             {
                 std::span<const std::pair<int64_t, int64_t>> edges;
                 std::size_t width;
@@ -110,52 +107,6 @@ namespace torchfea
             }
         }
 
-        /// Extracts independent face-node rows from the original Abaqus selections.
-        ///
-        /// @param[in] p_part Source element topology and named Abaqus face selections.
-        /// @param[in] p_name Surface selection name in the part definition.
-        /// @param[in] p_selection Element labels and local face numbers for the named surface.
-        /// @return Part-local face-node rows retaining the original winding and midside ordering.
-        std::vector<std::vector<int64_t>> surface_connectivity(
-            const Part &p_part, const std::string &p_name,
-            const std::vector<std::pair<std::vector<int64_t>, int64_t>> &p_selection)
-        {
-            const auto &definition = p_part.get_definition();
-            std::vector<std::vector<int64_t>> faces;
-            for (const auto &[labels, surface_index] : p_selection)
-            {
-                const std::unordered_set<int64_t> selected(labels.begin(), labels.end());
-                for (const auto &[name, inputs] : definition.m_elements_def)
-                {
-                    const auto &element = p_part.get_element(name);
-                    const auto &block = element.get_definition();
-                    TORCH_CHECK(block.m_element_labels.size() == block.m_elems.size(),
-                                "Each solid connectivity row requires one element label.");
-                    for (std::size_t row = 0; row < block.m_element_labels.size(); ++row)
-                    {
-                        if (!selected.contains(block.m_element_labels[row]))
-                        {
-                            continue;
-                        }
-                        const auto &surface_nodes = element.get_surface_nodes();
-                        TORCH_CHECK(surface_index >= 0 &&
-                                        static_cast<std::size_t>(surface_index) < surface_nodes.size(),
-                                    "Invalid Abaqus face index for element block: ", name);
-                        std::vector<int64_t> face;
-                        for (const auto node : surface_nodes[static_cast<std::size_t>(surface_index)])
-                        {
-                            TORCH_CHECK(node >= 0 &&
-                                            static_cast<std::size_t>(node) < block.m_elems[row].size(),
-                                        "Solid connectivity row width must match the element type.");
-                            face.push_back(block.m_elems[row].at(static_cast<std::size_t>(node)));
-                        }
-                        faces.push_back(std::move(face));
-                    }
-                }
-            }
-            TORCH_CHECK(!faces.empty(), "Surface contains no matching element faces: ", p_name);
-            return faces;
-        }
     } // namespace
 
     std::shared_ptr<Part> PartDefinition::create_component() const
@@ -176,7 +127,7 @@ namespace torchfea
 
     void PartRuntime::set_surface_dofs(const std::string &p_name, torch::Tensor &p_mask) const
     {
-        for (const auto &surface : this->m_surfaces_runtime.at(p_name))
+        for (const auto &surface : this->m_surfaces_runtime.at(p_name)->m_faces_runtime)
         {
             PartRuntime::set_node_dofs(surface->m_elems, p_mask);
         }
@@ -197,9 +148,9 @@ namespace torchfea
         }
     }
 
-    std::vector<std::shared_ptr<const SurfaceRuntime>> PartRuntime::get_surfaces(const std::string &p_name) const
+    std::vector<std::shared_ptr<const BaseSurfaceRuntime>> PartRuntime::get_surfaces(const std::string &p_name) const
     {
-        const auto &surfaces = this->m_surfaces_runtime.at(p_name);
+        const auto &surfaces = this->m_surfaces_runtime.at(p_name)->m_faces_runtime;
         return {surfaces.begin(), surfaces.end()};
     }
 
@@ -209,12 +160,9 @@ namespace torchfea
         {
             element->initialize();
         }
-        for (const auto &[name, group] : this->m_surfaces_runtime)
+        for (const auto &[name, surface] : this->m_surfaces_runtime)
         {
-            for (const auto &surface : group)
-            {
-                surface->initialize();
-            }
+            surface->initialize();
         }
     }
 
@@ -254,12 +202,9 @@ namespace torchfea
         {
             element->bind_parent(owner);
         }
-        for (const auto &[name, surfaces] : this->m_surfaces)
+        for (const auto &[name, surface] : this->m_surfaces)
         {
-            for (const auto &surface : surfaces)
-            {
-                surface->bind_parent(owner);
-            }
+            surface->bind_parent(owner);
         }
     }
 
@@ -270,7 +215,7 @@ namespace torchfea
         {
             this->_convert_linear_to_quadratic_elements();
         }
-        for (const auto &[name, block] : this->m_definiition->m_elements_def)
+        for (const auto &[name, block] : this->m_definiition->get_elements())
         {
             TORCH_CHECK(block, "Missing element definition: ", name);
             if (!this->m_elements.contains(name))
@@ -280,14 +225,10 @@ namespace torchfea
                 this->m_elements.emplace(name, std::move(element));
             }
         }
-        for (const auto &[name, selection] : this->m_definiition->m_surfaces)
+        for (const auto &[name, selection] : this->m_definiition->get_surfaces())
         {
-            auto faces = surface_connectivity(*this, name, selection);
-            auto &group = this->m_surfaces[name];
-            for (auto &definition : create_surface_definitions(std::move(faces)))
-            {
-                group.push_back(definition->create_component());
-            }
+            TORCH_CHECK(selection, "Missing surface definition: ", name);
+            this->m_surfaces.emplace(name, selection->create_component(*this));
         }
     }
 
@@ -298,7 +239,7 @@ namespace torchfea
         TORCH_CHECK(nodes.defined() && nodes.is_floating_point() && nodes.dim() == 2 && nodes.size(1) == 3,
                     "PartParameters requires floating reference coordinates [node,3].");
         const auto &edges = this->m_midpoint_edges;
-        const auto &sets = edges.defined() ? this->m_node_sets : this->get_definition().m_node_sets;
+        const auto &sets = edges.defined() ? this->m_node_sets : this->get_definition().get_node_sets();
         const auto source = nodes.to(p_device, torch::kDouble);
         if (edges.defined() && edges.numel() > 0)
         {
@@ -316,12 +257,6 @@ namespace torchfea
         return this->get_parameters().m_nodes;
     }
 
-    std::vector<std::vector<int64_t>> Part::get_surface_connectivity(const std::string &p_name) const
-    {
-        const auto &definition = this->get_definition();
-        return surface_connectivity(*this, p_name, definition.m_surfaces.at(p_name));
-    }
-
     std::shared_ptr<PartRuntime> Part::create_runtime(const torch::Device p_device)
     {
         const auto runtime = std::shared_ptr<Runtime>(new Runtime(*this, p_device));
@@ -331,13 +266,9 @@ namespace torchfea
             TORCH_CHECK(block && block->get_device() == runtime->get_device(), "Invalid element runtime: ", name);
             runtime->m_elements_runtime.emplace(name, std::move(block));
         }
-        for (const auto &[name, group] : this->m_surfaces)
+        for (const auto &[name, surface] : this->m_surfaces)
         {
-            auto &surfaces = runtime->m_surfaces_runtime[name];
-            for (const auto &surface : group)
-            {
-                surfaces.push_back(surface->create_runtime(runtime->m_nodes));
-            }
+            runtime->m_surfaces_runtime.emplace(name, surface->create_runtime(runtime->m_nodes));
         }
         this->m_runtimes.insert_or_assign(runtime->get_device(), runtime);
         return runtime;
@@ -350,12 +281,9 @@ namespace torchfea
         {
             element->clear_runtimes();
         }
-        for (const auto &[name, surfaces] : this->m_surfaces)
+        for (const auto &[name, surface] : this->m_surfaces)
         {
-            for (const auto &surface : surfaces)
-            {
-                surface->clear_runtimes();
-            }
+            surface->clear_runtimes();
         }
     }
 
@@ -367,7 +295,7 @@ namespace torchfea
         const auto node_count = nodes.size(0);
         std::map<std::pair<int64_t, int64_t>, int64_t> midpoints;
         std::map<std::string, QuadraticBlock> promoted;
-        for (const auto &[name, block] : this->m_definiition->m_elements_def)
+        for (const auto &[name, block] : this->m_definiition->get_elements())
         {
             TORCH_CHECK(block, "Missing element definition: ", name);
             auto target = quadratic_block(*block);
@@ -375,6 +303,8 @@ namespace torchfea
             {
                 continue;
             }
+            target.m_definition->m_materials_def = block->m_materials_def;
+            target.m_definition->m_material_element_indices = block->m_material_element_indices;
             for (const auto &row : block->m_elems)
             {
                 TORCH_CHECK(row.size() == target.m_corners, "Invalid linear connectivity in block: ", name);
@@ -389,7 +319,7 @@ namespace torchfea
             }
             promoted.emplace(name, std::move(target));
         }
-        if (!midpoints.empty() && promoted.size() != this->m_definiition->m_elements_def.size())
+        if (!midpoints.empty() && promoted.size() != this->m_definiition->get_elements().size())
         {
             reuse_midpoints(*this->m_definiition, midpoints);
         }
@@ -409,7 +339,7 @@ namespace torchfea
         }
         for (const auto &[name, target] : promoted)
         {
-            const auto &source = this->m_definiition->m_elements_def.at(name)->m_elems;
+            const auto &source = this->m_definiition->get_elements().at(name)->m_elems;
             auto &rows = target.m_definition->m_elems;
             rows.reserve(source.size());
             for (const auto &corners : source)
@@ -429,7 +359,7 @@ namespace torchfea
             return;
         }
         this->m_midpoint_edges = torch::tensor(endpoints, torch::kLong);
-        this->m_node_sets = this->m_definiition->m_node_sets;
+        this->m_node_sets = this->m_definiition->get_node_sets();
         for (auto &[name, members] : this->m_node_sets)
         {
             const std::unordered_set<int64_t> original(members.begin(), members.end());

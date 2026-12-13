@@ -1,7 +1,7 @@
 #pragma once
 
 #include "part/elements/base.h"
-#include "part/elements/dimension3/surfaces/base_surface.h"
+#include "part/surface/surface.h"
 
 #include <cstdint>
 #include <map>
@@ -77,13 +77,7 @@ namespace torchfea
         using Parent = Assembly; ///< Direct model owner.
 
         PartParameters m_parameters; ///< Initial reference geometry.
-        uint8_t m_order = 1; ///< Values above one promote linear solid blocks to quadratic interpolation.
-        std::map<std::string, std::shared_ptr<const ElementDefinition>>
-            m_elements_def; ///< Element definitions by block name.
-        std::map<std::string, std::vector<int64_t>> m_node_sets;    ///< Zero-based local node indices.
-        std::map<std::string, std::vector<int64_t>> m_element_sets; ///< Part-local element labels.
-        std::map<std::string, std::vector<std::pair<std::vector<int64_t>, int64_t>>>
-            m_surfaces; ///< Element-label groups paired with zero-based Abaqus face numbers; S1 is 0.
+        uint8_t m_order = 1;         ///< Values above one promote linear solid blocks to quadratic interpolation.
 
         /// Stores the input coordinates and the requested order for later mesh construction.
         ///
@@ -92,10 +86,80 @@ namespace torchfea
         explicit PartDefinition(PartParameters p_parameters, uint8_t p_order = 1)
             : m_parameters(std::move(p_parameters)), m_order(p_order) {}
 
+        /// @return Named node sets in zero-based part-local numbering.
+        const auto &get_node_sets() const noexcept { return this->m_node_sets; }
+
+        /// Stores or replaces a node selection.
+        /// @param[in] p_rows Zero-based local node indices.
+        /// @param[in] p_name Explicit node set name.
+        void set_node_set(std::vector<int64_t> p_rows, const std::string &p_name)
+        {
+            TORCH_CHECK(!p_name.empty(), "Expected a named node set.");
+            this->m_node_sets.insert_or_assign(p_name, std::move(p_rows));
+        }
+
+        /// Adds an element to this definition.
+        /// @param[in] p_definition Concrete definition to store.
+        /// @param[in] p_name Optional unique name.
+        /// @return Assigned name, generated when omitted.
+        template <class D>
+        std::string add_element(D p_definition, std::string p_name = {})
+        {
+            return _add(this->m_elements_def, std::move(p_definition), std::move(p_name));
+        }
+
+        /// Adds a surface to this definition.
+        /// @param[in] p_definition Concrete definition to store.
+        /// @param[in] p_name Optional unique name.
+        /// @return Assigned name, generated when omitted.
+        std::string add_surface(SurfaceDefinition p_definition, std::string p_name = {})
+        {
+            return _add(this->m_surfaces_def, std::move(p_definition), std::move(p_name));
+        }
+
+        /// @return Read-only registry of named elements.
+        const auto &get_elements() const noexcept { return this->m_elements_def; }
+
+        /// Retains an existing immutable element definition, replacing the named entry.
+        /// @param[in] p_definition Shared definition from an archive or binding.
+        /// @param[in] p_name Explicit child name.
+        void set_element(std::shared_ptr<const ElementDefinition> p_definition, const std::string &p_name)
+        {
+            TORCH_CHECK(p_definition && !p_name.empty(), "Expected a named element definition.");
+            this->m_elements_def.insert_or_assign(p_name, std::move(p_definition));
+        }
+
+        /// @param[in] p_name Child to remove.
+        /// @return Whether the named element existed.
+        bool delete_element(const std::string &p_name) { return this->m_elements_def.erase(p_name) != 0; }
+
+        /// @return Read-only registry of named surfaces.
+        const auto &get_surfaces() const noexcept { return this->m_surfaces_def; }
+
+        /// Retains an existing immutable surface definition, replacing the named entry.
+        /// @param[in] p_definition Shared definition from an archive or binding.
+        /// @param[in] p_name Explicit child name.
+        void set_surface(std::shared_ptr<const SurfaceDefinition> p_definition, const std::string &p_name)
+        {
+            TORCH_CHECK(p_definition && !p_name.empty(), "Expected a named surface definition.");
+            this->m_surfaces_def.insert_or_assign(p_name, std::move(p_definition));
+        }
+
+        /// @param[in] p_name Child to remove.
+        /// @return Whether the named surface existed.
+        bool delete_surface(const std::string &p_name) { return this->m_surfaces_def.erase(p_name) != 0; }
+
         /// Creates the part, expands its connectivity if requested and resolves its named surfaces.
         ///
         /// @return Model retaining this definition or a copy of a standalone definition.
         std::shared_ptr<Part> create_component() const;
+
+    private:
+        std::map<std::string, std::vector<int64_t>> m_node_sets; ///< Zero-based local node indices.
+        std::map<std::string, std::shared_ptr<const ElementDefinition>>
+            m_elements_def;                                      ///< Element definitions by block name.
+        std::map<std::string, std::shared_ptr<const SurfaceDefinition>>
+            m_surfaces_def; ///< Named selections of local element faces.
     };
 
     /// Reference calculation snapshot shared by the instances of one part and runtime generation.
@@ -105,10 +169,10 @@ namespace torchfea
         using Model = Part; ///< Model preparing this snapshot.
 
         std::map<std::string, std::vector<int64_t>> m_node_sets; ///< Resolved local selections.
-        torch::Tensor m_nodes; ///< Float64 coordinates [node,3] including differentiable midside nodes.
+        torch::Tensor m_nodes;                                   ///< Float64 coordinates [node,3] including differentiable midside nodes.
         std::map<std::string, std::shared_ptr<BaseElementRuntime>>
             m_elements_runtime; ///< One runtime per source element block on this device.
-        std::map<std::string, std::vector<std::shared_ptr<SurfaceRuntime>>>
+        std::map<std::string, std::shared_ptr<SurfaceRuntime>>
             m_surfaces_runtime; ///< Named T3, T6, Q4 and Q8 reference calculations.
 
         /// Activates translations for every face group in the named surface using the part's local numbering.
@@ -127,7 +191,7 @@ namespace torchfea
         ///
         /// @param[in] p_name Surface name in this part.
         /// @return Read-only face blocks shared with the load runtimes.
-        std::vector<std::shared_ptr<const SurfaceRuntime>> get_surfaces(const std::string &p_name) const;
+        std::vector<std::shared_ptr<const BaseSurfaceRuntime>> get_surfaces(const std::string &p_name) const;
 
     private:
         /// Creates the node table, including shared edge midpoints, before numbering any instances.
@@ -147,10 +211,10 @@ namespace torchfea
     class Part final : public Component, public std::enable_shared_from_this<Part>
     {
     public:
-        using Model = Part; ///< Concrete model.
+        using Model = Part;                ///< Concrete model.
         using Definition = PartDefinition; ///< Persistent inputs.
         using Parameters = PartParameters; ///< Working inputs.
-        using Runtime = PartRuntime; ///< Prepared snapshot.
+        using Runtime = PartRuntime;       ///< Prepared snapshot.
 
         /// Reads the source mesh definition before any runtime node interpolation.
         ///
@@ -225,30 +289,39 @@ namespace torchfea
             return *this->m_elements.at(p_name);
         }
 
+        /// Selects a named surface owned by this part.
+        /// @param[in] p_name Surface definition name.
+        /// @return Working surface with its interpolation groups.
+        Surface &get_surface(const std::string &p_name) { return *this->m_surfaces.at(p_name); }
+
+        /// Reads a named surface owned by this part.
+        /// @param[in] p_name Surface definition name.
+        /// @return Read-only working surface.
+        const Surface &get_surface(const std::string &p_name) const { return *this->m_surfaces.at(p_name); }
+
         /// Copies the reference node coordinates and preserves their autograd graph.
         ///
         /// @return Independent graph-connected CPU coordinates [node,3] in the original numbering.
         torch::Tensor get_nodes() const;
 
-        /// Extracts the nodes of each selected element face in the original Abaqus winding order.
-        ///
-        /// @param[in] p_name Registered surface containing element-label groups and zero-based face numbers.
-        /// @return Independent local node rows, retaining triangular, quadrilateral and midside nodes.
+        /// Resolves faces even before the part is bound to an assembly.
+        /// @param[in] p_name Surface name.
+        /// @return Part-local connectivity in selection order.
         std::vector<std::vector<int64_t>> get_surface_connectivity(const std::string &p_name) const;
 
         /// Releases the snapshots of this model and its children.
         void clear_runtimes() override;
 
     private:
-        std::shared_ptr<const PartDefinition> m_definiition; ///< Retained topology.
-        PartParameters m_parameters; ///< Independent working inputs.
+        std::shared_ptr<const PartDefinition> m_definiition;                        ///< Retained topology.
+        PartParameters m_parameters;                                                ///< Independent working inputs.
         std::unordered_map<torch::Device, std::shared_ptr<PartRuntime>> m_runtimes; ///< Snapshots by device.
-        std::weak_ptr<const Assembly> m_parent; ///< Direct model owner.
+        std::weak_ptr<const Assembly> m_parent;                                     ///< Direct model owner.
 
-        torch::Tensor m_midpoint_edges; ///< Flattened source endpoint pairs in generated node order.
-        std::map<std::string, std::vector<int64_t>> m_node_sets; ///< Expanded selections for promoted blocks.
+        torch::Tensor m_midpoint_edges;                                 ///< Flattened source endpoint pairs in generated node order.
+        std::map<std::string, std::vector<int64_t>> m_node_sets;        ///< Expanded selections for promoted blocks.
         std::map<std::string, std::shared_ptr<BaseElement>> m_elements; ///< Element models owned by block name.
-        std::map<std::string, std::vector<std::shared_ptr<BaseSurface>>>
+        std::map<std::string, std::shared_ptr<Surface>>
             m_surfaces; ///< Interpolation groups of each Abaqus selection.
 
         /// Constructs the part topology, including any promoted elements and named surface groups.

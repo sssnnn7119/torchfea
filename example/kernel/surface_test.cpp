@@ -24,15 +24,14 @@ int main(const int p_argc, char **p_argv)
 
         const auto deck = inp::FeaInp::from_inp(input);
         AssemblyDefinition assembly;
-        assembly.m_parts_def["final_model"] = deck.to_part("final_model");
-        assembly.m_instances_def["final_model"] = std::make_shared<InstanceDefinition>("final_model");
+        assembly.add_part(deck.to_part("final_model"), "final_model");
+        assembly.add_instance(InstanceDefinition("final_model"), "final_model");
         const InstanceParameters placement(torch::tensor({40., 0., 0.}, torch::kDouble));
-        assembly.m_parts_def["Part-2"] = deck.to_part("Part-2");
-        assembly.m_instances_def["Part-2"] = std::make_shared<InstanceDefinition>("Part-2", placement);
-        assembly.m_boundaries_def["fixed_block"] = std::make_shared<BoundaryConditionDefinition>("Part-2", "fix");
-        assembly.m_boundaries_def["base"] =
-            std::make_shared<BoundaryConditionDefinition>("final_model", "surface_0_Bottom");
-        assembly.m_loads_def["pressure"] = std::make_shared<PressureDefinition>("Part-2", "surfacepressure");
+        assembly.add_part(deck.to_part("Part-2"), "Part-2");
+        assembly.add_instance(InstanceDefinition("Part-2", placement), "Part-2");
+        assembly.add_boundary(BoundaryConditionDefinition("Part-2", "fix"), "fixed_block");
+        assembly.add_boundary(BoundaryConditionDefinition("final_model", "surface_0_Bottom"), "base");
+        assembly.add_load(PressureDefinition("Part-2", "surfacepressure"), "pressure");
 
         WorkCondition step{"surface", {}};
         step.m_load_parameters["pressure"] = std::make_shared<PressureParameters>(torch::tensor(0.0005, torch::kDouble));

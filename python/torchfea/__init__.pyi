@@ -11,6 +11,7 @@ from . import loads as loads
 from . import materials as materials
 from . import part as part
 from . import solver as solver
+from . import surface as surface
 from ._ffi import Error as Error
 from ._ffi import enable_logging as enable_logging
 from ._ffi import load_library as load_library
@@ -169,3 +170,7 @@ from .solver import StaticOptions as StaticOptions
 from .solver import StaticResult as StaticResult
 from .solver import StaticSensitivityAnalyzer as StaticSensitivityAnalyzer
 from .solver import StaticSensitivityState as StaticSensitivityState
+from .surface import Surface as Surface
+from .surface import SurfaceDefinition as SurfaceDefinition
+from .surface import SurfaceParameters as SurfaceParameters
+from .surface import SurfaceRuntime as SurfaceRuntime

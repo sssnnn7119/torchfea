@@ -1,7 +1,7 @@
 #pragma once
 
 #include "assembly/loads/base.h"
-#include "part/elements/dimension3/surfaces/base_surface.h"
+#include "part/surface/base_surface.h"
 
 namespace torchfea
 {
@@ -65,7 +65,7 @@ namespace torchfea
         {
             torch::Tensor m_nodes; ///< Reference coordinates [node,3].
             int64_t m_offset = 0; ///< First global displacement index.
-            std::vector<std::weak_ptr<const SurfaceRuntime>> m_surfaces_runtime; ///< Face groups.
+            std::vector<std::weak_ptr<const BaseSurfaceRuntime>> m_surfaces_runtime; ///< Face groups.
         };
 
         Side m_first; ///< First contact side.

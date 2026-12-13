@@ -1,4 +1,4 @@
-#include "part/elements/dimension3/surfaces/base_surface.h"
+#include "part/surface/base_surface.h"
 
 #include <c10/util/ArrayRef.h>
 
@@ -11,7 +11,7 @@
 namespace torchfea
 {
 
-    SurfaceRuntime::SurfaceRuntime(const SurfaceDefinition &p_definition, const torch::Tensor &p_nodes,
+    BaseSurfaceRuntime::BaseSurfaceRuntime(const BaseSurfaceDefinition &p_definition, const torch::Tensor &p_nodes,
                                    const SurfaceQuadrature &p_quadrature)
         : m_elems(p_definition.m_elems), m_shape(p_quadrature.m_shape), m_weights(p_quadrature.m_weights),
           m_reference_nodes(p_nodes)
@@ -19,7 +19,7 @@ namespace torchfea
         this->m_device = p_nodes.device();
     }
 
-    void SurfaceRuntime::initialize()
+    void BaseSurfaceRuntime::initialize()
     {
         const auto node_count = this->m_shape.size(2);
         std::vector<int64_t> connectivity;

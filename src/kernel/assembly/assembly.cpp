@@ -384,14 +384,14 @@ namespace torchfea
     Assembly::Assembly(std::shared_ptr<const AssemblyDefinition> p_definition) : m_definiition(std::move(p_definition)),
           m_parameters(this->m_definiition->m_parameters.detached())
     {
-        for (const auto &[name, part_def] : this->m_definiition->m_parts_def)
+        for (const auto &[name, part_def] : this->m_definiition->get_parts())
         {
             TORCH_CHECK(part_def, "Missing Part definition: ", name);
             auto part = part_def->create_component();
             TORCH_CHECK(part, "Missing Part model: ", name);
             this->m_parts.emplace(name, std::move(part));
         }
-        for (const auto &[name, instance_def] : this->m_definiition->m_instances_def)
+        for (const auto &[name, instance_def] : this->m_definiition->get_instances())
         {
             TORCH_CHECK(instance_def, "Missing Instance definition: ", name);
             if (!this->m_parts.contains(instance_def->m_part_name))
@@ -402,7 +402,7 @@ namespace torchfea
             TORCH_CHECK(instance, "Missing Instance model: ", name);
             this->m_instances.emplace(name, std::move(instance));
         }
-        for (const auto &[name, reference_point_def] : this->m_definiition->m_reference_points_def)
+        for (const auto &[name, reference_point_def] : this->m_definiition->get_reference_points())
         {
             TORCH_CHECK(reference_point_def, "Missing ReferencePoint definition: ", name);
             TORCH_CHECK(!this->m_instances.contains(name), "Duplicate coordinate owner: ", name);
@@ -410,21 +410,21 @@ namespace torchfea
             TORCH_CHECK(reference_point, "Missing ReferencePoint model: ", name);
             this->m_reference_points.emplace(name, std::move(reference_point));
         }
-        for (const auto &[name, load_def] : this->m_definiition->m_loads_def)
+        for (const auto &[name, load_def] : this->m_definiition->get_loads())
         {
             TORCH_CHECK(load_def, "Missing load definition: ", name);
             auto load = load_def->create_component();
             TORCH_CHECK(load, "Missing load model: ", name);
             this->m_loads.emplace(name, std::move(load));
         }
-        for (const auto &[name, constraint_def] : this->m_definiition->m_constraints_def)
+        for (const auto &[name, constraint_def] : this->m_definiition->get_constraints())
         {
             TORCH_CHECK(constraint_def, "Missing constraint definition: ", name);
             auto constraint = constraint_def->create_component();
             TORCH_CHECK(constraint, "Missing constraint model: ", name);
             this->m_constraints.emplace(name, std::move(constraint));
         }
-        for (const auto &[name, boundary_def] : this->m_definiition->m_boundaries_def)
+        for (const auto &[name, boundary_def] : this->m_definiition->get_boundaries())
         {
             TORCH_CHECK(boundary_def, "Missing boundary definition: ", name);
             auto boundary = boundary_def->create_component();

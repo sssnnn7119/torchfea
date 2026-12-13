@@ -2,12 +2,16 @@
 
 #include <ATen/core/grad_mode.h>
 #include <c10/core/impl/VirtualGuardImpl.h>
+#include <c10/util/TypeIndex.h>
 #include <torch/types.h>
 
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
+#include <string>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 
@@ -166,6 +170,33 @@ namespace torchfea
     {
         /// Allows destruction through the ComponentDefinition interface.
         virtual ~ComponentDefinition() = default;
+
+    protected:
+        /// Stores a concrete child without slicing its definition.
+        /// @param[in,out] p_children Definitions owned by the parent.
+        /// @param[in] p_definition Child value moved into shared storage.
+        /// @param[in] p_name Optional explicit name, unique within this collection.
+        /// @return Name assigned to the child.
+        template <class Base, class D>
+        static std::string _add(std::map<std::string, std::shared_ptr<const Base>> &p_children,
+                                D &&p_definition, std::string p_name)
+        {
+            if (p_name.empty())
+            {
+                constexpr auto type = c10::util::get_fully_qualified_type_name<D>();
+                constexpr auto name = type.substr(type.find_last_of(": ") + 1);
+                constexpr std::string_view suffix = "Definition";
+                constexpr auto prefix = name.ends_with(suffix) ? name.substr(0, name.size() - suffix.size()) : name;
+                std::size_t index = 0;
+                do
+                {
+                    p_name = std::string(prefix) + "_" + std::to_string(index++);
+                } while (p_children.contains(p_name));
+            }
+            TORCH_CHECK(!p_children.contains(p_name), "Duplicate definition: ", p_name);
+            p_children.emplace(p_name, std::make_shared<D>(std::move(p_definition)));
+            return p_name;
+        }
     };
 
     /// Common lifetime and device snapshot operations of all model components.

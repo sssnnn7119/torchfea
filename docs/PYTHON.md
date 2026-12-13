@@ -64,7 +64,7 @@ if result.converged and gc is not None:
 
 ## 直接建模
 
-这个单元模型只保留参考点绕 y 轴的转动自由度。节点索引、面号和分量从零开始，单元标签由调用者指定。此处 `2` 表示 Abaqus 的 S3 面。
+这个单元模型只保留参考点绕 y 轴的转动自由度。节点索引、块内行号、面号和分量均从零开始。此处 `2` 表示 Abaqus 的 S3 面。
 
 ```python
 import torchfea as fe
@@ -74,10 +74,12 @@ assembly = controller.definition
 nodes = [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]]
 part = fe.PartDefinition(fe.PartParameters(nodes))
 material = fe.materials.NeoHookeanDefinition(fe.NeoHookeanParameters(mu=0.45, kappa=4.5))
-part.add_element(fe.elements.C3D4Definition([10], [[0, 1, 2, 3]], material), "solid")
+block = fe.elements.C3D4Definition([[0, 1, 2, 3]])
+block.add_material(material, "matrix")
+part.add_element(block, "solid")
 part.add_node_set("base", [0, 1, 2])
 part.add_node_set("tip", [3])
-part.add_surface("face", [10], 2)
+part.add_surface(fe.SurfaceDefinition([("solid", [0], 2)]), "face")
 
 assembly.add_part(part, "P")
 assembly.add_instance(fe.InstanceDefinition("P"), "ins")
@@ -91,6 +93,8 @@ controller.solver.add_step(fe.WorkCondition("second", {"load": fe.PressureParame
 controller.solver.add_step(fe.WorkCondition("release", {"load": fe.PressureParameters(0.0)}), parent="first")
 results = controller.solve()
 ```
+
+对 CAD 返回的 `PartDefinition`，可以先调用 `part.get_element("C3D4").add_material(material, "matrix")`。指定 `element_indices=[0, 2]` 可只给第 0、2 行分配材料。各材料作用范围可以重叠，所有单元在构建前都必须分配材料。多材料模型通过 `get_material(name)` 访问指定材料。曲面可以用 `add_group(block_name, rows, face)` 继续加入其他块的面。
 
 每个工况保存所有载荷的绝对目标值。省略 `parent` 或传 `None` 会创建独立根工况。要从某个工况继续加载，请显式指定 `parent`。`controller.solve(gc0)` 可传入初始广义坐标。结果按注册顺序返回，也可用 `controller.solver.get_result("first")` 查询。跳过的工况可能没有 `gc`。
 

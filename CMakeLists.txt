@@ -18,6 +18,7 @@ add_library(torchfea_kernel STATIC
     src/kernel/solver/static/result.cpp
     src/kernel/energy_provider.cpp
     src/kernel/part/part.cpp
+    src/kernel/part/surface/surface.cpp
     src/kernel/part/elements/materials/linear_elastic.cpp
     src/kernel/part/elements/materials/neo_hookean.cpp
     src/kernel/inp/inp.cpp
@@ -35,12 +36,12 @@ add_library(torchfea_kernel STATIC
     src/kernel/part/elements/dimension3/c3d10.cpp
     src/kernel/part/elements/dimension3/c3d15.cpp
     src/kernel/part/elements/dimension3/c3d20.cpp
-    src/kernel/part/elements/dimension3/surfaces/surfaces.cpp
-    src/kernel/part/elements/dimension3/surfaces/base_surface.cpp
-    src/kernel/part/elements/dimension3/surfaces/t3.cpp
-    src/kernel/part/elements/dimension3/surfaces/t6.cpp
-    src/kernel/part/elements/dimension3/surfaces/q4.cpp
-    src/kernel/part/elements/dimension3/surfaces/q8.cpp
+    src/kernel/part/surface/surfaces.cpp
+    src/kernel/part/surface/base_surface.cpp
+    src/kernel/part/surface/t3.cpp
+    src/kernel/part/surface/t6.cpp
+    src/kernel/part/surface/q4.cpp
+    src/kernel/part/surface/q8.cpp
     src/kernel/assembly/reference_point.cpp
     src/kernel/assembly/constraints/couple.cpp
     src/kernel/utils/rotation.cpp

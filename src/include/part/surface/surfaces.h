@@ -1,6 +1,6 @@
 #pragma once
 
-#include "part/elements/dimension3/surfaces/base_surface.h"
+#include "part/surface/base_surface.h"
 
 #include <cstdint>
 #include <memory>
@@ -12,6 +12,6 @@ namespace torchfea
     ///
     /// @param[in] p_faces Part-local face connectivity in Abaqus winding order.
     /// @return One surface definition for each interpolation type present in the selection.
-    std::vector<std::shared_ptr<const SurfaceDefinition>>
+    std::vector<std::shared_ptr<const BaseSurfaceDefinition>>
     create_surface_definitions(std::vector<std::vector<int64_t>> p_faces);
 }  // namespace torchfea

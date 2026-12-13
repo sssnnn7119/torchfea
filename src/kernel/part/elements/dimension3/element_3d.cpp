@@ -5,6 +5,7 @@
 
 #include <c10/util/ArrayRef.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -17,19 +18,29 @@ namespace torchfea
     Element3DRuntime::Element3DRuntime(std::shared_ptr<const Element3DDefinition> p_definition,
                                        const torch::Tensor &p_nodes,
                                        const SolidQuadrature &p_rule,
-                                       std::shared_ptr<const MaterialsBaseRuntime> p_material)
-        : m_quadrature(p_rule), m_material_runtime(std::move(p_material)),
+                                       std::map<std::string, std::shared_ptr<const MaterialsBaseRuntime>> p_materials)
+        : m_quadrature(p_rule), m_materials_runtime(std::move(p_materials)),
           m_element_def(std::move(p_definition)), m_reference_nodes(p_nodes)
     {
         TORCH_CHECK(this->m_element_def, "Missing solid topology.");
         this->m_device = p_nodes.device();
+        for (const auto &[name, rows] : this->m_element_def->get_material_element_indices())
+        {
+            this->m_material_element_indices.emplace(name, torch::tensor(rows, torch::kLong).to(this->m_device));
+        }
     }
 
-    std::shared_ptr<const MaterialsBaseRuntime> Element3D::_create_material_runtime(const torch::Device p_device)
+    std::map<std::string, std::shared_ptr<const MaterialsBaseRuntime>>
+    Element3D::_create_material_runtimes(const torch::Device p_device)
     {
-        const auto material = this->m_material->create_runtime(p_device);
-        TORCH_CHECK(material && material->get_device() == p_device, "Invalid solid element material runtime.");
-        return material;
+        std::map<std::string, std::shared_ptr<const MaterialsBaseRuntime>> runtimes;
+        for (const auto &[name, material] : this->m_materials)
+        {
+            auto runtime = material->create_runtime(p_device);
+            TORCH_CHECK(runtime && runtime->get_device() == p_device, "Invalid material runtime: ", name);
+            runtimes.emplace(name, std::move(runtime));
+        }
+        return runtimes;
     }
 
     void Element3DRuntime::set_required_DoFs(torch::Tensor &p_mask) const
@@ -41,8 +52,6 @@ namespace torchfea
     {
         const auto reference_nodes = std::move(this->m_reference_nodes);
         const auto &rule = this->m_quadrature;
-        TORCH_CHECK(this->m_element_def->m_element_labels.size() == this->m_element_def->m_elems.size(),
-                    "Each solid connectivity row requires one element label.");
         const auto node_count = rule.m_derivatives.size(1);
         const auto element_count = static_cast<int64_t>(this->m_element_def->m_elems.size());
         std::vector<int64_t> connectivity;
@@ -104,8 +113,23 @@ namespace torchfea
 
     torch::Tensor Element3DRuntime::get_potential_energy(const torch::Tensor &p_rgc) const
     {
-        return (this->m_material_runtime->strain_energy_density_C3(this->_deformation(p_rgc)) * this->m_weights)
-            .sum();
+        const auto F = this->_deformation(p_rgc);
+        torch::Tensor energy;
+        for (const auto &[name, material] : this->m_materials_runtime)
+        {
+            const auto region = this->m_material_element_indices.find(name);
+            const bool full = region == this->m_material_element_indices.end();
+            if (!full && !region->second.numel())
+            {
+                continue;
+            }
+            const auto density = material->strain_energy_density_C3(
+                full ? F : F.index_select(0, region->second));
+            const auto weights = full ? this->m_weights : this->m_weights.index_select(0, region->second);
+            const auto contribution = (density * weights).sum();
+            energy = energy.defined() ? energy + contribution : contribution;
+        }
+        return energy;
     }
 
     ForceContribution Element3DRuntime::get_force(const torch::Tensor &p_rgc) const
@@ -126,8 +150,40 @@ namespace torchfea
 
     ForceAndTangent Element3DRuntime::_evaluate(const torch::Tensor &p_rgc, const bool p_tangent) const
     {
-        const auto [stress, constitutive_tangent] =
-            this->m_material_runtime->material_Constitutive_C3(this->_deformation(p_rgc), p_tangent);
+        const auto F = this->_deformation(p_rgc);
+        torch::Tensor stress, constitutive_tangent;
+        for (const auto &[name, material] : this->m_materials_runtime)
+        {
+            const auto region = this->m_material_element_indices.find(name);
+            const bool full = region == this->m_material_element_indices.end();
+            if (!full && !region->second.numel())
+            {
+                continue;
+            }
+            const auto [s, C] = material->material_Constitutive_C3(
+                full ? F : F.index_select(0, region->second), p_tangent);
+            // Preserve every overlapping contribution and its gradient. The single-law path allocates no scatter.
+            const auto accumulate = [&](torch::Tensor &p_total, const torch::Tensor &p_value)
+            {
+                if (full)
+                {
+                    p_total = p_total.defined() ? p_total + p_value : p_value;
+                    return;
+                }
+                if (!p_total.defined())
+                {
+                    auto shape = p_value.sizes().vec();
+                    shape[0] = F.size(0);
+                    p_total = p_value.new_zeros(shape);
+                }
+                p_total = p_total.index_add(0, region->second, p_value);
+            };
+            accumulate(stress, s);
+            if (p_tangent)
+            {
+                accumulate(constitutive_tangent, C);
+            }
+        }
         const auto &gradients = this->m_gradients;
         const auto force =
             torch::einsum("eqij,eqaj,eq->eai", {stress, gradients, this->m_weights}).flatten();
@@ -147,14 +203,60 @@ namespace torchfea
     void Element3D::bind_parent(std::weak_ptr<const Part> p_parent)
     {
         this->BaseElement::bind_parent(std::move(p_parent));
-        this->m_material->bind_parent(this->weak_from_this());
+        for (const auto &[name, material] : this->m_materials)
+        {
+            material->bind_parent(this->weak_from_this());
+        }
+    }
+
+    MaterialsBase &Element3D::get_material(const std::string &p_name)
+    {
+        TORCH_CHECK(!p_name.empty() || this->m_materials.size() == 1, "Specify a material name.");
+        return *(p_name.empty() ? this->m_materials.begin()->second : this->m_materials.at(p_name));
+    }
+
+    const MaterialsBase &Element3D::get_material(const std::string &p_name) const
+    {
+        TORCH_CHECK(!p_name.empty() || this->m_materials.size() == 1, "Specify a material name.");
+        return *(p_name.empty() ? this->m_materials.begin()->second : this->m_materials.at(p_name));
+    }
+
+    void Element3D::clear_runtimes()
+    {
+        for (const auto &[name, material] : this->m_materials)
+        {
+            material->clear_runtimes();
+        }
     }
 
     Element3D::Element3D(const Element3DDefinition &p_definition)
     {
-        TORCH_CHECK(p_definition.m_material_def, "A solid element requires a material definition.");
-        this->m_material = p_definition.m_material_def->create_component();
-        TORCH_CHECK(this->m_material, "Missing solid element material model.");
+        TORCH_CHECK(!p_definition.get_materials().empty(), "A solid element requires a material definition.");
+        const auto &regions = p_definition.get_material_element_indices();
+        std::vector<bool> covered;
+        if (!regions.empty())
+        {
+            covered.resize(p_definition.m_elems.size(), false);
+        }
+        for (const auto &[name, rows] : regions)
+        {
+            TORCH_CHECK(p_definition.get_materials().contains(name), "Unknown material region: ", name);
+            for (const auto row : rows)
+            {
+                TORCH_CHECK(row >= 0 && static_cast<size_t>(row) < covered.size(), "Invalid material row: ", name);
+                covered[row] = true;
+            }
+        }
+        TORCH_CHECK(regions.size() < p_definition.get_materials().size() ||
+                    std::find(covered.begin(), covered.end(), false) == covered.end(),
+                    "Some element rows have no material.");
+        for (const auto &[name, definition] : p_definition.get_materials())
+        {
+            TORCH_CHECK(definition, "Missing material definition: ", name);
+            auto material = definition->create_component();
+            TORCH_CHECK(material, "Missing material component: ", name);
+            this->m_materials.emplace(name, std::move(material));
+        }
     }
 
     SolidQuadrature Element3D::make_rule(const std::span<const double> p_shape,

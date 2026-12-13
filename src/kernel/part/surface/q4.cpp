@@ -1,4 +1,4 @@
-#include "part/elements/dimension3/surfaces/q4.h"
+#include "part/surface/q4.h"
 
 #include <array>
 #include <numbers>
@@ -33,7 +33,7 @@ namespace torchfea
         return *this->m_runtimes.at(resolve_device(p_device));
     }
 
-    std::shared_ptr<const SurfaceRuntime> Q4::get_shared_runtime(const torch::Device p_device) const
+    std::shared_ptr<const BaseSurfaceRuntime> Q4::get_shared_runtime(const torch::Device p_device) const
     {
         return this->m_runtimes.at(resolve_device(p_device));
     }
