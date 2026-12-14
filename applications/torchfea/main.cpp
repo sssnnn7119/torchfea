@@ -29,8 +29,12 @@ int main(const int p_argc, char **p_argv)
             std::cout << "TorchFEA " TORCHFEA_VERSION " (built with LibTorch " TORCH_VERSION ")\n";
             if (args.m_help)
             {
-                std::cout << "Usage: " TORCHFEA_CLI_NAME R"( MODEL.tfea [options]
-
+                std::cout << "Usage: " TORCHFEA_CLI_NAME " MODEL.tfea [options]\n";
+#ifdef TORCHFEA_ENABLE_COMPAT
+                std::cout << "       " TORCHFEA_CLI_NAME " --convert INPUT OUTPUT\n"
+                             "\n  --convert INPUT OUTPUT     Convert a legacy NPZ model to a new TFEA file\n";
+#endif
+                std::cout << R"(
   -o, --output DIR           Write results under DIR (default: MODEL/)
   -d, --devices DEV...       One worker per device, e.g. cpu cpu cuda:0 cuda:0
       --device DEV           Use one worker instead of the stored worker list

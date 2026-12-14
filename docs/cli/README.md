@@ -34,10 +34,12 @@ Use `--version` to see the build-time LibTorch version. Use the same version, CP
 
 ```text
 <executable> MODEL.tfea [options]
+<executable> --convert INPUT OUTPUT
 ```
 
 | Option | Behavior |
 | --- | --- |
+| `--convert old.npz new.tfea` | Convert a legacy Python or C++ NPZ model to a new model file and exit without solving. Requires `TORCHFEA_ENABLE_COMPAT`, enabled by default |
 | `--info` | Show stored mesh counts before order promotion, step parents and solver settings. No device allocation or solve |
 | `--check` | Initialize working geometry and degrees of freedom on each device and apply each target load without solving. This does not test convergence |
 | `-d, --devices cpu cpu cuda:0 cuda:0` | Override the saved worker list. Each entry is one solver worker. CUDA requires a CUDA-enabled build and a working GPU |

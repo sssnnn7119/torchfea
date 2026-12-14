@@ -9,6 +9,20 @@ namespace torchfea::cli
         Arguments args;
         const auto is_option = [](const std::filesystem::path &p_token)
         { return !p_token.empty() && p_token.native().front() == '-'; };
+#ifdef TORCHFEA_ENABLE_COMPAT
+        if (!p_args.empty() && p_args.front() == "--convert")
+        {
+            if (p_args.size() != 3 || p_args[1].empty() || p_args[2].empty() ||
+                is_option(p_args[1]) || is_option(p_args[2]))
+            {
+                throw std::invalid_argument("Expected --convert INPUT OUTPUT.");
+            }
+            args.m_convert = true;
+            args.m_input = p_args[1];
+            args.m_output = p_args[2];
+            return args;
+        }
+#endif
         for (size_t i = 0; i < p_args.size(); ++i)
         {
             const auto &token = p_args[i];

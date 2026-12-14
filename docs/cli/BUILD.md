@@ -6,6 +6,8 @@
 
 `torchfea_cli` 默认开启，直接链接 `torchfea_kernel`。程序不依赖 TorchFEA 的 C API、Python 绑定或任何示例目标。仅编译其他产品时可设置 `-DTORCHFEA_BUILD_CLI=OFF`。
 
+默认构建还会链接 `torchfea_compat`，在同一可执行文件中提供 `--convert` [旧模型转换功能](../../modules/compat/README.md)。设置 `-DTORCHFEA_ENABLE_COMPAT=OFF` 可关闭该功能。
+
 文件名格式为 `torchfea-<项目版本>-<平台>-<架构>-torch<LibTorch版本>`。项目版本取自 `pyproject.toml`，LibTorch 版本取自本次构建选择的 SDK 或 PyTorch。以下示例使用 TorchFEA 2.0.0、x86-64 和 LibTorch 2.9.1，请按实际构建结果替换文件名。
 
 在仓库根目录执行以下命令。工具链要求和 LibTorch 查找规则见[源码构建](../../README.zh-CN.md#从源码构建)。建议用 Release 构建，激活对应 PyTorch 的环境，或者使用 `-DCMAKE_PREFIX_PATH=/path/to/libtorch` 指定独立 SDK。

@@ -4,6 +4,10 @@
 #include "logging.h"
 #include "vtu.h"
 
+#ifdef TORCHFEA_ENABLE_COMPAT
+#include "compat/legacy_model.h"
+#endif
+
 #include <algorithm>
 #include <chrono>
 #include <fstream>
@@ -245,6 +249,27 @@ namespace torchfea::cli
 
     int run(const Arguments &p_args)
     {
+#ifdef TORCHFEA_ENABLE_COMPAT
+        if (p_args.m_convert)
+        {
+            const auto model = compat::load_legacy_model(p_args.m_input);
+            try
+            {
+                if (std::filesystem::symlink_status(p_args.m_output).type() != std::filesystem::file_type::not_found)
+                {
+                    throw std::runtime_error("Output exists: " + utf8(p_args.m_output));
+                }
+                model->save_model(p_args.m_output);
+                std::cout << "Converted " << utf8(p_args.m_input) << " to " << utf8(p_args.m_output) << '\n';
+                return 0;
+            }
+            catch (const std::exception &error)
+            {
+                std::cerr << "torchfea: " << error.what() << '\n';
+                return 4;
+            }
+        }
+#endif
         std::vector<torch::Device> devices;
         for (const auto &device : p_args.m_devices)
         {

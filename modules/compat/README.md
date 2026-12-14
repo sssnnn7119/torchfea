@@ -4,14 +4,16 @@
 
 ## 命令行
 
-在仓库根目录使用已配置的构建目录，以下以 Linux 单配置构建为例。
+转换功能集成在 [TorchFEA 命令行求解器](../../docs/cli/README.zh-CN.md) 中。在仓库根目录使用已配置的构建目录，以下以 Linux 单配置构建为例。请按实际构建结果设置 `solver`。
 
 ```sh
-cmake --build build/vscode --target torchfea_convert
-build/vscode/modules/compat/torchfea_convert old.npz build/model.tfea
+cmake --build build/vscode --target torchfea_cli
+solver=build/vscode/bin/torchfea-2.0.1-linux-x86_64-torch2.9.1
+"$solver" --convert old.npz build/model.tfea
+"$solver" build/model.tfea --check
 ```
 
-输出路径应为新的 `.tfea` 文件。转换后可用[命令行求解器](../../docs/cli/README.zh-CN.md) 的 `--info` 查看工况，或用 `--check` 检查网格、自由度和载荷。
+`--convert` 单独执行转换，输出路径指向一个新文件。建议使用 `.tfea` 后缀，转换器按内容识别输入格式。转换后可用 `--info` 查看工况，或用 `--check` 检查网格、自由度和载荷。
 
 ## C++ 接口
 
@@ -44,8 +46,8 @@ model->save_model("build/model.tfea");
 ## 验证
 
 ```sh
-cmake --build build/vscode --target test_compat
-ctest --test-dir build/vscode -R '^compat$' --output-on-failure
+cmake --build build/vscode --target test_compat torchfea_cli
+ctest --test-dir build/vscode -R '^compat' --output-on-failure
 ```
 
 `tests/` 下两份旧版 C++ 存档分别覆盖带原始单元标签的 Mooney–Rivlin 压力模型和带参考点耦合的线弹性模型。测试将转换结果写入构建目录，使用当前内核重新加载并求解。用 NumPy 构造的 `fields.npz` 另行检查跨块曲面、逐积分点材料场、材料分区和整数参考点坐标。

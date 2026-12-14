@@ -4,7 +4,7 @@
 
 namespace torchfea::cli
 {
-    /// Runs one inspection, validation or solve and writes the requested outputs.
+    /// Runs one conversion, inspection, validation or solve and writes the requested outputs.
     ///
     /// @param[in] p_args Parsed command-line options.
     /// @return Zero for success, three for incomplete equilibrium, four for output errors.

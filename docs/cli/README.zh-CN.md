@@ -34,10 +34,12 @@ $solver = ".\build\native\bin\Release\torchfea-2.0.0-windows-x86_64-torch2.9.1.e
 
 ```text
 <executable> MODEL.tfea [options]
+<executable> --convert INPUT OUTPUT
 ```
 
 | 选项 | 作用 |
 | --- | --- |
+| `--convert old.npz new.tfea` | 将[旧版 Python 或 C++ 模型](../../modules/compat/README.md)另存为新文件，完成后退出。需启用 `TORCHFEA_ENABLE_COMPAT`，默认开启 |
 | `--info` | 显示升阶前的存档网格、工况的父子关系和求解设置。无需初始化计算设备 |
 | `--check` | 在各设备上准备网格、编号自由度，并依次施加工况载荷。此模式不迭代，无法判断收敛性 |
 | `-d, --devices cpu cpu cuda:0 cuda:0` | 覆盖存档的工作线程列表，每个设备条目对应一个工作线程。CUDA 需要相应构建和可用显卡 |

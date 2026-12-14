@@ -14,6 +14,11 @@ target_sources(torchfea_topology INTERFACE $<TARGET_OBJECTS:torchfea_topology_ob
 target_include_directories(torchfea_topology PUBLIC "${PROJECT_SOURCE_DIR}/modules")
 target_link_libraries(torchfea_topology PUBLIC torchfea_kernel)
 
+if(TORCHFEA_BUILD_EXAMPLES)
+    add_executable(topology_test example/topology_test.cpp)
+    target_link_libraries(topology_test PRIVATE torchfea_topology)
+endif()
+
 if(BUILD_TESTING)
     foreach(test_name IN ITEMS weighted_material fskew topology_sensitivity)
         add_executable(test_${test_name} tests/test_${test_name}.cpp)

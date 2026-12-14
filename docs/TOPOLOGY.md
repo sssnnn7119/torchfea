@@ -1,6 +1,6 @@
 # 拓扑建模模组
 
-[C++ 算例](../example/kernel/topology_test.cpp) · [逐点权重](../modules/topology/weighted_material.h) · [空单元惩罚](../modules/topology/fskew_penalty.h)
+[C++ 算例](../modules/topology/example/topology_test.cpp) · [逐点权重](../modules/topology/weighted_material.h) · [空单元惩罚](../modules/topology/fskew_penalty.h)
 
 `WeightedMaterial` 包装一种材料，按高斯点缩放它的能量密度、应力与切线。`FSkewPenalty` 是独立的单元能量，在低密度区域抑制位移梯度的剧烈变化。两者可以分别使用，也可以由同一组设计变量驱动。
 
@@ -9,10 +9,10 @@
 ```sh
 cmake -S . -B build/native -DCMAKE_BUILD_TYPE=Release -DTORCHFEA_ENABLE_TOPOLOGY=ON
 cmake --build build/native --config Release --target topology_test --parallel 4
-build/native/topology_test
+build/native/modules/topology/topology_test
 ```
 
-Visual Studio 多配置构建使用 `build/native/Release/topology_test.exe`。示例在一个 C3D8 的八个高斯点设置不同密度，求得体积分数 0.65，位移范数约 0.036165，并输出该范数对八个密度的梯度。
+Visual Studio 多配置构建使用 `build/native/modules/topology/Release/topology_test.exe`。示例在一个 C3D8 的八个高斯点设置不同密度，求得体积分数 0.65，位移范数约 0.036165，并输出该范数对八个密度的梯度。
 
 **使用范围**　目前提供 C++ 建模接口。含加权材料或独立能量项的模型支持保存为 `.tfea` 并交给命令行求解器。INP 导出会拒绝这两种定义，避免丢失计算项。线性 C3D4 的形函数二阶导数恒为零，FSkew 对它没有作用。可在 Part 定义上设置 `m_order = 2` 升阶为 C3D10。
 
