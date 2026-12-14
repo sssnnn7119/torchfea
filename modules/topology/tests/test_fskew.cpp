@@ -28,38 +28,38 @@ namespace
         def.add_part(std::move(part), "part");
         def.add_instance(InstanceDefinition("part"), "i");
         const auto assembly = def.create_component();
-        assembly->bind_parents();
-        assembly->build_runtimes();
+        assembly->initialize();
+        assembly->prepare();
         auto &solid = dynamic_cast<Element3D &>(assembly->get_part("part").get_element("block"));
-        const auto snapshot = solid.get_shared_runtime();
-        const auto &runtime = *snapshot;
-        TORCH_CHECK(runtime.get_energy("second").get_parent().lock() == snapshot);
-        const auto X = assembly->get_runtime().get_instance("i").get_nodes();
+        const auto local = assembly->shallow_copy(torch::kCPU, false);
+        const auto snapshot = &dynamic_cast<const Element3D &>(local->get_part("part").get_element("block"));
+        const auto &local_model = *snapshot;
+        TORCH_CHECK(local_model.get_energy("second").get_parent().lock().get() == snapshot);
+        const auto X = assembly->get_instance("i").get_nodes();
         const auto u = torch::zeros_like(X);
         u.select(1, 0).copy_(X.select(1, 1).square());
-        const auto energy = runtime.get_potential_energy(u);
+        const auto energy = local_model.get_potential_energy(u);
         TORCH_CHECK(torch::allclose(energy, torch::tensor(8. / 6., X.options())));
-        TORCH_CHECK(runtime.get_first_piola_stress(u).abs().max().item<double>() == 0.);
-        TORCH_CHECK(runtime.get_strain_energy_density(u).abs().max().item<double>() == 0.);
-        const auto combined = runtime.get_force_and_tangent(u);
-        TORCH_CHECK(torch::allclose(runtime.get_force(u).m_values, combined.m_force.m_values));
+        TORCH_CHECK(local_model.get_first_piola_stress(u).abs().max().item<double>() == 0.);
+        TORCH_CHECK(local_model.get_strain_energy_density(u).abs().max().item<double>() == 0.);
+        const auto combined = local_model.get_force_and_tangent(u);
+        TORCH_CHECK(torch::allclose(local_model.get_force(u).m_values, combined.m_force.m_values));
         solid.get_energy("second").set_parameters(FSkewPenaltyParameters(torch::tensor(0., torch::kDouble)));
-        assembly->build_runtimes();
-        const auto rebuilt = solid.get_shared_runtime();
-        TORCH_CHECK(rebuilt != snapshot && rebuilt->get_energy("second").get_parent().lock() == rebuilt);
-        TORCH_CHECK(runtime.get_energy("second").get_parent().lock() == snapshot);
-        TORCH_CHECK(torch::allclose(runtime.get_potential_energy(u), energy));
-        const auto single = solid.get_runtime().get_force_and_tangent(u);
+        assembly->prepare();
+        const auto rebuilt = &solid;
+        TORCH_CHECK(rebuilt != snapshot && rebuilt->get_energy("second").get_parent().lock().get() == rebuilt);
+        TORCH_CHECK(local_model.get_energy("second").get_parent().lock().get() == snapshot);
+        TORCH_CHECK(torch::allclose(local_model.get_potential_energy(u), energy));
+        const auto single = solid.get_force_and_tangent(u);
         TORCH_CHECK(torch::allclose(single.m_force.m_values, .25 * combined.m_force.m_values));
         TORCH_CHECK(torch::allclose(single.m_values, .25 * combined.m_values));
         const auto restored = archive::read_definition(archive::write_definition(def)).create_component();
-        restored->bind_parents();
-        restored->build_runtimes();
+        restored->initialize();
+        restored->prepare();
         const auto &block_model = dynamic_cast<const Element3D &>(restored->get_part("part").get_element("block"));
-        const auto &saved = block_model.get_runtime();
-        TORCH_CHECK(saved.get_energy(name).get_parent().lock() == block_model.get_shared_runtime());
-        TORCH_CHECK(torch::allclose(saved.get_potential_energy(u), energy));
-        const auto response = saved.get_force_and_tangent(u);
+        TORCH_CHECK(block_model.get_energy(name).get_parent().lock().get() == &block_model);
+        TORCH_CHECK(torch::allclose(block_model.get_potential_energy(u), energy));
+        const auto response = block_model.get_force_and_tangent(u);
         TORCH_CHECK(torch::allclose(response.m_force.m_values, combined.m_force.m_values));
         TORCH_CHECK(torch::allclose(response.m_values, combined.m_values));
         try
@@ -96,17 +96,30 @@ namespace
         def.add_instance(
             InstanceDefinition("part", InstanceParameters({}, torch::tensor({.2, -.1, .3}, torch::kDouble))), "i");
         const auto assembly = def.create_component();
-        assembly->bind_parents();
-        assembly->build_runtimes({p_device});
+        assembly->initialize();
+        if (p_device.is_cpu() && p_order == 2)
+        {
+            assembly->prepare();
+            const auto meta = assembly->shallow_copy(torch::kMeta);
+            const auto &block = dynamic_cast<const Element3D &>(meta->get_part("part").get_element("block"));
+            const auto &energy = dynamic_cast<const FSkewPenalty &>(block.get_energy("void"));
+            const auto &law = dynamic_cast<const WeightedMaterial &>(block.get_material("law"));
+            TORCH_CHECK(energy.get_penalty_factor().is_meta() && law.get_material_ratio().is_meta());
+            TORCH_CHECK(energy.get_parent().lock().get() == &block);
+            TORCH_CHECK(law.get_material().get_device().is_meta());
+        }
+        assembly->prepare();
         auto &solid = dynamic_cast<Element3D &>(assembly->get_part("part").get_element("block"));
         auto &working = dynamic_cast<FSkewPenalty &>(solid.get_energy("void"));
-        const auto &penalty = working.get_runtime(p_device);
-        const auto indices = solid.get_runtime(p_device).m_force_indices;
-        TORCH_CHECK(&solid.get_runtime(p_device).get_energy("void") == &penalty);
+        const auto device = assembly->shallow_copy(p_device);
+        const auto &placed = dynamic_cast<const Element3D &>(device->get_part("part").get_element("block"));
+        const auto &penalty = dynamic_cast<const FSkewPenalty &>(placed.get_energy("void"));
+        const auto indices = placed.m_force_indices;
+        TORCH_CHECK(&placed.get_energy("void") == &penalty);
         TORCH_CHECK(working.get_parent().lock().get() == &solid);
-        TORCH_CHECK(penalty.get_parent().lock().get() == &solid.get_runtime(p_device));
-        const auto &instance = assembly->get_runtime(p_device).get_instance("i");
-        const auto X = instance.get_part_runtime()->m_nodes;
+        TORCH_CHECK(penalty.get_parent().lock().get() == &placed);
+        const auto &instance = (*device).get_instance("i");
+        const auto X = instance.get_shared_part()->m_nodes;
         const auto affine = X.matmul(torch::arange(9, X.options()).view({3, 3}).sin()) + .2;
         TORCH_CHECK(penalty.get_potential_energy(affine.flatten().index({indices})).item<double>() < 1.e-22);
         const auto d = torch::arange(X.numel(), X.options()).sin();
@@ -127,9 +140,9 @@ namespace
         TORCH_CHECK(torch::allclose(penalty.get_potential_energy(quadratic.flatten().index({indices})).cpu(),
                                     8. * gamma.sum() / 6., 1.e-12, 1.e-12));
         TORCH_CHECK(extra.item<double>() > 1.e-6);
-        TORCH_CHECK(torch::equal(
-            dynamic_cast<const WeightedMaterial &>(solid.get_material("law")).get_runtime(p_device).get_material_ratio(),
-            gamma.to(p_device).expand({2, 4})));
+        TORCH_CHECK(
+            torch::equal(dynamic_cast<const WeightedMaterial &>(placed.get_material("law")).get_material_ratio(),
+                         gamma.to(p_device).expand({2, 4})));
         TORCH_CHECK(torch::allclose(K, K.permute({0, 2, 1, 4, 3}), 1.e-10, 1.e-12));
         const auto energy = instance.get_potential_energy(u);
         const auto force = torch::autograd::grad({energy}, {u}, {}, true, true).front();
@@ -151,8 +164,8 @@ namespace
         // Zero-valued coefficients must retain the derivative with respect to the stabilization field.
         const auto zero = torch::zeros({2, 4}, torch::kDouble).requires_grad_(true);
         working.set_parameters(FSkewPenaltyParameters(zero));
-        assembly->build_runtimes({p_device});
-        const auto value = working.get_runtime(p_device).get_potential_energy(local);
+        assembly->prepare();
+        const auto value = working.get_potential_energy(local.cpu());
         const auto grad = torch::autograd::grad({value}, {zero}).front();
         TORCH_CHECK(value.item<double>() == 0. && torch::allclose((grad * gamma).sum(), extra.cpu()));
         const auto reject = [&](const torch::Tensor &p_input, const char *p_message)
@@ -160,7 +173,7 @@ namespace
             working.set_parameters(FSkewPenaltyParameters(p_input));
             try
             {
-                assembly->build_runtimes({p_device});
+                assembly->prepare();
             }
             catch (const c10::Error &error)
             {

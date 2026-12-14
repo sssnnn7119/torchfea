@@ -2,12 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .contact_base import (
-    ContactBase,
-    ContactBaseDefinition,
-    ContactBaseParameters,
-    ContactBaseRuntime,
-)
+from .contact_base import ContactBase, ContactBaseDefinition, ContactBaseParameters
 
 
 @dataclass
@@ -25,11 +20,7 @@ class ContactDefinition(ContactBaseDefinition):
     pair_batch_size: int = 256
 
 
-class ContactRuntime(ContactBaseRuntime):
-    pass
-
-
 class Contact(ContactBase):
+    __slots__ = ()
     Definition = ContactDefinition
     Parameters = ContactParameters
-    Runtime = ContactRuntime

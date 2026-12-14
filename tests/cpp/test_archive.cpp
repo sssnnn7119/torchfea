@@ -1,5 +1,6 @@
 #include "assembly/loads/pressure.h"
 #include "assembly/loads/single_dof_joint.h"
+#include "assembly/loads/spring_rp_point.h"
 #include "controller.h"
 #include "part/elements/dimension3/c3d4.h"
 #include "part/elements/materials/arruda_boyce.h"
@@ -13,6 +14,7 @@ namespace
     using namespace torchfea;
 
     /// Checks that invalid archives cannot be decoded as a different model or result.
+    /// @param[in] p_load Operation expected to reject a malformed record.
     void rejects(const auto &p_load)
     {
         try
@@ -24,6 +26,73 @@ namespace
             return;
         }
         TORCH_CHECK(false, "An invalid archive was accepted.");
+    }
+
+    /// Verifies that failed records do not consume the nesting budget of later records.
+    void check_depth_after_failure()
+    {
+        const auto &materials = archive::registry().m_materials;
+        const LinearElasticDefinition invalid(
+            LinearElasticParameters(torch::tensor(1, torch::kLong), torch::tensor(.25)));
+        archive::Writer output;
+        archive::Writer input;
+        for (int i = 0; i < 65; ++i)
+        {
+            rejects([&] { materials.write(output, invalid); });
+            output.m_data.clear();
+            input.text("LinearElastic");
+            input.text("invalid-dtype");
+        }
+        materials.write(output,
+                        LinearElasticDefinition(LinearElasticParameters(torch::tensor(1.), torch::tensor(.25))));
+        input.m_data += output.m_data;
+        archive::Reader reader(input.m_data);
+        for (int i = 0; i < 65; ++i)
+        {
+            rejects([&] { materials.read(reader); });
+        }
+        const auto value = materials.read(reader);
+        TORCH_CHECK(dynamic_cast<const LinearElasticDefinition &>(*value).m_parameters.m_E.item<double>() == 1.);
+        reader.finish();
+    }
+
+    /// Checks the single-vector work-condition layout independently of any assembly.
+    void check_condition()
+    {
+        rejects([] { PressureParameters invalid(torch::tensor(1, torch::kLong)); });
+        auto spring = std::make_shared<SpringRpPointParameters>(torch::tensor(2.), torch::tensor({1., 2., 3.}),
+                                                                torch::tensor(4.).requires_grad_(true));
+        const WorkCondition step{"step", {{"ground", spring}}};
+        archive::Writer output;
+        output.condition(step);
+
+        archive::Reader fields(output.m_data);
+        TORCH_CHECK(fields.text() == "step" && fields.count() == 1 && fields.text() == "ground");
+        TORCH_CHECK(fields.text() == "SpringRpPoint" && fields.tensor().equal(spring->m_values));
+        fields.finish();
+
+        archive::Reader input(output.m_data);
+        const auto restored = input.condition();
+        input.finish();
+        const auto &copy = dynamic_cast<const SpringRpPointParameters &>(*restored.m_load_parameters.at("ground"));
+        TORCH_CHECK(copy.m_values.equal(spring->m_values) && !copy.m_values.requires_grad());
+        spring->set_rest_length({});
+        TORCH_CHECK(!spring->get_rest_length().defined() && copy.get_rest_length().item<double>() == 4.);
+
+        // Reject malformed records before a concrete getter can select the wrong slice.
+        for (const auto &tag : {"Unknown", "Pressure", "SpringRpPoint"})
+        {
+            archive::Writer bad;
+            bad.text("step");
+            bad.integer(1);
+            bad.text("load");
+            bad.text(tag);
+            bad.tensor(torch::zeros({2}, torch::kDouble));
+            rejects([&] { archive::Reader(bad.m_data).condition(); });
+        }
+        rejects([] { archive::Writer().condition({"step", {{"missing", nullptr}}}); });
+        spring->m_values = torch::tensor({1}, torch::kLong);
+        rejects([&] { archive::Writer().condition(step); });
     }
 
     /// Checks that both Arruda-Boyce volume modes survive a material round trip.
@@ -56,6 +125,8 @@ namespace
 int main(int argc, char **argv)
 {
     using namespace torchfea;
+    check_depth_after_failure();
+    check_condition();
     check_volume_modes();
     TORCH_CHECK(argc == 2, "Provide the test output directory.");
     const std::filesystem::path directory(argv[1]);
@@ -75,8 +146,8 @@ int main(int argc, char **argv)
 
     AssemblyDefinition definition;
     definition.add_part(std::move(mesh), "part");
-    definition.add_instance(InstanceDefinition(
-        "part", InstanceParameters(torch::tensor({0., 0., .15}, torch::kDouble))), "ins");
+    definition.add_instance(
+        InstanceDefinition("part", InstanceParameters(torch::tensor({0., 0., .15}, torch::kDouble))), "ins");
     definition.add_load(PressureDefinition("ins", "face"), "p");
     definition.add_boundary(BoundaryConditionDefinition("ins", "base", {0, 1, 2}), "base");
     definition.add_boundary(BoundaryConditionDefinition("ins", "tip", {0, 1}), "guide");
@@ -85,7 +156,7 @@ int main(int argc, char **argv)
     auto copy = definition;
     const PressureDefinition pressure("ins", "face");
     TORCH_CHECK(copy.add_reference_point(ReferencePointDefinition(
-        ReferencePointParameters(torch::zeros({3}, torch::kDouble)))) == "ReferencePoint_0");
+                    ReferencePointParameters(torch::zeros({3}, torch::kDouble)))) == "ReferencePoint_0");
     TORCH_CHECK(copy.add_load(SingleDoFJointDefinition("a", "b")) == "SingleDoFJoint_0");
     TORCH_CHECK(copy.add_load(pressure) == "Pressure_0");
     copy.add_load(pressure, "Pressure_1");
@@ -117,7 +188,8 @@ int main(int argc, char **argv)
     TORCH_CHECK(restored.get_parent("sibling") == "root" && restored.get_parent("skipped") == "partial");
     TORCH_CHECK(restored.get_options().m_initial_increment == .25 && restored.get_results().empty());
     const auto &part = *loaded->get_definition().get_parts().at("part");
-    const auto &elastic = dynamic_cast<const LinearElasticDefinition &>(*part.get_elements().at("tet")->get_materials().at("material_0"));
+    const auto &elastic =
+        dynamic_cast<const LinearElasticDefinition &>(*part.get_elements().at("tet")->get_materials().at("material_0"));
     const auto &E = elastic.m_parameters.m_E;
     TORCH_CHECK(E.scalar_type() == torch::kFloat && E.equal(modulus) && !E.requires_grad());
     const auto &placement = loaded->get_definition().get_instances().at("ins")->m_parameters;
@@ -126,8 +198,9 @@ int main(int argc, char **argv)
     TORCH_CHECK(results.size() == 4 && results[0].m_converged && results[3].m_converged);
     TORCH_CHECK(!results[1].m_converged && results[1].m_factor == .25 && results[1].m_gc.defined());
     TORCH_CHECK(!results[2].m_gc.defined());
-    const auto &target = dynamic_cast<const PressureParameters &>(*restored.get_step("partial").m_load_parameters.at("p"));
-    target.m_pressure.fill_(99.);
+    const auto &target =
+        dynamic_cast<const PressureParameters &>(*restored.get_step("partial").m_load_parameters.at("p"));
+    target.m_values.fill_(99.);
     for (const auto &result : results)
     {
         result.save(result_path);
@@ -142,14 +215,15 @@ int main(int argc, char **argv)
         }
         if (state.m_work_condition.m_name == "partial")
         {
-            const auto &pressure = dynamic_cast<const PressureParameters &>(*state.m_work_condition.m_load_parameters.at("p"));
-            TORCH_CHECK(pressure.m_pressure.item<double>() == .06);
+            const auto &pressure =
+                dynamic_cast<const PressureParameters &>(*state.m_work_condition.m_load_parameters.at("p"));
+            TORCH_CHECK(pressure.get_pressure().item<double>() == .06);
         }
     }
     const auto &returned = results[1].m_work_condition.m_load_parameters.at("p");
-    dynamic_cast<const PressureParameters &>(*returned).m_pressure.fill_(88.);
+    dynamic_cast<const PressureParameters &>(*returned).m_values.fill_(88.);
     const auto &saved = restored.get_result("partial").m_work_condition.m_load_parameters.at("p");
-    TORCH_CHECK(dynamic_cast<const PressureParameters &>(*saved).m_pressure.item<double>() == .06);
+    TORCH_CHECK(dynamic_cast<const PressureParameters &>(*saved).get_pressure().item<double>() == .06);
     rejects([&] { StaticResult::load(model_path); });
     rejects([&] { FEAController::load_model(result_path); });
     std::ofstream(result_path, std::ios::binary) << "broken";

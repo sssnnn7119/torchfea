@@ -3,7 +3,6 @@
 #include "part/elements/materials/base.h"
 
 #include <memory>
-#include <unordered_map>
 #include <utility>
 
 namespace torchfea
@@ -88,42 +87,8 @@ namespace torchfea
 
         /// Restores OgdenDefinition from its saved fields.
         /// @param[in,out] p_in Archive member positioned at this record.
-        /// @return Restored inputs without any runtime state.
+        /// @return Restored inputs without derived data.
         static std::shared_ptr<const MaterialDefinition> deserialize(archive::Reader &p_in);
-    };
-
-    /// Prepared Ogden energy, first Piola stress and consistent tangent calculations.
-    class OgdenRuntime final : public MaterialsBaseRuntime
-    {
-    public:
-        using Model = Ogden; ///< Model preparing this snapshot.
-
-        torch::Tensor m_mu;    ///< Shear modulus.
-        torch::Tensor m_alpha; ///< Ogden exponents.
-        torch::Tensor m_kappa; ///< Bulk modulus.
-
-        /// Evaluates the original isochoric and volumetric energy density.
-        ///
-        /// @param[in] p_F Deformation gradients [element,quadrature,3,3] with positive determinants.
-        /// @return Energy densities [element,quadrature] retaining deformation and parameter graphs.
-        torch::Tensor strain_energy_density_C3(const torch::Tensor &p_F) const override;
-
-        /// Evaluates the original analytical constitutive law in the runtime's index convention.
-        ///
-        /// @param[in] p_F Deformation gradients [element,quadrature,3,3] with positive determinants.
-        /// @param[in] p_tangent Whether to compute the consistent tangent.
-        /// @return First Piola stress [e,q,i,J] and optional derivative [e,q,i,J,k,L].
-        std::pair<torch::Tensor, torch::Tensor> material_Constitutive_C3(const torch::Tensor &p_F,
-                                                                         bool p_tangent) const override;
-
-    private:
-        /// Copies the material inputs to the calculation device.
-        ///
-        /// @param[in] p_parameters Floating material inputs.
-        /// @param[in] p_device Device selected by the assembly.
-        OgdenRuntime(const OgdenParameters &p_parameters, torch::Device p_device);
-
-        friend class Ogden;
     };
 
     /// Model inputs for the Ogden constitutive law.
@@ -133,72 +98,73 @@ namespace torchfea
         using Model = Ogden;                ///< Concrete model.
         using Definition = OgdenDefinition; ///< Persistent inputs.
         using Parameters = OgdenParameters; ///< Working inputs.
-        using Runtime = OgdenRuntime;       ///< Prepared snapshot.
+
+        /// @return Independent copy of the prepared shear modulus on the current device.
+        torch::Tensor get_mu() const { return this->m_mu.clone(); }
+
+        /// @return Independent copy of the prepared Ogden exponents on the current device.
+        torch::Tensor get_alpha() const { return this->m_alpha.clone(); }
+
+        /// @return Independent copy of the prepared bulk modulus on the current device.
+        torch::Tensor get_kappa() const { return this->m_kappa.clone(); }
+
+        /// Shares immutable model inputs and transfers prepared tensors to the selected device.
+        /// @param[in] p_device Target calculation device.
+        /// @return Local component with independent writable state.
+        std::shared_ptr<MaterialsBase> shallow_copy(torch::Device p_device) const override;
+
+        /// Prepares calculation fields from the current CPU parameters.
+        void prepare() override;
+
+        /// Evaluates the original isochoric and volumetric energy density.
+        ///
+        /// @param[in] p_F Deformation gradients [element,quadrature,3,3] with positive determinants.
+        /// @return Energy densities [element,quadrature] retaining deformation and parameter graphs.
+        torch::Tensor strain_energy_density_C3(const torch::Tensor &p_F) const override;
+
+        /// Evaluates the original analytical constitutive law in the element index convention.
+        ///
+        /// @param[in] p_F Deformation gradients [element,quadrature,3,3] with positive determinants.
+        /// @param[in] p_tangent Whether to compute the consistent tangent.
+        /// @return First Piola stress [e,q,i,J] and optional derivative [e,q,i,J,k,L].
+        std::pair<torch::Tensor, torch::Tensor> material_Constitutive_C3(const torch::Tensor &p_F,
+                                                                         bool p_tangent) const override;
 
         /// Reads the initial material constants before any working parameter updates.
         ///
         /// @return Borrowed persistent inputs retained by the model.
-        const Definition &get_definition() const override { return *this->m_definiition; }
+        const Definition &get_definition() const override { return *this->m_definition; }
 
         /// Copies the current working inputs so changes to the returned tensors do not alter the model.
         ///
         /// @return Independent working inputs retaining autograd history.
-        Parameters get_parameters() const { return this->m_parameters.clone(); }
+        Parameters get_parameters() const { return this->m_parameters->clone(); }
 
-        /// Copies the supplied parameters for the next runtime build. Existing runtimes keep their values.
+        /// Copies the supplied parameters for the next preparation.
         ///
         /// @param[in] p_parameters Working inputs copied with their autograd history.
         /// @throws c10::Error If the record does not match this model's Parameters type.
         void set_parameters(const ComponentParameters &p_parameters) override;
 
-        /// Looks up the material constants already prepared on the requested device.
-        ///
-        /// @param[in] p_device Prepared calculation device.
-        /// @return Mutable runtime borrowed until the device slot is cleared or replaced.
-        /// @throws std::out_of_range If this device has no prepared runtime.
-        Runtime &get_runtime(torch::Device p_device = torch::kCPU) override;
-
-        /// Looks up the material constants already prepared on the requested device.
-        ///
-        /// @param[in] p_device Prepared calculation device.
-        /// @return Read-only runtime borrowed until the device slot is cleared or replaced.
-        /// @throws std::out_of_range If this device has no prepared runtime.
-        const Runtime &get_runtime(torch::Device p_device = torch::kCPU) const override;
-
-        /// Retains the prepared material constants across later runtime rebuilds.
-        ///
-        /// @param[in] p_device Prepared calculation device.
-        /// @return Shared snapshot retained across subsequent builds.
-        /// @throws std::out_of_range If this device has no prepared runtime.
-        std::shared_ptr<const Runtime> get_shared_runtime(torch::Device p_device = torch::kCPU) const;
-
-        /// Releases the prepared snapshots of this model.
-        void clear_runtimes() override { this->m_runtimes.clear(); }
-
     private:
-        std::shared_ptr<const OgdenDefinition> m_definiition; ///< Retained topology.
-        OgdenParameters m_parameters;                         ///< Independent working inputs.
-        std::unordered_map<torch::Device, std::shared_ptr<OgdenRuntime>> m_runtimes; ///< Snapshots by device.
+        torch::Tensor m_mu;                                  ///< Shear modulus.
+        torch::Tensor m_alpha;                               ///< Ogden exponents.
+        torch::Tensor m_kappa;                               ///< Bulk modulus.
+        std::shared_ptr<const OgdenDefinition> m_definition; ///< Retained topology.
+        std::shared_ptr<const OgdenParameters> m_parameters; ///< Independent working inputs.
+
+        /// Creates an empty destination for shallow_copy().
+        Ogden() = default;
 
         /// Retains the definition and initializes the hyperelastic constants from detached parameter copies.
         ///
         /// @param[in] p_definition Immutable inputs retained by the factory.
         explicit Ogden(std::shared_ptr<const OgdenDefinition> p_definition)
-            : m_definiition(std::move(p_definition)), m_parameters(this->m_definiition->m_parameters.detached())
+            : m_definition(std::move(p_definition)),
+              m_parameters(std::make_shared<Parameters>(this->m_definition->m_parameters.detached()))
         {
-        }
-
-        /// Prepares the hyperelastic constants on the requested device for constitutive evaluation.
-        ///
-        /// @param[in] p_device Calculation device for the material inputs.
-        /// @return Prepared constitutive runtime shared with the owning element.
-        std::shared_ptr<const MaterialsBaseRuntime> create_runtime(torch::Device p_device) override
-        {
-            const auto runtime = std::shared_ptr<Runtime>(new Runtime(this->m_parameters, p_device));
-            this->m_runtimes.insert_or_assign(runtime->get_device(), runtime);
-            return runtime;
         }
 
         friend struct OgdenDefinition;
     };
-}  // namespace torchfea
+} // namespace torchfea

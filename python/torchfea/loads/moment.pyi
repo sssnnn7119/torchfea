@@ -2,8 +2,8 @@ from typing import ClassVar
 
 import torch
 
-from ..component import Device, TensorLike
-from .base import BaseLoad, BaseLoadRuntime, LoadDefinition, LoadParameters
+from ..component import TensorLike
+from .base import BaseLoad, LoadDefinition, LoadParameters
 
 class MomentParameters(LoadParameters):
     moment: torch.Tensor
@@ -13,19 +13,9 @@ class MomentDefinition(LoadDefinition):
     rp_name: str
     def __init__(self, rp_name: str) -> None: ...
 
-class MomentRuntime(BaseLoadRuntime): ...
-
 class Moment(BaseLoad[MomentParameters]):
     Definition: ClassVar[type[MomentDefinition]]
     Parameters: ClassVar[type[MomentParameters]]
-    Runtime: ClassVar[type[MomentRuntime]]
     @property
     def definition(self) -> MomentDefinition: ...
     def get_definition(self) -> MomentDefinition: ...
-    def get_parameters(self) -> MomentParameters | None: ...
-    @property
-    def parameters(self) -> MomentParameters | None: ...
-    @parameters.setter
-    def parameters(self, value: MomentParameters) -> None: ...
-    def set_parameters(self, parameters: MomentParameters) -> None: ...
-    def get_runtime(self, device: Device = "cpu") -> MomentRuntime: ...

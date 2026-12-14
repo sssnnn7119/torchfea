@@ -100,9 +100,9 @@ namespace
         };
         const auto solve = [&](const torch::Tensor &p_design)
         {
-            auto &assembly = controller.build_assembly();
+            auto &assembly = controller.initialize();
             apply(assembly, p_design);
-            const auto steps = solver.solve(assembly);
+            const auto steps = controller.solve();
             TORCH_CHECK(steps[0].m_converged && steps[1].m_converged);
             return steps[0].m_gc.square().sum() + steps[1].m_gc.square().sum();
         };

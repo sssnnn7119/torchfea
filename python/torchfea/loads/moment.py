@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 import torch
 
-from .base import BaseLoad, BaseLoadRuntime, LoadDefinition, LoadParameters
+from .base import BaseLoad, LoadDefinition, LoadParameters
 
 
 @dataclass
@@ -17,11 +17,7 @@ class MomentDefinition(LoadDefinition):
     rp_name: str
 
 
-class MomentRuntime(BaseLoadRuntime):
-    pass
-
-
 class Moment(BaseLoad):
+    __slots__ = ()
     Definition = MomentDefinition
     Parameters = MomentParameters
-    Runtime = MomentRuntime

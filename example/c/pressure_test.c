@@ -1,11 +1,16 @@
-#include "torchfea.h"
+#include "model.h"
 #include "output.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 
-static torchfea_status set_nodes(torchfea_handle_assembly *p_assembly,
-                                 const torchfea_handle_tensor *p_nodes, void *p_context)
+/// Connects the design coordinates to the part in the sensitivity model.
+/// @param[in,out] p_assembly Model for the current design graph.
+/// @param[in] p_nodes Original nodal coordinates.
+/// @param[in] p_context Unused.
+/// @return Status of the part lookup or update.
+static torchfea_status set_nodes(torchfea_handle_assembly *p_assembly, const torchfea_handle_tensor *p_nodes,
+                                 void *p_context)
 {
     (void)p_context;
     torchfea_handle_part *part;
@@ -17,49 +22,61 @@ static torchfea_status set_nodes(torchfea_handle_assembly *p_assembly,
     return torchfea_function_Part_set_parameters(part, p_nodes);
 }
 
-/* RP1 has three translations followed by three rotations. Ry is component 4. */
-static torchfea_status reference_rotation(const torchfea_handle_assembly_runtime *p_runtime,
-                                          const torchfea_handle_tensor *p_gc,
-                                          torchfea_handle_tensor **p_rotation)
+/// Reads RP1's rotation about Y from a full displacement field.
+/// @param[in] p_assembly Numbered model.
+/// @param[in] p_rgc Full displacement tensor.
+/// @param[out] p_rotation Scalar rotation in radians.
+/// @return Status of the coordinate lookup or selection.
+static torchfea_status reference_rotation(const torchfea_handle_assembly *p_assembly,
+                                          const torchfea_handle_tensor *p_rgc, torchfea_handle_tensor **p_rotation)
 {
     int64_t begin, end;
-    torchfea_handle_tensor *rgc;
-    torchfea_status status = torchfea_function_AssemblyRuntime_get_rgc_slice(p_runtime, "RP1", &begin, &end);
-    if (status != TORCHFEA_OK)
-    {
-        return status;
-    }
-    status = torchfea_function_AssemblyRuntime_gc_to_rgc(p_runtime, p_gc, &rgc);
-    if (status != TORCHFEA_OK)
-    {
-        return status;
-    }
-    status = torchfea_function_Tensor_select(rgc, 0, begin + 4, p_rotation);
-    torchfea_destroy_Tensor(rgc);
-    return status;
+    const torchfea_status status = torchfea_function_Assembly_get_rgc_slice(p_assembly, "RP1", &begin, &end);
+    return status == TORCHFEA_OK ? torchfea_function_Tensor_select(p_rgc, 0, begin + 4, p_rotation) : status;
 }
 
-static torchfea_status objective(const torchfea_handle_static_sensitivity_state *const *p_states,
-                                 size_t p_count, void *p_context, torchfea_handle_tensor **p_rotation)
+/// Evaluates the reference-point rotation on the sensitivity graph.
+/// @param[in] p_states State for the requested step.
+/// @param[in] p_count Number of requested steps, one in this example.
+/// @param[in] p_context Unused.
+/// @param[out] p_rotation Differentiable rotation in radians.
+/// @return Status of the first failed operation, or TORCHFEA_OK.
+static torchfea_status objective(const torchfea_handle_static_sensitivity_state *const *p_states, size_t p_count,
+                                 void *p_context, torchfea_handle_tensor **p_rotation)
 {
     (void)p_count;
     (void)p_context;
-    const torchfea_handle_assembly_runtime *runtime;
-    torchfea_handle_tensor *gc;
-    torchfea_function_StaticSensitivityState_get_runtime(p_states[0], &runtime);
-    torchfea_function_StaticSensitivityState_get_gc(p_states[0], &gc);
-    const torchfea_status status = reference_rotation(runtime, gc, p_rotation);
+    const torchfea_handle_assembly *assembly;
+    torchfea_handle_tensor *gc = NULL, *rgc = NULL;
+    torchfea_status status = torchfea_function_StaticSensitivityState_get_assembly(p_states[0], &assembly);
+    if (status == TORCHFEA_OK)
+    {
+        status = torchfea_function_StaticSensitivityState_get_gc(p_states[0], &gc);
+    }
+    if (status == TORCHFEA_OK)
+    {
+        status = torchfea_function_Assembly_gc_to_rgc(assembly, gc, &rgc);
+    }
+    if (status == TORCHFEA_OK)
+    {
+        status = reference_rotation(assembly, rgc, p_rotation);
+    }
+    torchfea_destroy_Tensor(rgc);
     torchfea_destroy_Tensor(gc);
     return status;
 }
 
-static void add_pressure_step(torchfea_handle_static_implicit_solver *p_solver,
-                              const char *p_step, double p_pressure, const char *p_parent)
+/// Registers one absolute pressure target.
+/// @param[in,out] p_solver Solver receiving the step.
+/// @param[in] p_step New step name.
+/// @param[in] p_pressure Target pressure.
+/// @param[in] p_parent Parent step, or NULL for a root.
+static void add_pressure_step(torchfea_handle_static_implicit_solver *p_solver, const char *p_step, double p_pressure,
+                              const char *p_parent)
 {
-    torchfea_handle_tensor *value;
+    torchfea_handle_tensor *value = scalar(p_pressure);
     torchfea_handle_load_parameters *parameters;
     torchfea_handle_work_condition *step;
-    run(torchfea_create_Tensor(&p_pressure, 1, NULL, 0, &value));
     run(torchfea_create_PressureParameters(value, &parameters));
     run(torchfea_create_WorkCondition(p_step, &step));
     run(torchfea_function_WorkCondition_set_load_parameters(step, "pressure", parameters));
@@ -70,23 +87,10 @@ static void add_pressure_step(torchfea_handle_static_implicit_solver *p_solver,
     torchfea_destroy_Tensor(value);
 }
 
-static void write_displacements(const char *p_output, const torchfea_handle_assembly_runtime *p_runtime,
-                                const torchfea_handle_tensor *p_gc)
-{
-    const torchfea_handle_instance_runtime *instance;
-    torchfea_handle_tensor *nodes, *rgc, *displacements;
-    int64_t begin, end;
-    run(torchfea_function_AssemblyRuntime_get_instance(p_runtime, "final_model-1", &instance));
-    torchfea_function_InstanceRuntime_get_nodes(instance, &nodes);
-    torchfea_function_AssemblyRuntime_get_rgc_slice(p_runtime, "final_model-1", &begin, &end);
-    torchfea_function_AssemblyRuntime_gc_to_rgc(p_runtime, p_gc, &rgc);
-    torchfea_function_Tensor_slice(rgc, 0, begin, end, &displacements);
-    write_csv(p_output, "pressure_displacements.csv", "ux,uy,uz", nodes, displacements);
-    torchfea_destroy_Tensor(displacements);
-    torchfea_destroy_Tensor(rgc);
-    torchfea_destroy_Tensor(nodes);
-}
-
+/// Solves the pressure routes and differentiates the first route's final rotation.
+/// @param[in] argc Argument count including the executable.
+/// @param[in] argv Optional input deck, output directory and worker device.
+/// @return EXIT_SUCCESS on convergence and export.
 int main(int argc, char **argv)
 {
     const char *input = argc > 1 ? argv[1] : "example/models/pressure_c3d4.inp";
@@ -116,26 +120,8 @@ int main(int argc, char **argv)
     run(torchfea_function_AssemblyDefinition_set_instance(model, "final_model-1", instance));
     torchfea_destroy_InstanceDefinition(instance);
 
-    const double center[] = {0., 0., 80.};
-    const int64_t shape[] = {3};
-    torchfea_handle_tensor *node;
-    torchfea_handle_reference_point_definition *point;
-    run(torchfea_create_Tensor(center, 3, shape, 1, &node));
-    run(torchfea_create_ReferencePointDefinition(node, &point));
-    torchfea_destroy_Tensor(node);
-    run(torchfea_function_AssemblyDefinition_set_reference_point(model, "RP1", point));
-    torchfea_destroy_ReferencePointDefinition(point);
-
-    torchfea_handle_constraint_definition *couple;
-    run(torchfea_create_CoupleDefinition("final_model-1", "surface_0_Head", "RP1", &couple));
-    run(torchfea_function_AssemblyDefinition_set_constraint(model, "head", couple));
-    torchfea_destroy_ConstraintDefinition(couple);
-
-    const int64_t fixed[] = {0, 1, 2};
-    torchfea_handle_boundary_definition *boundary;
-    run(torchfea_create_BoundaryConditionDefinition("final_model-1", "surface_0_Bottom", fixed, 3, &boundary));
-    run(torchfea_function_AssemblyDefinition_set_boundary(model, "fixed", boundary));
-    torchfea_destroy_BoundaryDefinition(boundary);
+    couple_head(model, "final_model-1", "surface_0_Head", 80.);
+    fix_nodes(model, "fixed", "final_model-1", "surface_0_Bottom");
 
     torchfea_handle_load_definition *load;
     run(torchfea_create_PressureDefinition("final_model-1", "surface_1_All", &load));
@@ -184,22 +170,8 @@ int main(int argc, char **argv)
         return EXIT_FAILURE;
     }
 
-    /* Reconstruct the full displacement field and read the physical rotation. */
     torchfea_handle_assembly *assembly;
-    torchfea_handle_assembly_runtime *runtime;
-    torchfea_handle_tensor *gc, *rotation;
-    double angle;
-    torchfea_function_FEAController_get_assembly(controller, &assembly);
-    run(torchfea_function_Assembly_get_runtime(assembly, info.m_execution_device, &runtime));
-    torchfea_function_StaticResult_get_gc(result, &gc);
-    run(reference_rotation(runtime, gc, &rotation));
-    torchfea_function_Tensor_copy_to_cpu(rotation, &angle, 1);
-    printf("Head reference-point rotation about y: %.12g rad\n", angle);
-    write_displacements(output, runtime, gc);
-    torchfea_destroy_Tensor(rotation);
-    torchfea_destroy_Tensor(gc);
-    torchfea_destroy_StaticResult(result);
-
+    run(torchfea_function_FEAController_get_assembly(controller, &assembly));
     /* Differentiate Ry with respect to every original node coordinate. */
     torchfea_handle_part *part;
     torchfea_handle_tensor *nodes, *gradient;
@@ -207,9 +179,25 @@ int main(int argc, char **argv)
     run(torchfea_function_Assembly_get_part(assembly, "final_model", &part));
     torchfea_function_Part_get_nodes(part, &nodes);
     torchfea_function_FEAController_get_sensitivity_analyzer(controller, &analyzer);
-    run(torchfea_function_StaticSensitivityAnalyzer_get_sensitivity(
-        analyzer, &step, 1, nodes, set_nodes, objective, NULL, &gradient));
-    write_csv(output, "pressure_sensitivity.csv", "dRy_dx,dRy_dy,dRy_dz", nodes, gradient);
+    run(torchfea_function_StaticSensitivityAnalyzer_get_sensitivity(analyzer, &step, 1, nodes, set_nodes, objective,
+                                                                    NULL, &gradient));
+    write_sensitivity(output, "final_model", nodes, gradient);
+
+    /* Reconstruct the full displacement field and read the physical rotation. */
+    torchfea_handle_tensor *gc, *rgc, *rotation;
+    double angle;
+    run(torchfea_function_StaticResult_get_gc(result, &gc));
+    run(torchfea_function_Assembly_gc_to_rgc(assembly, gc, &rgc));
+    run(reference_rotation(assembly, rgc, &rotation));
+    run(torchfea_function_Tensor_copy_to_cpu(rotation, &angle, 1));
+    printf("Head reference-point rotation about y: %.12g rad\n", angle);
+    const char *instances[] = {"final_model-1"};
+    write_displacements(output, "pressure", assembly, rgc, instances, 1);
+    torchfea_destroy_Tensor(rgc);
+    torchfea_destroy_Tensor(rotation);
+    torchfea_destroy_Tensor(gc);
+    torchfea_destroy_StaticResult(result);
+
     printf("Saved displacements and sensitivities to %s\n", output);
 
     torchfea_destroy_Tensor(gradient);

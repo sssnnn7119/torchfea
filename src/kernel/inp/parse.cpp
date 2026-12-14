@@ -18,35 +18,9 @@ namespace torchfea::inp::text
         /// Parsed keyword options and non-comment data fields supplied to a typed decoder.
         struct KeywordData
         {
-            std::string m_keyword;              ///< Uppercase keyword without the leading asterisk.
-            std::vector<std::string> m_fields;  ///< Header fields including the keyword and options.
-            std::vector<std::vector<std::string>> m_rows;  ///< Data fields grouped by source line.
-
-            /// Finds a named keyword option, removing surrounding quotes.
-            ///
-            /// @param[in] p_name Lowercase option name.
-            /// @return Option value, an empty value for a flag, or no value when absent.
-            std::optional<std::string> get_optional(const std::string &p_name) const
-            {
-                for (size_t i = 1; i < this->m_fields.size(); ++i)
-                {
-                    const auto &token = this->m_fields[i];
-                    const auto separator = token.find('=');
-                    if (lower(trim(token.substr(0, separator))) == p_name)
-                    {
-                        if (separator == token.npos)
-                        {
-                            return "";
-                        }
-                        const auto value = trim(token.substr(separator + 1));
-                        const auto first = value.find_first_not_of('"');
-                        return first == value.npos
-                                   ? ""
-                                   : value.substr(first, value.find_last_not_of('"') - first + 1);
-                    }
-                }
-                return std::nullopt;
-            }
+            std::string m_keyword;                        ///< Uppercase keyword without the leading asterisk.
+            std::span<const std::string> m_options;       ///< Header options borrowed during decoding.
+            std::vector<std::vector<std::string>> m_rows; ///< Data fields grouped by source line.
 
             /// Reads a keyword option with an explicit fallback.
             ///
@@ -55,7 +29,7 @@ namespace torchfea::inp::text
             /// @return Unquoted option value or the supplied default.
             std::string get_option(const std::string &p_name, const std::string &p_default = "") const
             {
-                return this->get_optional(p_name).value_or(p_default);
+                return find_option(this->m_options, p_name).value_or(p_default);
             }
         };
 
@@ -86,10 +60,9 @@ namespace torchfea::inp::text
             }
             const bool nan_payload =
                 magnitude.starts_with("nan(") && magnitude.ends_with(')') &&
-                std::all_of(magnitude.begin() + 4, magnitude.end() - 1, [](const char p_char)
-                {
-                    return (p_char >= 'a' && p_char <= 'z') || (p_char >= '0' && p_char <= '9') || p_char == '_';
-                });
+                std::all_of(
+                    magnitude.begin() + 4, magnitude.end() - 1, [](const char p_char)
+                    { return (p_char >= 'a' && p_char <= 'z') || (p_char >= '0' && p_char <= '9') || p_char == '_'; });
             if (magnitude == "nan" || nan_payload)
             {
                 return std::copysign(std::numeric_limits<double>::quiet_NaN(), negative ? -1. : 1.);
@@ -119,8 +92,7 @@ namespace torchfea::inp::text
         /// @param[in] p_start Index of the first field to convert.
         /// @return Parsed fixed-size numeric row.
         template <size_t N>
-        std::array<double, N> parse_float_array(const std::vector<std::string> &p_row,
-                                                const size_t p_start = 0)
+        std::array<double, N> parse_float_array(const std::vector<std::string> &p_row, const size_t p_start = 0)
         {
             std::array<double, N> values;
             for (size_t i = 0; i < N; ++i)
@@ -190,10 +162,8 @@ namespace torchfea::inp::text
             coordinates.reserve(3 * p_data.m_rows.size());
             for (const auto &row : p_data.m_rows)
             {
-                const auto label = std::find_if(row.begin(), row.end(), [](const auto &p_field)
-                {
-                    return !p_field.empty();
-                });
+                const auto label =
+                    std::find_if(row.begin(), row.end(), [](const auto &p_field) { return !p_field.empty(); });
                 if (label == row.end())
                 {
                     return nullptr;
@@ -216,7 +186,7 @@ namespace torchfea::inp::text
             }
             return std::make_unique<Nodes>(torch::tensor(labels, torch::kLong),
                                            torch::tensor(coordinates, torch::kDouble).reshape({-1, 3}),
-                                           p_data.get_optional("nset"));
+                                           find_option(p_data.m_options, "nset"));
         }
 
         /// Decodes the element keyword into its typed record.
@@ -286,7 +256,7 @@ namespace torchfea::inp::text
                 std::make_unique<Elements>(type, torch::tensor(labels, torch::kLong),
                                            torch::tensor(connectivity, torch::kLong)
                                                .reshape({int64_t(labels.size()), int64_t(entries[0].size() - 1)}),
-                                           p_data.get_optional("elset"));
+                                           find_option(p_data.m_options, "elset"));
             element->m_node_instance = std::move(instance);
             return element;
         }
@@ -299,8 +269,8 @@ namespace torchfea::inp::text
         {
             const auto &rows = p_data.m_rows;
             const auto members = get_nonempty_values(rows);
-            const bool generate = p_data.get_optional("generate").has_value();
-            const auto instance = p_data.get_optional("instance");
+            const bool generate = find_option(p_data.m_options, "generate").has_value();
+            const auto instance = find_option(p_data.m_options, "instance");
             if (p_data.m_keyword == "NSET")
             {
                 return std::make_unique<NodeSet>(p_data.get_option("nset"), members, generate, instance);
@@ -325,8 +295,8 @@ namespace torchfea::inp::text
                     {row.at(0), row.size() > 1 ? row[1] : "",
                      row.size() > 2 && !row[2].empty() ? std::optional(parse_float(row[2])) : std::nullopt});
             }
-            return std::make_unique<Surface>(p_data.get_option("name"),
-                                             upper(p_data.get_option("type", "ELEMENT")), entries);
+            return std::make_unique<Surface>(p_data.get_option("name"), upper(p_data.get_option("type", "ELEMENT")),
+                                             entries);
         }
 
         /// Decodes the solid section keyword into its typed record.
@@ -386,8 +356,7 @@ namespace torchfea::inp::text
         std::unique_ptr<InpRecord> parse_elastic(const KeywordData &p_data)
         {
             const auto &rows = p_data.m_rows;
-            if (rows.size() != 1 || rows[0].size() != 2 ||
-                upper(p_data.get_option("type", "ISOTROPIC")) != "ISOTROPIC")
+            if (rows.size() != 1 || rows[0].size() != 2 || upper(p_data.get_option("type", "ISOTROPIC")) != "ISOTROPIC")
             {
                 return nullptr;
             }
@@ -401,11 +370,9 @@ namespace torchfea::inp::text
         std::unique_ptr<InpRecord> parse_hyperelastic(const KeywordData &p_data)
         {
             const auto &rows = p_data.m_rows;
-            const auto &fields = p_data.m_fields;
-            const auto model = std::find_if(fields.begin() + 1, fields.end(), [](const auto &p_token)
-            {
-                return !p_token.empty() && p_token.find('=') == p_token.npos;
-            });
+            const auto fields = p_data.m_options;
+            const auto model = std::find_if(fields.begin(), fields.end(), [](const auto &p_token)
+                                            { return !p_token.empty() && p_token.find('=') == p_token.npos; });
             if (model == fields.end())
             {
                 return nullptr;
@@ -422,8 +389,7 @@ namespace torchfea::inp::text
             {
                 return nullptr;
             }
-            return std::make_unique<Hyperelastic>(upper(*model), integer(p_data.get_option("n", "1")),
-                                                  constants);
+            return std::make_unique<Hyperelastic>(upper(*model), integer(p_data.get_option("n", "1")), constants);
         }
 
         /// Decodes the density keyword into its typed record.
@@ -462,8 +428,8 @@ namespace torchfea::inp::text
                 }
                 rotation = parse_float_array<7>(rows[0]);
             }
-            return std::make_unique<Instance>(p_data.get_option("name"), p_data.get_option("part"),
-                                              translation, rotation);
+            return std::make_unique<Instance>(p_data.get_option("name"), p_data.get_option("part"), translation,
+                                              rotation);
         }
 
         /// Decodes the static keyword into its typed record.
@@ -483,8 +449,8 @@ namespace torchfea::inp::text
                 values.push_back(v.empty() ? std::nullopt : std::optional(parse_float(v)));
             }
             values.resize(4);
-            return std::make_unique<Static>(
-                values[0].value_or(.1), values[1].value_or(0.) == 0. ? 1. : *values[1], values[2], values[3]);
+            return std::make_unique<Static>(values[0].value_or(.1), values[1].value_or(0.) == 0. ? 1. : *values[1],
+                                            values[2], values[3]);
         }
 
         /// Decodes the boundary keyword into its typed record.
@@ -547,8 +513,8 @@ namespace torchfea::inp::text
         /// @return Owned typed record, or null when the data cannot define this record.
         std::unique_ptr<InpRecord> parse_coupling(const KeywordData &p_data)
         {
-            return std::make_unique<Coupling>(p_data.get_option("constraint name"),
-                                              p_data.get_option("ref node"), p_data.get_option("surface"));
+            return std::make_unique<Coupling>(p_data.get_option("constraint name"), p_data.get_option("ref node"),
+                                              p_data.get_option("surface"));
         }
 
         /// Decodes the kinematic keyword into its typed record.
@@ -573,16 +539,15 @@ namespace torchfea::inp::text
         std::unique_ptr<InpRecord> parse_spring(const KeywordData &p_data)
         {
             const auto &rows = p_data.m_rows;
-            if (rows.size() == 1 && !p_data.get_optional("nonlinear"))
+            if (rows.size() == 1 && !find_option(p_data.m_options, "nonlinear"))
             {
                 return std::make_unique<Spring>(p_data.get_option("elset"), parse_float(rows[0][0]));
             }
-            if (rows.size() == 2 && !p_data.get_optional("nonlinear"))
+            if (rows.size() == 2 && !find_option(p_data.m_options, "nonlinear"))
             {
                 return std::make_unique<Spring>(
                     p_data.get_option("elset"), parse_float(rows[1][0]), integer(rows[0][0]),
-                    rows[0].size() > 1 && !rows[0][1].empty() ? std::optional(integer(rows[0][1]))
-                                                              : std::nullopt);
+                    rows[0].size() > 1 && !rows[0][1].empty() ? std::optional(integer(rows[0][1])) : std::nullopt);
             }
             return nullptr;
         }
@@ -598,10 +563,10 @@ namespace torchfea::inp::text
             {
                 return nullptr;
             }
-            return std::make_unique<ConnectorSection>(
-                p_data.get_option("elset"), join(rows[0], ", "),
-                rows.size() > 1 ? std::optional(rows[1][0]) : std::nullopt,
-                rows.size() > 1 && rows[1].size() > 1 ? std::optional(rows[1][1]) : std::nullopt);
+            return std::make_unique<ConnectorSection>(p_data.get_option("elset"), join(rows[0], ", "),
+                                                      rows.size() > 1 ? std::optional(rows[1][0]) : std::nullopt,
+                                                      rows.size() > 1 && rows[1].size() > 1 ? std::optional(rows[1][1])
+                                                                                            : std::nullopt);
         }
 
         /// Decodes the orientation keyword into its typed record.
@@ -643,8 +608,8 @@ namespace torchfea::inp::text
         /// @return Owned typed record, or null when the data cannot define this record.
         std::unique_ptr<InpRecord> parse_output(const KeywordData &p_data)
         {
-            const auto frequency = p_data.get_optional("frequency");
-            return std::make_unique<Output>(p_data.get_optional("history") ? "HISTORY" : "FIELD",
+            const auto frequency = find_option(p_data.m_options, "frequency");
+            return std::make_unique<Output>(find_option(p_data.m_options, "history") ? "HISTORY" : "FIELD",
                                             frequency ? std::optional(integer(*frequency)) : std::nullopt);
         }
 
@@ -655,7 +620,7 @@ namespace torchfea::inp::text
         std::unique_ptr<InpRecord> parse_node_output(const KeywordData &p_data)
         {
             const auto &rows = p_data.m_rows;
-            return std::make_unique<NodeOutput>(get_nonempty_values(rows), p_data.get_optional("nset"));
+            return std::make_unique<NodeOutput>(get_nonempty_values(rows), find_option(p_data.m_options, "nset"));
         }
 
         /// Decodes the element output keyword into its typed record.
@@ -665,7 +630,7 @@ namespace torchfea::inp::text
         std::unique_ptr<InpRecord> parse_element_output(const KeywordData &p_data)
         {
             const auto &rows = p_data.m_rows;
-            return std::make_unique<ElementOutput>(get_nonempty_values(rows), p_data.get_optional("elset"));
+            return std::make_unique<ElementOutput>(get_nonempty_values(rows), find_option(p_data.m_options, "elset"));
         }
 
         /// Decodes the surface interaction keyword into its typed record.
@@ -736,9 +701,8 @@ namespace torchfea::inp::text
         /// Binds a recognized keyword to its typed record decoder.
         struct Decoder
         {
-            std::string_view m_keyword;  ///< Uppercase keyword matched against a parsed header.
-            std::unique_ptr<InpRecord> (*m_decode)(
-                const KeywordData &);  ///< Typed record construction callback.
+            std::string_view m_keyword; ///< Uppercase keyword matched against a parsed header.
+            std::unique_ptr<InpRecord> (*m_decode)(const KeywordData &); ///< Typed record construction callback.
         };
 
         /// Original keyword dispatch table, shared by all document parses.
@@ -783,15 +747,15 @@ namespace torchfea::inp::text
         /// @param[in] p_header Complete keyword header including source line endings.
         /// @param[in] p_data Following data and comment lines.
         /// @return Typed record when decodable, otherwise an unchanged raw record.
-        std::unique_ptr<InpRecord> parse_record(const std::string &p_header,
-                                                const std::vector<std::string> &p_data)
+        std::unique_ptr<InpRecord> parse_record(const std::string &p_header, const std::vector<std::string> &p_data)
         {
             auto header = p_header;
             std::erase(header, '\r');
             std::erase(header, '\n');
             KeywordData input;
-            input.m_fields = _fields(trim(header).substr(1));
-            input.m_keyword = upper(input.m_fields.front());
+            const auto fields = _fields(trim(header).substr(1));
+            input.m_keyword = upper(fields.front());
+            input.m_options = std::span(fields).subspan(1);
             const auto decoder = std::ranges::find(decoders, input.m_keyword, &Decoder::m_keyword);
             if (decoder != std::end(decoders))
             {
@@ -807,7 +771,7 @@ namespace torchfea::inp::text
                 {
                     if (auto record = decoder->m_decode(input))
                     {
-                        record->bind_source(p_header, p_data);
+                        record->bind_source(p_header, p_data, input.m_options);
                         return record;
                     }
                 }
@@ -830,8 +794,8 @@ namespace torchfea::inp::text
         std::string_view read_line(std::string_view &p_input)
         {
             const auto end = p_input.find_first_of("\r\n\v\f\x1c\x1d\x1e");
-            const auto size = end == p_input.npos ? p_input.size()
-                                                  : end + (p_input.substr(end).starts_with("\r\n") ? 2 : 1);
+            const auto size =
+                end == p_input.npos ? p_input.size() : end + (p_input.substr(end).starts_with("\r\n") ? 2 : 1);
             const auto line = p_input.substr(0, size);
             p_input.remove_prefix(size);
             return line;
@@ -852,8 +816,7 @@ namespace torchfea::inp::text
         /// @param[in,out] p_root Top-level document receiving root records.
         /// @param[in,out] p_open Currently open named blocks, updated when blocks begin or end.
         /// @param[in] p_record Owned decoded record transferred into the document.
-        void add_record(RecordList &p_root, std::vector<NamedBlock *> &p_open,
-                        std::unique_ptr<InpRecord> p_record)
+        void add_record(RecordList &p_root, std::vector<NamedBlock *> &p_open, std::unique_ptr<InpRecord> p_record)
         {
             const auto word = p_record->get_keyword();
             if (auto *block = dynamic_cast<NamedBlock *>(p_record.get()))
@@ -868,7 +831,7 @@ namespace torchfea::inp::text
                     p_open.clear();
                 }
                 auto &parent = p_open.empty() ? p_root : p_open.back()->m_content;
-                block->m_end.reset();  // Preserve unclosed input. Only an actual END supplies its source.
+                block->m_end.reset(); // Preserve unclosed input. Only an actual END supplies its source.
                 parent.m_records.push_back(std::move(p_record));
                 p_open.push_back(block);
                 return;
@@ -895,7 +858,7 @@ namespace torchfea::inp::text
             auto &parent = p_open.empty() ? p_root : p_open.back()->m_content;
             parent.m_records.push_back(std::move(p_record));
         }
-    }  // namespace
+    } // namespace
 
     RecordList parse(std::string_view p_input)
     {
@@ -924,8 +887,8 @@ namespace torchfea::inp::text
             while (!line.empty() && trim(header).ends_with(','))
             {
                 const auto option = trim(line);
-                if (option.empty() || !((option[0] >= 'a' && option[0] <= 'z') ||
-                                        (option[0] >= 'A' && option[0] <= 'Z')))
+                if (option.empty() ||
+                    !((option[0] >= 'a' && option[0] <= 'z') || (option[0] >= 'A' && option[0] <= 'Z')))
                 {
                     break;
                 }
@@ -942,4 +905,4 @@ namespace torchfea::inp::text
         }
         return records;
     }
-}  // namespace torchfea::inp::text
+} // namespace torchfea::inp::text

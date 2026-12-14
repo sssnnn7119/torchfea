@@ -57,8 +57,9 @@ int main(const int p_argc, char **p_argv)
             assembly.add_part(std::move(part), "Part-1");
             assembly.add_instance(InstanceDefinition("Part-1"), "Part-1");
             assembly.add_boundary(BoundaryConditionDefinition("Part-1", "bottom"), "base");
-            assembly.add_reference_point(ReferencePointDefinition(
-                ReferencePointParameters(torch::tensor({0., 0., 100.}, torch::kDouble))), "RP1");
+            assembly.add_reference_point(
+                ReferencePointDefinition(ReferencePointParameters(torch::tensor({0., 0., 100.}, torch::kDouble))),
+                "RP1");
             assembly.add_constraint(CoupleDefinition("Part-1", "top", "RP1"), "head");
             assembly.add_load(BodyForceDefinition("Part-1", element), "body_force");
 

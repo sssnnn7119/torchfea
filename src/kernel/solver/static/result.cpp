@@ -6,7 +6,7 @@ namespace torchfea
 {
     namespace
     {
-        constexpr std::string_view format = "TorchFEA.StaticResult.1";
+        constexpr std::string_view format = "TorchFEA.StaticResult.2";
     }
 
     void StaticResult::save(const std::filesystem::path &p_path) const
@@ -18,8 +18,9 @@ namespace torchfea
         status.real(this->m_factor);
         status.text(this->m_backend);
         status.text(this->m_execution_device.str());
-        archive::save(p_path, {{"format", format}, {"work_condition", condition.m_data},
-                               {"gc", gc.m_data}, {"status", status.m_data}});
+        archive::save(
+            p_path,
+            {{"format", format}, {"work_condition", condition.m_data}, {"gc", gc.m_data}, {"status", status.m_data}});
     }
 
     StaticResult StaticResult::load(const std::filesystem::path &p_path)
@@ -46,4 +47,4 @@ namespace torchfea
                     "Expected a float64 displacement vector.");
         return result;
     }
-}  // namespace torchfea
+} // namespace torchfea

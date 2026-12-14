@@ -58,13 +58,27 @@ namespace torchfea::archive
         }
     }
 
+    void LoadParameterType::check(const torch::Tensor &p_values) const
+    {
+        TORCH_CHECK(p_values.defined() && p_values.scalar_type() == torch::kDouble && p_values.dim() == 1 &&
+                        (p_values.numel() == this->m_count ||
+                         (this->m_optional_length && p_values.numel() == this->m_count + 1)),
+                    "Invalid flat load parameter vector.");
+    }
+
     void Writer::condition(const WorkCondition &p_step)
     {
         this->text(p_step.m_name);
-        this->named(p_step.m_load_parameters, [&](const auto &p_parameters)
-        {
-            registry().m_parameters.write(*this, *p_parameters);
-        });
+        const auto &types = registry();
+        this->named(p_step.m_load_parameters,
+                    [&](const auto &p_parameters)
+                    {
+                        TORCH_CHECK(p_parameters, "Missing load parameters in work condition: ", p_step.m_name);
+                        const auto &tag = types.m_parameter_tags.at(typeid(*p_parameters));
+                        types.m_parameter_types.at(tag).check(p_parameters->m_values);
+                        this->text(tag);
+                        this->tensor(p_parameters->m_values);
+                    });
     }
 
     int64_t Reader::integer()
@@ -133,7 +147,19 @@ namespace torchfea::archive
     WorkCondition Reader::condition()
     {
         WorkCondition step{this->text(), {}};
-        this->named(step.m_load_parameters, [&] { return registry().m_parameters.read(*this); });
+        const auto &types = registry().m_parameter_types;
+        this->named(step.m_load_parameters,
+                    [&]
+                    {
+                        const auto tag = this->text();
+                        const auto it = types.find(tag);
+                        TORCH_CHECK(it != types.end(), "Unknown load parameter type: ", tag);
+                        auto values = this->tensor();
+                        it->second.check(values);
+                        auto parameters = it->second.m_create();
+                        parameters->m_values = std::move(values);
+                        return parameters;
+                    });
         return step;
     }
 
@@ -171,16 +197,18 @@ namespace torchfea::archive
     }
 
     std::map<std::string, std::string> load(const std::filesystem::path &p_path, const std::string_view p_format,
-                                           const std::vector<std::string> &p_names)
+                                            const std::vector<std::string> &p_names)
     {
         const auto path = p_path.u8string();
         std::unique_ptr<zip_t, decltype(&zip_discard)> file(
             zip_open(reinterpret_cast<const char *>(path.c_str()), ZIP_RDONLY | ZIP_CHECKCONS, nullptr), zip_discard);
         TORCH_CHECK(file, "Cannot open archive: ", p_path);
+        /// @param[in] p_name Required ZIP member.
+        /// @return Uncompressed bytes of that member.
         const auto read = [&](const std::string &p_name)
         {
-            std::unique_ptr<zip_file_t, decltype(&zip_fclose)> member(
-                zip_fopen(file.get(), p_name.c_str(), 0), zip_fclose);
+            std::unique_ptr<zip_file_t, decltype(&zip_fclose)> member(zip_fopen(file.get(), p_name.c_str(), 0),
+                                                                      zip_fclose);
             TORCH_CHECK(member, "Missing archive member: ", p_name);
             std::string data;
             std::array<char, 65536> buffer;
@@ -199,4 +227,4 @@ namespace torchfea::archive
         }
         return result;
     }
-}  // namespace torchfea::archive
+} // namespace torchfea::archive

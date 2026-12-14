@@ -10,4 +10,4 @@ namespace torchfea::compat
     /// @return Editable controller without runtime caches or results.
     std::shared_ptr<FEAController> load_legacy_model(const std::filesystem::path &p_path,
                                                      std::vector<torch::Device> p_devices = {});
-}  // namespace torchfea::compat
+} // namespace torchfea::compat

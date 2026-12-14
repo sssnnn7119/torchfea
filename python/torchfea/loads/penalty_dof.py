@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 import torch
 
-from .base import BaseLoad, BaseLoadRuntime, LoadDefinition, LoadParameters
+from .base import BaseLoad, LoadDefinition, LoadParameters
 
 
 @dataclass
@@ -20,11 +20,7 @@ class PenaltyDofDefinition(LoadDefinition):
     obj_type: str = "auto"
 
 
-class PenaltyDofRuntime(BaseLoadRuntime):
-    pass
-
-
 class PenaltyDof(BaseLoad):
+    __slots__ = ()
     Definition = PenaltyDofDefinition
     Parameters = PenaltyDofParameters
-    Runtime = PenaltyDofRuntime

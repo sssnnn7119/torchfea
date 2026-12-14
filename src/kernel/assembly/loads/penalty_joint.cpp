@@ -39,14 +39,13 @@ namespace torchfea
             const auto [c, c_t, c_tt] = _series(t, SIN_HALF_OVER_ANGLE);
             const auto eye = torch::eye(3, p_z.options());
             const auto value = torch::cat({w.reshape({1}), c * p_z});
-            const auto first =
-                torch::cat({(2 * w_t * p_z).index({None}), c * eye + 2 * c_t * torch::outer(p_z, p_z)});
-            const auto second = torch::cat(
-                {(2 * w_t * eye + 4 * w_tt * torch::outer(p_z, p_z)).index({None}),
-                 2 * c_t *
-                         (torch::einsum("ai,j->aij", {eye, p_z}) + torch::einsum("aj,i->aij", {eye, p_z}) +
-                          torch::einsum("ij,a->aij", {eye, p_z})) +
-                     4 * c_tt * torch::einsum("a,i,j->aij", {p_z, p_z, p_z})});
+            const auto first = torch::cat({(2 * w_t * p_z).index({None}), c * eye + 2 * c_t * torch::outer(p_z, p_z)});
+            const auto second =
+                torch::cat({(2 * w_t * eye + 4 * w_tt * torch::outer(p_z, p_z)).index({None}),
+                            2 * c_t *
+                                    (torch::einsum("ai,j->aij", {eye, p_z}) + torch::einsum("aj,i->aij", {eye, p_z}) +
+                                     torch::einsum("ij,a->aij", {eye, p_z})) +
+                                4 * c_tt * torch::einsum("a,i,j->aij", {p_z, p_z, p_z})});
             return {value, first, second};
         }
 
@@ -68,8 +67,8 @@ namespace torchfea
                               _quaternion_product(ddq1.permute({1, 2, 0}), q2).permute({2, 0, 1}));
             second.index_put_({Slice(), Slice(9, 12), Slice(9, 12)},
                               _quaternion_product(q1, ddq2.permute({1, 2, 0})).permute({2, 0, 1}));
-            const auto cross = _quaternion_product(dq1.t().index({Slice(), None}), dq2.t().index({None, Slice()}))
-                                   .permute({2, 0, 1});
+            const auto cross =
+                _quaternion_product(dq1.t().index({Slice(), None}), dq2.t().index({None, Slice()})).permute({2, 0, 1});
             second.index_put_({Slice(), Slice(3, 6), Slice(9, 12)}, cross);
             second.index_put_({Slice(), Slice(9, 12), Slice(3, 6)}, cross.transpose(1, 2));
             const auto sign = (value[0] < 0).item<bool>() ? -1.0 : 1.0;
@@ -77,8 +76,7 @@ namespace torchfea
         }
 
         /// Differentiates the principal rotation vector with respect to quaternion components.
-        std::tuple<torch::Tensor, torch::Tensor, torch::Tensor> _quaternion_log_derivatives(
-            const torch::Tensor &p_q)
+        std::tuple<torch::Tensor, torch::Tensor, torch::Tensor> _quaternion_log_derivatives(const torch::Tensor &p_q)
         {
             const auto w = p_q[0];
             const auto v = p_q.index({Slice(1, None)});
@@ -122,84 +120,67 @@ namespace torchfea
             second.index_put_({Slice(), 0, 0}, phi_ww * v);
             second.index_put_({Slice(), 0, Slice(1, None)}, phi_w * eye + torch::outer(v, phi_wv));
             second.index_put_({Slice(), Slice(1, None), 0}, second.index({Slice(), 0, Slice(1, None)}));
-            second.index_put_({Slice(), Slice(1, None), Slice(1, None)},
-                              torch::einsum("ai,j->aij", {eye, phi_v}) + torch::einsum("aj,i->aij", {eye, phi_v}) +
-                                  torch::einsum("a,ij->aij", {v, phi_vv}));
+            second.index_put_({Slice(), Slice(1, None), Slice(1, None)}, torch::einsum("ai,j->aij", {eye, phi_v}) +
+                                                                             torch::einsum("aj,i->aij", {eye, phi_v}) +
+                                                                             torch::einsum("a,ij->aij", {v, phi_vv}));
             return {value, first, second};
         }
     } // namespace
 
-    void PenaltyJointRuntime::set_required_DoFs(torch::Tensor &p_mask) const
+    void PenaltyJoint::set_required_DoFs(std::span<uint8_t> p_mask) const
     {
-        const auto assembly = this->get_assembly_runtime();
-        const auto &def = *this->m_load_def;
+        const auto assembly = this->get_parent().lock();
+        TORCH_CHECK(assembly, "Component has no assembly.");
+        const auto &def = this->get_definition();
+        TORCH_CHECK(def.m_rp_name1 != def.m_rp_name2, "A joint requires two different reference points.");
         for (const auto *name : {&def.m_rp_name1, &def.m_rp_name2})
         {
             const auto [start, end] = assembly->get_reference_point(*name).get_rgc_slice();
-            p_mask.slice(0, start, end).fill_(true);
+            std::fill(p_mask.begin() + start, p_mask.begin() + end, 1);
         }
     }
 
-    void PenaltyJointRuntime::initialize()
+    void PenaltyJoint::prepare()
     {
-        const auto assembly = this->get_assembly_runtime();
-        const auto &def = *this->m_load_def;
-        TORCH_CHECK(def.m_rp_name1 != def.m_rp_name2, "A joint requires two different reference points.");
+        const auto assembly = this->get_parent().lock();
+        const auto &def = this->get_definition();
         const auto &first = assembly->get_reference_point(def.m_rp_name1);
         const auto &second = assembly->get_reference_point(def.m_rp_name2);
         this->m_node1 = first.get_node();
         this->m_node2 = second.get_node();
         const auto local = torch::arange(6, torch::TensorOptions().dtype(torch::kLong).device(this->m_device));
-        this->m_force_indices = torch::cat(
-            {local + first.get_rgc_slice().first, local + second.get_rgc_slice().first});
-        this->m_tangent_indices =
-            torch::stack({this->m_force_indices.repeat_interleave(12), this->m_force_indices.repeat({12})});
+        this->m_force_indices = torch::cat({local + first.get_rgc_slice().first, local + second.get_rgc_slice().first});
+        this->m_tangent_indices = ForceAndTangent::dense_coo_indices(this->m_force_indices);
     }
 
-    torch::Tensor PenaltyJointRuntime::get_potential_energy(const torch::Tensor &p_rgc) const
+    torch::Tensor PenaltyJoint::get_potential_energy(const torch::Tensor &p_rgc) const
     {
-        const auto q = p_rgc.index_select(0, this->m_force_indices);
-        const auto motion = this->_relative_motion(q.slice(0, 0, 6), q.slice(0, 6));
-        return -.5 * this->m_parameter_values[0] * this->_projector().matmul(motion).square().sum();
-    }
-
-    ForceContribution PenaltyJointRuntime::get_force(const torch::Tensor &p_rgc) const
-    {
-        return this->_evaluate(p_rgc, false).m_force;
-    }
-
-    ForceAndTangent PenaltyJointRuntime::get_force_and_tangent(const torch::Tensor &p_rgc) const
-    {
-        return this->_evaluate(p_rgc, true);
-    }
-
-    torch::Tensor PenaltyJointRuntime::_relative_motion(const torch::Tensor &p_q1, const torch::Tensor &p_q2) const
-    {
-        const auto point = this->m_parameter_values.slice(0, 1, 4).to(p_q1.options());
-        const auto node1 = this->m_node1.to(p_q1.options());
-        const auto node2 = this->m_node2.to(p_q1.options());
-        const auto rotation1 = Rotation::from_rotvec(p_q1.index({Slice(3, None)}));
-        const auto rotation2 = Rotation::from_rotvec(p_q2.index({Slice(3, None)}));
+        const auto q = p_rgc.index_select(0, this->m_force_indices).reshape({2, 6});
+        const auto values = this->_get_values();
+        const auto point = values.slice(0, 1, 4);
+        const auto rotation1 = Rotation::from_rotvec(q[0].slice(0, 3));
+        const auto rotation2 = Rotation::from_rotvec(q[1].slice(0, 3));
         const auto r1 = rotation1.as_matrix();
         const auto r2 = rotation2.as_matrix();
-        const auto x1 = node1 + p_q1.index({Slice(None, 3)}) + r1.matmul(point - node1);
-        const auto x2 = node2 + p_q2.index({Slice(None, 3)}) + r2.matmul(point - node2);
+        const auto x1 = this->m_node1 + q[0].slice(0, 0, 3) + r1.matmul(point - this->m_node1);
+        const auto x2 = this->m_node2 + q[1].slice(0, 0, 3) + r2.matmul(point - this->m_node2);
+        // Express both relative motions in the first endpoint's frame.
         const auto translation = r1.t().matmul(x2 - x1);
         const auto rotation = rotation1.inverse().compose(rotation2).as_rotvec();
-        return torch::cat({translation, rotation});
+        const auto motion = torch::cat({translation, rotation});
+        return -.5 * values[0] * this->_projector().matmul(motion).square().sum();
     }
 
-    std::tuple<torch::Tensor, torch::Tensor, torch::Tensor> PenaltyJointRuntime::_motion_derivatives(
+    std::tuple<torch::Tensor, torch::Tensor, torch::Tensor> PenaltyJoint::_motion_derivatives(
         const torch::Tensor &p_coordinates) const
     {
-        const auto q1 = p_coordinates.index({Slice(None, 6)});
-        const auto q2 = p_coordinates.index({Slice(6, None)});
         const auto q = p_coordinates.reshape({2, 6});
-        const auto point = this->m_parameter_values.slice(0, 1, 4).to(p_coordinates.options());
-        const auto nodes = torch::stack({this->m_node1, this->m_node2}).to(p_coordinates.options());
-        // Apply matrix_derivatives to both reference points in the Python vmap order.
-        const auto [r1, dr1, ddr1] = Rotation::matrix_derivatives(q[0].slice(0, 3));
-        const auto [r2, dr2, ddr2] = Rotation::matrix_derivatives(q[1].slice(0, 3));
+        const auto z1 = q[0].slice(0, 3);
+        const auto z2 = q[1].slice(0, 3);
+        const auto point = this->_get_values().slice(0, 1, 4);
+        const auto nodes = torch::stack({this->m_node1, this->m_node2});
+        const auto [r1, dr1, ddr1] = Rotation::matrix_derivatives(z1);
+        const auto [r2, dr2, ddr2] = Rotation::matrix_derivatives(z2);
         const auto rotations = torch::stack({r1, r2});
         const auto drotations = torch::stack({dr1, dr2});
         const auto ddrotations = torch::stack({ddr1, ddr2});
@@ -216,18 +197,17 @@ namespace torchfea
         const auto delta = x[1] - x[0];
         const auto ddelta = dx[1] - dx[0];
         const auto dddelta = ddx[1] - ddx[0];
-        const auto a = rotations[0].t();
+        const auto a = r1.t();
         auto da = torch::zeros({3, 3, 12}, p_coordinates.options());
         auto dda = torch::zeros({3, 3, 12, 12}, p_coordinates.options());
-        da.index_put_({Slice(), Slice(), Slice(3, 6)}, drotations[0].transpose(0, 1));
-        dda.index_put_({Slice(), Slice(), Slice(3, 6), Slice(3, 6)}, ddrotations[0].transpose(0, 1));
+        da.index_put_({Slice(), Slice(), Slice(3, 6)}, dr1.transpose(0, 1));
+        dda.index_put_({Slice(), Slice(), Slice(3, 6), Slice(3, 6)}, ddr1.transpose(0, 1));
         const auto translation = a.matmul(delta);
         const auto dtranslation = torch::einsum("abi,b->ai", {da, delta}) + a.matmul(ddelta);
         const auto ddtranslation =
             torch::einsum("abij,b->aij", {dda, delta}) + torch::einsum("abi,bj->aij", {da, ddelta}) +
             torch::einsum("abj,bi->aij", {da, ddelta}) + torch::einsum("ab,bij->aij", {a, dddelta});
-        const auto [quaternion, dq, ddq] =
-            _relative_quaternion_derivatives(q1.index({Slice(3, None)}), q2.index({Slice(3, None)}));
+        const auto [quaternion, dq, ddq] = _relative_quaternion_derivatives(z1, z2);
         const auto [rotation, dr_dq, ddr_dq] = _quaternion_log_derivatives(quaternion);
         const auto drotation = dr_dq.matmul(dq);
         const auto ddrotation =
@@ -236,14 +216,14 @@ namespace torchfea
                 torch::cat({ddtranslation, ddrotation})};
     }
 
-    ForceAndTangent PenaltyJointRuntime::_evaluate(const torch::Tensor &p_rgc, const bool p_tangent) const
+    ForceAndTangent PenaltyJoint::_evaluate(const torch::Tensor &p_rgc, const bool p_tangent) const
     {
         const auto coordinates = p_rgc.index_select(0, this->m_force_indices);
         const auto [motion, jacobian, hessian] = this->_motion_derivatives(coordinates);
         const auto projector = this->_projector();
         const auto constrained = projector.matmul(motion);
         const auto j = projector.matmul(jacobian);
-        const auto k = this->m_parameter_values[0];
+        const auto k = this->_get_values()[0];
         const ForceContribution force{this->m_force_indices, -k * j.t().matmul(constrained)};
         if (!p_tangent)
         {

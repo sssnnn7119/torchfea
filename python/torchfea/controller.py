@@ -21,7 +21,7 @@ from .solver.static.solver import _devices
 
 
 class FEAController:
-    """Edit definition and solver, then solve to create a new working tree."""
+    """Initialize the working model once and reuse it across solves."""
 
     def __init__(
         self,
@@ -42,7 +42,7 @@ class FEAController:
 
     def get_assembly(self) -> Assembly:
         if self._assembly is None:
-            raise RuntimeError("Build or solve the assembly first")
+            raise RuntimeError("Initialize or solve the assembly first")
         return self._assembly
 
     def has_assembly(self) -> bool:
@@ -78,9 +78,10 @@ class FEAController:
         result.solver = StaticImplicitSolver._read(handle)
         return result
 
-    def _build(self, method, *args):
-        handle = self._native()
-        call("FEAController_" + method, handle, *args)
+    def initialize(self) -> Assembly:
+        """Rebuild CPU components and number coordinates before numerical preparation."""
+        handle = call("create_FEAController", self.definition._native(), None)
+        call("FEAController_initialize", handle)
         assembly = Assembly._view(
             call("FEAController_get_assembly", handle), deepcopy(self.definition)
         )
@@ -90,31 +91,16 @@ class FEAController:
         self.solver._results.clear()
         return assembly
 
-    def build_assembly(self) -> Assembly:
-        """Construct working components and bind parent links."""
-        return self._build("build_assembly")
-
-    def initialize(self) -> Assembly:
-        """Build components, number coordinates and prepare solver devices."""
-        return self._build("initialize")
-
     def solve(
         self, gc0: torch.Tensor | dict[str, torch.Tensor] | None = None
     ) -> list[StaticResult]:
         """Solve the tree and return results in registration order.
 
-        gc0 may map root names to float64 vectors or provide one vector for all
-        roots. Missing roots start at zero. Children inherit their parent solution.
+        Working parameter edits survive repeated solves. Call initialize() after
+        editing definitions. Worker assemblies are released on exit.
         """
-        if isinstance(gc0, dict):
-            assembly = self._build(
-                "solve_with_initial_gc", list(gc0), list(gc0.values()), len(gc0)
-            )
-        else:
-            assembly = self._build("solve", gc0)
-        return self.solver._collect(
-            call("FEAController_get_solver", assembly._handle.owner)
-        )
+        assembly = self._assembly if self._assembly is not None else self.initialize()
+        return self.solver.solve(assembly, gc0)
 
     def save_model(self, path: str | os.PathLike[str]) -> None:
         call("FEAController_save_model", self._native(), path)

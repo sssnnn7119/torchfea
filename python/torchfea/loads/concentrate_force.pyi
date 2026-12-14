@@ -2,8 +2,8 @@ from typing import ClassVar
 
 import torch
 
-from ..component import Device, TensorLike
-from .base import BaseLoad, BaseLoadRuntime, LoadDefinition, LoadParameters
+from ..component import TensorLike
+from .base import BaseLoad, LoadDefinition, LoadParameters
 
 class ConcentrateForceParameters(LoadParameters):
     force: torch.Tensor
@@ -13,19 +13,9 @@ class ConcentrateForceDefinition(LoadDefinition):
     rp_name: str
     def __init__(self, rp_name: str) -> None: ...
 
-class ConcentrateForceRuntime(BaseLoadRuntime): ...
-
 class ConcentrateForce(BaseLoad[ConcentrateForceParameters]):
     Definition: ClassVar[type[ConcentrateForceDefinition]]
     Parameters: ClassVar[type[ConcentrateForceParameters]]
-    Runtime: ClassVar[type[ConcentrateForceRuntime]]
     @property
     def definition(self) -> ConcentrateForceDefinition: ...
     def get_definition(self) -> ConcentrateForceDefinition: ...
-    def get_parameters(self) -> ConcentrateForceParameters | None: ...
-    @property
-    def parameters(self) -> ConcentrateForceParameters | None: ...
-    @parameters.setter
-    def parameters(self, value: ConcentrateForceParameters) -> None: ...
-    def set_parameters(self, parameters: ConcentrateForceParameters) -> None: ...
-    def get_runtime(self, device: Device = "cpu") -> ConcentrateForceRuntime: ...

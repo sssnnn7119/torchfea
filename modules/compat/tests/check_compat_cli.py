@@ -13,7 +13,12 @@ def main():
     def run(*args, code=0):
         """Run one CLI command and check its exit status."""
         result = subprocess.run(
-            [cli, *args], capture_output=True, text=True, errors="replace", timeout=60
+            [cli, *args],
+            check=False,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=60,
         )
         assert result.returncode == code, (args, result.stdout, result.stderr)
         return result.stdout

@@ -27,10 +27,7 @@ int main()
 
     // Material weighting and stabilization can be selected independently.
     const auto rho = torch::linspace(.4, .9, 8, torch::kDouble).reshape({1, 8});
-    const auto material_ratio = [](const torch::Tensor &p_rho)
-    {
-        return 1.e-4 + (1. - 1.e-4) * p_rho.pow(3);
-    };
+    const auto material_ratio = [](const torch::Tensor &p_rho) { return 1.e-4 + (1. - 1.e-4) * p_rho.pow(3); };
     block.add_material(WeightedMaterialDefinition(matrix, WeightedMaterialParameters(material_ratio(rho))), "matrix");
     block.add_energy(FSkewPenaltyDefinition(FSkewPenaltyParameters(.2 * (1. - rho).square())), "void");
 
@@ -49,11 +46,6 @@ int main()
     controller.get_solver().add_step(
         {"press", {{"pressure", std::make_shared<PressureParameters>(torch::tensor(.04, torch::kDouble))}}});
     const auto results = controller.solve();
-    const auto &body = dynamic_cast<const C3D8 &>(controller.get_assembly().get_part("cube").get_element("body"));
-    const auto &material = dynamic_cast<const WeightedMaterial &>(body.get_material("matrix"));
-    std::cout << "Volume fraction = " << material.get_volume_fraction(rho)
-              << "\nDisplacement norm = " << results.front().m_gc.norm() << '\n';
-
     // Reapply both fields to the differentiable model created by the sensitivity analyzer.
     const auto apply_design = [material_ratio](Assembly &p_assembly, const torch::Tensor &p_rho)
     {
@@ -61,11 +53,15 @@ int main()
         solid.get_material("matrix").set_parameters(WeightedMaterialParameters(material_ratio(p_rho)));
         solid.get_energy("void").set_parameters(FSkewPenaltyParameters(.2 * (1. - p_rho).square()));
     };
-    const auto objective = [](const auto &p_states)
-    {
-        return p_states.at("press").m_gc.norm();
-    };
+    const auto objective = [](const auto &p_states) { return p_states.at("press").m_gc.norm(); };
     const auto gradient =
         controller.get_sensitivity_analyzer().get_sensitivity({"press"}, rho, apply_design, objective);
+
+    controller.get_assembly().prepare();
+    const auto &body = dynamic_cast<const C3D8 &>(controller.get_assembly().get_part("cube").get_element("body"));
+    const auto &material = dynamic_cast<const WeightedMaterial &>(body.get_material("matrix"));
+    std::cout << "Volume fraction = " << material.get_volume_fraction(rho)
+              << "\nDisplacement norm = " << results.front().m_gc.norm() << '\n';
+
     std::cout << "Displacement norm gradient by integration point\n" << gradient << '\n';
 }

@@ -43,7 +43,7 @@ int main(const int p_argc, char **p_argv)
       --verbose              Print detailed iteration records
       --quiet                Suppress solver progress
       --info                 Inspect the stored model without initializing devices
-      --check                Initialize devices and check all load steps without solving
+      --check                Check the mesh and all load steps on CPU without solving
       --version              Print version
   -h, --help                 Print this help
 

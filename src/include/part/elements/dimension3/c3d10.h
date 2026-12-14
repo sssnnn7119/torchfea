@@ -5,6 +5,7 @@
 #include <array>
 #include <cstdint>
 #include <span>
+#include <typeinfo>
 
 namespace torchfea
 {
@@ -35,35 +36,28 @@ namespace torchfea
 
         using Element3DDefinition::Element3DDefinition;
 
-        /// Creates the C3D10 solid block model and initializes its working parameters from the definition.
+        /// Creates the C3D10 solid block model from the definition.
         ///
         /// @return Model retaining this definition or a copy of a standalone definition.
         std::shared_ptr<BaseElement> create_component() const override;
-    };
-
-    /// Prepared integration data for C3D10.
-    class C3D10Runtime final : public Element3DRuntime
-    {
-    public:
-        using Model = C3D10; ///< Model preparing this snapshot.
-
-        using Element3DRuntime::Element3DRuntime;
-
-        friend class C3D10;
     };
 
     /// Isoparametric 10-node solid with the TorchFEA reference quadrature.
     class C3D10 final : public Element3D
     {
     public:
-        using Model = C3D10; ///< Concrete model.
+        using Model = C3D10;                ///< Concrete model.
         using Definition = C3D10Definition; ///< Persistent inputs.
         using Parameters = C3D10Parameters; ///< Working inputs.
-        using Runtime = C3D10Runtime; ///< Prepared snapshot.
 
-        static constexpr int64_t m_num_nodes_per_elem = 10;  ///< Fixed nodes per solid element.
-        static constexpr int64_t m_num_gaussian = 4;         ///< Fixed natural integration points.
-        static constexpr int64_t m_num_surfaces = 4;         ///< Fixed number of Abaqus element faces.
+        /// Shares immutable model inputs and transfers prepared tensors to the selected device.
+        /// @param[in] p_device Target calculation device.
+        /// @return Local component with independent writable state.
+        std::shared_ptr<BaseElement> shallow_copy(torch::Device p_device) const override;
+
+        static constexpr int64_t m_num_nodes_per_elem = 10; ///< Fixed nodes per solid element.
+        static constexpr int64_t m_num_gaussian = 4;        ///< Fixed natural integration points.
+        static constexpr int64_t m_num_surfaces = 4;        ///< Fixed number of Abaqus element faces.
 
         /// Element-local node indices on each face in Abaqus order.
         static const std::array<std::span<const int64_t>, m_num_surfaces> m_surface_nodes;
@@ -71,47 +65,26 @@ namespace torchfea
         /// Reads this block's element labels, connectivity and assigned material definition.
         ///
         /// @return Borrowed persistent inputs retained by the model.
-        const Definition &get_definition() const override { return *this->m_definiition; }
+        const Definition &get_definition() const override { return *this->m_definition; }
 
         /// Returns the empty parameter record used by this C3D10 solid block.
         ///
         /// @return A separate parameter record with no continuous fields.
-        Parameters get_parameters() const { return this->m_parameters.clone(); }
+        Parameters get_parameters() const { return {}; }
 
         /// Accepts the empty input record for this C3D10 solid block without changing its topology.
         ///
         /// @param[in] p_parameters Empty parameter record for this component type.
         /// @throws c10::Error If the record does not match this model's Parameters type.
-        void set_parameters(const ComponentParameters &p_parameters) override;
-
-        /// Accesses the existing C3D10 solid block runtime for updates on the requested device.
-        ///
-        /// @param[in] p_device Prepared calculation device.
-        /// @return Mutable runtime borrowed until the device slot is cleared or replaced.
-        /// @throws std::out_of_range If this device has no prepared runtime.
-        Runtime &get_runtime(torch::Device p_device = torch::kCPU) override;
-
-        /// Reads the prepared C3D10 solid block for the requested device without rebuilding it.
-        ///
-        /// @param[in] p_device Prepared calculation device.
-        /// @return Read-only runtime borrowed until the device slot is cleared or replaced.
-        /// @throws std::out_of_range If this device has no prepared runtime.
-        const Runtime &get_runtime(torch::Device p_device = torch::kCPU) const override;
-
-        /// Keeps this device's C3D10 solid block runtime alive across later rebuilds.
-        ///
-        /// @param[in] p_device Prepared calculation device.
-        /// @return Shared snapshot retained across subsequent builds.
-        /// @throws std::out_of_range If this device has no prepared runtime.
-        std::shared_ptr<const Runtime> get_shared_runtime(torch::Device p_device = torch::kCPU) const;
+        void set_parameters(const ComponentParameters &p_parameters) override
+        {
+            TORCH_CHECK(typeid(p_parameters) == typeid(Parameters), "Expected C3D10Parameters.");
+        }
 
         /// Provides this solid type's original Abaqus face node ordering.
         ///
         /// @return Read-only local face-node views with static storage, including any midside nodes.
-        std::span<const std::span<const int64_t>> get_surface_nodes() const override
-        {
-            return m_surface_nodes;
-        }
+        std::span<const std::span<const int64_t>> get_surface_nodes() const override { return m_surface_nodes; }
 
         /// Provides the natural-coordinate integration rule for this solid type.
         ///
@@ -119,23 +92,19 @@ namespace torchfea
         const SolidQuadrature &quadrature() const override;
 
     private:
-        std::shared_ptr<const C3D10Definition> m_definiition; ///< Retained topology.
-        C3D10Parameters m_parameters; ///< Independent working inputs.
+        std::shared_ptr<const C3D10Definition> m_definition; ///< Retained topology.
 
-        /// Retains the C3D10 solid block definition and initializes its working inputs.
+        /// Creates an empty destination for shallow_copy().
+        C3D10() = default;
+
+        /// Retains the C3D10 solid block definition.
         ///
         /// @param[in] p_definition Topology and initial inputs retained by this model.
         explicit C3D10(std::shared_ptr<const C3D10Definition> p_definition)
-            : Element3D(*p_definition), m_definiition(std::move(p_definition)),
-              m_parameters(this->m_definiition->m_parameters.detached()) {}
-
-        /// @param[in] p_nodes Part reference coordinates on the calculation device.
-        /// @return Concrete solid snapshot before material and energy construction.
-        std::shared_ptr<Element3DRuntime> _make_runtime(const torch::Tensor &p_nodes) const override
+            : Element3D(*p_definition, m_num_nodes_per_elem), m_definition(std::move(p_definition))
         {
-            return std::shared_ptr<Runtime>(new Runtime(this->m_definiition, p_nodes, this->quadrature()));
         }
 
         friend struct C3D10Definition;
     };
-}  // namespace torchfea
+} // namespace torchfea

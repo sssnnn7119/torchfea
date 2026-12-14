@@ -5,15 +5,17 @@
 #include <c10/util/TypeIndex.h>
 #include <torch/types.h>
 
+#include <algorithm>
 #include <cstdint>
+#include <span>
 #include <functional>
 #include <map>
 #include <memory>
-#include <optional>
 #include <string>
 #include <string_view>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 namespace torchfea
 {
@@ -23,15 +25,13 @@ namespace torchfea
         class Reader;
     }
 
-    class AssemblyRuntime;
-
     class Assembly;
 
     class Part;
 
     class BaseElement;
 
-    /// Resolves aliases before using a device as a runtime registry key.
+    /// Resolves device aliases before assigning worker models.
     ///
     /// @param[in] p_device Requested calculation device.
     /// @return CPU or an accelerator with a concrete device index.
@@ -51,7 +51,7 @@ namespace torchfea
         virtual ~ComponentParameters() = default;
 
     protected:
-        /// Copies an optional tensor to CPU and severs its connection to the source computation graph.
+        /// Detaches an optional tensor before constructing an independent parameter record.
         ///
         /// @param[in] p_value Optional input tensor.
         /// @return A detached view, or an undefined tensor if the input is absent.
@@ -74,101 +74,6 @@ namespace torchfea
     /// Parameter record of a component with no continuous inputs.
     struct EmptyParameters : ComponentParameters
     {
-        /// Creates an empty record for model initialization.
-        ///
-        /// @return Empty independent initial parameter record.
-        EmptyParameters detached() const
-        {
-            return {};
-        }
-
-        /// Creates an empty record for a working parameter copy.
-        ///
-        /// @return Empty independent parameter record.
-        EmptyParameters clone() const
-        {
-            return {};
-        }
-    };
-
-    /// Device identity of a prepared calculation snapshot.
-    class Runtime
-    {
-    public:
-        /// Releases the concrete device snapshot.
-        virtual ~Runtime() = default;
-
-        /// Reports the concrete device on which this snapshot was prepared.
-        ///
-        /// @return Calculation device of the runtime.
-        torch::Device get_device() const
-        {
-            return this->m_device;
-        }
-
-    protected:
-        torch::Device m_device{torch::kCPU}; ///< Device of the prepared tensors.
-
-    private:
-        /// Prepares geometry and calculation caches once after numbering. Data-only snapshots need no work.
-        virtual void initialize() {}
-
-        friend class AssemblyRuntime;
-        friend class PartRuntime;
-    };
-
-    /// Calculation protocol independent of model definitions and parameter records.
-    class ComponentRuntime : public Runtime
-    {
-    public:
-        /// Releases a calculation runtime through its shared protocol.
-        ~ComponentRuntime() override = default;
-
-        /// Declares the size of this runtime's full-coordinate block before AssemblyRuntime assigns offsets.
-        ///
-        /// @return Number of owned coordinates, zero for components that only act on other blocks.
-        virtual uint64_t get_num_rgc_dofs() const { return 0; }
-
-        /// Updates the assembly's selection of independent coordinates after RGC ranges have been assigned. The
-        /// default leaves the mask unchanged.
-        ///
-        /// @param[in,out] p_mask CPU boolean mask. True keeps a coordinate in GC, false eliminates it.
-        virtual void set_required_DoFs(torch::Tensor &p_mask) const {}
-
-        /// Locates the component's own block when slicing a full displacement vector.
-        ///
-        /// @return Zero-based [start, end) offsets. Equal endpoints denote an empty block.
-        std::pair<int64_t, int64_t> get_rgc_slice() const noexcept
-        {
-            return this->m_rgc_slice;
-        }
-
-    protected:
-        /// Locks the owner while resolving sibling components during numbering or initialization.
-        ///
-        /// @return Assembly snapshot kept alive for the duration of this lookup.
-        /// @throws c10::Error If no live assembly owns this component.
-        std::shared_ptr<const AssemblyRuntime> get_assembly_runtime() const
-        {
-            const auto assembly = this->m_assembly_runtime.lock();
-            TORCH_CHECK(assembly, "The assembly runtime is unbound or has expired.");
-            return assembly;
-        }
-
-    private:
-        std::weak_ptr<const AssemblyRuntime> m_assembly_runtime; ///< Non-owning link for sibling lookups.
-        std::pair<int64_t, int64_t> m_rgc_slice{0, 0}; ///< Assigned offsets in the assembly RGC tensor.
-
-        /// Links a direct assembly child to its owning device tree before coordinate numbering.
-        ///
-        /// @param[in] p_assembly_runtime Weak link to the assembly that owns this component.
-        void bind_assembly(std::weak_ptr<const AssemblyRuntime> p_assembly_runtime)
-        {
-            this->m_assembly_runtime = std::move(p_assembly_runtime);
-        }
-
-        friend class AssemblyRuntime;
-        friend class Assembly;
     };
 
     /// Common base for persistent model definitions.
@@ -184,8 +89,8 @@ namespace torchfea
         /// @param[in] p_name Optional explicit name, unique within this collection.
         /// @return Name assigned to the child.
         template <class Base, class D>
-        static std::string _add(std::map<std::string, std::shared_ptr<const Base>> &p_children,
-                                D &&p_definition, std::string p_name)
+        static std::string _add(std::map<std::string, std::shared_ptr<const Base>> &p_children, D &&p_definition,
+                                std::string p_name)
         {
             if (p_name.empty())
             {
@@ -205,10 +110,13 @@ namespace torchfea
         }
     };
 
-    /// Common lifetime and device snapshot operations of all model components.
+    /// Common model interface and calculation device.
     class Component
     {
     public:
+        /// Prepares derived data after all child caches are connected.
+        virtual void prepare() {}
+
         /// Keeps the model identity stable by disabling copy construction.
         Component(const Component &) = delete;
 
@@ -218,33 +126,58 @@ namespace torchfea
         /// Allows destruction through the Component interface.
         virtual ~Component() = default;
 
+        /// Updates the assembly's selection of independent coordinates after RGC ranges have been assigned. The
+        /// default leaves the mask unchanged.
+        ///
+        /// @param[in,out] p_mask CPU boolean mask. True keeps a coordinate in GC, false eliminates it.
+        virtual void set_required_DoFs(std::span<uint8_t> p_mask) const {}
+
         /// Provides the persistent model inputs separately from the editable parameter copies.
         ///
         /// @return Persistent inputs retained by this model.
         virtual const ComponentDefinition &get_definition() const = 0;
 
-        /// Updates the model inputs used to prepare future runtimes. Existing runtimes keep their data.
-        ///
-        /// @param[in] p_parameters Independent working inputs of the concrete type.
-        virtual void set_parameters(const ComponentParameters &p_parameters) = 0;
-
-        /// Accesses the model's device-specific calculation data.
-        ///
-        /// @param[in] p_device Device on which the snapshot was prepared.
-        /// @return Mutable snapshot borrowed until the next build on this device.
-        virtual Runtime &get_runtime(torch::Device p_device = torch::kCPU) = 0;
-
-        /// Accesses the model's device-specific calculation data.
-        ///
-        /// @param[in] p_device Device on which the snapshot was prepared.
-        /// @return Read-only snapshot borrowed until the next build on this device.
-        virtual const Runtime &get_runtime(torch::Device p_device = torch::kCPU) const = 0;
-
-        /// Releases the device snapshots of this subtree.
-        virtual void clear_runtimes() = 0;
+        /// @return Resolved calculation device.
+        torch::Device get_device() const noexcept { return this->m_device; }
 
     protected:
         /// Initializes a model without any device-specific state.
         Component() = default;
+
+        torch::Device m_device{torch::kCPU}; ///< Device of this component's calculation tensors.
+    };
+
+    /// Direct assembly member with a block in the global displacement vector.
+    class AssemblyMember : public Component
+    {
+    public:
+        /// @return Owning assembly, empty before binding or after the owner expires.
+        std::weak_ptr<const Assembly> get_parent() const noexcept { return this->m_parent; }
+
+        /// @return Number of full coordinates assigned to this model during assembly initialization.
+        uint64_t get_num_rgc_dofs() const noexcept
+        {
+            return static_cast<uint64_t>(this->m_rgc_slice.second - this->m_rgc_slice.first);
+        }
+
+        /// Locates the component's own block when slicing a full displacement vector.
+        ///
+        /// @return Zero-based [start, end) offsets. Equal endpoints denote an empty block.
+        std::pair<int64_t, int64_t> get_rgc_slice() const noexcept { return this->m_rgc_slice; }
+
+    protected:
+        std::weak_ptr<const Assembly> m_parent;        ///< Direct model owner.
+        std::pair<int64_t, int64_t> m_rgc_slice{0, 0}; ///< Full-coordinate range assigned at initialization.
+
+        /// Connects this member to the completed assembly.
+        /// @param[in] p_parent Owner supplying the other assembly members.
+        virtual void bind_parent(std::weak_ptr<const Assembly> p_parent) { this->m_parent = std::move(p_parent); }
+
+        /// Declares the size of this model's full-coordinate block before Assembly assigns offsets.
+        ///
+        /// @return Number of owned coordinates, zero for components that only act on other blocks.
+        virtual uint64_t _get_required_rgc_dofs() const { return 0; }
+
+        friend class Assembly;
     };
 } // namespace torchfea

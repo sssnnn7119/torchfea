@@ -30,16 +30,16 @@ void add_instance(torchfea_handle_assembly_definition *p_model, const torchfea_h
 /// @param[in] p_name Boundary name.
 /// @param[in] p_instance Instance name.
 /// @param[in] p_set Node set on the instance.
-void fix_nodes(torchfea_handle_assembly_definition *p_model, const char *p_name,
-               const char *p_instance, const char *p_set);
+void fix_nodes(torchfea_handle_assembly_definition *p_model, const char *p_name, const char *p_instance,
+               const char *p_set);
 
 /// Couples the head node set to RP1 on the z axis.
 /// @param[in,out] p_model Assembly to edit.
 /// @param[in] p_instance Instance name.
 /// @param[in] p_set Head node set.
 /// @param[in] p_height Reference point z coordinate.
-void couple_head(torchfea_handle_assembly_definition *p_model, const char *p_instance,
-                 const char *p_set, double p_height);
+void couple_head(torchfea_handle_assembly_definition *p_model, const char *p_instance, const char *p_set,
+                 double p_height);
 
 /// Defines a surface pressure and sets its target in one work condition.
 /// @param[in,out] p_model Assembly to edit.

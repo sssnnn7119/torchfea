@@ -2,13 +2,13 @@
 
 `FeaInp` 的公共接口如下。
 
-| 入口 | 职责 |
-| --- | --- |
-| `from_inp(path)` | 读取 INP 文档并保留原始记录 |
-| `to_inp(path)` | 将文档写入 INP 文件 |
-| `from_controller(controller, ...)` | 将模型、装配条件及已配置的静力工况导出为 INP 文档 |
-| `to_part(name)` | 按名称导入一个可编辑的 PartDefinition，供调用方构造 AssemblyDefinition |
-| `to_controller(create_instance)` | 导入 Part、Assembly 及支持的装配条件，Solver 和工况由调用方配置 |
+| 入口                               | 职责                                                                   |
+| ---------------------------------- | ---------------------------------------------------------------------- |
+| `from_inp(path)`                   | 读取 INP 文档并保留原始记录                                            |
+| `to_inp(path)`                     | 将文档写入 INP 文件                                                    |
+| `from_controller(controller, ...)` | 将模型、装配条件及已配置的静力工况导出为 INP 文档                      |
+| `to_part(name)`                    | 按名称导入一个可编辑的 PartDefinition，供调用方构造 AssemblyDefinition |
+| `to_controller(create_instance)`   | 导入 Part、Assembly 及支持的装配条件，Solver 和工况由调用方配置        |
 
 ## 按名称导入单个零件
 
@@ -36,7 +36,7 @@ controller->get_solver().add_step({"pressure",
 const auto result = controller->solve().front();
 ```
 
-`to_controller()` 在 AssemblyDefinition 中按名称登记只读 PartDefinition 指针，并按 INP 的 Assembly 创建实例、参考点、耦合、边界和载荷定义。实例通过名称解析到对应的 Part 本体，参考运行数据在同一 Part 的实例之间共享。坐标和导入材料常数使用 CPU float64，Runtime 按指定设备准备计算数据。
+`to_controller()` 在 AssemblyDefinition 中按名称登记只读 PartDefinition 指针，并按 INP 的 Assembly 创建实例、参考点、耦合、边界和载荷定义。实例通过名称解析到对应的 Part 本体，同一 Part 的实例共享参考几何。坐标和导入材料常数使用 CPU float64，求解时将准备好的张量迁移到工作线程指定的设备。
 
 Controller 自带默认 Solver。调用方可直接通过 `get_solver().add_step()` 配置工况及各载荷参数。INP 中的 Solver 设置、步骤顺序、载荷幅值与幅值历程保留在文档中；模型转换提取各步骤中的载荷几何定义。当前曲线和工况值由调用方通过原生接口设置。完整流程见 [C3D4 算例](../example/kernel/pressure_test.cpp)。
 
@@ -44,20 +44,20 @@ Controller 自带默认 Solver。调用方可直接通过 `get_solver().add_step
 
 ## 模型与装配映射
 
-| INP 数据 | 内核表示 |
-| --- | --- |
-| `*Node` | Part 参考坐标；原始标签映射到零起始节点行号 |
-| `*Element` | 导入时将原始单元标签映射为块名和零起始行号 |
-| `*Nset`、`*Elset` | 节点集保存在 Part，单元集仅在 INP 内解析材料分区、曲面和载荷，支持嵌套引用 |
-| `*Surface, type=ELEMENT` | 块名、局部行号列表和零起始面号，`S1` 对应 `0` |
-| `*Solid Section` | 按材料区域划分单元块，每个块持有一个材料模型 |
-| `*Instance` | 共享 Part、平移和轴角旋转转换得到的实例姿态 |
-| Assembly 中的 `*Node` | 参考点，优先使用对应单节点集合的名称 |
-| `*Coupling`、`*Kinematic` | 参考点与节点面或单元面的刚性耦合 |
-| `*Boundary` | 节点或参考点的零位移分量 |
-| `*Cload` | 装配参考点的 1–3 分量映射为 `ConcentrateForce`，4–6 分量映射为 `Moment` |
-| `*Dload` 的 `BX`、`BY`、`BZ` | 按实例和完整单元块映射为 `BodyForce`，每个分量的选择均需覆盖完整单元块 |
-| `*Dsload`、压力形式的 `*Dload` | 实例曲面上的 PressureDefinition，目标幅值由 WorkCondition 提供 |
+| INP 数据                       | 内核表示                                                                   |
+| ------------------------------ | -------------------------------------------------------------------------- |
+| `*Node`                        | Part 参考坐标；原始标签映射到零起始节点行号                                |
+| `*Element`                     | 导入时将原始单元标签映射为块名和零起始行号                                 |
+| `*Nset`、`*Elset`              | 节点集保存在 Part，单元集仅在 INP 内解析材料分区、曲面和载荷，支持嵌套引用 |
+| `*Surface, type=ELEMENT`       | 块名、局部行号列表和零起始面号，`S1` 对应 `0`                              |
+| `*Solid Section`               | 按材料区域划分单元块，每个块持有一个材料模型                               |
+| `*Instance`                    | 共享 Part、平移和轴角旋转转换得到的实例姿态                                |
+| Assembly 中的 `*Node`          | 参考点，优先使用对应单节点集合的名称                                       |
+| `*Coupling`、`*Kinematic`      | 参考点与节点面或单元面的刚性耦合                                           |
+| `*Boundary`                    | 节点或参考点的零位移分量                                                   |
+| `*Cload`                       | 装配参考点的 1–3 分量映射为 `ConcentrateForce`，4–6 分量映射为 `Moment`    |
+| `*Dload` 的 `BX`、`BY`、`BZ`   | 按实例和完整单元块映射为 `BodyForce`，每个分量的选择均需覆盖完整单元块     |
+| `*Dsload`、压力形式的 `*Dload` | 实例曲面上的 PressureDefinition，目标幅值由 WorkCondition 提供             |
 
 装配级选择转换为 Part 内的具名集合或曲面，装配条件通过实例引用这些选择。共享 Part 的不同实例保留各自的选择和放置关系。实体节点使用三个平移分量，参考点使用三个平移及三个旋转分量。当前边界布局在模型内固定。
 
@@ -65,19 +65,19 @@ Controller 自带默认 Solver。调用方可直接通过 `get_solver().add_step
 
 支持 C3D4、C3D6、C3D8、C3D10、C3D15 和 C3D20。压力或接触引用 `part_extern` 时，导出器会写入对应的单元集和曲面。导入时会检查同名曲面是否恰好覆盖全部只出现一次的面，随后由 Part 在构建时重新生成。
 
-| TorchFEA 材料 | INP 材料卡和参数 |
-| --- | --- |
-| LinearElastic | `*ELASTIC`，E、ν |
-| NeoHookean | `NEO HOOKE`，C10 = μ/2、D1。也接受一阶 `REDUCED POLYNOMIAL` |
-| MooneyRivlin | `MOONEY-RIVLIN`，C10、C01、D1。也接受一阶 `POLYNOMIAL` |
-| Yeoh | `YEOH`，C10、C20、C30、D1 至 D3。也接受三阶 `REDUCED POLYNOMIAL` |
-| Ogden | `OGDEN, N=n`，按项交替排列 μ、α，后接 D1 至 Dn。支持 1 至 6 项，α 不能为零 |
-| ArrudaBoyce | 默认写为五阶 `REDUCED POLYNOMIAL`，仅当系数与八链展开式一致时才按该模型导入 |
-| ArrudaBoyce，`abaqus_volume=True` | `ARRUDA-BOYCE`，μ、√N、D |
-| NeoHookeanLnJ | `USER, TYPE=COMPRESSIBLE, PROPERTIES=2`，μ、κ |
-| Gent | `USER, TYPE=COMPRESSIBLE, PROPERTIES=3`，μ、Jm、κ |
+| TorchFEA 材料                     | INP 材料卡和参数                                                            |
+| --------------------------------- | --------------------------------------------------------------------------- |
+| LinearElastic                     | `*ELASTIC`，E、ν                                                            |
+| NeoHookean                        | `NEO HOOKE`，C10 = μ/2、D1。也接受一阶 `REDUCED POLYNOMIAL`                 |
+| MooneyRivlin                      | `MOONEY-RIVLIN`，C10、C01、D1。也接受一阶 `POLYNOMIAL`                      |
+| Yeoh                              | `YEOH`，C10、C20、C30、D1 至 D3。也接受三阶 `REDUCED POLYNOMIAL`            |
+| Ogden                             | `OGDEN, N=n`，按项交替排列 μ、α，后接 D1 至 Dn。支持 1 至 6 项，α 不能为零  |
+| ArrudaBoyce                       | 默认写为五阶 `REDUCED POLYNOMIAL`，仅当系数与八链展开式一致时才按该模型导入 |
+| ArrudaBoyce，`abaqus_volume=True` | `ARRUDA-BOYCE`，μ、√N、D                                                    |
+| NeoHookeanLnJ                     | `USER, TYPE=COMPRESSIBLE, PROPERTIES=2`，μ、κ                               |
+| Gent                              | `USER, TYPE=COMPRESSIBLE, PROPERTIES=3`，μ、Jm、κ                           |
 
-表中超弹性模型均使用 [*HYPERELASTIC](https://docs.software.vt.edu/abaqusv2026/English/SIMACAEKEYRefMap/simakey-r-hyperelastic.htm)。内置可压缩模型取 D1 或 D = 2/κ，其余体积系数为零。默认 ArrudaBoyce 的体积能为 `κ (J−1)² / 2`，五阶多项式保留这个形式。直接导入 Abaqus 八链模型会启用 `abaqus_volume`，按其[能量定义](https://docs.software.vt.edu/abaqusv2026/English/SIMACAEMATRefMap/simamat-c-hyperelastic.htm)使用 `κ ((J²−1)/2 − ln J) / 2`。`.tfea` 一并保存该选项。
+表中超弹性模型均使用 [\*HYPERELASTIC](https://docs.software.vt.edu/abaqusv2026/English/SIMACAEKEYRefMap/simakey-r-hyperelastic.htm)。内置可压缩模型取 D1 或 D = 2/κ，其余体积系数为零。默认 ArrudaBoyce 的体积能为 `κ (J−1)² / 2`，五阶多项式保留这个形式。直接导入 Abaqus 八链模型会启用 `abaqus_volume`，按其[能量定义](https://docs.software.vt.edu/abaqusv2026/English/SIMACAEMATRefMap/simamat-c-hyperelastic.htm)使用 `κ ((J²−1)/2 − ln J) / 2`。`.tfea` 一并保存该选项。
 
 两种 USER 模型通过材料名前缀 `TF_NeoHookeanLnJ_` 和 `TF_Gent_` 识别。TorchFEA 自身可直接读写这两种材料。在 Abaqus/Standard 中运行时，请将 [UHYPER 子程序](../example/abaqus/torchfea_uhyper.for) 放到作业目录，执行 `abaqus job=model user=torchfea_uhyper.for`。其他用户自定义材料无法自动推断本构关系。
 
@@ -104,13 +104,13 @@ const auto job = torchfea::inp::FeaInp::from_controller(
 job.to_inp("build/interactions.inp");
 ```
 
-| TorchFEA 定义 | Abaqus 表达 | 转换规则 |
-| --- | --- | --- |
-| `SpringRpRp`、`SpringRpPoint` | `SPRINGA` | 两端初始距离须大于零且无预拉伸或预压缩。固定端由辅助节点和三个平移约束表示 |
-| `PenaltyDof` | `SPRING1` 和 `*Cload` | 对参考点或未被耦合的实例节点施加刚度 `k`，每步叠加 `k * target`。有限转动下，转动弹簧与旋转向量罚能可能有差异 |
-| `SphericalJoint` | `CONN3D2` 和 `JOIN` | 连接点偏离参考点时，通过 `*MPC` 的 `BEAM` 约束传递运动 |
-| `SingleDoFJoint` | `CONN3D2` 和 `HINGE` 或 `TRANSLATOR` | 按纯转动或纯平移选择连接器，局部第一轴沿自由方向。零向量和混合螺旋方向不支持 |
-| `Contact`、`ContactSelf` | `*Contact`、`*Contact Inclusions` 和 `*Contact Property Assignment` | 使用无摩擦硬接触。反向重复面对合并，自接触使用同一曲面作为两端 |
+| TorchFEA 定义                 | Abaqus 表达                                                         | 转换规则                                                                                                      |
+| ----------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `SpringRpRp`、`SpringRpPoint` | `SPRINGA`                                                           | 两端初始距离须大于零且无预拉伸或预压缩。固定端由辅助节点和三个平移约束表示                                    |
+| `PenaltyDof`                  | `SPRING1` 和 `*Cload`                                               | 对参考点或未被耦合的实例节点施加刚度 `k`，每步叠加 `k * target`。有限转动下，转动弹簧与旋转向量罚能可能有差异 |
+| `SphericalJoint`              | `CONN3D2` 和 `JOIN`                                                 | 连接点偏离参考点时，通过 `*MPC` 的 `BEAM` 约束传递运动                                                        |
+| `SingleDoFJoint`              | `CONN3D2` 和 `HINGE` 或 `TRANSLATOR`                                | 按纯转动或纯平移选择连接器，局部第一轴沿自由方向。零向量和混合螺旋方向不支持                                  |
+| `Contact`、`ContactSelf`      | `*Contact`、`*Contact Inclusions` 和 `*Contact Property Assignment` | 使用无摩擦硬接触。反向重复面对合并，自接触使用同一曲面作为两端                                                |
 
 跨分析步共用同一组连接单元。弹簧和罚载荷刚度必须为正且保持不变，固定端位置、关节连接点与自由轴也须保持不变。关节的有限罚刚度、接触罚参数和初始自接触排除规则不会传给 Abaqus，文件中会写入相应注释。
 

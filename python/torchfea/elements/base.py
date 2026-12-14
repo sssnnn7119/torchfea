@@ -6,7 +6,12 @@ from dataclasses import dataclass
 import torch
 
 from .._ffi import call, indices, names
-from ..component import Component, ComponentDefinition, EmptyParameters, EnergyProvider
+from ..component import (
+    ComponentDefinition,
+    EmptyParameters,
+    EnergyProvider,
+    _ParameterizedComponent,
+)
 from ..materials import MaterialDefinition
 
 
@@ -23,7 +28,7 @@ class ElementDefinition(ComponentDefinition):
         elems: torch.Tensor | Sequence[Sequence[int]],
         material: MaterialDefinition | None = None,
     ):
-        self.elems = indices(elems).clone()
+        self.elems = indices(elems, copy=True)
         self.materials: dict[str, MaterialDefinition] = {}
         self.material_element_indices: dict[str, torch.Tensor] = {}
         if material is not None:
@@ -148,9 +153,5 @@ class ElementDefinition(ComponentDefinition):
         return block
 
 
-class BaseElementRuntime(EnergyProvider):
-    pass
-
-
-class BaseElement(Component):
-    _lookup = "get_element"
+class BaseElement(_ParameterizedComponent, EnergyProvider):
+    """Base for element blocks contributing in part-local coordinates."""

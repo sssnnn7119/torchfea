@@ -2,8 +2,8 @@ from typing import ClassVar
 
 import torch
 
-from ..component import Device, TensorLike
-from .base import BaseLoad, BaseLoadRuntime, LoadDefinition, LoadParameters
+from ..component import TensorLike
+from .base import BaseLoad, LoadDefinition, LoadParameters
 
 class PressureParameters(LoadParameters):
     pressure: torch.Tensor
@@ -14,19 +14,9 @@ class PressureDefinition(LoadDefinition):
     surface_name: str
     def __init__(self, instance_name: str, surface_name: str) -> None: ...
 
-class PressureRuntime(BaseLoadRuntime): ...
-
 class Pressure(BaseLoad[PressureParameters]):
     Definition: ClassVar[type[PressureDefinition]]
     Parameters: ClassVar[type[PressureParameters]]
-    Runtime: ClassVar[type[PressureRuntime]]
     @property
     def definition(self) -> PressureDefinition: ...
     def get_definition(self) -> PressureDefinition: ...
-    def get_parameters(self) -> PressureParameters | None: ...
-    @property
-    def parameters(self) -> PressureParameters | None: ...
-    @parameters.setter
-    def parameters(self, value: PressureParameters) -> None: ...
-    def set_parameters(self, parameters: PressureParameters) -> None: ...
-    def get_runtime(self, device: Device = "cpu") -> PressureRuntime: ...

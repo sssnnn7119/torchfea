@@ -2,8 +2,6 @@
 
 #include "part/elements/materials/base.h"
 
-#include <unordered_map>
-
 namespace torchfea::topology
 {
     class WeightedMaterial;
@@ -87,18 +85,38 @@ namespace torchfea::topology
 
         /// Restores WeightedMaterialDefinition from its saved fields.
         /// @param[in,out] p_in Archive member positioned at this record.
-        /// @return Restored inputs without any runtime state.
+        /// @return Restored inputs without derived data.
         static std::shared_ptr<const MaterialDefinition> deserialize(archive::Reader &p_in);
     };
 
-    /// Applies the multiplier after computing the original material response.
-    class WeightedMaterialRuntime final : public MaterialsBaseRuntime
+    /// Constitutive law scaled by a differentiable material ratio at each integration point.
+    class WeightedMaterial final : public MaterialsBase
     {
     public:
-        using Model = WeightedMaterial; ///< Owner of this calculation.
+        using Model = WeightedMaterial;                ///< Concrete model.
+        using Definition = WeightedMaterialDefinition; ///< Persistent configuration.
+        using Parameters = WeightedMaterialParameters; ///< Working inputs.
 
-        /// @return Wrapped constitutive runtime on the same device.
-        const MaterialsBaseRuntime &get_material() const { return *this->m_material_runtime; }
+        /// Shares immutable model inputs and transfers prepared tensors to the selected device.
+        /// @param[in] p_device Target calculation device.
+        /// @return Local component with independent writable state.
+        std::shared_ptr<MaterialsBase> shallow_copy(torch::Device p_device) const override
+        {
+            auto copy = std::shared_ptr<WeightedMaterial>(new WeightedMaterial());
+            copy->m_device = p_device;
+            copy->m_definition = this->m_definition;
+            copy->m_parameters = this->m_parameters;
+            if (this->m_material_ratio.defined())
+            {
+                copy->m_material_ratio = this->m_material_ratio.to(p_device);
+            }
+            copy->m_material = this->m_material->shallow_copy(p_device);
+
+            return copy;
+        }
+
+        /// Prepares calculation fields from the current CPU parameters.
+        void prepare() override;
 
         /// @return Independent constitutive multipliers [material row,q].
         torch::Tensor get_material_ratio() const;
@@ -113,30 +131,13 @@ namespace torchfea::topology
         std::pair<torch::Tensor, torch::Tensor> material_Constitutive_C3(const torch::Tensor &p_F,
                                                                          bool p_tangent) const override;
 
-    private:
-        std::shared_ptr<const MaterialsBaseRuntime> m_material_runtime; ///< Base law on the same device.
-        torch::Tensor m_rows;           ///< Restricted element rows, undefined for a full block.
-        torch::Tensor m_material_ratio; ///< Supplied constitutive multiplier in material row order.
-
-        friend class WeightedMaterial;
-    };
-
-    /// Editable WeightedMaterial inputs and per-device calculation snapshots.
-    class WeightedMaterial final : public MaterialsBase
-    {
-    public:
-        using Model = WeightedMaterial;                ///< Concrete model.
-        using Definition = WeightedMaterialDefinition; ///< Persistent configuration.
-        using Parameters = WeightedMaterialParameters; ///< Working inputs.
-        using Runtime = WeightedMaterialRuntime;       ///< Device snapshot.
-
         /// @return Immutable configuration retained for the model lifetime.
-        const Definition &get_definition() const override { return *this->m_definiition; }
+        const Definition &get_definition() const override { return *this->m_definition; }
 
         /// @return Copy of working inputs preserving autograd history.
-        Parameters get_parameters() const { return this->m_parameters.clone(); }
+        Parameters get_parameters() const { return this->m_parameters->clone(); }
 
-        /// @param[in] p_parameters New inputs for the next runtime build.
+        /// @param[in] p_parameters New inputs for the next preparation.
         void set_parameters(const ComponentParameters &p_parameters) override;
 
         /// @return Editable unweighted constitutive law.
@@ -146,37 +147,28 @@ namespace torchfea::topology
         const MaterialsBase &get_material() const { return *this->m_material; }
 
         /// @param[in] p_density Physical density before weighting, in full block row order.
-        /// @param[in] p_device Prepared solid device.
-        /// @return Mean physical density weighted by the current reference volume of this region.
-        torch::Tensor get_volume_fraction(const torch::Tensor &p_density, torch::Device p_device = torch::kCPU) const;
-
-        /// @param[in] p_device Previously built device.
-        /// @return Existing device snapshot.
-        Runtime &get_runtime(torch::Device p_device = torch::kCPU) override;
-
-        /// @param[in] p_device Previously built device.
-        /// @return Existing read-only device snapshot.
-        const Runtime &get_runtime(torch::Device p_device = torch::kCPU) const override;
-
-        /// @param[in] p_device Previously built device.
-        /// @return Snapshot retained across subsequent builds.
-        std::shared_ptr<const Runtime> get_shared_runtime(torch::Device p_device = torch::kCPU) const;
-
-        /// Releases snapshots before rebuilding the assembly.
-        void clear_runtimes() override;
+        /// @return Volume-weighted mean density of this region on the owning solid's device.
+        torch::Tensor get_volume_fraction(const torch::Tensor &p_density) const;
 
     private:
-        std::shared_ptr<const Definition> m_definiition;                        ///< Immutable model inputs.
-        Parameters m_parameters;                                                ///< Working parameters.
-        std::unordered_map<torch::Device, std::shared_ptr<Runtime>> m_runtimes; ///< Snapshots by device.
-        std::shared_ptr<MaterialsBase> m_material; ///< Constitutive model owned by this material.
+        std::shared_ptr<const Definition> m_definition; ///< Immutable model inputs.
+        std::shared_ptr<const Parameters> m_parameters; ///< Working parameters.
+        std::shared_ptr<MaterialsBase> m_material;      ///< Constitutive model owned by this material.
+        torch::Tensor m_material_ratio;                 ///< Prepared multiplier in material row order.
+
+        /// Creates an empty destination for shallow_copy().
+        WeightedMaterial() = default;
 
         /// @param[in] p_definition Retained configuration and initial inputs.
         explicit WeightedMaterial(std::shared_ptr<const Definition> p_definition);
 
-        /// @param[in] p_device Calculation device selected by the owning solid.
-        /// @return Weighted constitutive response for the selected rows.
-        std::shared_ptr<const MaterialsBaseRuntime> create_runtime(torch::Device p_device) override;
+        /// Binds the entire material chain before any device caches are created.
+        /// @param[in] p_parent Element owning this material region.
+        void bind_parent(std::weak_ptr<const BaseElement> p_parent) override
+        {
+            MaterialsBase::bind_parent(std::move(p_parent));
+            this->_bind_child(*this->m_material);
+        }
 
         friend struct WeightedMaterialDefinition;
     };

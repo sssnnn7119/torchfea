@@ -4,9 +4,8 @@
 
 namespace torchfea
 {
-    std::pair<torch::Tensor, torch::Tensor>
-    ForceAndTangent::coo_indices(const std::vector<torch::Tensor> &p_connectivity,
-                                 const int64_t p_num_nodes, const int64_t p_offset)
+    std::pair<torch::Tensor, torch::Tensor> ForceAndTangent::coo_indices(
+        const std::vector<torch::Tensor> &p_connectivity, const int64_t p_num_nodes, const int64_t p_offset)
     {
         TORCH_CHECK(!p_connectivity.empty(), "Missing connectivity for tangent assembly.");
         TORCH_CHECK(p_num_nodes > 0 && p_num_nodes <= std::numeric_limits<int64_t>::max() / p_num_nodes,
@@ -28,4 +27,4 @@ namespace torchfea
                                            (cols.unsqueeze(1) + components.remainder(3)).flatten()});
         return {indices, inverse};
     }
-}  // namespace torchfea
+} // namespace torchfea

@@ -11,11 +11,11 @@
 
 namespace torchfea
 {
-    std::vector<std::shared_ptr<const BaseSurfaceDefinition>>
-    create_surface_definitions(std::vector<std::vector<int64_t>> p_faces)
+    std::vector<std::shared_ptr<const BaseSurfaceDefinition>> create_surface_definitions(
+        std::vector<std::vector<int64_t>> p_faces)
     {
-        static constexpr std::array<std::size_t, 4> node_counts{
-            T3::m_num_nodes_per_elem, T6::m_num_nodes_per_elem, Q4::m_num_nodes_per_elem, Q8::m_num_nodes_per_elem};
+        static constexpr std::array<std::size_t, 4> node_counts{T3::m_num_nodes_per_elem, T6::m_num_nodes_per_elem,
+                                                                Q4::m_num_nodes_per_elem, Q8::m_num_nodes_per_elem};
         std::array<std::vector<std::vector<int64_t>>, node_counts.size()> groups;
         for (auto &face : p_faces)
         {
@@ -43,4 +43,4 @@ namespace torchfea
         }
         return surfaces;
     }
-}  // namespace torchfea
+} // namespace torchfea

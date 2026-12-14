@@ -2,12 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .penalty_joint import (
-    PenaltyJoint,
-    PenaltyJointDefinition,
-    PenaltyJointParameters,
-    PenaltyJointRuntime,
-)
+from .penalty_joint import PenaltyJoint, PenaltyJointDefinition, PenaltyJointParameters
 
 
 @dataclass
@@ -20,11 +15,7 @@ class SphericalJointDefinition(PenaltyJointDefinition):
     pass
 
 
-class SphericalJointRuntime(PenaltyJointRuntime):
-    pass
-
-
 class SphericalJoint(PenaltyJoint):
+    __slots__ = ()
     Definition = SphericalJointDefinition
     Parameters = SphericalJointParameters
-    Runtime = SphericalJointRuntime

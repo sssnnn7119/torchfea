@@ -28,16 +28,14 @@ namespace torchfea::compat
             if (type == "Spring_RP_Point")
             {
                 p_definition.add_load(SpringRpPointDefinition(load.text("rp_name")), name);
-                target = std::make_shared<SpringRpPointParameters>(
-                    load.tensor("k"), load.tensor("point"), load.tensor("rest_length", true));
+                target = std::make_shared<SpringRpPointParameters>(load.tensor("k"), load.tensor("point"),
+                                                                   load.tensor("rest_length", true));
                 continue;
             }
 
             const auto values = load.tensor("_parameters").flatten();
             const auto check_size = [&](const int64_t p_size)
-            {
-                TORCH_CHECK(values.numel() == p_size, "Invalid parameter count for legacy ", type, ": ", name);
-            };
+            { TORCH_CHECK(values.numel() == p_size, "Invalid parameter count for legacy ", type, ": ", name); };
             if (type == "Pressure")
             {
                 check_size(1);
@@ -59,14 +57,16 @@ namespace torchfea::compat
             else if (type == "BodyForce")
             {
                 check_size(3);
-                p_definition.add_load(BodyForceDefinition(load.text("_instance_name"), load.text("_element_name")), name);
+                p_definition.add_load(BodyForceDefinition(load.text("_instance_name"), load.text("_element_name")),
+                                      name);
                 target = std::make_shared<BodyForceParameters>(values);
             }
             else if (type == "Penalty_DoF")
             {
                 check_size(2);
-                p_definition.add_load(PenaltyDofDefinition(load.text("obj_name"), load.get("s").m_value.toInt(),
-                                                          load.text("obj_type")), name);
+                p_definition.add_load(
+                    PenaltyDofDefinition(load.text("obj_name"), load.get("s").m_value.toInt(), load.text("obj_type")),
+                    name);
                 target = std::make_shared<PenaltyDofParameters>(values[0], values[1]);
             }
             else if (type == "Spring_RP_RP")
@@ -85,8 +85,8 @@ namespace torchfea::compat
             {
                 check_size(10);
                 p_definition.add_load(SingleDoFJointDefinition(load.text("rp_name1"), load.text("rp_name2")), name);
-                target = std::make_shared<SingleDoFJointParameters>(
-                    values[0], values.slice(0, 1, 4), values.slice(0, 4, 10));
+                target = std::make_shared<SingleDoFJointParameters>(values[0], values.slice(0, 1, 4),
+                                                                    values.slice(0, 4, 10));
             }
             else if (type == "Contact" || type == "ContactSelf")
             {
@@ -97,17 +97,21 @@ namespace torchfea::compat
                 if (type == "Contact")
                 {
                     p_definition.add_load(ContactDefinition(load.text("instance_name1"), load.text("instance_name2"),
-                        load.text("surface_name1"), load.text("surface_name2"), size, count), name);
-                    target = std::make_shared<ContactParameters>(
-                        values[0], values[1], values[2], values[3], values[4], values[5]);
+                                                            load.text("surface_name1"), load.text("surface_name2"),
+                                                            size, count),
+                                          name);
+                    target = std::make_shared<ContactParameters>(values[0], values[1], values[2], values[3], values[4],
+                                                                 values[5]);
                 }
                 else
                 {
                     p_definition.add_load(ContactSelfDefinition(load.text("instance_name"), load.text("surface_name"),
-                        load.number("_ignore_min_normal", .5), load.number("_ignore_max_normal", 1.5),
-                        load.number("_initial_detact_ratio", 1.5), size, count), name);
-                    target = std::make_shared<ContactSelfParameters>(
-                        values[0], values[1], values[2], values[3], values[4], values[5]);
+                                                                load.number("_ignore_min_normal", .5),
+                                                                load.number("_ignore_max_normal", 1.5),
+                                                                load.number("_initial_detact_ratio", 1.5), size, count),
+                                          name);
+                    target = std::make_shared<ContactSelfParameters>(values[0], values[1], values[2], values[3],
+                                                                     values[4], values[5]);
                 }
             }
             else
@@ -117,4 +121,4 @@ namespace torchfea::compat
         }
         return step;
     }
-}  // namespace torchfea::compat
+} // namespace torchfea::compat

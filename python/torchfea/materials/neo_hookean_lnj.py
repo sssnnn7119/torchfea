@@ -5,12 +5,7 @@ from dataclasses import dataclass
 import torch
 
 from .._ffi import call
-from .base import (
-    MaterialDefinition,
-    MaterialParameters,
-    MaterialsBase,
-    MaterialsBaseRuntime,
-)
+from .base import MaterialDefinition, MaterialParameters, MaterialsBase
 
 
 @dataclass
@@ -24,18 +19,15 @@ class NeoHookeanLnJDefinition(MaterialDefinition):
     parameters: NeoHookeanLnJParameters
 
 
-class NeoHookeanLnJRuntime(MaterialsBaseRuntime):
-    @property
-    def mu(self) -> torch.Tensor:
-        return call("NeoHookeanLnJRuntime_get_mu", self._handle)
-
-    @property
-    def kappa(self) -> torch.Tensor:
-        return call("NeoHookeanLnJRuntime_get_kappa", self._handle)
-
-
 class NeoHookeanLnJ(MaterialsBase):
     Definition = NeoHookeanLnJDefinition
     Parameters = NeoHookeanLnJParameters
-    Runtime = NeoHookeanLnJRuntime
     _fields = ("mu", "kappa")
+
+    @property
+    def mu(self) -> torch.Tensor:
+        return call("NeoHookeanLnJ_get_mu", self._handle)
+
+    @property
+    def kappa(self) -> torch.Tensor:
+        return call("NeoHookeanLnJ_get_kappa", self._handle)

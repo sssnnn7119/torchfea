@@ -3,6 +3,7 @@
 #include "component.h"
 
 #include <memory>
+#include <string>
 #include <utility>
 
 namespace torchfea
@@ -19,7 +20,7 @@ namespace torchfea
     struct MaterialDefinition : ComponentDefinition
     {
         using Model = MaterialsBase; ///< Model interface created by this definition.
-        using Parent = BaseElement; ///< Direct model owner.
+        using Parent = BaseElement;  ///< Direct model owner.
 
         /// Creates the concrete material selected by the dynamic type of this definition.
         ///
@@ -27,11 +28,36 @@ namespace torchfea
         virtual std::shared_ptr<MaterialsBase> create_component() const = 0;
     };
 
-    /// Constitutive calculations independent of material definitions and input records.
-    class MaterialsBaseRuntime : public Runtime
+    /// Constitutive law and prepared coefficients for an element block.
+    class MaterialsBase : public Component, public std::enable_shared_from_this<MaterialsBase>
     {
     public:
-        using Model = MaterialsBase; ///< Model interface preparing this runtime.
+        using Model = MaterialsBase;           ///< Heterogeneous model interface.
+        using Definition = MaterialDefinition; ///< Family topology.
+        using Parameters = MaterialParameters; ///< Family inputs.
+
+        /// Creates a device-local component without copying immutable inputs.
+        /// @param[in] p_device Target device.
+        /// @return Concrete component for the selected device.
+        virtual std::shared_ptr<MaterialsBase> shallow_copy(torch::Device p_device) const = 0;
+
+        /// Sets the inputs used by the next preparation.
+        ///
+        /// @param[in] p_parameters Independent working inputs of the concrete type.
+        virtual void set_parameters(const ComponentParameters &p_parameters) = 0;
+
+        /// Allows destruction through the MaterialsBase interface.
+        virtual ~MaterialsBase() = default;
+
+        /// Reads the persistent definition independently of the model's working parameters.
+        ///
+        /// @return Definition of this material model.
+        virtual const MaterialDefinition &get_definition() const override = 0;
+
+        /// Locates the owning element block without extending its lifetime.
+        ///
+        /// @return Weak parent reference, empty before binding or expired after the owner is released.
+        std::weak_ptr<const BaseElement> get_parent() const noexcept { return this->m_parent; }
 
         /// Evaluates stored energy density at solid integration points.
         ///
@@ -61,71 +87,26 @@ namespace torchfea
             }
             return value.expand_as(p_reference);
         }
-    };
 
-    /// Constitutive inputs preparing independent calculation runtimes for element blocks.
-    class MaterialsBase : public Component, public std::enable_shared_from_this<MaterialsBase>
-    {
-    public:
-        using Model = MaterialsBase; ///< Heterogeneous model interface.
-        using Definition = MaterialDefinition; ///< Family topology.
-        using Parameters = MaterialParameters; ///< Family inputs.
-        using Runtime = MaterialsBaseRuntime; ///< Family runtime.
+        /// Records the owning element when the model tree is initialized.
+        /// @param[in] p_parent Element shared by this law and its constituents.
+        virtual void bind_parent(std::weak_ptr<const BaseElement> p_parent) { this->m_parent = std::move(p_parent); }
 
-        /// Allows destruction through the MaterialsBase interface.
-        virtual ~MaterialsBase() = default;
-
-        /// Reads the persistent definition independently of the model's working parameters.
-        ///
-        /// @return Definition of this material model.
-        virtual const MaterialDefinition &get_definition() const override = 0;
-
-        /// Locates the owning element block without extending its lifetime.
-        ///
-        /// @return Weak parent reference, empty before binding or expired after the owner is released.
-        std::weak_ptr<const BaseElement> get_parent() const noexcept { return this->m_parent; }
-
-        /// Accesses constitutive data through the material family interface.
-        ///
-        /// @param[in] p_device Prepared calculation device.
-        /// @return Mutable material snapshot borrowed until the device slot is cleared or replaced.
-        virtual MaterialsBaseRuntime &get_runtime(torch::Device p_device = torch::kCPU) override = 0;
-
-        /// Reads constitutive data without modifying the prepared material.
-        ///
-        /// @param[in] p_device Prepared calculation device.
-        /// @return Read-only material snapshot borrowed until the device slot is cleared or replaced.
-        virtual const MaterialsBaseRuntime &get_runtime(torch::Device p_device = torch::kCPU) const override = 0;
-
-    protected:
-        /// Prepares a constituent law in the same solid and device tree as its enclosing material.
-        /// @param[in,out] p_child Constituent owned by this material.
-        /// @param[in] p_device Device requested during assembly preparation.
-        /// @return Constitutive snapshot shared with the child model.
-        std::shared_ptr<const MaterialsBaseRuntime> _create_child_runtime(MaterialsBase &p_child,
-                                                                         torch::Device p_device) const
+        /// Associates a constituent with the same element and material region as this law.
+        /// @param[in,out] p_child Constituent owned by this composite material.
+        void _bind_child(MaterialsBase &p_child) const
         {
+            p_child.m_region_name = this->m_region_name;
             p_child.bind_parent(this->m_parent);
-            return p_child.create_runtime(p_device);
         }
+
+        /// @return Material registration name used for element row selection.
+        const std::string &_get_region_name() const { return this->m_region_name; }
 
     private:
-        std::weak_ptr<const BaseElement> m_parent; ///< Direct model owner.
-
-        /// Records a weak link to the owning element block after the model tree is complete.
-        ///
-        /// @param[in] p_parent Direct owner in the completed model tree.
-        virtual void bind_parent(std::weak_ptr<const BaseElement> p_parent)
-        {
-            this->m_parent = std::move(p_parent);
-        }
-
-        /// Prepares constitutive calculations for one device.
-        ///
-        /// @param[in] p_device Target calculation device.
-        /// @return Material snapshot shared by elements on this device.
-        virtual std::shared_ptr<const MaterialsBaseRuntime> create_runtime(torch::Device p_device) = 0;
+        std::weak_ptr<const BaseElement> m_parent; ///< Owning element block.
+        std::string m_region_name;                 ///< Material name in the owning element block.
 
         friend class Element3D;
     };
-}  // namespace torchfea
+} // namespace torchfea

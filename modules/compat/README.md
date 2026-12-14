@@ -1,6 +1,41 @@
 # 旧版 TorchFEA 模型转换
 
-`torchfea_compat` 读取重构前 Python 和 C++ 保存的模型 `.npz`，生成当前内核的 `FEAController`。转换模块单向依赖 `torchfea_kernel`。构建开关 `TORCHFEA_ENABLE_COMPAT` 默认开启，设为 `OFF` 可排除整个模块。
+`torchfea_compat` 读取重构前 Python 和 C++ 保存的模型 `.npz`，生成当前内核的 `FEAController`。载荷值保存在根工况 `legacy`。返回的控制器可以直接编辑、调用 `solve()` 求解，或用 `save_model()` 另存为 `.tfea`。省略设备时使用一个 CPU 工作线程。
+
+构建开关 `TORCHFEA_ENABLE_COMPAT` 默认开启。设为 `OFF` 时，命令行和内核跳过转换模块，C 动态库仍保留导入函数，调用时返回 `TORCHFEA_RUNTIME_ERROR`。Python 对应调用会抛出 `RuntimeError`，提示重新启用该开关。
+
+## Python 接口
+
+```python
+import torchfea as fe
+
+model = fe.compat.load_legacy_model("old.npz", devices=["cpu", "cpu"])
+model.save_model("build/model.tfea")
+result = model.solve()[0]
+print(result.name, result.converged)
+```
+
+`devices` 可以传入单个设备名、`torch.device` 或设备列表。列表中每项对应一个工作线程。读取已有 `.tfea` 使用 `fe.load_model()`。
+
+## C 接口
+
+调用方链接 `TorchFEA::capi`。导入成功后，控制器由调用方释放。
+
+```c
+#include "torchfea.h"
+
+torchfea_status convert_model(const char *input, const char *output)
+{
+    torchfea_handle_fea_controller *model = NULL;
+    torchfea_status status = torchfea_function_Compat_load_legacy_model(input, NULL, 0, &model);
+    if (status == TORCHFEA_OK)
+    {
+        status = torchfea_function_FEAController_save_model(model, output);
+        torchfea_destroy_FEAController(model);
+    }
+    return status;
+}
+```
 
 ## 命令行
 
@@ -26,28 +61,28 @@ auto model = torchfea::compat::load_legacy_model("old.npz", {torch::kCPU});
 model->save_model("build/model.tfea");
 ```
 
-`load_legacy_model()` 返回可编辑的控制器。省略设备时使用一个 CPU 工作线程。需要准备运行态时调用 `initialize()`，需要求解时调用 `solve()`。
+`initialize()` 构造 CPU 装配并分配自由度，`solve()` 自动完成求解准备。
 
 ## 数据映射
 
 旧模型在 `data.npy` 中保存一棵控制器对象树。读取器检查 `model_hash.npy` 是否存在，只解析数据所需的 NumPy 构造和容器操作，跳过 `source_code.npy`。旧哈希仅用于识别文件结构，不用于验证内容或关联结果。
 
-| 旧数据 | 转换结果 |
-| --- | --- |
-| Part、节点集、六种 C3D 实体单元、材料和材料分区 | 保留已存网格、连接顺序、名称和分区。已升阶的网格沿用现有中间节点 |
-| 曲面的单元标签和 Abaqus 局部面号 | 按原单元块顺序和块内行序解析标签，保留零起始面号 |
-| 材料场 | 将旧版 `value[q, e]` 写入新版 `value[e, q]`。线弹性逐单元向量补为 `[e, 1]`。积分点编号和对应数值保持一致 |
-| 实例、参考点、耦合、边界和载荷 | 保留有效配置。整数形式保存的连续输入转成双精度浮点数 |
-| 载荷对象的数值 | 汇总为一个名为 `legacy` 的根工况，保留载荷名称 |
-| 静力求解器 | 迁移迭代上限、容差、步长和增量控制。缺省项使用当前默认值 |
+| 旧数据                                          | 转换结果                                                                                                 |
+| ----------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| Part、节点集、六种 C3D 实体单元、材料和材料分区 | 保留已存网格、连接顺序、名称和分区。已升阶的网格沿用现有中间节点                                         |
+| 曲面的单元标签和 Abaqus 局部面号                | 按原单元块顺序和块内行序解析标签，保留零起始面号                                                         |
+| 材料场                                          | 将旧版 `value[q, e]` 写入新版 `value[e, q]`。线弹性逐单元向量补为 `[e, 1]`。积分点编号和对应数值保持一致 |
+| 实例、参考点、耦合、边界和载荷                  | 保留有效配置。整数形式保存的连续输入转成双精度浮点数                                                     |
+| 载荷对象的数值                                  | 汇总为一个名为 `legacy` 的根工况，保留载荷名称                                                           |
+| 静力求解器                                      | 迁移迭代上限、容差、步长和增量控制。缺省项使用当前默认值                                                 |
 
 转换范围是静力有限元模型。CAD、运行时缓存、旧求解结果、显式停用的实例和载荷等对象，以及当前定义中没有对应字段的独立单元集、原始单元标签和质量密度留在源文件中。外表面按普通命名曲面保留。遇到无法映射的材料、单元或载荷类型时，转换器报错并指出类型。
 
 ## 验证
 
 ```sh
-cmake --build build/vscode --target test_compat torchfea_cli
+cmake --build build/vscode --target test_compat test_compat_capi torchfea_python torchfea_cli
 ctest --test-dir build/vscode -R '^compat' --output-on-failure
 ```
 
-`tests/` 下两份旧版 C++ 存档分别覆盖带原始单元标签的 Mooney–Rivlin 压力模型和带参考点耦合的线弹性模型。测试将转换结果写入构建目录，使用当前内核重新加载并求解。用 NumPy 构造的 `fields.npz` 另行检查跨块曲面、逐积分点材料场、材料分区和整数参考点坐标。
+`tests/` 下两份旧版 C++ 存档分别覆盖带原始单元标签的 Mooney–Rivlin 压力模型和带参考点耦合的线弹性模型。C 和 Python 测试检查设备列表和工况，Python 测试还会在构建目录保存、重载并求解转换后的模型。用 NumPy 构造的 `fields.npz` 另行检查跨块曲面、逐积分点材料场、材料分区和整数参考点坐标。

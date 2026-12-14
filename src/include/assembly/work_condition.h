@@ -8,11 +8,11 @@
 
 namespace torchfea
 {
-    /// Absolute target loads for a named solve step.
+    /// Owns a step's targets or the interpolated loads of a single worker.
     struct WorkCondition
     {
-        std::string m_name;  ///< Unique step name in the solver.
+        std::string m_name; ///< Unique step name in the solver.
         std::map<std::string, std::shared_ptr<const LoadParameters>>
-            m_load_parameters;  ///< Named load targets.
+            m_load_parameters; ///< Parameters indexed by load name.
     };
-}  // namespace torchfea
+} // namespace torchfea

@@ -3,17 +3,18 @@
 #include "part/surface/base_surface.h"
 
 #include <string>
-#include <unordered_map>
+#include <typeinfo>
 
 namespace torchfea
 {
     /// One side of selected rows in a named solid block.
     struct SurfaceGroup
     {
-        std::string m_element_name; ///< Block name in the owning part.
+        std::string m_element_name;             ///< Block name in the owning part.
         std::vector<int64_t> m_element_indices; ///< Zero-based rows in that block.
-        int64_t m_face; ///< Zero-based local side, S1 is zero.
+        int64_t m_face;                         ///< Zero-based local side, S1 is zero.
 
+        /// @return Whether both groups select the same element rows and local side.
         bool operator==(const SurfaceGroup &) const = default;
     };
 
@@ -26,9 +27,9 @@ namespace torchfea
     /// Named selection of solid faces, independent of the interpolation order.
     struct SurfaceDefinition final : ComponentDefinition, std::enable_shared_from_this<SurfaceDefinition>
     {
-        using Model = Surface; ///< Working model.
-        using Parent = Part; ///< Owning part.
-        SurfaceParameters m_parameters; ///< Initial working inputs.
+        using Model = Surface;              ///< Working model.
+        using Parent = Part;                ///< Owning part.
+        SurfaceParameters m_parameters;     ///< Initial working inputs.
         std::vector<SurfaceGroup> m_groups; ///< Face selections in input order.
 
         /// Collects block-local selections into a single surface.
@@ -46,27 +47,8 @@ namespace torchfea
 
         /// Restores SurfaceDefinition from its saved fields.
         /// @param[in,out] p_in Archive member positioned at this record.
-        /// @return Restored inputs without any runtime state.
+        /// @return Restored inputs without derived data.
         static std::shared_ptr<const SurfaceDefinition> deserialize(archive::Reader &p_in);
-    };
-
-    /// Device snapshot of all face interpolation families on a named surface.
-    class SurfaceRuntime final : public Runtime
-    {
-    public:
-        using Model = Surface; ///< Owning component.
-        std::vector<std::shared_ptr<BaseSurfaceRuntime>> m_faces_runtime; ///< T3, T6, Q4 and Q8 groups.
-
-        /// Triangulates every face group without inserting additional vertices.
-        /// @return Part-local int64 node indices [triangle,3] on the runtime device.
-        torch::Tensor get_triangle_mesh() const;
-
-    private:
-        /// Integrates each group after the assembly has numbered the coordinates.
-        void initialize() override;
-
-        friend class Surface;
-        friend class PartRuntime;
     };
 
     /// Named surface owned by a part and shared by its pressure and contact consumers.
@@ -75,47 +57,56 @@ namespace torchfea
     public:
         using Definition = SurfaceDefinition; ///< Block-local selection.
         using Parameters = SurfaceParameters; ///< Working inputs.
-        using Runtime = SurfaceRuntime; ///< Prepared face groups.
+
+        /// Shares immutable model inputs and transfers prepared tensors to the selected device.
+        /// @param[in] p_device Target calculation device.
+        /// @return Local component with independent writable state.
+        std::shared_ptr<Surface> shallow_copy(torch::Device p_device) const;
+
+        /// @return Number of interpolation groups in this selection.
+        std::size_t get_num_faces() const noexcept { return this->m_faces.size(); }
+
+        /// @param[in] p_index Interpolation group in T3, T6, Q4, Q8 order.
+        /// @return Read-only geometry of the selected group.
+        const BaseSurface &get_face(std::size_t p_index) const { return *this->m_faces.at(p_index); }
+
+        /// Triangulates every face group without inserting additional vertices.
+        /// @return Part-local int64 node indices [triangle,3] on the calculation device.
+        torch::Tensor get_triangle_mesh() const;
+
+        /// Integrates each group after the assembly has numbered the coordinates.
+        void prepare() override;
 
         /// @return Persistent face selections.
-        const Definition &get_definition() const override { return *this->m_definiition; }
-        /// @return Independent copy of the working parameters.
-        Parameters get_parameters() const { return this->m_parameters; }
-        /// @param[in] p_parameters Working inputs for subsequent builds.
-        void set_parameters(const ComponentParameters &p_parameters) override;
+        const Definition &get_definition() const override { return *this->m_definition; }
+        /// @return Empty parameter record for this surface.
+        Parameters get_parameters() const { return {}; }
+        /// @param[in] p_parameters Empty parameter record for this surface.
+        /// @throws c10::Error If the supplied record has another type.
+        void set_parameters(const ComponentParameters &p_parameters)
+        {
+            TORCH_CHECK(typeid(p_parameters) == typeid(Parameters), "Expected SurfaceParameters.");
+        }
         /// @return Weak reference to the owning part.
         std::weak_ptr<const Part> get_parent() const noexcept { return this->m_parent; }
         /// @return Face-node rows in definition order, including promoted midside nodes.
         std::vector<std::vector<int64_t>> get_connectivity() const;
-        /// Triangulates the working topology before runtime construction.
-        /// @return Part-local int64 node indices [triangle,3] on CPU, including midside nodes.
-        torch::Tensor get_triangle_mesh() const;
-        /// @param[in] p_device Previously prepared device.
-        /// @return Mutable surface snapshot.
-        Runtime &get_runtime(torch::Device p_device = torch::kCPU) override;
-        /// @param[in] p_device Previously prepared device.
-        /// @return Read-only surface snapshot.
-        const Runtime &get_runtime(torch::Device p_device = torch::kCPU) const override;
-        /// Releases the device snapshots of the surface and its interpolation groups.
-        void clear_runtimes() override;
 
     private:
-        std::shared_ptr<const Definition> m_definiition; ///< Retained face selection.
-        Parameters m_parameters; ///< Editable continuous inputs.
-        std::unordered_map<torch::Device, std::shared_ptr<Runtime>> m_runtimes; ///< Device snapshots.
-        std::weak_ptr<const Part> m_parent; ///< Direct owner.
+        std::shared_ptr<const Definition> m_definition;    ///< Retained face selection.
+        std::weak_ptr<const Part> m_parent;                ///< Direct owner.
         std::vector<std::shared_ptr<BaseSurface>> m_faces; ///< Interpolation groups.
+
+        /// Creates an empty destination for shallow_copy().
+        Surface() = default;
 
         /// @param[in] p_definition Retained face selection.
         /// @param[in] p_part Part with resolved element topology.
         Surface(std::shared_ptr<const Definition> p_definition, const Part &p_part);
         /// @param[in] p_parent Direct owner of this surface.
         void bind_parent(std::weak_ptr<const Part> p_parent);
-        /// @param[in] p_nodes Runtime reference coordinates.
-        /// @return Surface snapshot awaiting geometry preparation.
-        std::shared_ptr<Runtime> create_runtime(const torch::Tensor &p_nodes);
 
         friend struct SurfaceDefinition;
         friend class Part;
     };
-}  // namespace torchfea
+} // namespace torchfea

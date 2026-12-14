@@ -41,4 +41,6 @@ def create_beam() -> fe.FEAController:
 
 
 if __name__ == "__main__":
-    create_beam().save_model(Path(sys.argv[1] if len(sys.argv) > 1 else "beam.tfea"))
+    path = Path(sys.argv[1] if len(sys.argv) > 1 else "build/example/output/beam.tfea")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    create_beam().save_model(path)

@@ -8,7 +8,6 @@
 
 namespace torchfea
 {
-
     void AssemblyDefinition::serialize(archive::Writer &p_out) const
     {
         const auto &types = archive::registry();
@@ -16,11 +15,10 @@ namespace torchfea
         p_out.named(this->m_instances_def, [&](const auto &p_instance) { p_instance->serialize(p_out); });
         p_out.named(this->m_reference_points_def, [&](const auto &p_point) { p_point->serialize(p_out); });
         p_out.named(this->m_loads_def, [&](const auto &p_load) { types.m_loads.write(p_out, *p_load); });
-        p_out.named(this->m_constraints_def, [&](const auto &p_constraint)
-        {
-            types.m_constraints.write(p_out, *p_constraint);
-        });
-        p_out.named(this->m_boundaries_def, [&](const auto &p_boundary) { types.m_boundaries.write(p_out, *p_boundary); });
+        p_out.named(this->m_constraints_def,
+                    [&](const auto &p_constraint) { types.m_constraints.write(p_out, *p_constraint); });
+        p_out.named(this->m_boundaries_def,
+                    [&](const auto &p_boundary) { types.m_boundaries.write(p_out, *p_boundary); });
     }
 
     AssemblyDefinition AssemblyDefinition::deserialize(archive::Reader &p_in)
@@ -46,191 +44,134 @@ namespace torchfea
         return std::shared_ptr<Assembly>(new Assembly(std::move(definition)));
     }
 
-    AssemblyRuntime::AssemblyRuntime(const torch::Device p_device)
-    {
-        this->m_device = p_device;
-    }
-
-    AssemblyRuntime::AssemblyRuntime(const AssemblyRuntime &p_source)
-        : Runtime(p_source), m_revision(p_source.m_revision),
-          m_state(p_source.m_state), m_rgc(torch::zeros_like(p_source.m_rgc))
-    {
-        for (const auto &[name, load] : p_source.m_loads_runtime)
-        {
-            auto worker = load->create_worker_runtime();
-            TORCH_CHECK(worker && worker->get_device() == this->m_device, "Invalid worker load runtime: ", name);
-            this->m_loads_runtime.emplace(name, std::move(worker));
-        }
-    }
-
-    std::pair<int64_t, int64_t> AssemblyRuntime::get_rgc_slice(const std::string &p_name) const
-    {
-        const auto instance = this->m_state.m_instances_runtime.find(p_name);
-        if (instance != this->m_state.m_instances_runtime.end())
-        {
-            return instance->second->get_rgc_slice();
-        }
-        return this->get_reference_point(p_name).get_rgc_slice();
-    }
-
-    const PartRuntime &AssemblyRuntime::get_part(const std::string &p_name) const
-    {
-        return *this->m_state.m_parts_runtime.at(p_name);
-    }
-
-    const InstanceRuntime &AssemblyRuntime::get_instance(const std::string &p_name) const
-    {
-        return *this->m_state.m_instances_runtime.at(p_name);
-    }
-
-    const ReferencePointRuntime &AssemblyRuntime::get_reference_point(const std::string &p_name) const
-    {
-        return *this->m_state.m_reference_points_runtime.at(p_name);
-    }
-
-    const BaseLoadRuntime &AssemblyRuntime::get_load(const std::string &p_name) const
-    {
-        return *this->m_loads_runtime.at(p_name);
-    }
-
-    const BaseConstraintRuntime &AssemblyRuntime::get_constraint(const std::string &p_name) const
-    {
-        return *this->m_state.m_constraints_runtime.at(p_name);
-    }
-
-    const BoundaryRuntime &AssemblyRuntime::get_boundary(const std::string &p_name) const
-    {
-        return *this->m_state.m_boundaries_runtime.at(p_name);
-    }
-
-    torch::Tensor AssemblyRuntime::get_initial_gc() const
-    {
-        return torch::zeros({this->m_state.m_free.numel()},
-                            this->m_state.m_free.options().dtype(torch::kDouble));
-    }
-
-    void AssemblyRuntime::apply(const WorkCondition *p_start, const WorkCondition &p_target,
-                                const double p_alpha)
+    void Assembly::apply(const WorkCondition *p_start, const WorkCondition &p_target, const double p_alpha)
     {
         TORCH_CHECK(p_alpha >= 0 && p_alpha <= 1, "Load increment must lie in [0,1].");
-        TORCH_CHECK(p_target.m_load_parameters.size() == this->m_loads_runtime.size(),
-                    "Provide parameters for every load.");
-        std::vector<std::pair<BaseLoadRuntime *, std::shared_ptr<const LoadParameters>>> values;
-        for (const auto &[name, load] : this->m_loads_runtime)
+        TORCH_CHECK(p_target.m_load_parameters.size() == this->m_loads.size(), "Provide parameters for every load.");
+        WorkCondition current{p_target.m_name, {}};
+        for (const auto &[name, load] : this->m_loads)
         {
             const auto &target = p_target.m_load_parameters.at(name);
             TORCH_CHECK(target, "Missing target parameters for ", name);
             const auto start = p_start ? p_start->m_load_parameters.at(name) : nullptr;
             TORCH_CHECK(!p_start || start, "Missing parent parameters for ", name);
-            auto current = load->interpolate_parameters(start.get(), *target, p_alpha);
-            TORCH_CHECK(current, "Invalid load interpolation: ", name);
-            values.emplace_back(load.get(), std::move(current));
+            auto parameters = load->interpolate_parameters(start.get(), *target, p_alpha);
+            TORCH_CHECK(parameters && parameters->m_values.defined(), "Missing parameters for ", name);
+            parameters->m_values = parameters->m_values.to(this->m_device);
+            current.m_load_parameters.emplace(name, std::move(parameters));
         }
-        for (const auto &[load, parameters] : values)
+
+        // Bind the worker only after all loads have interpolated successfully.
+        this->m_work_condition = std::move(current);
+        for (const auto &[name, load] : this->m_loads)
         {
-            load->set_work_condition(*parameters);
+            load->m_parameters = this->m_work_condition.m_load_parameters.at(name);
         }
     }
 
-    torch::Tensor AssemblyRuntime::gc_to_rgc(const torch::Tensor &p_gc) const
+    std::vector<torch::Tensor> Assembly::enable_load_gradients(const std::vector<std::string> &p_names)
+    {
+        std::vector<torch::Tensor> leaves;
+        leaves.reserve(p_names.size());
+        for (const auto &name : p_names)
+        {
+            auto &record = this->m_work_condition.m_load_parameters.at(name);
+            record = record->detached_copy();
+            this->get_load(name).m_parameters = record;
+            auto leaf = record->m_values;
+            leaf.requires_grad_(true);
+            leaves.push_back(std::move(leaf));
+        }
+        return leaves;
+    }
+
+    torch::Tensor Assembly::gc_to_rgc(const torch::Tensor &p_gc) const
     {
         const auto rgc = this->_update_rgc(p_gc);
         return rgc.is_same(this->m_rgc) ? rgc.clone() : rgc;
     }
 
-    torch::Tensor AssemblyRuntime::assemble_rgc_force(const torch::Tensor &p_gc) const
-    {
-        return this->_assemble(this->_update_rgc(p_gc), false).m_force;
-    }
-
-    torch::Tensor AssemblyRuntime::assemble_gc_force(const torch::Tensor &p_gc) const
+    System Assembly::_assemble_gc(const torch::Tensor &p_gc, const bool p_tangent) const
     {
         const auto rgc = this->_update_rgc(p_gc);
-        auto force = this->_assemble(rgc, false).m_force;
-        if (!this->m_state.m_constraints_runtime.empty())
+        auto system = this->_assemble(rgc, p_tangent);
+        const auto &constraints = this->m_ordered_constraints;
+        if (!constraints.empty() && !this->m_boundaries.empty())
         {
-            force = force.masked_fill(this->m_state.m_fixed, 0.);
-            torch::Tensor indices;
-            torch::Tensor values;
-            for (auto it = this->m_state.m_ordered_constraints_runtime.rbegin();
-                 it != this->m_state.m_ordered_constraints_runtime.rend(); ++it)
+            system.m_force = system.m_force.masked_fill(this->m_fixed, 0.);
+            if (p_tangent)
             {
-                it->get().modify_R_K(rgc, force, indices, values);
+                const auto keep = ~this->m_fixed.index({system.m_indices}).any(0);
+                system.m_indices = system.m_indices.index({torch::indexing::Slice(), keep});
+                system.m_values = system.m_values.index({keep});
             }
         }
-        return force.index_select(0, this->m_state.m_free);
-    }
-
-    System AssemblyRuntime::assemble_rgc_system(const torch::Tensor &p_gc) const
-    {
-        return this->_assemble(this->_update_rgc(p_gc), true);
-    }
-
-    System AssemblyRuntime::assemble_gc_system(const torch::Tensor &p_gc) const
-    {
-        const auto rgc = this->_update_rgc(p_gc);
-        auto full = this->_assemble(rgc, true);
-        if (!this->m_state.m_constraints_runtime.empty())
+        for (auto it = constraints.rbegin(); it != constraints.rend(); ++it)
         {
-            full.m_force = full.m_force.masked_fill(this->m_state.m_fixed, 0.);
-            const auto keep = ~this->m_state.m_fixed.index({full.m_indices}).any(0);
-            full.m_indices = full.m_indices.index({torch::indexing::Slice(), keep});
-            full.m_values = full.m_values.index({keep});
-            for (auto it = this->m_state.m_ordered_constraints_runtime.rbegin();
-                 it != this->m_state.m_ordered_constraints_runtime.rend(); ++it)
-            {
-                it->get().modify_R_K(rgc, full.m_force, full.m_indices, full.m_values);
-            }
+            (*it)->modify_R_K(rgc, system.m_force, system.m_indices, system.m_values);
         }
-        const auto indices = this->m_state.m_inverse.index({full.m_indices});
-        const auto keep = (indices[0] >= 0) & (indices[1] >= 0);
-        return {full.m_force.index_select(0, this->m_state.m_free),
-                indices.index({torch::indexing::Slice(), keep}), full.m_values.index({keep})};
+        system.m_force = system.m_force.index_select(0, this->m_free);
+        if (p_tangent)
+        {
+            const auto indices = this->m_inverse.index({system.m_indices});
+            const auto keep = (indices[0] >= 0) & (indices[1] >= 0);
+            system.m_indices = indices.index({torch::indexing::Slice(), keep});
+            system.m_values = system.m_values.index({keep});
+        }
+        return system;
     }
 
-    torch::Tensor AssemblyRuntime::total_potential_energy(const torch::Tensor &p_gc) const
+    torch::Tensor Assembly::total_potential_energy(const torch::Tensor &p_gc) const
     {
         const auto rgc = this->_update_rgc(p_gc);
         auto energy = p_gc.new_zeros({});
-        for (const auto &[name, instance] : this->m_state.m_instances_runtime)
+        for (const auto &[name, instance] : this->m_instances)
         {
             energy = energy + instance->get_potential_energy(rgc);
         }
-        for (const auto &[name, load] : this->m_loads_runtime)
+        for (const auto &[name, load] : this->m_loads)
         {
             energy = energy - load->get_potential_energy(rgc);
         }
         return energy;
     }
 
-    torch::Tensor AssemblyRuntime::_update_rgc(const torch::Tensor &p_gc) const
+    torch::Tensor Assembly::_update_rgc(const torch::Tensor &p_gc) const
     {
-        TORCH_CHECK(p_gc.dim() == 1 && p_gc.numel() == this->m_state.m_free.numel() &&
-                        p_gc.scalar_type() == torch::kDouble &&
-                        p_gc.device() == this->m_state.m_free.device(),
+        // Direct model queries use the initialized numbering without preparing element geometry.
+        const bool prepared = this->is_prepared();
+        const auto free = prepared ? this->m_free : torch::tensor(this->m_layout->m_free, torch::kLong);
+        TORCH_CHECK(p_gc.dim() == 1 && p_gc.numel() == free.numel() && p_gc.scalar_type() == torch::kDouble &&
+                        p_gc.device() == free.device(),
                     "Invalid reduced coordinates.");
-        // Reuse the same storage without attaching a trial's graph to the worker.
-        const bool tracking = at::GradMode::is_enabled();
-        auto rgc = tracking ? this->m_rgc.detach() : this->m_rgc;
-        rgc.zero_().index_copy_(0, this->m_state.m_free, p_gc);
-        for (const auto &constraint : this->m_state.m_ordered_constraints_runtime)
+        const bool tracking = prepared && at::GradMode::is_enabled();
+        auto rgc =
+            prepared ? this->m_rgc : torch::empty({static_cast<int64_t>(this->get_num_rgc_dofs())}, p_gc.options());
+        if (tracking)
         {
-            constraint.get().modify_RGC(rgc);
+            rgc = rgc.detach();
         }
-        if (!this->m_state.m_boundaries_runtime.empty())
+        rgc.zero_().index_copy_(0, free, p_gc);
+        for (const auto &constraint : this->m_ordered_constraints)
         {
-            rgc.masked_fill_(this->m_state.m_fixed, 0.);
+            constraint->modify_RGC(rgc);
+        }
+        if (!this->m_boundaries.empty())
+        {
+            const auto fixed = prepared ? this->m_fixed : torch::tensor(this->m_layout->m_fixed, torch::kBool);
+            rgc.masked_fill_(fixed, 0.);
         }
         // Downstream operations may save the displacement values until backward.
         return tracking ? rgc.clone() : rgc;
     }
 
-    System AssemblyRuntime::_assemble(const torch::Tensor &p_rgc, const bool p_tangent) const
+    System Assembly::_assemble(const torch::Tensor &p_rgc, const bool p_tangent) const
     {
         std::vector<torch::Tensor> indices;
         std::vector<torch::Tensor> forces;
         std::vector<torch::Tensor> rows;
         std::vector<torch::Tensor> values;
+
         /// Collects a component's force and optional tangent with the residual sign.
         ///
         /// @param[in] p_provider Component evaluated at the current full displacements.
@@ -252,208 +193,209 @@ namespace torchfea
             indices.push_back(force.m_indices);
             forces.push_back(p_external ? -force.m_values : force.m_values);
         };
-        for (const auto &[name, instance] : this->m_state.m_instances_runtime)
+        for (const auto &[name, instance] : this->m_instances)
         {
             append(*instance, false);
         }
-        for (const auto &[name, load] : this->m_loads_runtime)
+        for (const auto &[name, load] : this->m_loads)
         {
             append(*load, true);
         }
         auto residual = torch::zeros_like(p_rgc);
         if (!indices.empty())
         {
-            residual = residual.index_add(0, torch::cat(indices), torch::cat(forces));
+            residual.index_add_(0, torch::cat(indices), torch::cat(forces));
         }
-        return {residual,
-                rows.empty() ? torch::empty({2, 0}, this->m_state.m_free.options()) : torch::cat(rows, 1),
+        if (!p_tangent)
+        {
+            return {residual, {}, {}};
+        }
+        return {residual, rows.empty() ? torch::empty({2, 0}, this->m_free.options()) : torch::cat(rows, 1),
                 values.empty() ? p_rgc.slice(0, 0, 0) : torch::cat(values)};
     }
 
-    void AssemblyRuntime::_build_dofs(const AssemblyRuntime *p_previous)
+    void Assembly::initialize()
     {
-        auto &state = this->m_state;
-        int64_t offset = 0;
-        // Assign one contiguous range and verify the same component has the same offsets on every device.
-        const auto assign_range = [&offset](const std::string &p_name, ComponentRuntime &p_runtime,
-                                            const ComponentRuntime *p_previous_runtime)
-        {
-            const auto count = p_runtime.get_num_rgc_dofs();
-            TORCH_CHECK(count <= static_cast<uint64_t>(std::numeric_limits<int64_t>::max() - offset),
-                        "RGC range exceeds the LibTorch index limit for ", p_name);
-            const auto end = offset + static_cast<int64_t>(count);
-            p_runtime.m_rgc_slice = {offset, end};
-            if (p_previous_runtime)
-            {
-                TORCH_CHECK(p_previous_runtime->get_rgc_slice() == p_runtime.m_rgc_slice,
-                            "Inconsistent RGC ranges across devices for ", p_name);
-            }
-            offset = end;
-        };
-        for (const auto &[name, instance] : state.m_instances_runtime)
-        {
-            assign_range(name, *instance, p_previous ? &p_previous->get_instance(name) : nullptr);
-        }
-        for (const auto &[name, reference_point] : state.m_reference_points_runtime)
-        {
-            assign_range(name, *reference_point, p_previous ? &p_previous->get_reference_point(name) : nullptr);
-        }
-        for (const auto &[name, load] : this->m_loads_runtime)
-        {
-            assign_range(name, *load, p_previous ? &p_previous->get_load(name) : nullptr);
-        }
-        for (const auto &[name, constraint] : state.m_constraints_runtime)
-        {
-            assign_range(name, *constraint, p_previous ? &p_previous->get_constraint(name) : nullptr);
-        }
-        for (const auto &[name, boundary] : state.m_boundaries_runtime)
-        {
-            assign_range(name, *boundary, p_previous ? &p_previous->get_boundary(name) : nullptr);
-        }
+        this->_bind_components();
 
-        auto mask = torch::zeros({offset}, torch::kBool);
-        for (const auto &[name, instance] : state.m_instances_runtime)
+        int64_t offset = 0;
+        /// @param[in,out] p_components Models receiving consecutive full-coordinate ranges.
+        const auto assign_ranges = [&offset](const auto &p_components)
+        {
+            for (const auto &[name, component] : p_components)
+            {
+                AssemblyMember &model = *component;
+                const auto count = model._get_required_rgc_dofs();
+                TORCH_CHECK(count <= static_cast<uint64_t>(std::numeric_limits<int64_t>::max() - offset),
+                            "RGC range exceeds the LibTorch index limit for ", name);
+                const auto end = offset + static_cast<int64_t>(count);
+                model.m_rgc_slice = {offset, end};
+                offset = end;
+            }
+        };
+        assign_ranges(this->m_instances);
+        assign_ranges(this->m_reference_points);
+        assign_ranges(this->m_loads);
+        assign_ranges(this->m_constraints);
+        assign_ranges(this->m_boundaries);
+        auto &layout = *this->m_layout;
+        layout.m_inverse.assign(offset, -1);
+        layout.m_fixed.assign(this->m_boundaries.empty() ? 0 : offset, 0);
+
+        std::vector<uint8_t> mask(offset);
+        for (const auto &[name, instance] : this->m_instances)
         {
             instance->set_required_DoFs(mask);
         }
-        for (const auto &[name, point] : state.m_reference_points_runtime)
-        {
-            point->set_required_DoFs(mask);
-        }
-        for (const auto &[name, load] : this->m_loads_runtime)
+        for (const auto &[name, load] : this->m_loads)
         {
             load->set_required_DoFs(mask);
         }
 
         // Sort by dependency before removing the dependent coordinates in reverse order.
         std::vector<std::string> pending;
-        auto written = torch::zeros_like(mask);
-        for (const auto &[name, constraint] : state.m_constraints_runtime)
+        std::vector<uint8_t> written(this->m_constraints.empty() ? 0 : offset);
+        for (const auto &[name, constraint] : this->m_constraints)
         {
             constraint->build_dofs();
-            const auto &outputs = constraint->get_output_dofs();
-            TORCH_CHECK(!written.index_select(0, outputs).any().item<bool>() &&
-                            std::get<0>(torch::_unique(outputs)).numel() == outputs.numel(),
-                        "Repeated dependent coordinate: ", name);
-            written.index_fill_(0, outputs, true);
+            for (const auto index : constraint->get_output_dofs())
+            {
+                TORCH_CHECK(!written.at(index), "Repeated dependent coordinate: ", name);
+                written[index] = 1;
+            }
             pending.push_back(name);
         }
+        auto &order = layout.m_constraint_order;
+        order.clear();
+        this->m_ordered_constraints.clear();
         while (!pending.empty())
         {
-            const auto ready = std::find_if(pending.begin(), pending.end(), [&](const std::string &p_name)
-            {
-                const auto &inputs = this->get_constraint(p_name).get_input_dofs();
-                return !written.index_select(0, inputs).any().item<bool>();
-            });
+            const auto ready = std::find_if(pending.begin(), pending.end(),
+                                            [&](const std::string &p_name)
+                                            {
+                                                const auto &inputs = this->get_constraint(p_name).get_input_dofs();
+                                                return std::none_of(inputs.begin(), inputs.end(), [&](int64_t p_index)
+                                                                    { return written.at(p_index); });
+                                            });
             TORCH_CHECK(ready != pending.end(), "Cyclic constraint dependencies.");
-            const auto &constraint = this->get_constraint(*ready);
-            written.index_fill_(0, constraint.get_output_dofs(), false);
-            state.m_ordered_constraints_runtime.emplace_back(constraint);
+            const auto &constraint = this->m_constraints.at(*ready);
+            for (const auto index : constraint->get_output_dofs())
+            {
+                written[index] = 0;
+            }
+            this->m_ordered_constraints.push_back(constraint);
+            order.push_back(std::move(*ready));
             pending.erase(ready);
         }
-        for (auto it = state.m_ordered_constraints_runtime.rbegin();
-             it != state.m_ordered_constraints_runtime.rend(); ++it)
+        for (auto it = this->m_ordered_constraints.rbegin(); it != this->m_ordered_constraints.rend(); ++it)
         {
-            it->get().set_required_DoFs(mask);
+            (*it)->set_required_DoFs(mask);
         }
 
-        auto fixed = torch::zeros_like(mask);
-        for (const auto &[name, boundary] : state.m_boundaries_runtime)
+        for (const auto &[name, boundary] : this->m_boundaries)
         {
             boundary->build_dofs();
             boundary->set_required_DoFs(mask);
-            fixed.index_fill_(0, boundary->get_output_dofs(), true);
+            for (const auto index : boundary->get_output_dofs())
+            {
+                layout.m_fixed[index] = 1;
+            }
         }
-        state.m_fixed = fixed.to(this->m_device);
-        state.m_free = torch::nonzero(mask).flatten().to(this->m_device);
-        state.m_inverse = mask.to(torch::kLong).cumsum(0).sub(1).masked_fill(~mask, -1).to(this->m_device);
-        this->m_rgc = torch::zeros({offset}, state.m_free.options().dtype(torch::kDouble));
+        layout.m_free.clear();
+        for (int64_t index = 0; index < offset; ++index)
+        {
+            if (mask[index])
+            {
+                layout.m_inverse[index] = static_cast<int64_t>(layout.m_free.size());
+                layout.m_free.push_back(index);
+            }
+        }
     }
 
-    void AssemblyRuntime::initialize()
+    void Assembly::prepare()
     {
-        for (const auto &[name, part] : this->m_state.m_parts_runtime)
+        TORCH_CHECK(this->m_device.is_cpu(), "Prepare the CPU assembly before copying it to a device.");
+        this->m_rgc.reset();
+        // Another worker can retain the previous condition even after this model releases it.
+        if (!this->m_work_condition.m_load_parameters.empty())
         {
-            part->initialize();
+            this->m_work_condition = {};
+            for (const auto &[name, load] : this->m_loads)
+            {
+                load->m_parameters.reset();
+            }
         }
-        for (const auto &[name, instance] : this->m_state.m_instances_runtime)
+        this->m_free = torch::tensor(this->m_layout->m_free, torch::kLong);
+        this->m_fixed = torch::tensor(this->m_layout->m_fixed, torch::kBool);
+        this->m_inverse = torch::tensor(this->m_layout->m_inverse, torch::kLong);
+        for (const auto &[name, part] : this->m_parts)
         {
-            instance->initialize();
+            part->prepare();
         }
-        for (const auto &[name, point] : this->m_state.m_reference_points_runtime)
+        for (const auto &[name, instance] : this->m_instances)
         {
-            point->initialize();
+            instance->prepare();
         }
-        for (const auto &[name, load] : this->m_loads_runtime)
+        for (const auto &[name, point] : this->m_reference_points)
         {
-            load->initialize();
+            point->prepare();
         }
-        for (const auto &[name, constraint] : this->m_state.m_constraints_runtime)
+        for (const auto &[name, load] : this->m_loads)
         {
-            constraint->initialize();
+            load->prepare();
         }
-        for (const auto &[name, boundary] : this->m_state.m_boundaries_runtime)
+        for (const auto &[name, constraint] : this->m_constraints)
         {
-            boundary->initialize();
+            constraint->prepare();
         }
+        for (const auto &[name, boundary] : this->m_boundaries)
+        {
+            boundary->prepare();
+        }
+        // A workspace is available only after every child has completed preparation.
+        this->m_rgc = torch::zeros({this->m_inverse.numel()}, torch::kDouble);
     }
 
     void Assembly::set_parameters(const ComponentParameters &p_parameters)
     {
-        const auto *parameters = dynamic_cast<const Parameters *>(&p_parameters);
-        TORCH_CHECK(parameters, "Expected AssemblyParameters.");
-        this->m_parameters = parameters->clone();
+        TORCH_CHECK(dynamic_cast<const Parameters *>(&p_parameters), "Expected AssemblyParameters.");
     }
 
-    std::shared_ptr<const AssemblyRuntime> Assembly::get_shared_runtime(const torch::Device p_device) const
+    Assembly::Assembly(std::shared_ptr<const AssemblyDefinition> p_definition)
+        : m_definition(std::move(p_definition)), m_layout(std::make_shared<CoordinateLayout>())
     {
-        return this->m_runtimes.at(resolve_device(p_device));
-    }
-
-    Assembly::Assembly(std::shared_ptr<const AssemblyDefinition> p_definition) : m_definiition(std::move(p_definition)),
-          m_parameters(this->m_definiition->m_parameters.detached())
-    {
-        for (const auto &[name, part_def] : this->m_definiition->get_parts())
+        for (const auto &[name, part_def] : this->m_definition->get_parts())
         {
-            TORCH_CHECK(part_def, "Missing Part definition: ", name);
-            auto part = part_def->create_component();
-            TORCH_CHECK(part, "Missing Part model: ", name);
-            this->m_parts.emplace(name, std::move(part));
+            this->m_parts.emplace(name, part_def->create_component());
         }
-        for (const auto &[name, instance_def] : this->m_definiition->get_instances())
+        for (const auto &[name, instance_def] : this->m_definition->get_instances())
         {
-            TORCH_CHECK(instance_def, "Missing Instance definition: ", name);
             if (!this->m_parts.contains(instance_def->m_part_name))
             {
                 throw std::out_of_range("Unknown part for instance " + name + ": " + instance_def->m_part_name);
             }
-            auto instance = instance_def->create_component();
-            TORCH_CHECK(instance, "Missing Instance model: ", name);
-            this->m_instances.emplace(name, std::move(instance));
+            this->m_instances.emplace(name, instance_def->create_component());
         }
-        for (const auto &[name, reference_point_def] : this->m_definiition->get_reference_points())
+        for (const auto &[name, reference_point_def] : this->m_definition->get_reference_points())
         {
-            TORCH_CHECK(reference_point_def, "Missing ReferencePoint definition: ", name);
             TORCH_CHECK(!this->m_instances.contains(name), "Duplicate coordinate owner: ", name);
-            auto reference_point = reference_point_def->create_component();
-            TORCH_CHECK(reference_point, "Missing ReferencePoint model: ", name);
-            this->m_reference_points.emplace(name, std::move(reference_point));
+            this->m_reference_points.emplace(name, reference_point_def->create_component());
         }
-        for (const auto &[name, load_def] : this->m_definiition->get_loads())
+        for (const auto &[name, load_def] : this->m_definition->get_loads())
         {
             TORCH_CHECK(load_def, "Missing load definition: ", name);
             auto load = load_def->create_component();
             TORCH_CHECK(load, "Missing load model: ", name);
             this->m_loads.emplace(name, std::move(load));
         }
-        for (const auto &[name, constraint_def] : this->m_definiition->get_constraints())
+        for (const auto &[name, constraint_def] : this->m_definition->get_constraints())
         {
             TORCH_CHECK(constraint_def, "Missing constraint definition: ", name);
             auto constraint = constraint_def->create_component();
             TORCH_CHECK(constraint, "Missing constraint model: ", name);
             this->m_constraints.emplace(name, std::move(constraint));
         }
-        for (const auto &[name, boundary_def] : this->m_definiition->get_boundaries())
+        for (const auto &[name, boundary_def] : this->m_definition->get_boundaries())
         {
             TORCH_CHECK(boundary_def, "Missing boundary definition: ", name);
             auto boundary = boundary_def->create_component();
@@ -462,148 +404,114 @@ namespace torchfea
         }
     }
 
-    Assembly::~Assembly() = default;
-
-    Part &Assembly::get_part(const std::string &p_name)
+    std::pair<int64_t, int64_t> Assembly::get_rgc_slice(const std::string &p_name) const
     {
-        return *this->m_parts.at(p_name);
+        const auto instance = this->m_instances.find(p_name);
+        return instance == this->m_instances.end() ? this->get_reference_point(p_name).get_rgc_slice()
+                                                   : instance->second->get_rgc_slice();
     }
 
-    const Part &Assembly::get_part(const std::string &p_name) const
+    torch::Tensor Assembly::get_initial_gc() const
     {
-        return *this->m_parts.at(p_name);
+        return torch::zeros({static_cast<int64_t>(this->get_num_gc_dofs())},
+                            torch::TensorOptions().dtype(torch::kDouble).device(this->m_device));
     }
 
-    Instance &Assembly::get_instance(const std::string &p_name)
+    std::shared_ptr<Assembly> Assembly::shallow_copy(const torch::Device p_device, const bool p_share_components) const
     {
-        return *this->m_instances.at(p_name);
-    }
-
-    const Instance &Assembly::get_instance(const std::string &p_name) const
-    {
-        return *this->m_instances.at(p_name);
-    }
-
-    ReferencePoint &Assembly::get_reference_point(const std::string &p_name)
-    {
-        return *this->m_reference_points.at(p_name);
-    }
-
-    const ReferencePoint &Assembly::get_reference_point(const std::string &p_name) const
-    {
-        return *this->m_reference_points.at(p_name);
-    }
-
-    BaseLoad &Assembly::get_load(const std::string &p_name)
-    {
-        return *this->m_loads.at(p_name);
-    }
-
-    const BaseLoad &Assembly::get_load(const std::string &p_name) const
-    {
-        return *this->m_loads.at(p_name);
-    }
-
-    BaseConstraint &Assembly::get_constraint(const std::string &p_name)
-    {
-        return *this->m_constraints.at(p_name);
-    }
-
-    const BaseConstraint &Assembly::get_constraint(const std::string &p_name) const
-    {
-        return *this->m_constraints.at(p_name);
-    }
-
-    BaseBoundary &Assembly::get_boundary(const std::string &p_name)
-    {
-        return *this->m_boundaries.at(p_name);
-    }
-
-    const BaseBoundary &Assembly::get_boundary(const std::string &p_name) const
-    {
-        return *this->m_boundaries.at(p_name);
-    }
-
-    AssemblyRuntime &Assembly::get_runtime(const torch::Device p_device)
-    {
-        return *this->m_runtimes.at(resolve_device(p_device));
-    }
-
-    const AssemblyRuntime &Assembly::get_runtime(const torch::Device p_device) const
-    {
-        return *this->m_runtimes.at(resolve_device(p_device));
-    }
-
-    void Assembly::build_runtimes(const std::vector<torch::Device> &p_devices)
-    {
-        this->clear_runtimes();
-        for (const auto requested : p_devices)
+        const auto device = resolve_device(p_device);
+        const bool prepared = this->is_prepared();
+        if (!device.is_cpu() && !prepared)
         {
-            const auto device = resolve_device(requested);
-            if (this->m_runtimes.contains(device))
-            {
-                continue;
-            }
-
-            const auto runtime = std::shared_ptr<Runtime>(new Runtime(device));
-            auto &state = runtime->m_state;
-            for (const auto &[name, part] : this->m_parts)
-            {
-                auto part_runtime = part->create_runtime(device);
-                TORCH_CHECK(part_runtime && part_runtime->get_device() == device,
-                            "Invalid Part runtime: ", name);
-                state.m_parts_runtime.emplace(name, std::move(part_runtime));
-            }
-            for (const auto &[name, instance] : this->m_instances)
-            {
-                const auto &part_runtime = state.m_parts_runtime.at(instance->get_definition().m_part_name);
-                auto instance_runtime = instance->create_runtime(part_runtime);
-                TORCH_CHECK(instance_runtime && instance_runtime->get_device() == device,
-                            "Invalid Instance runtime: ", name);
-                instance_runtime->bind_assembly(runtime);
-                state.m_instances_runtime.emplace(name, std::move(instance_runtime));
-            }
-            for (const auto &[name, reference_point] : this->m_reference_points)
-            {
-                auto reference_point_runtime = reference_point->create_runtime(device);
-                TORCH_CHECK(reference_point_runtime && reference_point_runtime->get_device() == device,
-                            "Invalid ReferencePoint runtime: ", name);
-                reference_point_runtime->bind_assembly(runtime);
-                state.m_reference_points_runtime.emplace(name, std::move(reference_point_runtime));
-            }
-            for (const auto &[name, load] : this->m_loads)
-            {
-                auto load_runtime = load->create_runtime(device);
-                TORCH_CHECK(load_runtime && load_runtime->get_device() == device,
-                            "Invalid load runtime: ", name);
-                load_runtime->bind_assembly(runtime);
-                runtime->m_loads_runtime.emplace(name, std::move(load_runtime));
-            }
-            for (const auto &[name, constraint] : this->m_constraints)
-            {
-                auto constraint_runtime = constraint->create_runtime(device);
-                TORCH_CHECK(constraint_runtime && constraint_runtime->get_device() == device,
-                            "Invalid constraint runtime: ", name);
-                constraint_runtime->bind_assembly(runtime);
-                state.m_constraints_runtime.emplace(name, std::move(constraint_runtime));
-            }
-            for (const auto &[name, boundary] : this->m_boundaries)
-            {
-                auto boundary_runtime = boundary->create_runtime(device);
-                TORCH_CHECK(boundary_runtime && boundary_runtime->get_device() == device,
-                            "Invalid boundary runtime: ", name);
-                boundary_runtime->bind_assembly(runtime);
-                state.m_boundaries_runtime.emplace(name, std::move(boundary_runtime));
-            }
-
-            runtime->_build_dofs(this->m_runtimes.empty() ? nullptr : this->m_runtimes.begin()->second.get());
-            runtime->initialize();
-            runtime->m_revision = this->m_next_revision++;
-            this->m_runtimes.insert_or_assign(runtime->get_device(), runtime);
+            const auto cpu = this->shallow_copy(torch::kCPU);
+            cpu->prepare();
+            return cpu->shallow_copy(device);
         }
+        auto copy = std::shared_ptr<Assembly>(new Assembly());
+        copy->m_definition = this->m_definition;
+        copy->m_device = device;
+        copy->m_layout = this->m_layout;
+        if (prepared)
+        {
+            copy->m_free = this->m_free.to(device);
+            copy->m_fixed = this->m_fixed.to(device);
+            copy->m_inverse = this->m_inverse.to(device);
+            copy->m_rgc = torch::zeros_like(this->m_rgc, this->m_rgc.options().device(device));
+        }
+        /// Transfers the prepared fields of each component to a new device-local model.
+        /// @param[in] p_source Named models of one family.
+        /// @param[out] p_target Matching models in the destination assembly.
+        const auto copy_models = [device](const auto &p_source, auto &p_target)
+        {
+            for (const auto &[name, model] : p_source)
+            {
+                p_target.emplace(name, model->shallow_copy(device));
+            }
+        };
+        // Each worker owns its loads even when the rest of the model is shared.
+        copy_models(this->m_loads, copy->m_loads);
+        if (p_share_components && prepared && device == this->m_device)
+        {
+            copy->m_parts = this->m_parts;
+            copy->m_instances = this->m_instances;
+            copy->m_reference_points = this->m_reference_points;
+            copy->m_constraints = this->m_constraints;
+            copy->m_ordered_constraints = this->m_ordered_constraints;
+            copy->m_boundaries = this->m_boundaries;
+            for (const auto &[name, load] : copy->m_loads)
+            {
+                load->bind_parent(copy);
+            }
+        }
+        else
+        {
+            copy_models(this->m_parts, copy->m_parts);
+            copy_models(this->m_instances, copy->m_instances);
+            copy_models(this->m_reference_points, copy->m_reference_points);
+            copy_models(this->m_constraints, copy->m_constraints);
+            copy_models(this->m_boundaries, copy->m_boundaries);
+            copy->_bind_components();
+            for (const auto &name : this->m_layout->m_constraint_order)
+            {
+                copy->m_ordered_constraints.push_back(copy->m_constraints.at(name));
+            }
+        }
+
+        // Rebind an active condition only after all placement and surface references are valid.
+        if (!this->m_work_condition.m_load_parameters.empty())
+        {
+            if (device == this->m_device)
+            {
+                copy->m_work_condition = this->m_work_condition;
+                for (const auto &[name, load] : copy->m_loads)
+                {
+                    load->m_parameters = copy->m_work_condition.m_load_parameters.at(name);
+                }
+            }
+            else
+            {
+                copy->apply(nullptr, this->m_work_condition, 1.);
+            }
+        }
+        return copy;
     }
 
-    void Assembly::bind_parents()
+    std::shared_ptr<Assembly> Assembly::_prepare_analysis(
+        const torch::Tensor &p_design,
+        const std::function<void(Assembly &, const torch::Tensor &)> &p_apply_design) const
+    {
+        const at::AutoGradMode grad(static_cast<bool>(p_apply_design));
+        // Keep parameter writes local even when the source assembly is already prepared.
+        auto assembly = this->shallow_copy(torch::kCPU, false);
+        if (p_apply_design)
+        {
+            p_apply_design(*assembly, p_design);
+        }
+        assembly->prepare();
+        return assembly;
+    }
+
+    void Assembly::_bind_components()
     {
         const std::weak_ptr<const Assembly> owner = this->weak_from_this();
         for (const auto &[name, part] : this->m_parts)
@@ -613,6 +521,8 @@ namespace torchfea
         for (const auto &[name, instance] : this->m_instances)
         {
             instance->bind_parent(owner);
+            instance->m_layout = this->m_layout;
+            instance->m_part = this->m_parts.at(instance->get_definition().m_part_name);
         }
         for (const auto &[name, reference_point] : this->m_reference_points)
         {
@@ -629,35 +539,6 @@ namespace torchfea
         for (const auto &[name, boundary] : this->m_boundaries)
         {
             boundary->bind_parent(owner);
-        }
-    }
-
-    void Assembly::clear_runtimes()
-    {
-        this->m_runtimes.clear();
-        for (const auto &[name, part] : this->m_parts)
-        {
-            part->clear_runtimes();
-        }
-        for (const auto &[name, instance] : this->m_instances)
-        {
-            instance->clear_runtimes();
-        }
-        for (const auto &[name, reference_point] : this->m_reference_points)
-        {
-            reference_point->clear_runtimes();
-        }
-        for (const auto &[name, load] : this->m_loads)
-        {
-            load->clear_runtimes();
-        }
-        for (const auto &[name, constraint] : this->m_constraints)
-        {
-            constraint->clear_runtimes();
-        }
-        for (const auto &[name, boundary] : this->m_boundaries)
-        {
-            boundary->clear_runtimes();
         }
     }
 } // namespace torchfea

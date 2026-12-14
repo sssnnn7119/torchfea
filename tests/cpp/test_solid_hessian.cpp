@@ -28,14 +28,13 @@ namespace
         const auto &solid = dynamic_cast<const Element3D &>(mesh.get_element("block"));
         const auto nodes = p_nodes.clone().requires_grad_(true);
         mesh.set_parameters(PartParameters(nodes));
-        assembly->build_runtimes();
-        const auto &runtime = solid.get_runtime();
-        const auto H = runtime.get_shape_hessians()[0][0];
+        assembly->prepare();
+        const auto H = solid.get_shape_hessians()[0][0];
         TORCH_CHECK(torch::einsum("ai,ajk->ijk", {nodes, H}).abs().max().item<double>() < 1e-12);
         const auto derivative = torch::autograd::grad({H.square().sum()}, {nodes}).front();
 
         const auto origin = p_shape(p_point).matmul(p_nodes);
-        const auto inverse = torch::linalg_inv(runtime.get_jacobian()[0][0].detach());
+        const auto inverse = torch::linalg_inv(solid.get_jacobian()[0][0].detach());
         const auto shape = [&](const torch::Tensor &p_delta)
         {
             auto xi = p_point;
@@ -60,8 +59,8 @@ namespace
         const auto evaluate = [&](const double p_step)
         {
             mesh.set_parameters(PartParameters(p_nodes + p_step * direction));
-            assembly->build_runtimes();
-            return solid.get_runtime().get_shape_hessians()[0][0].square().sum();
+            assembly->prepare();
+            return solid.get_shape_hessians()[0][0].square().sum();
         };
         constexpr double eps = 1.e-6;
         const auto plus = evaluate(eps);
@@ -89,21 +88,31 @@ int main()
 
     // Check a curved edge using the closed-form serendipity functions independently
     // of the polynomial table used to generate values and both derivative orders.
-    const auto mids = torch::tensor({{0., -1., -1.}, {1., 0., -1.}, {0., 1., -1.}, {-1., 0., -1.},
-                                     {0., -1., 1.}, {1., 0., 1.}, {0., 1., 1.}, {-1., 0., 1.},
-                                     {-1., -1., 0.}, {1., -1., 0.}, {1., 1., 0.}, {-1., 1., 0.}},
+    const auto mids = torch::tensor({{0., -1., -1.},
+                                     {1., 0., -1.},
+                                     {0., 1., -1.},
+                                     {-1., 0., -1.},
+                                     {0., -1., 1.},
+                                     {1., 0., 1.},
+                                     {0., 1., 1.},
+                                     {-1., 0., 1.},
+                                     {-1., -1., 0.},
+                                     {1., -1., 0.},
+                                     {1., 1., 0.},
+                                     {-1., 1., 0.}},
                                     torch::kDouble);
     const auto curved = torch::cat({signs, mids});
     curved[8][2] = -1.1;
     curved[17][0] = 1.05;
-    check<torchfea::C3D20Definition>(
-        curved, torch::full({3}, -std::sqrt(.6), signs.options()),
-        [&](const auto &p_x)
-        {
-            const auto corner = (1. + signs * p_x).prod(1) * ((signs * p_x).sum(1) - 2.) / 8.;
-            const auto edge = torch::where(mids.eq(0.), 1. - p_x.square(), 1. + mids * p_x).prod(1) / 4.;
-            return torch::cat({corner, edge});
-        });
+    check<torchfea::C3D20Definition>(curved, torch::full({3}, -std::sqrt(.6), signs.options()),
+                                     [&](const auto &p_x)
+                                     {
+                                         const auto corner =
+                                             (1. + signs * p_x).prod(1) * ((signs * p_x).sum(1) - 2.) / 8.;
+                                         const auto edge =
+                                             torch::where(mids.eq(0.), 1. - p_x.square(), 1. + mids * p_x).prod(1) / 4.;
+                                         return torch::cat({corner, edge});
+                                     });
 
     const auto tet = torch::tensor({{0., 0., 0.},
                                     {1., 0., 0.},

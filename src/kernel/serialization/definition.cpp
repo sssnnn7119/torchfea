@@ -33,14 +33,13 @@ namespace torchfea::archive
 {
     namespace
     {
-        template <class T>
-        std::shared_ptr<const ElementDefinition> read_solid(Reader &p_in)
+        template <class T> std::shared_ptr<const ElementDefinition> read_solid(Reader &p_in)
         {
             auto block = std::make_shared<T>(std::vector<std::vector<int64_t>>{});
             block->deserialize(p_in);
             return block;
         }
-    }  // namespace
+    } // namespace
 
     Registry::Registry()
     {
@@ -64,28 +63,17 @@ namespace torchfea::archive
         this->m_boundaries.add<BoundaryConditionDefinition>("BoundaryCondition");
         this->m_boundaries.add<BoundaryConditionRpDefinition>("BoundaryConditionRp");
 
-        this->m_loads.add<ConcentrateForceDefinition>("ConcentrateForce");
-        this->m_parameters.add<ConcentrateForceParameters>("ConcentrateForce");
-        this->m_loads.add<MomentDefinition>("Moment");
-        this->m_parameters.add<MomentParameters>("Moment");
-        this->m_loads.add<BodyForceDefinition>("BodyForce");
-        this->m_parameters.add<BodyForceParameters>("BodyForce");
-        this->m_loads.add<PenaltyDofDefinition>("PenaltyDof");
-        this->m_parameters.add<PenaltyDofParameters>("PenaltyDof");
-        this->m_loads.add<SpringRpRpDefinition>("SpringRpRp");
-        this->m_parameters.add<SpringRpRpParameters>("SpringRpRp");
-        this->m_loads.add<SpringRpPointDefinition>("SpringRpPoint");
-        this->m_parameters.add<SpringRpPointParameters>("SpringRpPoint");
-        this->m_loads.add<SphericalJointDefinition>("SphericalJoint");
-        this->m_parameters.add<SphericalJointParameters>("SphericalJoint");
-        this->m_loads.add<SingleDoFJointDefinition>("SingleDoFJoint");
-        this->m_parameters.add<SingleDoFJointParameters>("SingleDoFJoint");
-        this->m_loads.add<ContactDefinition>("Contact");
-        this->m_parameters.add<ContactParameters>("Contact");
-        this->m_loads.add<ContactSelfDefinition>("ContactSelf");
-        this->m_parameters.add<ContactSelfParameters>("ContactSelf");
-        this->m_loads.add<PressureDefinition>("Pressure");
-        this->m_parameters.add<PressureParameters>("Pressure");
+        this->add_load<ConcentrateForce>("ConcentrateForce", 3);
+        this->add_load<Moment>("Moment", 3);
+        this->add_load<BodyForce>("BodyForce", 3);
+        this->add_load<PenaltyDof>("PenaltyDof", 2);
+        this->add_load<SpringRpRp>("SpringRpRp", 1, true);
+        this->add_load<SpringRpPoint>("SpringRpPoint", 4, true);
+        this->add_load<SphericalJoint>("SphericalJoint", 4);
+        this->add_load<SingleDoFJoint>("SingleDoFJoint", 10);
+        this->add_load<Contact>("Contact", 6);
+        this->add_load<ContactSelf>("ContactSelf", 6);
+        this->add_load<Pressure>("Pressure", 1);
     }
 
     Registry &registry()
@@ -108,4 +96,4 @@ namespace torchfea::archive
         in.finish();
         return definition;
     }
-}  // namespace torchfea::archive
+} // namespace torchfea::archive

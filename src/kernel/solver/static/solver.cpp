@@ -5,16 +5,18 @@
 
 #include <c10/core/DeviceGuard.h>
 #include <c10/core/StreamGuard.h>
-#include <c10/util/ScopeExit.h>
 
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
+#include <exception>
 #include <iomanip>
 #include <iostream>
+#include <mutex>
 #include <set>
 #include <sstream>
 #include <thread>
+#include <unordered_set>
 
 namespace torchfea
 {
@@ -23,18 +25,29 @@ namespace torchfea
         /// Numeric fields of the original Newton progress row, measured in seconds and model energy units.
         struct IterationLogRow
         {
-            int64_t m_iteration;     ///< Current Newton assembly iteration, starting at one.
-            double m_alpha;          ///< Accepted backtracking multiplier.
-            double m_total_time;     ///< Elapsed wall time of the current increment trial, in seconds.
-            double m_energy;         ///< Potential energy after the accepted update.
-            double m_delta_energy;   ///< Change in potential energy during this update.
-            double m_error;          ///< Maximum residual magnitude before this update.
-            double m_assembly_time;  ///< Residual and tangent assembly time, in seconds.
-            double m_linear_time;    ///< Linear factorization and solve time, in seconds.
-            double m_search_time;    ///< Descent checks and backtracking time, in seconds.
-            double m_step_time;      ///< Complete Newton update time, in seconds.
-            std::string m_backend;   ///< Actual sparse linear solver backend.
+            int64_t m_iteration;    ///< Current Newton assembly iteration, starting at one.
+            double m_alpha;         ///< Accepted backtracking multiplier.
+            double m_total_time;    ///< Elapsed wall time of the current increment trial, in seconds.
+            double m_energy;        ///< Potential energy after the accepted update.
+            double m_delta_energy;  ///< Change in potential energy during this update.
+            double m_error;         ///< Maximum residual magnitude before this update.
+            double m_assembly_time; ///< Residual and tangent assembly time, in seconds.
+            double m_linear_time;   ///< Linear factorization and solve time, in seconds.
+            double m_search_time;   ///< Descent checks and backtracking time, in seconds.
+            double m_step_time;     ///< Complete Newton update time, in seconds.
+            std::string m_backend;  ///< Actual sparse linear solver backend.
         };
+
+        /// Formats a solver message with the same stream manipulators as the iteration table.
+        ///
+        /// @param[in] p_values Text, numeric fields and formatting instructions in output order.
+        /// @return Complete log or diagnostic message.
+        template <class... Args> std::string message(const Args &...p_values)
+        {
+            std::ostringstream output;
+            (output << ... << p_values);
+            return output.str();
+        }
 
         /// Reads the monotonic clock used by the previous solver's elapsed-time measurements.
         ///
@@ -50,15 +63,13 @@ namespace torchfea
         /// @param[in] p_row Numeric values and backend of one accepted Newton update.
         void log_iteration(const std::string &p_label, const IterationLogRow &p_row)
         {
-            log_message(LogLevel::debug,
-                        c10::str(p_label, "iter:", p_row.m_iteration, std::fixed,
-                                 std::setprecision(2), ", alpha:", p_row.m_alpha,
-                                 ", total_time:", p_row.m_total_time, std::scientific, std::setprecision(4),
-                                 ", energy:", p_row.m_energy, ", delta_energy:", p_row.m_delta_energy,
-                                 ", error:", p_row.m_error, std::fixed, std::setprecision(2),
-                                 ", Ktime:", p_row.m_assembly_time, ", linear:", p_row.m_linear_time,
-                                 ", search:", p_row.m_search_time, ", step:", p_row.m_step_time,
-                                 ", backend:", p_row.m_backend));
+            log_message(LogLevel::debug, message(p_label, "iter:", p_row.m_iteration, std::fixed, std::setprecision(2),
+                                                 ", alpha:", p_row.m_alpha, ", total_time:", p_row.m_total_time,
+                                                 std::scientific, std::setprecision(4), ", energy:", p_row.m_energy,
+                                                 ", delta_energy:", p_row.m_delta_energy, ", error:", p_row.m_error,
+                                                 std::fixed, std::setprecision(2), ", Ktime:", p_row.m_assembly_time,
+                                                 ", linear:", p_row.m_linear_time, ", search:", p_row.m_search_time,
+                                                 ", step:", p_row.m_step_time, ", backend:", p_row.m_backend));
             // Concurrent progress belongs in the log, without interleaved terminal tables.
             if (!p_label.empty() || !show_iteration_progress())
             {
@@ -72,18 +83,27 @@ namespace torchfea
             }
             std::ostringstream row;
             row << std::setw(8) << p_row.m_iteration << std::fixed << std::setprecision(2) << std::setw(8)
-                << p_row.m_alpha << std::setw(8) << p_row.m_total_time << std::scientific
-                << std::setprecision(4) << std::setw(15) << p_row.m_energy << std::setw(15)
-                << p_row.m_delta_energy << std::setw(15) << p_row.m_error << std::fixed
-                << std::setprecision(2) << std::setw(10) << p_row.m_assembly_time << std::setw(10)
-                << p_row.m_linear_time << std::setw(10) << p_row.m_search_time << std::setw(10)
+                << p_row.m_alpha << std::setw(8) << p_row.m_total_time << std::scientific << std::setprecision(4)
+                << std::setw(15) << p_row.m_energy << std::setw(15) << p_row.m_delta_energy << std::setw(15)
+                << p_row.m_error << std::fixed << std::setprecision(2) << std::setw(10) << p_row.m_assembly_time
+                << std::setw(10) << p_row.m_linear_time << std::setw(10) << p_row.m_search_time << std::setw(10)
                 << p_row.m_step_time << std::setw(10) << p_row.m_backend;
             std::cout << "    iter   alpha   total         energy   delta_energy          error"
                          "     Ktime    linear    search      step   backend\n"
                       << row.str() << '\n'
                       << std::flush;
         }
-    }  // namespace
+    } // namespace
+
+    void StaticOptions::validate() const
+    {
+        TORCH_CHECK(this->m_maximum_iteration >= 0 && this->m_tolerance > 0 && this->m_maximum_step_length > 0 &&
+                        0 < this->m_minimum_increment && this->m_minimum_increment <= this->m_maximum_increment &&
+                        0 < this->m_initial_increment && this->m_initial_increment <= 1 &&
+                        this->m_maximum_increment <= 1 && 0 < this->m_cutback_factor && this->m_cutback_factor < 1 &&
+                        this->m_growth_factor >= 1 && this->m_maximum_cutbacks >= 0,
+                    "Invalid static options.");
+    }
 
     StaticImplicitSolver::StaticImplicitSolver(StaticOptions p_options) : m_options(std::move(p_options))
     {
@@ -91,48 +111,44 @@ namespace torchfea
         {
             this->m_options.m_worker_devices.emplace_back(torch::kCPU);
         }
-        TORCH_CHECK(this->m_options.m_maximum_iteration >= 0 && this->m_options.m_tolerance > 0 &&
-                        this->m_options.m_maximum_step_length > 0 &&
-                        0 < this->m_options.m_minimum_increment &&
-                        this->m_options.m_minimum_increment <= this->m_options.m_maximum_increment &&
-                        0 < this->m_options.m_initial_increment && this->m_options.m_initial_increment <= 1 &&
-                        this->m_options.m_maximum_increment <= 1 && 0 < this->m_options.m_cutback_factor &&
-                        this->m_options.m_cutback_factor < 1 && this->m_options.m_growth_factor >= 1 &&
-                        this->m_options.m_maximum_cutbacks >= 0,
-                    "Invalid static options.");
+        this->m_options.validate();
     }
 
     std::string StaticImplicitSolver::get_linear_solver_backend() const
     {
-        return this->m_linear_solver_backend;
+        for (auto it = this->m_results.rbegin(); it != this->m_results.rend(); ++it)
+        {
+            if (it->m_gc.defined())
+            {
+                return it->m_backend;
+            }
+        }
+        return "not_run";
     }
 
     std::vector<std::string> StaticImplicitSolver::get_step_names() const
     {
         std::vector<std::string> names;
+        names.reserve(this->m_steps.size());
         for (const auto &step : this->m_steps)
         {
-            names.push_back(step.m_name);
+            names.push_back(step.m_condition.m_name);
         }
         return names;
     }
 
     std::optional<std::string> StaticImplicitSolver::get_parent(const std::string &p_name) const
     {
-        const auto parent = this->m_parents.at(this->m_indices.at(p_name));
-        return parent ? std::optional<std::string>(this->m_steps.at(*parent).m_name) : std::nullopt;
-    }
-
-    const WorkCondition &StaticImplicitSolver::get_step(const std::string &p_name) const
-    {
-        return this->m_steps.at(this->m_indices.at(p_name));
+        const auto parent = this->m_steps.at(this->m_indices.at(p_name)).m_parent;
+        return parent ? std::optional<std::string>(this->get_step_name(*parent)) : std::nullopt;
     }
 
     const StaticResult &StaticImplicitSolver::get_result(const std::string &p_name) const
     {
-        const auto index = this->m_indices.at(p_name);
-        TORCH_CHECK(index < this->m_results.size(), "Work condition has not been solved: ", p_name);
-        return this->m_results[index];
+        const auto step = this->m_indices.find(p_name);
+        TORCH_CHECK(step != this->m_indices.end(), "Unknown work condition: ", p_name);
+        TORCH_CHECK(step->second < this->m_results.size(), "Work condition has not been solved: ", p_name);
+        return this->m_results[step->second];
     }
 
     void StaticImplicitSolver::add_step(WorkCondition p_step, std::optional<std::string> p_parent)
@@ -145,81 +161,48 @@ namespace torchfea
             parent = this->m_indices.at(*p_parent);
         }
         this->m_indices.emplace(p_step.m_name, this->m_steps.size());
-        this->m_steps.push_back(std::move(p_step));
-        this->m_parents.push_back(parent);
+        this->m_steps.push_back({std::move(p_step), parent});
     }
 
-    std::vector<StaticResult> StaticImplicitSolver::solve(Assembly &p_assembly, const torch::Tensor p_gc0)
+    std::vector<StaticResult> StaticImplicitSolver::solve(
+        const std::unordered_map<torch::Device, std::shared_ptr<Assembly>> &p_models, const InitialGC &p_gc0)
     {
-        std::map<std::string, torch::Tensor> guesses;
-        if (p_gc0.defined())
-        {
-            for (size_t i = 0; i < this->m_steps.size(); ++i)
-            {
-                if (!this->m_parents[i])
-                {
-                    guesses.emplace(this->m_steps[i].m_name, p_gc0);
-                }
-            }
-        }
-        return this->solve(p_assembly, std::move(guesses));
-    }
-
-    std::vector<StaticResult> StaticImplicitSolver::solve(Assembly &p_assembly,
-                                                         std::map<std::string, torch::Tensor> p_gc0)
-    {
-        TORCH_CHECK(!this->m_steps.empty(), "Define a root work condition first.");
-        const torch::NoGradGuard numeric_phase;
-        p_assembly.build_runtimes(this->m_options.m_worker_devices);
-        this->m_assembly.reset();
-        this->m_results.clear();
-        std::unordered_map<torch::Device, AssemblyRuntime *> prepared;
-        std::vector<c10::Stream> streams;
-        std::vector<AssemblyRuntime *> contexts;
-        std::vector<std::unique_ptr<AssemblyRuntime>> extra_contexts;
+        // Worker order and multiplicity come from the configuration, including repeated devices.
+        std::vector<std::shared_ptr<Assembly>> worker_models;
+        worker_models.reserve(this->m_options.m_worker_devices.size());
+        std::unordered_set<torch::Device> devices;
         for (const auto requested : this->m_options.m_worker_devices)
         {
             const auto device = resolve_device(requested);
-            const auto existing = prepared.find(device);
-            if (existing == prepared.end())
+            const auto &local_assembly = p_models.at(device);
+            if (devices.insert(device).second)
             {
-                auto &slot = p_assembly.get_runtime(device);
-                prepared.emplace(device, &slot);
-                contexts.push_back(&slot);
-                if (!device.is_cpu())
-                {
-                    streams.push_back(c10::impl::VirtualGuardImpl(device.type()).getStream(device));
-                }
+                worker_models.push_back(local_assembly);
             }
             else
             {
-                extra_contexts.push_back(std::make_unique<AssemblyRuntime>(*existing->second));
-                contexts.push_back(extra_contexts.back().get());
+                // Additional workers share device state and own their loads and RGC buffers.
+                worker_models.push_back(local_assembly->shallow_copy(device));
             }
         }
-        const auto zero = contexts.front()->get_initial_gc();
-        std::vector<torch::Tensor> initial(this->m_steps.size(), zero);
-        for (const auto &[name, gc] : p_gc0)
+
+        // The single worker runs on the caller's streams. Threads also need streams for initial guesses.
+        const bool parallel = worker_models.size() > 1;
+        std::vector<c10::Stream> streams;
+        if (parallel)
         {
-            const auto it = this->m_indices.find(name);
-            TORCH_CHECK(it != this->m_indices.end(), "Unknown work condition for initial GC: ", name);
-            TORCH_CHECK(!this->m_parents[it->second], "Initial GC is only allowed for root work conditions: ", name);
-            TORCH_CHECK(gc.defined() && gc.layout() == torch::kStrided && gc.dim() == 1 &&
-                            gc.scalar_type() == torch::kDouble && gc.numel() == zero.numel() &&
-                            torch::isfinite(gc).all().item<bool>(),
-                        "Invalid initial GC for ", name, ": expected a finite float64 vector of length ", zero.numel());
-            initial[it->second] = gc;
-            if (!gc.is_cpu() && !prepared.contains(gc.device()))
+            for (const auto &[name, gc] : p_gc0)
             {
-                streams.push_back(c10::impl::VirtualGuardImpl(gc.device().type()).getStream(gc.device()));
+                devices.insert(gc.device());
             }
-        }
-        // Complete caller-stream preparation before concurrent CUDA streams read the shared tensors.
-        if (contexts.size() > 1)
-        {
-            for (const auto stream : streams)
+            for (const auto device : devices)
             {
-                stream.synchronize();
+                if (!device.is_cpu())
+                {
+                    const auto stream = c10::impl::VirtualGuardImpl(device.type()).getStream(device);
+                    stream.synchronize();
+                    streams.push_back(stream);
+                }
             }
         }
         // Build the task tree from parent indices. Only roots are ready initially.
@@ -230,7 +213,7 @@ namespace torchfea
         std::set<size_t> ready;
         for (size_t i = 0; i < count; ++i)
         {
-            if (const auto parent = this->m_parents[i])
+            if (const auto parent = this->m_steps[i].m_parent)
             {
                 children[*parent].push_back(i);
             }
@@ -248,18 +231,33 @@ namespace torchfea
         std::mutex mutex;
         std::condition_variable changed;
         std::exception_ptr failure;
+
+        /// Stops dispatch and wakes waiting workers while preserving the first exception.
+        /// @param[in] p_error Exception from thread startup or task execution.
+        const auto cancel = [&](const std::exception_ptr &p_error)
+        {
+            {
+                const std::lock_guard lock(mutex);
+                if (!failure)
+                {
+                    failure = p_error;
+                }
+            }
+            changed.notify_all();
+        };
+
         struct WorkerStats
         {
-            size_t m_tasks = 0;     ///< Steps solved or attempted by this worker, excluding skips.
-            double m_busy = 0.;     ///< Wall seconds from claiming a step through device synchronization.
+            size_t m_tasks = 0; ///< Steps solved or attempted by this worker, excluding skips.
+            double m_busy = 0.; ///< Wall seconds from claiming a step through device synchronization.
         };
-        std::vector<WorkerStats> stats(contexts.size());
-        const bool parallel = contexts.size() > 1;
+        std::vector<WorkerStats> stats(worker_models.size());
+
         /// Runs ready work on one bound device and releases children after their parent finishes.
         /// @param[in] p_worker Zero-based slot in the configured worker list.
         const auto run = [&](const size_t p_worker)
         {
-            auto &context = *contexts[p_worker];
+            auto &context = *worker_models[p_worker];
             auto &worker = stats[p_worker];
             std::string label;
             std::optional<c10::Stream> worker_stream;
@@ -282,10 +280,7 @@ namespace torchfea
                         std::unique_lock lock(mutex);
                         const auto ticket = next_ticket++;
                         changed.wait(lock,
-                                     [&]
-                                     {
-                                         return failure || !remaining || (ticket == serving && !ready.empty());
-                                     });
+                                     [&] { return failure || !remaining || (ticket == serving && !ready.empty()); });
                         if (failure || !remaining)
                         {
                             return;
@@ -301,16 +296,24 @@ namespace torchfea
                     // Only roots accept initial guesses. Children continue from the parent equilibrium.
                     // For each increment, _solve_with_cutback applies the interpolated work condition to all
                     // loads in this worker context before running Newton iterations.
-                    const auto parent = this->m_parents[i];
+                    const auto &[step, parent] = this->m_steps[i];
                     if (parallel)
                     {
-                        label = c10::str("[task=", this->m_steps[i].m_name, " worker=", p_worker + 1,
-                                         " device=", context.get_device(), "] ");
+                        label = message("[task=", step.m_name, " worker=", p_worker + 1,
+                                        " device=", context.get_device(), "] ");
                     }
                     if (!parent || results[*parent].m_converged)
                     {
                         const auto start = seconds();
-                        const auto &gc = parent ? results[*parent].m_gc : initial[i];
+                        torch::Tensor gc;
+                        if (parent)
+                        {
+                            gc = results[*parent].m_gc;
+                        }
+                        else if (const auto it = p_gc0.find(step.m_name); it != p_gc0.end())
+                        {
+                            gc = it->second;
+                        }
                         results[i] = this->_solve_with_cutback(context, i, gc, label);
                         if (worker_stream)
                         {
@@ -322,17 +325,16 @@ namespace torchfea
                             const auto elapsed = seconds() - start;
                             ++worker.m_tasks;
                             worker.m_busy += elapsed;
-                            log_message(LogLevel::info, c10::str(label, "finished converged=",
-                                results[i].m_converged ? "yes" : "no", " elapsed_s=", std::fixed,
-                                std::setprecision(6), elapsed));
+                            log_message(LogLevel::info,
+                                        message(label, "finished converged=", results[i].m_converged ? "yes" : "no",
+                                                " elapsed_s=", std::fixed, std::setprecision(6), elapsed));
                         }
                     }
                     else
                     {
                         log_message(LogLevel::warning,
-                                    c10::str(label, "Work condition ", this->m_steps[i].m_name,
-                                             " skipped because parent ", this->m_steps[*parent].m_name,
-                                             " did not converge"));
+                                    message(label, "Work condition ", step.m_name, " skipped because parent ",
+                                            this->get_step_name(*parent), " did not converge"));
                     }
                     {
                         const std::lock_guard lock(mutex);
@@ -346,14 +348,7 @@ namespace torchfea
             }
             catch (...)
             {
-                {
-                    const std::lock_guard lock(mutex);
-                    if (!failure)
-                    {
-                        failure = std::current_exception();
-                    }
-                }
-                changed.notify_all();
+                cancel(std::current_exception());
                 if (!label.empty())
                 {
                     log_message(LogLevel::error, label + "aborted");
@@ -379,19 +374,23 @@ namespace torchfea
         }
         else
         {
-            // The queue handles cancellation. Join even if starting a later worker throws.
             std::vector<std::thread> workers;
-            workers.reserve(contexts.size());
-            const auto join_workers = c10::make_scope_exit([&workers]
+            workers.reserve(worker_models.size());
+            try
             {
-                for (auto &worker : workers)
+                for (size_t i = 0; i < worker_models.size(); ++i)
                 {
-                    worker.join();
+                    workers.emplace_back(run, i);
                 }
-            });
-            for (size_t i = 0; i < contexts.size(); ++i)
+            }
+            catch (...)
             {
-                workers.emplace_back(run, i);
+                // Cancel the queue if a later thread fails to start. Join all started workers before rethrowing.
+                cancel(std::current_exception());
+            }
+            for (auto &worker : workers)
+            {
+                worker.join();
             }
         }
         if (failure)
@@ -401,21 +400,18 @@ namespace torchfea
         if (parallel)
         {
             const auto elapsed = seconds() - pool_start;
-            for (size_t i = 0; i < contexts.size(); ++i)
+            for (size_t i = 0; i < worker_models.size(); ++i)
             {
-                log_message(LogLevel::info,
-                            c10::str("[worker=", i + 1, " device=", contexts[i]->get_device(),
-                                     "] tasks=", stats[i].m_tasks, " busy_s=", std::fixed,
-                                     std::setprecision(6), stats[i].m_busy, " pool_s=", elapsed));
+                log_message(LogLevel::info, message("[worker=", i + 1, " device=", worker_models[i]->get_device(),
+                                                    "] tasks=", stats[i].m_tasks, " busy_s=", std::fixed,
+                                                    std::setprecision(6), stats[i].m_busy, " pool_s=", elapsed));
             }
         }
         // Keep the equilibrium used for derivatives independent of the caller's writable tensors.
         auto snapshots = results;
-        this->m_linear_solver_backend = "not_run";
-        std::unordered_map<torch::Device, size_t> last;
         for (size_t i = 0; i < count; ++i)
         {
-            const auto &step = this->m_steps[i];
+            const auto &step = this->m_steps[i].m_condition;
             auto &result = results[i];
             auto &snapshot = snapshots[i];
             // Even skipped steps retain their target inputs.
@@ -430,123 +426,105 @@ namespace torchfea
             if (result.m_gc.defined())
             {
                 snapshot.m_gc = result.m_gc.clone();
-                last[result.m_execution_device] = i;
-                this->m_linear_solver_backend = result.m_backend;
             }
         }
-        // Restore each device to the last executed step in registration order at its accepted load factor.
-        for (auto [device, i] : last)
-        {
-            const auto parent = this->m_parents[i];
-            prepared.at(device)->apply(parent ? &this->m_steps[*parent] : nullptr, this->m_steps[i],
-                                       results[i].m_factor);
-        }
         this->m_results = std::move(snapshots);
-        // Sensitivity uses the model identity and device revision to verify the saved equilibrium.
-        this->m_assembly = p_assembly.weak_from_this();
-        this->m_revisions.clear();
-        for (const auto &[device, slot] : prepared)
-        {
-            this->m_revisions.emplace(device, slot->get_revision());
-        }
         log_message(LogLevel::info, "------------------------ FEA Finished ------------------------");
         return results;
     }
 
-    StaticResult StaticImplicitSolver::_solve_with_cutback(AssemblyRuntime &p_runtime, const size_t p_index,
-                                                           const torch::Tensor &p_GC,
-                                                           const std::string &p_label) const
+    StaticResult StaticImplicitSolver::_solve_with_cutback(Assembly &p_assembly, const size_t p_index,
+                                                           const torch::Tensor &p_GC, const std::string &p_label) const
     {
         const auto t00 = seconds();
-        const auto &step = this->m_steps[p_index];
-        const auto parent = this->m_parents[p_index] ? &this->m_steps.at(*this->m_parents[p_index]) : nullptr;
+        const auto &[step, parent_index] = this->m_steps[p_index];
+        const auto parent = parent_index ? &this->m_steps[*parent_index].m_condition : nullptr;
         if (!p_label.empty())
         {
-            log_message(LogLevel::info, c10::str(p_label, "started parent=", parent ? parent->m_name : "root"));
+            log_message(LogLevel::info, message(p_label, "started parent=", parent ? parent->m_name : "root"));
         }
         else if (this->m_steps.size() > 1)
         {
-            log_message(LogLevel::info, c10::str("work_condition:", step.m_name,
-                                                 ", parent:", parent ? parent->m_name : "root"));
+            log_message(LogLevel::info,
+                        message("work_condition:", step.m_name, ", parent:", parent ? parent->m_name : "root"));
         }
         StaticResult result;
         IterationState state;
         state.m_label = p_label;
-        auto GC_accepted = p_GC.detach().to(p_runtime.get_device(), p_GC.scalar_type(), false, true);
+        auto GC_accepted = p_GC.defined() ? p_GC.detach().to(p_assembly.get_device(), p_GC.scalar_type(), false, true)
+                                          : p_assembly.get_initial_gc();
         double accepted_factor = 0.;
         auto increment = std::min(this->m_options.m_initial_increment, this->m_options.m_maximum_increment);
         int cutback_count = 0;
 
-        // Start at the parent load (zero for the root). By default the first trial applies the full target.
-        p_runtime.apply(parent, step, accepted_factor);
+        // Each trial interpolates from the parent directly, including the first trial at a root.
+        int64_t total_iterations = 0;
         while (accepted_factor < 1. - 1e-14)
         {
             const auto trial_increment = std::min(increment, 1. - accepted_factor);
             const auto trial_factor = accepted_factor + trial_increment;
-            p_runtime.apply(parent, step, trial_factor);
+            p_assembly.apply(parent, step, trial_factor);
 
             auto GC_trial = GC_accepted;
             bool failure = true;
             try
             {
-                failure = !this->_solve_iteration(p_runtime, GC_trial, state);
+                failure = !this->_solve_iteration(p_assembly, GC_trial, state);
             }
             catch (const std::exception &error)
             {
-                if (!dynamic_cast<const c10::Error *>(&error) &&
-                    !dynamic_cast<const std::runtime_error *>(&error) &&
+                if (!dynamic_cast<const c10::Error *>(&error) && !dynamic_cast<const std::runtime_error *>(&error) &&
                     !dynamic_cast<const std::invalid_argument *>(&error))
                 {
                     throw;
                 }
                 log_message(LogLevel::warning,
-                            c10::str(p_label, "load increment ", trial_factor, " failed: ", error.what()));
+                            message(p_label, "load increment ", trial_factor, " failed: ", error.what()));
             }
+            total_iterations += state.m_iter_now;
             if (!failure)
             {
-                GC_accepted = GC_trial.detach().clone();
+                // Newton replaces the trial vector out of place, so acceptance can transfer its storage.
+                GC_accepted = std::move(GC_trial);
                 accepted_factor = trial_factor;
-                increment = std::min(this->m_options.m_maximum_increment,
-                                     trial_increment * this->m_options.m_growth_factor);
+                increment =
+                    std::min(this->m_options.m_maximum_increment, trial_increment * this->m_options.m_growth_factor);
                 continue;
             }
 
-            // Discard the failed trial and restore the last accepted load before deciding to retry.
-            p_runtime.apply(parent, step, accepted_factor);
             ++cutback_count;
             if (cutback_count >= this->m_options.m_maximum_cutbacks ||
                 trial_increment <= this->m_options.m_minimum_increment * (1. + 1e-12))
             {
-                log_message(LogLevel::warning,
-                            c10::str(p_label, "Static solve stopped at load factor ", accepted_factor, " after ",
-                                     cutback_count, " cutbacks"));
+                // Only a stopped step needs the previous load for the final residual.
+                p_assembly.apply(parent, step, accepted_factor);
+                log_message(LogLevel::warning, message(p_label, "Static solve stopped at load factor ", accepted_factor,
+                                                       " after ", cutback_count, " cutbacks"));
                 break;
             }
-            increment = std::max(this->m_options.m_minimum_increment,
-                                 trial_increment * this->m_options.m_cutback_factor);
+            increment =
+                std::max(this->m_options.m_minimum_increment, trial_increment * this->m_options.m_cutback_factor);
         }
 
-        p_runtime.apply(parent, step, accepted_factor);
         result.m_factor = accepted_factor;
         result.m_converged = accepted_factor >= 1. - 1e-14;
-        log_message(LogLevel::info, c10::str(p_label, "total_iter:", state.m_iter_now, ", total_time:", std::fixed,
-                                             std::setprecision(2), seconds() - t00));
+        log_message(LogLevel::info, message(p_label, "total_iter:", total_iterations, ", total_time:", std::fixed,
+                                            std::setprecision(2), seconds() - t00));
         double error = 0.;
         if (GC_accepted.numel())
         {
-            error = p_runtime.assemble_gc_system(GC_accepted).m_force.abs().max().item<double>();
+            error = p_assembly.assemble_gc_force(GC_accepted).abs().max().item<double>();
         }
-        log_message(LogLevel::info, c10::str(p_label, "max_error:", std::scientific, std::setprecision(4), error));
+        log_message(LogLevel::info, message(p_label, "max_error:", std::scientific, std::setprecision(4), error));
         result.m_backend = state.m_backend;
         result.m_gc = GC_accepted.cpu();
-        result.m_execution_device = p_runtime.get_device();
+        result.m_execution_device = p_assembly.get_device();
         return result;
     }
 
-    std::tuple<double, torch::Tensor, torch::Tensor>
-    StaticImplicitSolver::_line_search(const AssemblyRuntime &p_runtime, const torch::Tensor &p_GC0,
-                                       torch::Tensor p_dGC, const torch::Tensor &p_R,
-                                       const torch::Tensor &p_energy0, const std::string &p_label) const
+    std::tuple<double, torch::Tensor, torch::Tensor> StaticImplicitSolver::_line_search(
+        const Assembly &p_assembly, const torch::Tensor &p_GC0, torch::Tensor p_dGC, const torch::Tensor &p_R,
+        const torch::Tensor &p_energy0, const std::string &p_label) const
     {
         // Line search. Reverse an uphill Newton direction before backtracking.
         double alpha = 1.;
@@ -558,38 +536,26 @@ namespace torchfea
             deltaE = -deltaE;
             log_message(LogLevel::warning, p_label + "Newton direction is not a descent direction");
         }
-        if (torch::isnan(p_dGC).sum().item<int64_t>() > 0 || torch::isinf(p_dGC).sum().item<int64_t>() > 0)
+        if (!torch::isfinite(p_dGC).all().item<bool>())
         {
             throw std::invalid_argument("dGC has nan or inf");
         }
-        torch::Tensor GCnew;
-        torch::Tensor energy_new;
-        while (true)
+        while (alpha >= 1e-12)
         {
-            GCnew = p_GC0 + alpha * p_dGC;
-            energy_new = p_runtime.total_potential_energy(GCnew);
-            if (energy_new.isnan().item<bool>() || energy_new.isinf().item<bool>() ||
-                (energy_new > p_energy0 + c1 * deltaE * alpha).item<bool>() ||
+            const auto GCnew = p_GC0 + alpha * p_dGC;
+            const auto energy_new = p_assembly.total_potential_energy(GCnew);
+            if (!energy_new.isfinite().item<bool>() || (energy_new > p_energy0 + c1 * deltaE * alpha).item<bool>() ||
                 (alpha * p_dGC).abs().max().item<double>() > this->m_options.m_maximum_step_length)
             {
-                alpha = .5 * alpha;
-                if (alpha < 1e-12)
-                {
-                    alpha = 0.;
-                    GCnew = p_GC0.clone();
-                    energy_new = p_energy0;
-                    break;
-                }
+                alpha *= .5;
+                continue;
             }
-            else
-            {
-                break;
-            }
+            return {alpha, GCnew.detach(), energy_new.detach()};
         }
-        return {alpha, GCnew.detach(), energy_new.detach()};
+        return {0., p_GC0, p_energy0};
     }
 
-    bool StaticImplicitSolver::_solve_iteration(const AssemblyRuntime &p_runtime, torch::Tensor &p_GC,
+    bool StaticImplicitSolver::_solve_iteration(const Assembly &p_assembly, torch::Tensor &p_GC,
                                                 IterationState &p_state) const
     {
         // Initialize the iteration count, time and energy for this load trial.
@@ -600,8 +566,8 @@ namespace torchfea
             return true;
         }
         const auto tol_error = this->m_options.m_tolerance;
-        auto energy = p_runtime.total_potential_energy(p_GC);
-        auto dGC = torch::zeros_like(p_GC);
+        auto energy = p_assembly.total_potential_energy(p_GC);
+        torch::Tensor dGC;
 
         // The cutback score and the consecutive small-step count for CG are independent.
         int64_t low_alpha = 0;
@@ -618,7 +584,7 @@ namespace torchfea
 
             // Calculate the force vector and tangential stiffness matrix.
             const auto t1 = seconds();
-            const auto [R, K_indices, K_values] = p_runtime.assemble_gc_system(p_GC);
+            const auto [R, K_indices, K_values] = p_assembly.assemble_gc_system(p_GC);
             ++p_state.m_iter_now;
 
             // Evaluate the Newton direction.
@@ -628,7 +594,7 @@ namespace torchfea
             // Line search.
             const auto t3 = seconds();
             torch::Tensor GCnew, energynew;
-            std::tie(alpha, GCnew, energynew) = this->_line_search(p_runtime, p_GC, dGC, R, energy, p_state.m_label);
+            std::tie(alpha, GCnew, energynew) = this->_line_search(p_assembly, p_GC, dGC, R, energy, p_state.m_label);
             const auto error = R.abs().max().item<double>();
             if (alpha == 0.)
             {
@@ -649,13 +615,13 @@ namespace torchfea
                 return false;
             }
 
-            // Update the generalized coordinates and energy.
+            // The accepted trial already supplies the energy for the next iteration.
             p_GC = GCnew;
-            energynew = p_runtime.total_potential_energy(p_GC);
             const auto t4 = seconds();
-            log_iteration(p_state.m_label, {p_state.m_iter_now, alpha, t4 - t00, energynew.item<double>(),
-                                            energynew.item<double>() - energy.item<double>(), error,
-                                            t2 - t1, t3 - t2, t4 - t3, t4 - t1, p_state.m_backend});
+            const auto accepted_energy = energynew.item<double>();
+            log_iteration(p_state.m_label, {p_state.m_iter_now, alpha, t4 - t00, accepted_energy,
+                                            accepted_energy - energy.item<double>(), error, t2 - t1, t3 - t2, t4 - t3,
+                                            t4 - t1, p_state.m_backend});
             energy = energynew;
             if (dGC.abs().max().item<double>() < tol_error && error < tol_error)
             {
@@ -665,17 +631,18 @@ namespace torchfea
         return true;
     }
 
-    torch::Tensor
-    StaticImplicitSolver::_solve_linear_equation(IterationState &p_state, const torch::Tensor &p_K_indices,
-                                                 const torch::Tensor &p_K_values, const torch::Tensor &p_R,
-                                                 const double p_alpha0, const torch::Tensor &p_dGC0) const
+    torch::Tensor StaticImplicitSolver::_solve_linear_equation(IterationState &p_state,
+                                                               const torch::Tensor &p_K_indices,
+                                                               const torch::Tensor &p_K_values,
+                                                               const torch::Tensor &p_R, const double p_alpha0,
+                                                               const torch::Tensor &p_dGC0) const
     {
         const auto matrix_size = p_K_indices.numel() ? p_K_indices.max().item<int64_t>() + 1 : 0;
         if (matrix_size != p_R.numel())
         {
-            throw std::invalid_argument(c10::str(
-                "Reduced stiffness matrix and residual have different dimensions: matrix=", matrix_size,
-                ", residual=", p_R.numel(), ". Check active constraints and boundary conditions."));
+            throw std::invalid_argument(
+                message("Reduced stiffness matrix and residual have different dimensions: matrix=", matrix_size,
+                        ", residual=", p_R.numel(), ". Check active constraints and boundary conditions."));
         }
 
         // Precondition the linear equation and scale the previous Newton direction for CG.
@@ -688,7 +655,6 @@ namespace torchfea
         auto K_values_preconditioned = p_K_values / diag.index({p_K_indices[0]});
         K_values_preconditioned = K_values_preconditioned / diag.index({p_K_indices[1]});
         const auto R_preconditioned = p_R / diag;
-        const auto x0 = p_dGC0 * diag;
 
         // Count consecutive small multipliers. The first Newton solve starts with alpha0 = 0.
         if (p_alpha0 < 1e-1)
@@ -700,25 +666,23 @@ namespace torchfea
             p_state.m_low_alpha_count = 0;
         }
 
-        // Use a direct solve after five small steps, near equilibrium, or on the CPU.
+        // CPU uses a direct solver. Other devices also switch to it near equilibrium or after small steps.
+        const bool direct = K_values_preconditioned.is_cpu() || p_state.m_low_alpha_count > 5 ||
+                            R_preconditioned.abs().max().item<double>() < 1e-2;
+        auto solver = SparseSolver::from_coo(p_K_indices, K_values_preconditioned, p_R.numel(), direct ? "auto" : "cg");
         torch::Tensor dx;
-        if (p_state.m_low_alpha_count > 5 || R_preconditioned.abs().max().item<double>() < 1e-2 ||
-            K_values_preconditioned.device().is_cpu())
+        if (direct)
         {
-            auto solver = SparseSolver::from_coo(p_K_indices, K_values_preconditioned, p_R.numel());
             dx = solver.solve(R_preconditioned);
-            p_state.m_backend = solver.get_backend();
             p_state.m_low_alpha_count = 0;
         }
         else
         {
-            const auto [tol, max_iter] =
-                p_state.m_low_alpha_count > 0 ? std::pair{1e-5, 3000} : std::pair{1e-3, 1200};
-            auto solver = SparseSolver::from_coo(p_K_indices, K_values_preconditioned, p_R.numel(), "cg");
+            const auto [tol, max_iter] = p_state.m_low_alpha_count > 0 ? std::pair{1e-5, 3000} : std::pair{1e-3, 1200};
+            const auto x0 = p_dGC0.defined() ? p_dGC0 * diag : torch::Tensor{};
             dx = solver.solve(R_preconditioned, x0, tol, max_iter);
-            p_state.m_backend = solver.get_backend();
         }
-        const auto result = dx.to(p_R.scalar_type()) / diag;
-        return result;
+        p_state.m_backend = solver.get_backend();
+        return dx.to(p_R.scalar_type()) / diag;
     }
-}  // namespace torchfea
+} // namespace torchfea

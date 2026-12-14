@@ -69,9 +69,8 @@ namespace torchfea::cli
                 const bool reserved = base == "con" || base == "nul" || base == "prn" || base == "aux" ||
                                       (base.size() == 4 && (base.starts_with("com") || base.starts_with("lpt")) &&
                                        base[3] >= '0' && base[3] <= '9');
-                if (!reserved && !name.empty() && name.size() <= 120 && name.front() != '.' &&
-                    name.back() != '.' && name.find_first_not_of(allowed) == std::string::npos &&
-                    used.insert(key).second)
+                if (!reserved && !name.empty() && name.size() <= 120 && name.front() != '.' && name.back() != '.' &&
+                    name.find_first_not_of(allowed) == std::string::npos && used.insert(key).second)
                 {
                     stems.push_back(name);
                 }
@@ -96,8 +95,7 @@ namespace torchfea::cli
             std::cout << "TorchFEA " TORCHFEA_VERSION "\nParts: " << model.get_parts().size()
                       << "\nInstances: " << model.get_instances().size()
                       << "\nReference points: " << model.get_reference_points().size()
-                      << "\nLoads: " << model.get_loads().size()
-                      << "\nConstraints: " << model.get_constraints().size()
+                      << "\nLoads: " << model.get_loads().size() << "\nConstraints: " << model.get_constraints().size()
                       << "\nBoundaries: " << model.get_boundaries().size() << "\n\nStored mesh\n";
             for (const auto &[name, part] : model.get_parts())
             {
@@ -137,23 +135,17 @@ namespace torchfea::cli
         void check_model(FEAController &p_controller)
         {
             const auto &solver = p_controller.get_solver();
-            const auto &assembly = p_controller.initialize();
-            std::set<std::string> checked;
-            for (const auto device : solver.get_options().m_worker_devices)
+            auto &assembly = p_controller.initialize();
+            // Validate geometry and work conditions on CPU.
+            const torch::NoGradGuard numeric_phase;
+            assembly.prepare();
+            for (const auto &name : solver.get_step_names())
             {
-                AssemblyRuntime runtime(assembly.get_runtime(device));
-                if (!checked.insert(runtime.get_device().str()).second)
-                {
-                    continue;
-                }
-                for (const auto &name : solver.get_step_names())
-                {
-                    const auto parent = solver.get_parent(name);
-                    runtime.apply(parent ? &solver.get_step(*parent) : nullptr, solver.get_step(name), 1.);
-                }
-                std::cout << "Checked " << runtime.get_device() << "  RGC=" << runtime.get_num_rgc_dofs()
-                          << "  GC=" << runtime.get_num_gc_dofs() << '\n';
+                const auto parent = solver.get_parent(name);
+                assembly.apply(parent ? &solver.get_step(*parent) : nullptr, solver.get_step(name), 1.);
             }
+            std::cout << "Checked cpu  RGC=" << assembly.get_num_rgc_dofs() << "  GC=" << assembly.get_num_gc_dofs()
+                      << '\n';
         }
 
         void prepare_output(const Arguments &p_args, const std::vector<std::string> &p_stems)
@@ -173,13 +165,10 @@ namespace torchfea::cli
             {
                 if (fs::symlink_status(p_path).type() != fs::file_type::not_found)
                 {
-                    throw std::runtime_error("Output exists: " + utf8(p_path) +
-                                             ". Choose another --output directory.");
+                    throw std::runtime_error("Output exists: " + utf8(p_path) + ". Choose another --output directory.");
                 }
             };
-            const auto level = p_args.m_quiet     ? LogLevel::error
-                               : p_args.m_verbose ? LogLevel::debug
-                                                  : LogLevel::info;
+            const auto level = p_args.m_quiet ? LogLevel::error : p_args.m_verbose ? LogLevel::debug : LogLevel::info;
             enable_logging(level, p_args.m_log, LogLevel::debug);
             check(p_args.m_output / "summary.json");
             for (const auto &stem : p_stems)
@@ -192,13 +181,13 @@ namespace torchfea::cli
             }
         }
 
-        int save_results(const Arguments &p_args, const FEAController &p_controller,
+        int save_results(const Arguments &p_args, FEAController &p_controller,
                          const std::vector<StaticResult> &p_results, const std::vector<std::string> &p_stems,
                          const double p_seconds)
         {
             const auto &solver = p_controller.get_solver();
-            const bool complete = std::all_of(p_results.begin(), p_results.end(),
-                                              [](const auto &p_step) { return p_step.m_converged; });
+            const bool complete =
+                std::all_of(p_results.begin(), p_results.end(), [](const auto &p_step) { return p_step.m_converged; });
             std::ostringstream report;
             report << std::boolalpha << std::setprecision(17)
                    << "{\n  \"version\": \"" TORCHFEA_VERSION "\",\n  \"model\": " << json(utf8(p_args.m_input))
@@ -228,12 +217,14 @@ namespace torchfea::cli
             // Save every native result before optional postprocessing.
             if (p_args.m_vtu)
             {
+                // Prepare the CPU assembly once for all accepted steps.
+                const torch::NoGradGuard numeric_phase;
+                p_controller.get_assembly().prepare();
                 for (size_t i = 0; i < p_results.size(); ++i)
                 {
                     if (p_results[i].m_gc.defined())
                     {
-                        write_vtu(p_args.m_output / (p_stems[i] + ".vtu"), p_controller.get_assembly(),
-                                  p_results[i]);
+                        write_vtu(p_args.m_output / (p_stems[i] + ".vtu"), p_controller.get_assembly(), p_results[i]);
                     }
                 }
             }

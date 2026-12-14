@@ -2,6 +2,7 @@
 
 #include "assembly/assembly.h"
 #include "part/elements/dimension3/c3d4.h"
+#include "controller.h"
 
 namespace torchfea::test
 {
@@ -14,7 +15,7 @@ namespace torchfea::test
         AssemblyDefinition definition;
         definition.add_part(PartDefinition(std::move(p_part)), "part");
         const auto assembly = definition.create_component();
-        assembly->bind_parents();
+        assembly->initialize();
         return assembly;
     }
 
@@ -37,7 +38,7 @@ namespace torchfea::test
     inline PartDefinition material_mesh(std::shared_ptr<const MaterialDefinition> p_material)
     {
         const auto nodes = torch::cat({torch::zeros({1, 3}, torch::kDouble), torch::eye(3, torch::kDouble)});
-        return solid_mesh(nodes, std::make_shared<C3D4Definition>(
-            std::vector<std::vector<int64_t>>{{0, 1, 2, 3}}, std::move(p_material)));
+        return solid_mesh(nodes, std::make_shared<C3D4Definition>(std::vector<std::vector<int64_t>>{{0, 1, 2, 3}},
+                                                                  std::move(p_material)));
     }
-}  // namespace torchfea::test
+} // namespace torchfea::test

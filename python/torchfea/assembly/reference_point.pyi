@@ -3,12 +3,10 @@ from typing import ClassVar
 import torch
 
 from ..component import (
-    Component,
     ComponentDefinition,
     ComponentParameters,
-    ComponentRuntime,
-    Device,
     TensorLike,
+    _AssemblyComponent,
 )
 
 class ReferencePointParameters(ComponentParameters):
@@ -19,13 +17,9 @@ class ReferencePointDefinition(ComponentDefinition):
     parameters: ReferencePointParameters
     def __init__(self, parameters: ReferencePointParameters) -> None: ...
 
-class ReferencePointRuntime(ComponentRuntime):
-    def get_node(self) -> torch.Tensor: ...
-
-class ReferencePoint(Component[ReferencePointParameters]):
+class ReferencePoint(_AssemblyComponent[ReferencePointParameters]):
     Definition: ClassVar[type[ReferencePointDefinition]]
     Parameters: ClassVar[type[ReferencePointParameters]]
-    Runtime: ClassVar[type[ReferencePointRuntime]]
     @property
     def definition(self) -> ReferencePointDefinition: ...
     def get_definition(self) -> ReferencePointDefinition: ...
@@ -35,4 +29,5 @@ class ReferencePoint(Component[ReferencePointParameters]):
     @parameters.setter
     def parameters(self, value: ReferencePointParameters) -> None: ...
     def set_parameters(self, parameters: ReferencePointParameters) -> None: ...
-    def get_runtime(self, device: Device = "cpu") -> ReferencePointRuntime: ...
+    def get_node(self) -> torch.Tensor: ...
+    def get_translation_indices(self) -> torch.Tensor: ...

@@ -4,7 +4,6 @@
 
 namespace torchfea
 {
-
     void ReferencePointDefinition::serialize(archive::Writer &p_out) const
     {
         p_out.tensor(this->m_parameters.m_node);
@@ -25,40 +24,45 @@ namespace torchfea
         return std::shared_ptr<ReferencePoint>(new ReferencePoint(std::move(definition)));
     }
 
-    void ReferencePointRuntime::initialize()
+    void ReferencePoint::prepare()
     {
-        const auto node = std::move(this->m_parameters.m_node);
+        const auto &node = this->m_parameters->m_node;
         TORCH_CHECK(node.defined() && node.is_floating_point() && node.sizes() == at::IntArrayRef{3},
                     "Reference point requires a floating position [3].");
-        this->m_node = node.to(this->m_device, torch::kDouble);
+        this->m_node = node.to(torch::kDouble).clone();
     }
 
-    torch::Tensor ReferencePointRuntime::get_node() const
+    torch::Tensor ReferencePoint::get_node() const
     {
         const at::AutoGradMode guard(true);
-        TORCH_CHECK(this->m_node.defined(), "The reference point has no prepared position.");
-        return this->m_node.clone();
+        return this->m_node.defined() ? this->m_node.clone() : this->m_parameters->m_node.to(torch::kDouble).clone();
+    }
+
+    torch::Tensor ReferencePoint::get_translation_indices() const
+    {
+        const auto start = this->get_rgc_slice().first;
+        return torch::arange(start, start + 3, torch::TensorOptions().device(this->m_device).dtype(torch::kLong));
     }
 
     void ReferencePoint::set_parameters(const ComponentParameters &p_parameters)
     {
         const auto *parameters = dynamic_cast<const Parameters *>(&p_parameters);
         TORCH_CHECK(parameters, "Expected ReferencePointParameters.");
-        this->m_parameters = parameters->clone();
+        this->m_parameters = std::make_shared<Parameters>(parameters->clone());
     }
 
-    ReferencePointRuntime &ReferencePoint::get_runtime(const torch::Device p_device)
+    std::shared_ptr<ReferencePoint> ReferencePoint::shallow_copy(torch::Device p_device) const
     {
-        return *this->m_runtimes.at(resolve_device(p_device));
-    }
+        auto copy = std::shared_ptr<ReferencePoint>(new ReferencePoint());
+        copy->m_device = p_device;
+        copy->m_rgc_slice = this->m_rgc_slice;
+        copy->m_definition = this->m_definition;
+        copy->m_parameters = this->m_parameters;
+        if (this->m_node.defined())
+        {
+            copy->m_node = this->m_node.to(p_device);
+        }
 
-    const ReferencePointRuntime &ReferencePoint::get_runtime(const torch::Device p_device) const
-    {
-        return *this->m_runtimes.at(resolve_device(p_device));
+        return copy;
     }
-
-    std::shared_ptr<const ReferencePointRuntime> ReferencePoint::get_shared_runtime(const torch::Device p_device) const
-    {
-        return this->m_runtimes.at(resolve_device(p_device));
-    }
-}  // namespace torchfea
+} // namespace torchfea

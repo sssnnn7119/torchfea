@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 import torch
 
 from ..._ffi import Apply, Error, Handle, Objective, call, tensor_handle, tensor_value
-from ...assembly import Assembly, AssemblyRuntime
+from ...assembly import Assembly
 
 if TYPE_CHECKING:
     from ...controller import FEAController
@@ -15,9 +15,9 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class StaticSensitivityState:
-    """One equilibrium, valid only during the objective callback."""
+    """One CPU equilibrium, valid only during the objective callback."""
 
-    runtime: AssemblyRuntime
+    assembly: Assembly
     gc: torch.Tensor
     jacobian: dict[str, torch.Tensor]
 
@@ -34,7 +34,14 @@ def _selection(values):
 
 
 class StaticSensitivityAnalyzer:
-    """Adjoint analysis on the controller's latest converged steps."""
+    """Adjoint analysis on the controller's latest converged steps.
+
+    In apply_design, set parameters on the supplied CPU assembly copy using
+    the values from the solve. The objective receives read-only assembly views.
+    Each view expires when its callback returns. Writes to the copy leave the
+    controller's parameters, caches and applied work condition unchanged even
+    if a callback or assembly preparation fails.
+    """
 
     def __init__(self, controller: FEAController):
         self._controller = controller
@@ -53,12 +60,20 @@ class StaticSensitivityAnalyzer:
                 "FEAController_get_sensitivity_analyzer",
                 model._handle.owner,
             )
+            blocks = call(
+                "StaticSensitivityAnalyzer_get_jacobians",
+                handle,
+                steps,
+                len(steps),
+                loads,
+                len(loads),
+            )
             return {
-                s: {
-                    k: call("StaticSensitivityAnalyzer_get_jacobian", handle, s, k)
-                    for k in loads
+                step: {
+                    load: call("Jacobian_get_block", blocks, step, load)
+                    for load in loads
                 }
-                for s in steps
+                for step in steps
             }
 
     def get_sensitivity(
@@ -97,8 +112,8 @@ class StaticSensitivityAnalyzer:
             try:
                 with torch.enable_grad():
                     apply_design(
-                        Assembly._view(scope, model.definition),
-                        tensor_value(leaf, borrowed=True),
+                        Assembly._view(scope, model.definition, shared_definition=True),
+                        tensor_value(leaf),
                     )
                 return 0
             except BaseException as error:  # noqa: BLE001 - re-raised after the C callback
@@ -118,10 +133,13 @@ class StaticSensitivityAnalyzer:
                             "static_sensitivity_state", pointers[i], borrowed=True
                         )
                         scopes.append(state)
-                        runtime = call("StaticSensitivityState_get_runtime", state)
+                        assembly = call("StaticSensitivityState_get_assembly", state)
                         states[steps[i]] = StaticSensitivityState(
-                            AssemblyRuntime._view(
-                                runtime, model.definition, readonly=True
+                            Assembly._view(
+                                assembly,
+                                model.definition,
+                                readonly=True,
+                                shared_definition=True,
                             ),
                             call("StaticSensitivityState_get_gc", state),
                             {

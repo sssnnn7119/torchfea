@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 import torch
 
-from .base import BaseLoad, BaseLoadRuntime, LoadDefinition, LoadParameters
+from .base import BaseLoad, LoadDefinition, LoadParameters
 
 
 @dataclass
@@ -21,9 +21,5 @@ class ContactBaseDefinition(LoadDefinition):
     pass
 
 
-class ContactBaseRuntime(BaseLoadRuntime):
-    pass
-
-
 class ContactBase(BaseLoad):
-    pass
+    __slots__ = ()

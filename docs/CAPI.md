@@ -19,7 +19,7 @@ cmake --install build/native --config Release --prefix /path/to/sdk
 build/native/pressure_test_c example/models/pressure_c3d4.inp build/c3d4-c cpu
 ```
 
-示例将压力设为 0.06，求解容差设为 1e-8，输出模型、单步结果、日志、节点位移和参考点绕 Y 轴转角对原始节点坐标的梯度。输出文件名与 C++ 版一致，对照运行时请使用不同目录。
+示例的求解容差为 1e-8，输出模型、单步结果、日志、节点位移和参考点绕 Y 轴转角对原始节点坐标的梯度。C 和 C++ 示例使用相同的文件名，做对照时请分别指定输出目录。
 
 外部项目的 `CMakeLists.txt` 仅需声明 C 编译器及已安装的库。
 
@@ -41,10 +41,10 @@ Windows 需将 TorchFEA 与 LibTorch 的 DLL 目录加入 `PATH`。macOS 需让�
 
 ## 命名与调用
 
-| 用途 | 格式 | 示例 |
-| --- | --- | --- |
-| 创建 | `torchfea_create_类名` | `torchfea_create_WorkCondition` |
-| 销毁 | `torchfea_destroy_类名` | `torchfea_destroy_WorkCondition` |
+| 用途 | 格式                            | 示例                                    |
+| ---- | ------------------------------- | --------------------------------------- |
+| 创建 | `torchfea_create_类名`          | `torchfea_create_WorkCondition`         |
+| 销毁 | `torchfea_destroy_类名`         | `torchfea_destroy_WorkCondition`        |
 | 方法 | `torchfea_function_类名_方法名` | `torchfea_function_FEAController_solve` |
 
 类名沿用内核拼写，保留 `FEAController` 等缩写。方法名使用小写下划线。静态方法同样使用 `function`，例如 `torchfea_function_FeaInp_from_inp`。C 结构体和句柄类型使用小写下划线。
@@ -54,6 +54,7 @@ Windows 需将 TorchFEA 与 LibTorch 的 DLL 目录加入 `PATH`。macOS 需让�
 ```c
 #include "torchfea.h"
 
+/* Solves a saved model and returns an owned result for the requested step. */
 torchfea_status solve_model(const char *p_path, const char *p_step,
                             torchfea_handle_static_result **p_out)
 {
@@ -79,7 +80,7 @@ torchfea_status solve_model(const char *p_path, const char *p_step,
 [直接建模测试](../tests/c/test_capi.c) 中的 `test_definition_tree` 从坐标数组建立完整模型，并与 INP 导入的结果进行对照。
 
 1. 通过 `torchfea_create_Tensor` 输入双精度坐标与材料参数。使用零起始节点连接表、索引总数和可选初始材料创建单元块。传入 `NULL` 可稍后通过 `torchfea_function_ElementDefinition_add_material` 添加材料。在将块交给 Part 前完成分配，`p_restricted` 非零时仅作用于指定的块内行号。
-2. 在 PartDefinition 上设置单元块和节点集。使用 `torchfea_create_SurfaceDefinition` 创建曲面，通过 `torchfea_function_SurfaceDefinition_add_group` 添加单元块名、块内行号列表和面号，再通过 `torchfea_function_PartDefinition_set_surface` 登记曲面。行号和面号从零开始，S1 对应 0。升阶会在 Runtime 中为线性单元生成中点。
+2. 在 PartDefinition 上设置单元块和节点集。使用 `torchfea_create_SurfaceDefinition` 创建曲面，通过 `torchfea_function_SurfaceDefinition_add_group` 添加单元块名、块内行号列表和面号，再通过 `torchfea_function_PartDefinition_set_surface` 登记曲面。行号和面号从零开始，S1 对应 0。通过 `torchfea_function_PartDefinition_set_order` 启用二次升阶后，Part 在初始化时为每条共享边分配一个中间节点编号。
 3. 创建 AssemblyDefinition，按名称设置 Part、Instance、ReferencePoint、Couple、两种边界和所需的载荷定义。设置 Part 时保存当前快照，后续修改源 PartDefinition 后需重新设置。其余只读子定义通过共享指针保留。
 4. 用 `torchfea_create_FEAController` 创建控制器，再添加工况。编辑已有模型时，先对控制器借出的定义调用 `AssemblyDefinition_clone`，可用 `AssemblyDefinition_get_part` 取得可编辑的 Part 副本。新控制器不继承旧控制器的工况树。
 
@@ -87,11 +88,19 @@ torchfea_status solve_model(const char *p_path, const char *p_step,
 
 `torchfea_create_WeightedMaterialDefinition` 接收已有材料定义及最终权重，返回普通材料定义句柄，可沿用 `torchfea_function_ElementDefinition_add_material` 的分区方式。原材料、外层材料和独立能量定义各自持有引用，调用方应分别释放所拥有的句柄。
 
-用 `torchfea_create_FSkewPenaltyDefinition` 创建惩罚定义，在单元块加入 Part 之前调用 `torchfea_function_Element3DDefinition_add_energy`。查询得到的能量定义用 `torchfea_destroy_ElementEnergyDefinition` 释放。本体和运行时的 `get_energy` 返回借用视图。局部位移形状为 `[E,A,3]`，单独计算能量项的切线返回 `[E,A,A,3,3]`，各轴依次为单元、行节点、列节点、行分量和列分量。示例见 [C99 测试](../modules/topology/tests/test_topology_capi.c)。
+用 `torchfea_create_FSkewPenaltyDefinition` 创建惩罚定义，在单元块加入 Part 之前调用 `torchfea_function_Element3DDefinition_add_energy`。查询得到的能量定义用 `torchfea_destroy_ElementEnergyDefinition` 释放。`torchfea_function_Element3D_get_energy` 返回借用的能量项视图。局部位移形状为 `[E,A,3]`，单独计算能量项的切线返回 `[E,A,A,3,3]`，各轴依次为单元、行节点、列节点、行分量和列分量。示例见 [C99 测试](../modules/topology/tests/test_topology_capi.c)。
 
 ## 面拓扑与三角网格
 
-以下省略 `torchfea_function_` 前缀。`Element3D_get_surface_count` 和 `Element3D_get_surface_nodes` 按零起始面号读取单元局部节点。可用 `Part_get_surface` 查询自动生成的 `part_extern` 或普通命名曲面。`Surface_get_definition` 返回分组定义。`Surface_get_triangle_mesh` 返回 CPU 上的零件节点索引，`SurfaceRuntime_get_triangle_mesh` 返回运行设备上的同一连接表。两者都是 int64 张量，形状为 `[三角形数, 3]`。升阶后用 `PartRuntime_get_nodes` 配套读取完整坐标。
+以下省略 `torchfea_function_` 前缀。初始化后，用 `Element3D_get_surface_count` 和 `Element3D_get_surface_nodes` 按零起始面号读取单元局部节点。用 `Part_get_surface` 查询自动生成的 `part_extern` 或普通命名曲面，`Surface_get_definition` 返回分组定义。
+
+`Surface_get_triangle_mesh` 返回形状为 `[三角形数, 3]` 的 int64 零件节点索引。对应的坐标由 `Part_get_reference_nodes` 提供，包含升阶生成的中间节点。`Part_get_nodes` 只返回原始节点坐标。需要装配坐标时，使用 `Instance_get_nodes` 读取放置后的全部节点。
+
+调用 `Assembly_prepare` 后，可用 `Surface_get_group_count` 遍历插值分组，再按组索引调用 `Surface_get_connectivity`、`Surface_get_points` 和 `Surface_get_normals` 读取连接关系、积分点和法向量。
+
+## 转换旧模型
+
+`torchfea_function_Compat_load_legacy_model` 直接把旧版 NPZ 模型读入新控制器。调用 `FEAController_save_model` 保存为 `.tfea`，用完释放控制器。可选模块的开关和示例见[兼容模块说明](../modules/compat/README.md)。
 
 ## 从 INP 导入单个零件
 
@@ -102,30 +111,60 @@ torchfea_status solve_model(const char *p_path, const char *p_step,
 1. 调用 `FeaInp_from_inp` 和 `FeaInp_to_controller` 导入支持的模型定义。工况和求解选项由调用者提供，详见 [INP 转换](INP.md)。下文方法名省略 `torchfea_function_`。
 2. 按需用 `StaticOptions_get_defaults` 初始化选项，填写 `m_worker_devices` 与 `m_worker_count`，再调用 `FEAController_set_solver`。默认使用单个 CPU 工作线程，CUDA 设备名可填写 `cuda:0`。替换求解器会清空原有步骤。
 3. 通过 `FEAController_get_definition` 和 `AssemblyDefinition_get_load_name` 查出载荷名。每个 WorkCondition 为所有载荷指定目标参数。通过 `StaticImplicitSolver_add_step` 注册工况，父工况传 NULL 时创建独立根工况。要接续之前的步骤，显式传入其名称。
-4. 调用 `FEAController_solve`。初值可用已保存结果的 GC，传 NULL 使用默认初值。也可以调用 `FEAController_solve_with_initial_gc` 或 `StaticImplicitSolver_solve_with_initial_gc`，传入对应的根工况名数组、借用的 float64 向量句柄数组及条目数。省略的根使用零初值，子工况沿用父工况收敛解。重复、未知或非根名称会返回错误。求解后用 `StaticImplicitSolver_get_result` 按名称取回结果。
-5. 在指定工况下求力或势能时，通过 `StaticResult_get_work_condition` 取回目标载荷，用 `AssemblyRuntime_apply` 显式施加对应的父工况、目标工况和已接受比例。根步骤的父工况为 NULL。再以结果的 GC 调用装配接口。GC 本身不包含载荷状态。
+4. 调用 `FEAController_solve(controller, gc0)`，使用控制器持有的 Assembly。初值可用已保存结果的 GC，传 NULL 时各根工况从零位移开始。也可以调用 `FEAController_solve_with_initial_gc`，传入对应的根工况名数组、借用的 float64 向量句柄数组及条目数。省略的根使用零初值，子工况沿用父工况收敛解。重复、未知或非根名称会返回错误。求解后用 `StaticImplicitSolver_get_result` 按名称取回结果。
+5. 求解结束后，工作线程使用的装配副本随求解退出而释放。通过 `FEAController_get_assembly` 取得控制器保留的 CPU 模型。用 `StaticResult_get_gc` 读取结果位移，传给 `Assembly_gc_to_rgc` 展开为完整位移。
 
-## 运行时与稀疏方程
+## 模型初始化与后处理
 
-`FEAController_solve` 每次从定义树重新构建本体。需要对已修改的工作参数直接求解时，先调用 `FEAController_build_assembly`，通过 Assembly 获取 Part、Instance、ReferencePoint 或材料并设置参数，随后调用 `StaticImplicitSolver_solve`。只需要装配时可直接调用 `Assembly_build_runtimes` 和 `AssemblyRuntime_apply`。查询未构建的 Runtime 会返回错误。
+`FEAController_initialize` 创建 CPU 模型并完成自由度编号。`FEAController_solve` 首次求解时自动初始化，后续求解沿用模型的工作参数。更新坐标时保持 Part 的原始节点数。更换网格拓扑时用新定义创建控制器。
 
-`AssemblyRuntime_get_free_rgc_indices` 返回 GC 各行对应的 RGC 索引。`Element3D_get_gaussian_points` 在构建运行时之前按当前参数查询零件局部高斯点。运行时通过 `Element3DRuntime_get_gaussian_points`、`get_shape_functions`、`get_shape_hessians`、`get_weights` 读取积分信息。`Element3DRuntime_get_deformation_gradient`、`get_first_piola_stress` 和 `get_strain_energy_density` 接收同设备上的零件局部节点位移。返回的张量句柄由调用方释放。
+### 按工况计算力和能量
 
-`AssemblyRuntime_assemble_gc_system` 和 `AssemblyRuntime_assemble_rgc_system` 都接收 GC。前者返回独立坐标下的残量与切线，后者返回完整坐标下的力与切线。`System_get_indices` 返回形状为 `[2,nnz]` 的 int64 索引，`System_get_values` 返回 `[nnz]` 系数。二者可交给 `SparseSolver_from_coo`，随后可调用 `factorize` 和 `solve`。需要把索引复制到调用侧时使用 `Tensor_copy_indices_to_cpu`。
+1. 调用 `Assembly_prepare(assembly)`，根据当前参数准备几何、积分和装配数据。重新准备会清除该模型当前施加的工况。只切换载荷时可以复用这些数据。
+2. 用 `StaticResult_get_info` 确认 `m_has_gc` 非零，再用 `StaticResult_get_work_condition` 取回目标工况。子工况还需要通过 `StaticImplicitSolver_get_step` 按名称取回父工况的目标值，根工况的父工况传 `NULL`。
+3. 调用 `Assembly_apply(assembly, parent, target, info.m_factor)` 恢复已接受的载荷比例，再用结果的 GC 调用 `Assembly_assemble_gc_force` 或 `Assembly_total_potential_energy`。完整流程见 [C99 测试](../tests/c/test_capi.c)。
+
+`Assembly_is_prepared` 返回当前准备状态。`BaseLoad_has_parameters` 用于确认载荷已绑定工况。`StaticImplicitSolver_get_linear_solver_backend` 返回按注册顺序最后一个有解向量的工况所用的线性求解器，尚无结果时返回 `not_run`。
+
+`Instance` 和 `BaseLoad` 的 `get_potential_energy`、`get_force`、`get_force_and_tangent` 接收完整 RGC。调用 `Instance_get_local_displacement` 可得到 `Element3D` 同名接口需要的零件局部位移。力的两个输出为展平索引和对应的分量值，切线的两个输出为 COO 索引和系数。每个输出槽使用独立变量，用完分别销毁 Tensor 句柄。
+
+### 查询编号与材料
+
+通过 `Assembly_get_num_gc_dofs`、`Assembly_get_num_rgc_dofs`、`Assembly_get_initial_gc` 和 `Assembly_get_rgc_slice` 查询自由度数量、零初值及坐标区间。`Assembly_get_free_rgc_indices` 返回 GC 各行对应的 RGC 索引。这些查询在初始化后即可使用。
+
+八种内置本构材料通过一次 `<材料名>_get_parameters` 调用读取工作参数，各输出参数按对应的 `set_parameters` 输入顺序排列。例如 `torchfea_function_NeoHookean_get_parameters(law, &mu, &kappa)` 返回两个独立的 CPU Tensor 句柄。每个输出使用独立的指针变量，用完分别调用 `torchfea_destroy_Tensor`。按字段查询时，`NeoHookeanDefinition_get_mu` 返回定义中的初始值，`NeoHookean_get_mu` 返回最近一次准备的计算值。
+
+用 `Assembly_get_load_rgc_slice`、`Assembly_get_constraint_rgc_slice` 和 `Assembly_get_boundary_rgc_slice` 查询各类组件自身的区间。用 `Assembly_get_constraint_input_dofs`、`Assembly_get_constraint_output_dofs` 和 `Assembly_get_boundary_output_dofs` 查询驱动、从属和固定分量的 RGC 编号。
+
+`Element3D_get_local_rgc_indices` 返回 Part 局部编号。`Instance_get_element_rgc_indices` 和 `Instance_get_element_gc_indices` 按单元块名称返回装配编号。三个接口均返回独立的 CPU int64 Tensor，形状为 `[单元, 节点, 3]`。缺少直接 GC 编号的分量用 `-1` 表示。
+
+`Part_get_node_set` 和 `Part_get_surface_connectivity` 返回升阶后的局部编号。混合曲面以偏移量和展平节点编号表示，第 `i` 个面的节点区间为 `[offsets[i], offsets[i+1])`。`Instance_get_selected_nodes` 和 `Instance_get_node_rgc_indices` 按输入顺序返回实例坐标和对应的完整坐标索引。
+
+### 积分点与稀疏方程
+
+`Element3D_get_gaussian_points` 可在初始化后直接查询零件局部高斯点坐标。准备模型后，用 `Element3D_get_shape_functions`、`Element3D_get_shape_hessians` 和 `Element3D_get_weights` 读取积分数据。将形状为 `[节点数, 3]` 或展平的零件局部 float64 位移传给 `Element3D_get_deformation_gradient`、`Element3D_get_first_piola_stress` 和 `Element3D_get_strain_energy_density`，得到各积分点的变形梯度、第一类 Piola 应力和应变能密度。
+
+`Element3D_get_nodal_volumes` 返回局部节点编号和体积权重。已有变形梯度时可直接用 `Element3D_get_first_piola_stress_from_gradient` 求应力。单一材料的能量密度、应力和可选切线分别由 `MaterialsBase_strain_energy_density_C3` 和 `MaterialsBase_material_Constitutive_C3` 提供。
+
+`Assembly_assemble_gc_system` 和 `Assembly_assemble_rgc_system` 都接收 GC。前者返回独立坐标下的残量与切线，后者返回完整坐标下的力与切线。`System_get_indices` 返回形状为 `[2,nnz]` 的 int64 索引，`System_get_values` 返回 `[nnz]` 系数。二者可交给 `SparseSolver_from_coo`，随后调用 `SparseSolver_factorize` 和 `SparseSolver_solve`。需要把索引复制到调用侧时使用 `Tensor_copy_indices_to_cpu`。用完分别调用 `torchfea_destroy_System` 和 `torchfea_destroy_SparseSolver` 释放系统与求解器。
 
 ## 句柄生命周期
 
-- 头文件标注 Owned 的句柄由调用者销毁一次，销毁函数接受 NULL。11 种载荷参数共用 `torchfea_destroy_LoadParameters`。工况持有参数引用，求解器注册工况后可以释放调用侧的临时句柄。
-- 借用视图无需释放。Controller 销毁后，其所有视图失效。替换 Solver 后重新获取 Solver。调用 `build_assembly`、`initialize` 或 `solve` 后重新获取 Assembly、Part 和 Runtime。重新构建 Runtime 后旧 Runtime 失效。请串行操作同一 Controller。
-- 结果、返回的 Tensor 和从结果取出的工况有独立生命周期。结构体中的字符串和形状指针仅在其所属对象有效期间可读。空输出槽用于接收新句柄，调用前先释放槽里已有的对象。
+-   头文件标注 Owned 的句柄由调用者销毁一次，销毁函数接受 NULL。11 种载荷参数共用 `torchfea_destroy_LoadParameters`。通过 `WorkCondition_set_load_parameters` 按名称设置目标。施加工况后，`BaseLoad_get_parameter_values` 返回按 Jacobian 列顺序排列的当前值副本。工况持有参数引用，求解器注册工况后可以释放调用侧的临时句柄。
+-   借用视图无需释放。Controller 销毁后，其所有视图失效。替换 Solver 后重新获取 Solver。再次调用 `FEAController_initialize` 会重建 Assembly 并清空求解器中的结果，届时重新获取 Assembly 及其所有子组件视图。请串行操作同一 Controller。
+-   结果、返回的 Tensor 和从结果取出的工况有独立生命周期。结构体中的字符串和形状指针仅在其所属对象有效期间可读。空输出槽用于接收新句柄，调用前先释放槽里已有的对象。
 
 ## 计算图与灵敏度
 
-在已收敛且 Runtime 未重建的模型上从 Controller 取得 StaticSensitivityAnalyzer。可查询单步载荷 Jacobian，也可指定多个工况求普通灵敏度或 Jacobian 灵敏度。
+求解收敛后，用 `FEAController_get_sensitivity_analyzer` 取得分析器。分析器在临时 CPU 装配副本上恢复各结果的工况，沿用已有自由度编号。回调写入仅作用于副本，即使回调或装配准备失败，控制器中装配的参数、缓存和已施加的工况也保持原状。
 
-- `apply_design` 接收独立 Assembly 和开启梯度的设计变量。可通过 `Assembly_get_part` 与 `Part_set_parameters` 将坐标写入工作模型。Controller 每次求解都会根据定义重新创建 Assembly，临时参数不会写回模型定义。
-- `objective` 按请求顺序接收各工况的状态，可使用 GC、Runtime 和所选载荷 Jacobian。返回一个新建的标量 Tensor 句柄，内核接管该句柄。回调期间借用的输入不可释放或留待以后访问。回调失败应返回非零状态码。
-- `Tensor_select`、`Tensor_add`、`Tensor_mul`、`Tensor_square` 和 `Tensor_sum` 保留计算图。通过 CPU 数组复制数值后再创建 Tensor 会切断原图。
+批量查询时，调用 `StaticSensitivityAnalyzer_get_jacobians` 传入工况名与载荷名数组。用 `Jacobian_get_block` 按两个名称取出独立的矩阵。调用 `torchfea_destroy_Jacobian` 释放批量结果后，已取出的 Tensor 仍然有效。单个工况和载荷也可直接用 `StaticSensitivityAnalyzer_get_jacobian`。
+
+普通灵敏度和 Jacobian 灵敏度共用两个同步回调。借用的装配及子组件视图仅在各自的回调期间有效。
+
+-   `apply_design` 借用可写的 CPU 装配副本和可求导的设计张量。通过 `Assembly_get_part` 与 `Part_set_parameters` 将带计算图的节点坐标写入副本。各参数值应与求解时一致，以便复用平衡解。
+-   `objective` 按请求顺序接收各工况的状态。通过 `StaticSensitivityState_get_assembly` 借用只读装配，再沿 `Assembly_get_const_part`、`Part_get_const_element`、`Element3D_get_const_material` 逐层查询。用 `StaticSensitivityState_get_gc` 和 `StaticSensitivityState_get_jacobian` 取得位移与所选载荷 Jacobian 的 Tensor 句柄。回调返回一个由内核接管的新标量 Tensor 句柄，失败时返回非零状态码。
+-   `Tensor_select`、`Tensor_add`、`Tensor_mul`、`Tensor_square` 和 `Tensor_sum` 保留计算图。通过 CPU 数组复制数值后再创建 Tensor 会切断原图。
 
 ### 与 LibTorch 共享计算图
 

@@ -3,10 +3,11 @@
 import importlib
 import unittest
 
-import torchfea as fe
 from torchfea.elements.dimension3.c3d20 import C3D20Definition
 from torchfea.loads.pressure import PressureDefinition
 from torchfea.materials.linear_elastic import LinearElasticParameters
+
+import torchfea as fe
 from torchfea.solver.static import StaticResult
 
 
@@ -37,7 +38,8 @@ class NamespaceTest(unittest.TestCase):
                 model = getattr(leaf, name)
                 self.assertIs(getattr(group, name), model)
                 self.assertIs(getattr(fe, name), model)
-                for suffix in ("Definition", "Parameters", "Runtime"):
+                self.assertFalse(hasattr(model, "Runtime"))
+                for suffix in ("Definition", "Parameters"):
                     record = getattr(leaf, name + suffix)
                     self.assertIs(getattr(group, name + suffix), record)
                     self.assertIs(getattr(model, suffix), record)

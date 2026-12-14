@@ -43,11 +43,10 @@ namespace torchfea::compat
         /// @param[in] p_fortran Whether the first index varies fastest.
         /// @param[in] p_bytes Packed numeric data.
         /// @return Independent CPU tensor with the original logical indexing.
-        torch::Tensor array(const std::string &p_dtype, const std::vector<int64_t> &p_shape,
-                            const bool p_fortran, const std::string_view p_bytes)
+        torch::Tensor array(const std::string &p_dtype, const std::vector<int64_t> &p_shape, const bool p_fortran,
+                            const std::string_view p_bytes)
         {
-            const bool prefix =
-                !p_dtype.empty() && std::string_view("<>|=").find(p_dtype[0]) != std::string_view::npos;
+            const bool prefix = !p_dtype.empty() && std::string_view("<>|=").find(p_dtype[0]) != std::string_view::npos;
             const auto name = std::string_view(p_dtype).substr(prefix);
             for (const auto &[type, code] : dtypes)
             {
@@ -177,7 +176,8 @@ namespace torchfea::compat
                         this->push(static_cast<int64_t>(static_cast<int32_t>(this->number(4))));
                         break;
                     case 0x8a:
-                    case 0x8b: {
+                    case 0x8b:
+                    {
                         const auto width = this->number(op == 0x8a ? 1 : 4);
                         if (width > 8)
                         {
@@ -191,7 +191,8 @@ namespace torchfea::compat
                         this->push(std::bit_cast<int64_t>(bits));
                         break;
                     }
-                    case 'G': {
+                    case 'G':
+                    {
                         uint64_t bits = 0;
                         for (int i = 0; i < 8; ++i)
                         {
@@ -206,20 +207,23 @@ namespace torchfea::compat
                     case 'C':
                     case 0x8d:
                     case 0x8e:
-                    case 0x96: {
+                    case 0x96:
+                    {
                         const auto size = this->number((op == 0x8c || op == 'C')  ? 1
                                                        : (op == 'X' || op == 'B') ? 4
                                                                                   : 8);
                         this->push(std::string(this->read(size)));
                         break;
                     }
-                    case 'c': {
+                    case 'c':
+                    {
                         const auto module = this->line();
                         const auto name = this->line();
                         this->global(module, name);
                         break;
                     }
-                    case 0x93: {
+                    case 0x93:
+                    {
                         const auto name = this->pop_value().toStringRef();
                         const auto module = this->pop_value().toStringRef();
                         this->global(module, name);
@@ -249,7 +253,8 @@ namespace torchfea::compat
                         this->push(c10::impl::GenericDict(c10::AnyType::get(), c10::AnyType::get()));
                         break;
                     case 'a':
-                    case 'e': {
+                    case 'e':
+                    {
                         const auto values = op == 'a' ? this->take(1) : this->marked();
                         auto list = this->top().m_value.toList();
                         for (const auto &v : values)
@@ -259,7 +264,8 @@ namespace torchfea::compat
                         break;
                     }
                     case 's':
-                    case 'u': {
+                    case 'u':
+                    {
                         const auto values = op == 's' ? this->take(2) : this->marked();
                         if (values.size() % 2)
                         {
@@ -281,11 +287,11 @@ namespace torchfea::compat
                         this->m_memo[this->number(op == 'q' ? 1 : 4)] = this->top_ptr();
                         break;
                     case 'h':
-                    case 'j': {
+                    case 'j':
+                    {
                         const auto entry = this->m_memo.at(this->number(op == 'h' ? 1 : 4));
                         if ((entry->m_value.isList() || entry->m_value.isGenericDict()) &&
-                            std::find(this->m_stack.begin(), this->m_stack.end(), entry) !=
-                                this->m_stack.end())
+                            std::find(this->m_stack.begin(), this->m_stack.end(), entry) != this->m_stack.end())
                         {
                             throw std::invalid_argument("Cyclic model attributes cannot be restored.");
                         }
@@ -299,8 +305,7 @@ namespace torchfea::compat
                         }
                         return this->pop_value();
                     default:
-                        throw std::invalid_argument("Unsupported NumPy pickle opcode " + std::to_string(op) +
-                                                    ".");
+                        throw std::invalid_argument("Unsupported NumPy pickle opcode " + std::to_string(op) + ".");
                     }
                 }
                 throw std::invalid_argument("Incomplete NumPy object archive.");
@@ -316,13 +321,13 @@ namespace torchfea::compat
             };
             struct Item
             {
-                c10::IValue m_value; ///< Decoded data or a recognized NumPy identifier.
+                c10::IValue m_value;       ///< Decoded data or a recognized NumPy identifier.
                 Kind m_kind = Kind::value; ///< Pending NumPy construction state.
             };
-            const std::string_view m_bytes; ///< Borrowed pickle stream.
-            size_t m_pos = 0; ///< Offset of the next opcode or argument.
-            std::vector<std::shared_ptr<Item>> m_stack; ///< Pending values and constructors.
-            std::vector<size_t> m_marks; ///< Start indices for variable-length sequences.
+            const std::string_view m_bytes;                 ///< Borrowed pickle stream.
+            size_t m_pos = 0;                               ///< Offset of the next opcode or argument.
+            std::vector<std::shared_ptr<Item>> m_stack;     ///< Pending values and constructors.
+            std::vector<size_t> m_marks;                    ///< Start indices for variable-length sequences.
             std::map<size_t, std::shared_ptr<Item>> m_memo; ///< Pickle identity table.
 
             /// @param[in] p_size Number of bytes to consume.
@@ -383,10 +388,7 @@ namespace torchfea::compat
             }
 
             /// @return Mutable stack top for container construction.
-            Item &top() const
-            {
-                return *this->top_ptr();
-            }
+            Item &top() const { return *this->top_ptr(); }
 
             /// @return Removed top item with its constructor state.
             std::shared_ptr<Item> pop()
@@ -397,10 +399,7 @@ namespace torchfea::compat
             }
 
             /// @return Payload removed from the top of the stack.
-            c10::IValue pop_value()
-            {
-                return this->pop()->m_value;
-            }
+            c10::IValue pop_value() { return this->pop()->m_value; }
 
             /// @param[in] p_count Number of items to pop.
             /// @return Removed items in their original order.
@@ -436,13 +435,11 @@ namespace torchfea::compat
             void global(const std::string &p_module, const std::string &p_name)
             {
                 const bool numpy = p_module == "numpy";
-                const bool multiarray =
-                    p_module == "numpy.core.multiarray" || p_module == "numpy._core.multiarray";
+                const bool multiarray = p_module == "numpy.core.multiarray" || p_module == "numpy._core.multiarray";
                 if (!(numpy && (p_name == "ndarray" || p_name == "dtype")) &&
                     !(multiarray && (p_name == "_reconstruct" || p_name == "scalar")))
                 {
-                    throw std::invalid_argument("Unsupported object type in NumPy pickle: " + p_module + "." +
-                                                p_name);
+                    throw std::invalid_argument("Unsupported object type in NumPy pickle: " + p_module + "." + p_name);
                 }
                 this->push(p_name, Kind::global);
             }
@@ -556,7 +553,7 @@ namespace torchfea::compat
                         "Expected an object array in data.npy.");
             return PickleReader(p_bytes.substr(prefix + length)).decode();
         }
-    }  // namespace
+    } // namespace
 
     c10::IValue read_model_data(const std::filesystem::path &p_path)
     {
@@ -565,8 +562,7 @@ namespace torchfea::compat
             zip_open(reinterpret_cast<const char *>(path.c_str()), ZIP_RDONLY | ZIP_CHECKCONS, nullptr), zip_discard);
         TORCH_CHECK(file, "Cannot open legacy model: ", p_path);
         TORCH_CHECK(zip_name_locate(file.get(), "model_hash.npy", 0) >= 0, "Missing model_hash.npy in ", p_path);
-        std::unique_ptr<zip_file_t, decltype(&zip_fclose)> member(
-            zip_fopen(file.get(), "data.npy", 0), zip_fclose);
+        std::unique_ptr<zip_file_t, decltype(&zip_fclose)> member(zip_fopen(file.get(), "data.npy", 0), zip_fclose);
         TORCH_CHECK(member, "Missing data.npy in ", p_path);
         std::array<char, 65536> buffer;
         std::string bytes;
@@ -577,4 +573,4 @@ namespace torchfea::compat
         }
         return decode_npy(bytes);
     }
-}  // namespace torchfea::compat
+} // namespace torchfea::compat

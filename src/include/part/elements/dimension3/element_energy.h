@@ -5,7 +5,6 @@
 namespace torchfea
 {
     class Element3D;
-    class Element3DRuntime;
     class ElementEnergy;
 
     /// Continuous inputs of a material-independent element energy.
@@ -23,11 +22,23 @@ namespace torchfea
         virtual std::shared_ptr<ElementEnergy> create_component() const = 0;
     };
 
-    /// Device-local energy evaluated before the solid merges contributions at shared nodes.
-    class ElementEnergyRuntime : public Runtime
+    /// Optional child of a solid block. The parent prepares its integration data first.
+    class ElementEnergy : public Component, public std::enable_shared_from_this<ElementEnergy>
     {
     public:
-        using Model = ElementEnergy; ///< Model preparing this snapshot.
+        using Model = ElementEnergy;                ///< Model interface.
+        using Definition = ElementEnergyDefinition; ///< Persistent configuration.
+        using Parameters = ElementEnergyParameters; ///< Working inputs.
+
+        /// Creates a device-local component without copying immutable inputs.
+        /// @param[in] p_device Target device.
+        /// @return Concrete component for the selected device.
+        virtual std::shared_ptr<ElementEnergy> shallow_copy(torch::Device p_device) const = 0;
+
+        /// Sets the inputs used by the next preparation.
+        ///
+        /// @param[in] p_parameters Independent working inputs of the concrete type.
+        virtual void set_parameters(const ComponentParameters &p_parameters) = 0;
 
         /// @param[in] p_u Block-local displacements [element,node,3].
         /// @return Total integrated energy of this term over the block.
@@ -39,37 +50,14 @@ namespace torchfea
         virtual std::pair<torch::Tensor, torch::Tensor> get_force_and_tangent(const torch::Tensor &p_u,
                                                                               bool p_tangent = true) const = 0;
 
-        /// @return Owning solid geometry, valid while its device tree is alive.
-        std::weak_ptr<const Element3DRuntime> get_parent() const { return this->m_parent; }
-
-    private:
-        std::weak_ptr<const Element3DRuntime> m_parent; ///< Owning integration geometry.
-
         /// Prepares coefficients after the reference geometry is available.
-        void initialize() override = 0;
-
-        friend class Element3D;
-        friend class Element3DRuntime;
-    };
-
-    /// Optional child of a solid block. Only the parent starts runtime construction.
-    class ElementEnergy : public Component
-    {
-    public:
-        using Model = ElementEnergy;                ///< Model interface.
-        using Definition = ElementEnergyDefinition; ///< Persistent configuration.
-        using Parameters = ElementEnergyParameters; ///< Working inputs.
-        using Runtime = ElementEnergyRuntime;       ///< Prepared solid response.
+        void prepare() override = 0;
 
         /// @return Solid owning this response.
         std::weak_ptr<const Element3D> get_parent() const { return this->m_parent; }
 
     private:
         std::weak_ptr<const Element3D> m_parent; ///< Non-owning model link.
-
-        /// @param[in] p_device Device selected by the parent solid.
-        /// @return Uninitialized snapshot for this block.
-        virtual std::shared_ptr<ElementEnergyRuntime> create_runtime(torch::Device p_device) = 0;
 
         friend class Element3D;
     };

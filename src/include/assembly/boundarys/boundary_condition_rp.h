@@ -5,7 +5,6 @@
 #include <cstdint>
 #include <memory>
 #include <string>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -30,12 +29,13 @@ namespace torchfea
     };
 
     /// Prescribed translation or rotation components of a reference point.
-    struct BoundaryConditionRpDefinition final : BoundaryDefinition, std::enable_shared_from_this<BoundaryConditionRpDefinition>
+    struct BoundaryConditionRpDefinition final : BoundaryDefinition,
+                                                 std::enable_shared_from_this<BoundaryConditionRpDefinition>
     {
         using Model = BoundaryConditionRp; ///< Model created by this definition.
 
-        std::string m_rp_name; ///< Registered reference point.
-        std::vector<int64_t> m_components; ///< Selected local components.
+        std::string m_rp_name;                      ///< Registered reference point.
+        std::vector<int64_t> m_components;          ///< Selected local components.
         BoundaryConditionRpParameters m_parameters; ///< Initial component inputs.
 
         /// Selects reference-point components fixed at zero.
@@ -58,54 +58,32 @@ namespace torchfea
 
         /// Restores BoundaryConditionRpDefinition from its saved fields.
         /// @param[in,out] p_in Archive member positioned at this record.
-        /// @return Restored inputs without any runtime state.
+        /// @return Restored inputs without derived data.
         static std::shared_ptr<const BoundaryDefinition> deserialize(archive::Reader &p_in);
-    };
-
-    /// Resolved full-coordinate indices for BoundaryConditionRp.
-    class BoundaryConditionRpRuntime final : public BoundaryRuntime
-    {
-    public:
-        using Model = BoundaryConditionRp; ///< Model preparing this snapshot.
-
-    private:
-        std::shared_ptr<const BoundaryConditionRpDefinition> m_boundary_def; ///< Immutable targets for numbering.
-
-        /// Retains the prescribed target and components for numbering.
-        ///
-        /// @param[in] p_device Calculation device for the unnumbered snapshot.
-        /// @param[in] p_definition Immutable boundary selection.
-        BoundaryConditionRpRuntime(torch::Device p_device,
-                                   std::shared_ptr<const BoundaryConditionRpDefinition> p_definition)
-            : BoundaryRuntime(p_device), m_boundary_def(std::move(p_definition))
-        {
-            TORCH_CHECK(this->m_boundary_def, "Missing boundary definition.");
-        }
-
-        /// Expands the prescribed components into full-coordinate indices for the fixed mask.
-        void build_dofs() override;
-
-        friend class BoundaryConditionRp;
     };
 
     /// Reference-point boundary inputs preparing independent prescribed-coordinate calculations.
     class BoundaryConditionRp final : public BaseBoundary
     {
     public:
-        using Model = BoundaryConditionRp; ///< Concrete model.
+        using Model = BoundaryConditionRp;                ///< Concrete model.
         using Definition = BoundaryConditionRpDefinition; ///< Persistent inputs.
         using Parameters = BoundaryConditionRpParameters; ///< Working inputs.
-        using Runtime = BoundaryConditionRpRuntime; ///< Prepared snapshot.
+
+        /// Shares immutable model inputs and transfers prepared tensors to the selected device.
+        /// @param[in] p_device Target calculation device.
+        /// @return Local component with independent writable state.
+        std::shared_ptr<BaseBoundary> shallow_copy(torch::Device p_device) const override;
 
         /// Borrows the persistent definition of this reference point boundary without copying working parameters.
         ///
         /// @return Borrowed persistent inputs retained by the model.
-        const Definition &get_definition() const override { return *this->m_definiition; }
+        const Definition &get_definition() const override { return *this->m_definition; }
 
         /// Returns the empty parameter record used by this reference point boundary.
         ///
         /// @return A separate parameter record with no continuous fields.
-        Parameters get_parameters() const { return this->m_parameters.clone(); }
+        Parameters get_parameters() const { return {}; }
 
         /// Accepts the empty input record for this reference point boundary without changing its topology.
         ///
@@ -113,53 +91,20 @@ namespace torchfea
         /// @throws c10::Error If the record does not match this model's Parameters type.
         void set_parameters(const ComponentParameters &p_parameters) override;
 
-        /// Accesses the existing reference point boundary runtime for updates on the requested device.
-        ///
-        /// @param[in] p_device Prepared calculation device.
-        /// @return Mutable runtime borrowed until the device slot is cleared or replaced.
-        /// @throws std::out_of_range If this device has no prepared runtime.
-        Runtime &get_runtime(torch::Device p_device = torch::kCPU) override;
-
-        /// Reads the prepared reference point boundary for the requested device without rebuilding it.
-        ///
-        /// @param[in] p_device Prepared calculation device.
-        /// @return Read-only runtime borrowed until the device slot is cleared or replaced.
-        /// @throws std::out_of_range If this device has no prepared runtime.
-        const Runtime &get_runtime(torch::Device p_device = torch::kCPU) const override;
-
-        /// Keeps this device's reference point boundary runtime alive across later rebuilds.
-        ///
-        /// @param[in] p_device Prepared calculation device.
-        /// @return Shared snapshot retained across subsequent builds.
-        /// @throws std::out_of_range If this device has no prepared runtime.
-        std::shared_ptr<const Runtime> get_shared_runtime(torch::Device p_device = torch::kCPU) const;
-
-        /// Releases the prepared snapshots of this model.
-        void clear_runtimes() override { this->m_runtimes.clear(); }
-
     private:
-        std::shared_ptr<const BoundaryConditionRpDefinition> m_definiition; ///< Retained topology.
-        BoundaryConditionRpParameters m_parameters; ///< Independent working inputs.
-        std::unordered_map<torch::Device, std::shared_ptr<BoundaryConditionRpRuntime>> m_runtimes; ///< Snapshots by device.
+        std::shared_ptr<const BoundaryConditionRpDefinition> m_definition; ///< Retained topology.
 
-        /// Retains the reference point boundary definition and initializes its working inputs.
+        /// Retains the reference point boundary definition.
         ///
         /// @param[in] p_definition Immutable inputs retained by the factory.
         explicit BoundaryConditionRp(std::shared_ptr<const BoundaryConditionRpDefinition> p_definition)
-            : m_definiition(std::move(p_definition)),
-              m_parameters(this->m_definiition->m_parameters.detached()) {}
-
-        /// Registers the reference point boundary runtime before resolving its components.
-        ///
-        /// @param[in] p_device Calculation device for the unnumbered snapshot.
-        /// @return Snapshot shared with the assembly.
-        std::shared_ptr<BoundaryRuntime> create_runtime(torch::Device p_device) override
+            : m_definition(std::move(p_definition))
         {
-            const auto runtime = std::shared_ptr<Runtime>(new Runtime(p_device, this->m_definiition));
-            this->m_runtimes.insert_or_assign(runtime->get_device(), runtime);
-            return runtime;
         }
+
+        /// Expands the prescribed components into full-coordinate indices for the fixed mask.
+        void build_dofs() override;
 
         friend struct BoundaryConditionRpDefinition;
     };
-}  // namespace torchfea
+} // namespace torchfea

@@ -58,14 +58,17 @@ namespace torchfea::compat
                 {
                     const auto part = instance.text("part_name");
                     TORCH_CHECK(model.get_parts().contains(part), "Unknown part for ", name, ": ", part);
-                    model.add_instance(InstanceDefinition(part, InstanceParameters(
-                        instance.tensor("_translation", true), instance.tensor("_rotation", true))), name);
+                    model.add_instance(
+                        InstanceDefinition(part, InstanceParameters(instance.tensor("_translation", true),
+                                                                    instance.tensor("_rotation", true))),
+                        name);
                 }
             }
             for (const auto &[name, point] : p_source.items("_reference_points"))
             {
                 TORCH_CHECK(point.m_type == "ReferencePoint", "Unsupported reference point: ", point.m_type);
-                model.add_reference_point(ReferencePointDefinition(ReferencePointParameters(point.tensor("node"))), name);
+                model.add_reference_point(ReferencePointDefinition(ReferencePointParameters(point.tensor("node"))),
+                                          name);
             }
             for (const auto &[name, constraint] : p_source.items("_constraints"))
             {
@@ -73,7 +76,9 @@ namespace torchfea::compat
                 {
                     TORCH_CHECK(constraint.m_type == "Couple", "Unsupported constraint: ", constraint.m_type);
                     model.add_constraint(CoupleDefinition(constraint.text("instance_name"),
-                        constraint.text("set_nodes_name"), constraint.text("rp_name")), name);
+                                                          constraint.text("set_nodes_name"),
+                                                          constraint.text("rp_name")),
+                                         name);
                 }
             }
             for (const auto &[name, boundary] : p_source.items("_boundarys"))
@@ -86,7 +91,8 @@ namespace torchfea::compat
                 if (boundary.m_type == "Boundary_Condition")
                 {
                     model.add_boundary(BoundaryConditionDefinition(boundary.text("instance_name"),
-                        boundary.text("set_nodes_name"), components), name);
+                                                                   boundary.text("set_nodes_name"), components),
+                                       name);
                 }
                 else if (boundary.m_type == "Boundary_Condition_RP")
                 {
@@ -99,7 +105,7 @@ namespace torchfea::compat
             }
             return model;
         }
-    }  // namespace
+    } // namespace
 
     std::shared_ptr<FEAController> load_legacy_model(const std::filesystem::path &p_path,
                                                      std::vector<torch::Device> p_devices)
@@ -115,4 +121,4 @@ namespace torchfea::compat
         controller->get_solver().add_step(std::move(step));
         return controller;
     }
-}  // namespace torchfea::compat
+} // namespace torchfea::compat

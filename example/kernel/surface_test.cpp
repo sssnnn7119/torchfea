@@ -34,7 +34,8 @@ int main(const int p_argc, char **p_argv)
         assembly.add_load(PressureDefinition("Part-2", "surfacepressure"), "pressure");
 
         WorkCondition step{"surface", {}};
-        step.m_load_parameters["pressure"] = std::make_shared<PressureParameters>(torch::tensor(0.0005, torch::kDouble));
+        step.m_load_parameters["pressure"] =
+            std::make_shared<PressureParameters>(torch::tensor(0.0005, torch::kDouble));
 
         StaticOptions options;
         options.m_tolerance = 1e-3;

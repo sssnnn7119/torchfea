@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from .._ffi import call, indices
-from .base import BaseBoundary, BoundaryDefinition, BoundaryParameters, BoundaryRuntime
+from .base import BaseBoundary, BoundaryDefinition, BoundaryParameters
 
 
 class BoundaryConditionParameters(BoundaryParameters):
@@ -28,11 +28,6 @@ class BoundaryConditionDefinition(BoundaryDefinition):
         )
 
 
-class BoundaryConditionRuntime(BoundaryRuntime):
-    pass
-
-
 class BoundaryCondition(BaseBoundary):
     Definition = BoundaryConditionDefinition
     Parameters = BoundaryConditionParameters
-    Runtime = BoundaryConditionRuntime

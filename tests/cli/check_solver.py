@@ -36,9 +36,13 @@ def main():
 
         model = root / "my beam.tfea"
         model.write_bytes(beam.read_bytes())
-        version, torch_version = run("--version").strip().split(" (built with LibTorch ")
+        version, torch_version = (
+            run("--version").strip().split(" (built with LibTorch ")
+        )
         assert cli.name.startswith(f"torchfea-{version.removeprefix('TorchFEA ')}-")
-        assert cli.name.removesuffix(".exe").endswith(f"-torch{torch_version.removesuffix(')')}")
+        assert cli.name.removesuffix(".exe").endswith(
+            f"-torch{torch_version.removesuffix(')')}"
+        )
         help_text = run("--help")
         assert f"Usage: {cli.name} MODEL.tfea" in help_text and "--devices" in help_text
         assert "bend  <- preload" in run(model, "--info")

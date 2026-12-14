@@ -34,8 +34,8 @@ int main(const int p_argc, char **p_argv)
         assembly.add_instance(InstanceDefinition("Part-2", placement), "Part-2");
         assembly.add_boundary(BoundaryConditionDefinition("Part-2", "fix"), "fixed_block");
         assembly.add_boundary(BoundaryConditionDefinition("final_model", "surface_0_Bottom"), "base");
-        assembly.add_reference_point(ReferencePointDefinition(
-            ReferencePointParameters(torch::tensor({0., 0., 80.}, torch::kDouble))), "RP1");
+        assembly.add_reference_point(
+            ReferencePointDefinition(ReferencePointParameters(torch::tensor({0., 0., 80.}, torch::kDouble))), "RP1");
         assembly.add_constraint(CoupleDefinition("final_model", "surface_0_Head", "RP1"), "head");
         assembly.add_load(PressureDefinition("final_model", "surface_1_All"), "pressure");
         assembly.add_load(ContactDefinition("final_model", "Part-2", "surface_0_All", "surfaceblock"), "contact");

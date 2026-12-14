@@ -4,19 +4,19 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from itertools import pairwise
 
 import torch
 
 from ._ffi import call, indices, names
 from .component import (
-    Component,
     ComponentDefinition,
     ComponentParameters,
-    Runtime,
     _add,
+    _ParameterizedComponent,
 )
-from .surface import Surface, SurfaceDefinition, SurfaceRuntime
-from .elements import Element3D, Element3DRuntime, ElementDefinition, _model
+from .elements import Element3D, ElementDefinition, _elements
+from .surface import Surface, SurfaceDefinition
 
 
 @dataclass
@@ -40,20 +40,38 @@ class PartDefinition(ComponentDefinition):
     def get_element(self, name: str) -> ElementDefinition:
         return self.elements[name]
 
+    def delete_element(self, name: str) -> None:
+        """Remove a block from future builds."""
+        del self.elements[name]
+
     def add_node_set(
         self, node_indices: Sequence[int] | torch.Tensor, name: str | None = None
     ) -> str:
         """Add zero-based node indices and return the explicit or generated NodeSet_N name."""
-        rows = indices(node_indices).clone()
+        rows = indices(node_indices, copy=True)
         return _add(self.node_sets, rows, name, torch.Tensor, prefix="NodeSet")
+
+    def get_node_set(self, name: str) -> torch.Tensor:
+        """Copy the original node selection before any order promotion."""
+        return self.node_sets[name].clone()
+
+    def delete_node_set(self, name: str) -> None:
+        """Remove a named selection from future builds."""
+        del self.node_sets[name]
 
     def add_surface(self, surface: SurfaceDefinition, name: str | None = None) -> str:
         if name == "part_extern":
-            raise ValueError("Surface name part_extern is reserved for the part exterior.")
+            raise ValueError(
+                "Surface name part_extern is reserved for the part exterior."
+            )
         return _add(self.surfaces, surface, name, SurfaceDefinition)
 
     def get_surface(self, name: str) -> SurfaceDefinition:
         return self.surfaces[name]
+
+    def delete_surface(self, name: str) -> None:
+        """Remove a named surface from future builds."""
+        del self.surfaces[name]
 
     def _native(self):
         part = call("create_PartDefinition", self.parameters.nodes, self.order)
@@ -75,7 +93,7 @@ class PartDefinition(ComponentDefinition):
     @classmethod
     def _read(cls, handle):
         part = cls(
-            PartParameters(call("PartDefinition_get_nodes", handle)),
+            PartParameters._from_native((call("PartDefinition_get_nodes", handle),)),
             call("PartDefinition_get_order", handle),
         )
         for name in names(handle, "PartDefinition_get_element"):
@@ -97,35 +115,35 @@ class PartDefinition(ComponentDefinition):
         return part
 
 
-class PartRuntime(Runtime):
-    def get_surface(self, name: str) -> SurfaceRuntime:
-        return SurfaceRuntime(
-            call("PartRuntime_get_surface", self._handle, name),
-            self._definition.surfaces.get(name),
-            self.device,
-        )
-
-    def get_nodes(self) -> torch.Tensor:
-        """Reference coordinates including any generated quadratic nodes."""
-        return call("PartRuntime_get_nodes", self._handle)
-
-    @property
-    def nodes(self) -> torch.Tensor:
-        return self.get_nodes()
-
-    def get_element(self, name: str) -> Element3DRuntime:
-        block = self._definition.elements[name]
-        model = _model(block, self._definition.order)
-        return model.Runtime(
-            call("PartRuntime_get_element", self._handle, name), block, self.device
-        )
-
-
-class Part(Component):
+class Part(_ParameterizedComponent):
     Definition = PartDefinition
     Parameters = PartParameters
-    Runtime = PartRuntime
-    _lookup = "get_part"
+
+    def get_node_count(self) -> int:
+        """Count reference nodes including generated midside nodes."""
+        return call("Part_get_node_count", self._handle)
+
+    def get_node_set(self, name: str) -> torch.Tensor:
+        """Copy a resolved selection including any generated midside nodes."""
+        return call("Part_get_node_set", self._handle, name)
+
+    def get_node_sets(self) -> dict[str, torch.Tensor]:
+        """Copy all node sets in part-local numbering."""
+        return {
+            name: self.get_node_set(name)
+            for name in names(self._handle, "Part_get_node_set")
+        }
+
+    def get_surface_connectivity(self, name: str) -> tuple[tuple[int, ...], ...]:
+        """Return mixed-width face rows in the original selection order."""
+        offsets, nodes = call("Part_get_surface_connectivity", self._handle, name)
+        bounds = offsets.tolist()
+        values = nodes.tolist()
+        return tuple(tuple(values[i:j]) for i, j in pairwise(bounds))
+
+    def get_reference_nodes(self) -> torch.Tensor:
+        """Return reference nodes including generated midside coordinates."""
+        return call("Part_get_reference_nodes", self._handle)
 
     def get_nodes(self) -> torch.Tensor:
         return call("Part_get_nodes", self._handle)
@@ -135,21 +153,23 @@ class Part(Component):
         return self.get_nodes()
 
     def get_parameters(self) -> PartParameters:
-        return PartParameters(self.get_nodes())
+        return PartParameters._from_native((self.get_nodes(),))
 
     def set_parameters(self, parameters: PartParameters) -> None:
+        """Update source coordinates. A different node count requires a new Assembly."""
         self._validate(parameters)
         call("Part_set_parameters", self._handle, parameters.nodes)
 
     def get_element(self, name: str) -> Element3D:
-        handle = call("Part_get_element", self._handle, name)
+        handle = self._borrow("Part", "element", name)
         block = self._definition.elements[name]
         if self._definition.order > 1:
             block = ElementDefinition._read(call("Element3D_get_definition", handle))
-        return _model(block, 1)(handle, block, self, name)
+        model = _elements[type(block).__name__.removesuffix("Definition")]
+        return model(handle, block, self, name)
 
     def get_surface(self, name: str) -> Surface:
-        handle = call("Part_get_surface", self._handle, name)
+        handle = self._borrow("Part", "surface", name)
         definition = self._definition.surfaces.get(name)
         if definition is None:
             definition = SurfaceDefinition._read(call("Surface_get_definition", handle))

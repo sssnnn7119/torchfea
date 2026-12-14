@@ -32,4 +32,4 @@ namespace torchfea
     }
 
     BaseElement::~BaseElement() = default;
-}  // namespace torchfea
+} // namespace torchfea

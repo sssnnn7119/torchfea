@@ -9,8 +9,8 @@ namespace torchfea
 {
     /// Returns the matrix S such that S @ v is vector cross v.
     ///
-    /// @param[in] p_vector Vector components along the last tensor axis.
-    /// @return Skew matrix whose product with a vector gives the cross product.
+    /// @param[in] p_vector Vectors [...,3] with arbitrary leading dimensions.
+    /// @return Skew matrices [...,3,3] on the input device with the input dtype.
     [[nodiscard]] torch::Tensor skew_symmetric(const torch::Tensor &p_vector);
 
     /// Evaluates an even-angle series and its first two derivatives in t.
@@ -26,8 +26,7 @@ namespace torchfea
     /// @param[in] p_left Left scalar-first quaternion operand.
     /// @param[in] p_right Right scalar-first quaternion operand.
     /// @return Scalar-first Hamilton product, broadcast over the leading axes.
-    [[nodiscard]] torch::Tensor _quaternion_product(const torch::Tensor &p_left,
-                                                    const torch::Tensor &p_right);
+    [[nodiscard]] torch::Tensor _quaternion_product(const torch::Tensor &p_left, const torch::Tensor &p_right);
 
     /// Stores one active 3-D rotation as a normalized scalar-first quaternion.
     class Rotation
@@ -113,4 +112,4 @@ namespace torchfea
         /// Normalized scalar-first quaternion [w, x, y, z].
         torch::Tensor m_quaternion;
     };
-}  // namespace torchfea
+} // namespace torchfea

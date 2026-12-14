@@ -1,6 +1,7 @@
 #include "assembly/loads/contact_base.h"
 
 #include "assembly/assembly.h"
+#include "utils/rotation.h"
 
 #include <ckdtree_decl.h>
 #include <torch/autograd.h>
@@ -20,74 +21,69 @@ namespace torchfea
         // Tensor-only view used both for forward evaluation and checkpoint replay.
         struct SurfaceData
         {
-            torch::Tensor m_elems;
-            std::array<torch::Tensor, 2> m_shape_function_gaussian;
-            torch::Tensor m_gaussian_weight;
-            torch::Tensor m_det_Jacobian;
+            torch::Tensor m_connectivity;
+            torch::Tensor m_shape;
+            torch::Tensor m_weights;
+            torch::Tensor m_det_jacobian;
         };
 
-        SurfaceData surface_data(const BaseSurfaceRuntime &p_surface)
+        /// Shares the prepared interpolation rule and views the area factors in quadrature-first order.
+        SurfaceData surface_data(const BaseSurface &p_surface)
         {
-            return {p_surface.m_connectivity,
-                    {p_surface.m_shape.select(1, 0), p_surface.m_shape.slice(1, 1)},
-                    p_surface.m_weights,
-                    p_surface.m_det_jacobian.t()};
+            return {p_surface.m_connectivity, p_surface.m_shape, p_surface.m_weights, p_surface.m_det_jacobian.t()};
         }
 
-        // Python _SurfaceValues. Quadrature positions and unit normals have shape [g, e, 3].
+        // Quadrature positions and unit normals have shape [g, e, 3].
         struct SurfaceValues
         {
             torch::Tensor m_position;
             torch::Tensor m_normal;
+            torch::Tensor m_tangent{};       ///< Selected face tangents for force and tangent evaluation.
+            torch::Tensor m_normal_length{}; ///< Unnormalized normal lengths for the same batch.
         };
 
+        /// Interpolates face geometry, retaining derivatives' inputs only for selected contact batches.
         SurfaceValues _surface_values(const SurfaceData &p_surface, const torch::Tensor &p_nodes,
                                       const torch::Tensor &p_elements = {})
         {
-            const auto connectivity =
-                p_elements.defined() ? p_surface.m_elems.index({p_elements}) : p_surface.m_elems;
+            const auto &faces = p_surface.m_connectivity;
+            const auto connectivity = p_elements.defined() ? faces.index({p_elements}) : faces;
             const auto element_nodes = p_nodes.index({connectivity});
-            const auto position =
-                torch::einsum("ga,eai->gei", {p_surface.m_shape_function_gaussian[0], element_nodes});
-            const auto tangent =
-                torch::einsum("gma,eai->gemi", {p_surface.m_shape_function_gaussian[1], element_nodes});
+            const auto position = torch::einsum("ga,eai->gei", {p_surface.m_shape.select(1, 0), element_nodes});
+            const auto tangent = torch::einsum("gma,eai->gemi", {p_surface.m_shape.slice(1, 1), element_nodes});
             const auto normal = torch::linalg_cross(tangent.select(2, 0), tangent.select(2, 1));
-            return {position, normal / normal.norm(2, -1, true)};
+            const auto length = normal.norm(2, -1, true);
+            SurfaceValues values{position, normal / length};
+            if (p_elements.defined())
+            {
+                values.m_tangent = tangent;
+                values.m_normal_length = length.squeeze(-1);
+            }
+            return values;
         }
 
-        // Differentiate selected face positions and unit normals with respect to their nodal coordinates.
+        /// Differentiates the selected face positions and unit normals with respect to their nodal coordinates.
         std::pair<torch::Tensor, torch::Tensor> _surface_derivatives(const SurfaceData &p_surface,
-                                                                     const torch::Tensor &p_nodes,
-                                                                     const torch::Tensor &p_elements,
-                                                                     const bool p_second)
+                                                                     const SurfaceValues &p_values, const bool p_second)
         {
-            const auto &shape = p_surface.m_shape_function_gaussian[0];
-            const auto &derivative = p_surface.m_shape_function_gaussian[1];
-            const auto tangent = torch::einsum(
-                "gma,eai->gemi", {derivative, p_nodes.index({p_surface.m_elems.index({p_elements})})});
-            const auto normal = torch::linalg_cross(tangent.select(2, 0), tangent.select(2, 1));
-            const auto length = normal.norm(2, -1);
-            const auto n = normal / length.unsqueeze(-1);
-            const auto eye = torch::eye(3, p_nodes.options());
-            auto epsilon = p_nodes.new_zeros({3, 3, 3});
-            epsilon[0][1][2] = 1;
-            epsilon[1][2][0] = 1;
-            epsilon[2][0][1] = 1;
-            epsilon[1][0][2] = -1;
-            epsilon[2][1][0] = -1;
-            epsilon[0][2][1] = -1;
+            const auto shape = p_surface.m_shape.select(1, 0);
+            const auto derivative = p_surface.m_shape.slice(1, 1);
+            const auto &tangent = p_values.m_tangent;
+            const auto &length = p_values.m_normal_length;
+            const auto &n = p_values.m_normal;
+            const auto eye = torch::eye(3, n.options());
+            // The Levi-Civita tensor has the opposite sign to the skew matrices of the basis vectors.
+            const auto epsilon = -skew_symmetric(eye);
             const auto cross_j =
                 torch::einsum(
                     "ijl,geja->geial",
                     {epsilon, torch::einsum("gei,ga->geia", {tangent.select(2, 0), derivative.select(1, 1)}) -
                                   torch::einsum("gei,ga->geia", {tangent.select(2, 1), derivative.select(1, 0)})})
                     .flatten(-2);
-            const auto normalize_j =
-                (eye - n.unsqueeze(-1) * n.unsqueeze(-2)) / length.index({Ellipsis, None, None});
+            const auto normalize_j = (eye - n.unsqueeze(-1) * n.unsqueeze(-2)) / length.index({Ellipsis, None, None});
             const auto normal_j = normalize_j.matmul(cross_j);
             const auto position_j = torch::einsum("ga,ij->giaj", {shape, eye}).flatten(-2);
-            const auto jacobian =
-                torch::cat({position_j.unsqueeze(1).expand({-1, p_elements.numel(), -1, -1}), normal_j}, 2);
+            const auto jacobian = torch::cat({position_j.unsqueeze(1).expand({-1, n.size(1), -1, -1}), normal_j}, 2);
             if (!p_second)
             {
                 return {jacobian, {}};
@@ -140,13 +136,12 @@ namespace torchfea
             const auto distance = delta.norm(2, -1);
             const auto angle_step =
                 ((p_parameters[2] - (n1 * n2).sum(-1)) / (p_parameters[2] - p_parameters[3])).clamp(0, 1);
-            const auto distance_step =
-                ((p_parameters[4] - distance) / (p_parameters[5] * p_parameters[4])).clamp(0, 1);
+            const auto distance_step = ((p_parameters[4] - distance) / (p_parameters[5] * p_parameters[4])).clamp(0, 1);
             const auto g = torch::exp(((n1 - n2) * delta).sum(-1) / 2 * p_parameters[1]) * p_parameters[0];
             const auto weight1 =
-                p_surface1.m_det_Jacobian.index({Slice(), p_pairs[0]}) * p_surface1.m_gaussian_weight.unsqueeze(1);
+                p_surface1.m_det_jacobian.index({Slice(), p_pairs[0]}) * p_surface1.m_weights.unsqueeze(1);
             const auto weight2 =
-                p_surface2.m_det_Jacobian.index({Slice(), p_pairs[1]}) * p_surface2.m_gaussian_weight.unsqueeze(1);
+                p_surface2.m_det_jacobian.index({Slice(), p_pairs[1]}) * p_surface2.m_weights.unsqueeze(1);
             return {delta,
                     n1,
                     n2,
@@ -250,8 +245,8 @@ namespace torchfea
                 this->m_tree.raw_mins = this->m_mins.data_ptr<double>();
                 const auto maxes = this->m_maxes.clone();
                 const auto mins = this->m_mins.clone();
-                build_ckdtree(&this->m_tree, 0, this->m_tree.n, maxes.data_ptr<double>(), mins.data_ptr<double>(),
-                              1, 1);
+                build_ckdtree(&this->m_tree, 0, this->m_tree.n, maxes.data_ptr<double>(), mins.data_ptr<double>(), 1,
+                              1);
                 this->m_tree.ctree = this->m_buffer.data();
                 this->m_tree.size = this->m_buffer.size();
                 for (auto &node : this->m_buffer)
@@ -278,8 +273,7 @@ namespace torchfea
             std::vector<ckdtreenode> m_buffer;
             ckdtree m_tree{};
         };
-        template <class Entry>
-        torch::Tensor pair_indices(const std::vector<Entry> &p_entries)
+        template <class Entry> torch::Tensor pair_indices(const std::vector<Entry> &p_entries)
         {
             auto pairs = torch::empty({2, static_cast<int64_t>(p_entries.size())},
                                       torch::TensorOptions().dtype(torch::kLong).device(torch::kCPU));
@@ -291,9 +285,9 @@ namespace torchfea
             }
             return pairs;
         }
+        /// Integrates both sides of one active contact batch and the optional tangent blocks.
         std::vector<torch::Tensor> contact_batch_values(const torch::Tensor &p_y1, const torch::Tensor &p_y2,
-                                                        const torch::Tensor &p_pairs,
-                                                        const torch::Tensor &p_parameters,
+                                                        const torch::Tensor &p_pairs, const torch::Tensor &p_parameters,
                                                         const bool p_second_order,
                                                         const SurfaceData &p_surface_element1,
                                                         const SurfaceData &p_surface_element2)
@@ -305,27 +299,25 @@ namespace torchfea
             const auto value = _pair_values(first, second, p_pairs, p_surface_element1, p_surface_element2,
                                             p_parameters, torch::stack({inverse1, inverse2}));
             const auto [gradient, hessian] = _pair_derivatives(value, p_parameters, p_second_order);
-            auto [j1, h1] = _surface_derivatives(p_surface_element1, p_y1, elements1, p_second_order);
-            auto [j2, h2] = _surface_derivatives(p_surface_element2, p_y2, elements2, p_second_order);
+            auto [j1, h1] = _surface_derivatives(p_surface_element1, first, p_second_order);
+            auto [j2, h2] = _surface_derivatives(p_surface_element2, second, p_second_order);
             j1 = j1.index({Slice(), inverse1});
             j2 = j2.index({Slice(), inverse2});
-            const auto a =
-                torch::cat({j1.slice(2, 0, 3), j1.slice(2, 3), torch::zeros_like(j1.slice(2, 0, 3))}, 2);
-            const auto b =
-                torch::cat({-j2.slice(2, 0, 3), torch::zeros_like(j2.slice(2, 0, 3)), j2.slice(2, 3)}, 2);
-            const auto f1 = torch::einsum("gpi,gpia->pa", {gradient.sum(1), a});
-            const auto f2 = torch::einsum("Gpi,Gpia->pa", {gradient.sum(0), b});
+            const auto a = torch::cat({j1.slice(2, 0, 3), j1.slice(2, 3), torch::zeros_like(j1.slice(2, 0, 3))}, 2);
+            const auto b = torch::cat({-j2.slice(2, 0, 3), torch::zeros_like(j2.slice(2, 0, 3)), j2.slice(2, 3)}, 2);
+            const auto gradient1 = gradient.sum(1);
+            const auto gradient2 = gradient.sum(0);
+            const auto f1 = torch::einsum("gpi,gpia->pa", {gradient1, a});
+            const auto f2 = torch::einsum("Gpi,Gpia->pa", {gradient2, b});
             if (!p_second_order)
             {
                 return {-f1, -f2};
             }
             auto k00 = torch::einsum("gpij,gpia,gpjb->pab", {hessian.sum(1), a, a});
-            k00 = k00 + torch::einsum("gpi,gpiab->pab",
-                                      {gradient.sum(1).slice(-1, 3, 6), h1.index({Slice(), inverse1})});
+            k00 = k00 + torch::einsum("gpi,gpiab->pab", {gradient1.slice(-1, 3, 6), h1.index({Slice(), inverse1})});
             const auto k01 = torch::einsum("gGpij,gpia,Gpjb->pab", {hessian, a, b});
             auto k11 = torch::einsum("Gpij,Gpia,Gpjb->pab", {hessian.sum(0), b, b});
-            k11 = k11 +
-                  torch::einsum("Gpi,Gpiab->pab", {gradient.sum(0).slice(-1, 6), h2.index({Slice(), inverse2})});
+            k11 = k11 + torch::einsum("Gpi,Gpiab->pab", {gradient2.slice(-1, 6), h2.index({Slice(), inverse2})});
             return {-f1, -f2, -k00, -k01, -k11};
         }
 
@@ -351,15 +343,14 @@ namespace torchfea
                 Force,
                 Tangent
             };
-            static std::vector<torch::Tensor> run(const Response p_response,
-                                                  std::vector<torch::Tensor> p_arguments,
+            /// Retains one complete interpolation tensor per side for replay during backpropagation.
+            static std::vector<torch::Tensor> run(const Response p_response, std::vector<torch::Tensor> p_arguments,
                                                   const SurfaceData &p_first, const SurfaceData &p_second)
             {
                 for (const auto *surface : {&p_first, &p_second})
                 {
-                    p_arguments.insert(p_arguments.end(), {surface->m_elems, surface->m_shape_function_gaussian[0],
-                                                           surface->m_shape_function_gaussian[1],
-                                                           surface->m_gaussian_weight, surface->m_det_Jacobian});
+                    p_arguments.insert(p_arguments.end(), {surface->m_connectivity, surface->m_shape,
+                                                           surface->m_weights, surface->m_det_jacobian});
                 }
                 return Checkpoint::apply(p_response, at::TensorList(p_arguments));
             }
@@ -400,8 +391,8 @@ namespace torchfea
                 std::vector<torch::Tensor> gradients(1 + arguments.size());
                 if (!active_outputs.empty())
                 {
-                    const auto partials = torch::autograd::grad(active_outputs, inputs, grad_outputs, create_graph,
-                                                                create_graph, true);
+                    const auto partials =
+                        torch::autograd::grad(active_outputs, inputs, grad_outputs, create_graph, create_graph, true);
                     size_t j = 0;
                     for (size_t i = 0; i < arguments.size(); ++i)
                     {
@@ -415,18 +406,12 @@ namespace torchfea
             }
 
         private:
-            static SurfaceData surface(at::TensorList p_args)
-            {
-                SurfaceData result;
-                result.m_elems = p_args[0];
-                result.m_shape_function_gaussian = {p_args[1], p_args[2]};
-                result.m_gaussian_weight = p_args[3];
-                result.m_det_Jacobian = p_args[4];
-                return result;
-            }
+            /// Restores one side in the field order used by run().
+            static SurfaceData surface(at::TensorList p_args) { return {p_args[0], p_args[1], p_args[2], p_args[3]}; }
+            /// Replays one energy, force or tangent batch with its saved geometry.
             static std::vector<torch::Tensor> evaluate(const Response p_response, at::TensorList p_args)
             {
-                constexpr size_t surface_fields = 5;
+                constexpr size_t surface_fields = 4;
                 const size_t offset = p_args.size() - 2 * surface_fields;
                 const auto first = surface(p_args.slice(offset, surface_fields));
                 const auto second = surface(p_args.slice(offset + surface_fields, surface_fields));
@@ -435,13 +420,13 @@ namespace torchfea
                     return {contact_energy_values(p_args[0], p_args[1], p_args[2], p_args[3], p_args[4], p_args[5],
                                                   first, second)};
                 }
-                return contact_batch_values(p_args[0], p_args[1], p_args[2], p_args[3],
-                                            p_response == Response::Tangent, first, second);
+                return contact_batch_values(p_args[0], p_args[1], p_args[2], p_args[3], p_response == Response::Tangent,
+                                            first, second);
             }
         };
 
-        torch::Tensor search_pairs(const SurfaceValues &p_first, const SurfaceValues &p_second,
-                                   const double p_radius, const bool p_same_group)
+        torch::Tensor search_pairs(const SurfaceValues &p_first, const SurfaceValues &p_second, const double p_radius,
+                                   const bool p_same_group)
         {
             const MidpointTree first(p_first.m_position.mean(0).cpu());
             if (p_same_group)
@@ -457,88 +442,71 @@ namespace torchfea
         }
     } // namespace
 
-    ContactBaseRuntime::ContactBaseRuntime(const torch::Device p_device,
-                                           const std::shared_ptr<const ContactBaseDefinition> &p_definition)
-        : BaseLoadRuntime(p_device)
+    void ContactBaseParameters::validate() const
     {
-        TORCH_CHECK(p_definition, "Missing contact definition.");
-        this->m_mesh_size = p_definition->m_mesh_size;
-        this->m_pair_batch_size = p_definition->m_pair_batch_size;
-        TORCH_CHECK(this->m_pair_batch_size > 0 && this->m_mesh_size >= 0., "Invalid contact search controls.");
+        const auto &values = this->m_values;
+        TORCH_CHECK(
+            values.defined() && values.numel() == 6 &&
+                (values.isfinite().all() & (values[2] > values[3]) & (values[4] > 0.) & (values[5] > 0.)).item<bool>(),
+            "Invalid contact angle interval or cutoff distance.");
     }
 
-    torch::Tensor ContactBaseRuntime::get_potential_energy(const torch::Tensor &p_rgc) const
+    torch::Tensor ContactBase::get_potential_energy(const torch::Tensor &p_rgc) const
     {
         torch::Tensor energy;
         this->_evaluate(p_rgc, false, &energy);
         return energy;
     }
 
-    ForceContribution ContactBaseRuntime::get_force(const torch::Tensor &p_rgc) const
+    void ContactBase::_bind_side(ContactBase::Side &p_side, const std::string &p_instance,
+                                 const std::string &p_surface) const
     {
-        return this->_evaluate(p_rgc, false, nullptr).m_force;
-    }
-
-    ForceAndTangent ContactBaseRuntime::get_force_and_tangent(const torch::Tensor &p_rgc) const
-    {
-        return this->_evaluate(p_rgc, true, nullptr);
-    }
-
-    void ContactBaseRuntime::_set_contact_parameters(const ContactBaseParameters &p_parameters)
-    {
-        auto values = torch::cat({this->_field(p_parameters.m_penalty_distance_f, 1),
-                                  this->_field(p_parameters.m_penalty_factor_f, 1),
-                                  this->_field(p_parameters.m_penalty_start_g, 1),
-                                  this->_field(p_parameters.m_penalty_end_g, 1),
-                                  this->_field(p_parameters.m_penalty_threshold_h, 1),
-                                  this->_field(p_parameters.m_penalty_ratio_h, 1)});
-        TORCH_CHECK((values.isfinite().all() & (values[2] > values[3]) & (values[4] > 0.) &
-                     (values[5] > 0.)).item<bool>(), "Invalid contact angle interval or cutoff distance.");
-        this->m_parameter_values = std::move(values);
-    }
-
-    ContactBaseRuntime::Side ContactBaseRuntime::_side(const std::string &p_instance,
-                                                       const std::string &p_surface) const
-    {
-        const auto assembly = this->get_assembly_runtime();
+        const auto assembly = this->get_parent().lock();
         const auto &instance = assembly->get_instance(p_instance);
-        const auto part = instance.get_part_runtime();
+        const auto part = instance.get_shared_part();
         const auto surfaces = part->get_surfaces(p_surface);
-        return {instance.get_nodes(), instance.get_rgc_slice().first, {surfaces.begin(), surfaces.end()}};
+        p_side.m_surfaces.assign(surfaces.begin(), surfaces.end());
     }
 
-    ForceAndTangent ContactBaseRuntime::_evaluate(const torch::Tensor &p_rgc, const bool p_tangent,
-                                                  torch::Tensor *p_energy) const
+    void ContactBase::Side::prepare(const Instance &p_instance)
     {
-        const auto &parameters = this->m_parameter_values;
-        TORCH_CHECK(parameters.defined(), "Apply contact parameters before assembly.");
-        const auto positions = [&](const Side &p_side)
+        this->m_nodes = p_instance.get_nodes();
+        this->m_offset = p_instance.get_rgc_slice().first;
+    }
+
+    ForceAndTangent ContactBase::_evaluate(const torch::Tensor &p_rgc, const bool p_tangent,
+                                           torch::Tensor *p_energy) const
+    {
+        const auto parameters = this->_get_values();
+        const auto positions = [&](const ContactBase::Side &p_side)
         { return p_side.m_nodes + p_rgc.narrow(0, p_side.m_offset, p_side.m_nodes.numel()).reshape({-1, 3}); };
         const auto y1 = positions(this->m_first);
-        const auto y2 = this->m_self ? y1 : positions(this->m_second);
+        const auto &second_side = this->m_self ? this->m_first : this->m_second;
+        const auto y2 = this->m_self ? y1 : positions(second_side);
         const auto zero = (y1.sum() + y2.sum() + parameters.sum()) * 0.;
         if (p_energy)
         {
             *p_energy = zero;
         }
-        const auto radius = (this->m_initial_detect_ratio * parameters[4] + this->m_mesh_size).item<double>();
+        const auto radius =
+            (this->m_initial_detect_ratio * parameters[4] + this->get_definition().m_mesh_size).item<double>();
         std::vector<torch::Tensor> force_indices, force_values, tangent_indices, tangent_values;
-        for (size_t i = 0; i < this->m_first.m_surfaces_runtime.size(); ++i)
+        for (size_t i = 0; i < this->m_first.m_surfaces.size(); ++i)
         {
-            const auto first_surface = this->m_first.m_surfaces_runtime[i].lock();
-            TORCH_CHECK(first_surface, "The first contact surface runtime has expired.");
+            const auto first_surface = this->m_first.m_surfaces[i].lock();
+            TORCH_CHECK(first_surface, "The first contact surface has expired.");
             const auto &a = *first_surface;
             const auto first = surface_data(a);
-            for (size_t j = this->m_self ? i : 0; j < this->m_second.m_surfaces_runtime.size(); ++j)
+            for (size_t j = this->m_self ? i : 0; j < second_side.m_surfaces.size(); ++j)
             {
-                const auto second_surface = this->m_second.m_surfaces_runtime[j].lock();
-                TORCH_CHECK(second_surface, "The second contact surface runtime has expired.");
+                const auto second_surface = second_side.m_surfaces[j].lock();
+                TORCH_CHECK(second_surface, "The second contact surface has expired.");
                 const auto &b = *second_surface;
                 const auto second = surface_data(b);
                 const bool same = this->m_self && i == j;
                 const auto gauss = a.m_weights.numel() * b.m_weights.numel();
                 const auto value_batch = std::clamp<int64_t>(262144 / gauss, 1, 65536);
-                const auto batch_size = std::clamp<int64_t>(4096 / gauss, 1, this->m_pair_batch_size);
+                const auto batch_size = std::clamp<int64_t>(4096 / gauss, 1, this->get_definition().m_pair_batch_size);
                 const bool checkpoint = torch::GradMode::is_enabled() &&
                                         (y1.requires_grad() || y2.requires_grad() || parameters.requires_grad() ||
                                          a.m_det_jacobian.requires_grad() || b.m_det_jacobian.requires_grad());
@@ -558,7 +526,7 @@ namespace torchfea
                     if (this->m_self)
                     {
                         // The initial normal filter is invariant to the shared rigid placement.
-                        const auto initial = [](const BaseSurfaceRuntime &p_group)
+                        const auto initial = [](const BaseSurface &p_group)
                         {
                             const auto normals = p_group.m_normals.transpose(0, 1);
                             return SurfaceValues{p_group.m_points.transpose(0, 1), normals / normals.norm(2, -1, true)};
@@ -578,8 +546,8 @@ namespace torchfea
                             const auto direction = delta / delta.norm(2, -1, true).clamp_min(1e-16);
                             const auto t = (-(dm * direction).sum(-1) - this->m_ignore_min_normal) /
                                            (this->m_ignore_max_normal - this->m_ignore_min_normal);
-                            batch = batch.index(
-                                {Slice(), _smooth_step(t.clamp(0., 1.)).sum(at::IntArrayRef{0, 1}) > 0.});
+                            batch =
+                                batch.index({Slice(), _smooth_step(t.clamp(0., 1.)).sum(at::IntArrayRef{0, 1}) > 0.});
                         }
                         if (!p_energy && batch.numel())
                         {
@@ -619,12 +587,12 @@ namespace torchfea
                 for (const auto &batch : pairs.split(batch_size, 1))
                 {
                     const auto response =
-                        checkpoint ? Checkpoint::run(p_tangent ? Checkpoint::Response::Tangent
-                                                               : Checkpoint::Response::Force,
-                                                     {y1, y2, batch, parameters}, first, second)
-                                   : contact_batch_values(y1, y2, batch, parameters, p_tangent, first, second);
+                        checkpoint
+                            ? Checkpoint::run(p_tangent ? Checkpoint::Response::Tangent : Checkpoint::Response::Force,
+                                              {y1, y2, batch, parameters}, first, second)
+                            : contact_batch_values(y1, y2, batch, parameters, p_tangent, first, second);
                     const auto dofs1 = a.m_indices.index_select(0, batch[0]).flatten(1) + this->m_first.m_offset;
-                    const auto dofs2 = b.m_indices.index_select(0, batch[1]).flatten(1) + this->m_second.m_offset;
+                    const auto dofs2 = b.m_indices.index_select(0, batch[1]).flatten(1) + second_side.m_offset;
                     force_indices.insert(force_indices.end(), {dofs1.flatten(), dofs2.flatten()});
                     force_values.insert(force_values.end(), {response[0].flatten(), response[1].flatten()});
                     if (p_tangent)

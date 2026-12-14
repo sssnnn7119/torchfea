@@ -6,10 +6,9 @@ import torch
 
 from .._ffi import call, indices
 from ..component import (
-    Component,
     ComponentDefinition,
-    ComponentRuntime,
     EmptyParameters,
+    _AssemblyComponent,
     _read_fields,
 )
 
@@ -31,12 +30,11 @@ class BoundaryDefinition(ComponentDefinition):
         self.components = tuple(indices(self.components).tolist())
 
 
-class BoundaryRuntime(ComponentRuntime):
-    _family = "BoundaryRuntime"
+class BaseBoundary(_AssemblyComponent):
+    _slice_query = "Assembly_get_boundary_rgc_slice"
 
     def get_output_dofs(self) -> torch.Tensor:
-        return call("BoundaryRuntime_get_output_dofs", self._handle)
-
-
-class BaseBoundary(Component):
-    _lookup = "get_boundary"
+        """Return the prescribed RGC indices from the initialized assembly."""
+        return call(
+            "Assembly_get_boundary_output_dofs", self._parent._handle, self._name
+        )

@@ -23,9 +23,7 @@ class StaticResult:
 
     @property
     def gc(self) -> torch.Tensor | None:
-        return (
-            call("StaticResult_get_gc", self._handle).clone() if self._has_gc else None
-        )
+        return call("StaticResult_get_gc", self._handle) if self._has_gc else None
 
     @property
     def GC(self) -> torch.Tensor | None:

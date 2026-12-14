@@ -1,7 +1,3 @@
 {
-    "recommendations": [
-        "ms-python.python",
-        "ms-vscode.cmake-tools",
-        "ms-vscode.cpptools"
-    ]
+    "recommendations": ["ms-python.python", "ms-vscode.cmake-tools", "ms-vscode.cpptools"]
 }

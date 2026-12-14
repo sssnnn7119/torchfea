@@ -4,10 +4,15 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define CHECK(expr) do { if (!(expr)) { \
-    fprintf(stderr, "Line %d, %s failed. %s\n", __LINE__, #expr, torchfea_function_Error_get_last_error()); \
-    exit(EXIT_FAILURE); \
-} } while (0)
+#define CHECK(expr)                                                                                                    \
+    do                                                                                                                 \
+    {                                                                                                                  \
+        if (!(expr))                                                                                                   \
+        {                                                                                                              \
+            fprintf(stderr, "Line %d, %s failed. %s\n", __LINE__, #expr, torchfea_function_Error_get_last_error());    \
+            exit(EXIT_FAILURE);                                                                                        \
+        }                                                                                                              \
+    } while (0)
 #define OK(call) CHECK((call) == TORCHFEA_OK)
 
 int main(void)

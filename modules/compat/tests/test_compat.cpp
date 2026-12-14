@@ -50,8 +50,7 @@ namespace
     /// @param[in] p_input Original pre-refactor fixture.
     /// @param[in] p_output New archive in the build directory.
     /// @param[in] p_coupled Whether this fixture contains a coupled reference point.
-    void check_model(const std::filesystem::path &p_input, const std::filesystem::path &p_output,
-                     const bool p_coupled)
+    void check_model(const std::filesystem::path &p_input, const std::filesystem::path &p_output, const bool p_coupled)
     {
         using namespace torchfea;
         const auto model = compat::load_legacy_model(p_input, {torch::kCPU});
@@ -82,7 +81,7 @@ namespace
         TORCH_CHECK(solver.get_options().m_tolerance == 1e-10);
         TORCH_CHECK(solver.get_step_names() == std::vector<std::string>{"legacy"});
         const auto &load = *solver.get_step("legacy").m_load_parameters.at("pressure");
-        TORCH_CHECK(dynamic_cast<const PressureParameters &>(load).m_pressure.item<float>() == .02f);
+        TORCH_CHECK(dynamic_cast<const PressureParameters &>(load).get_pressure().item<float>() == .02f);
         const auto results = restored->solve();
         TORCH_CHECK(results.size() == 1 && results.front().m_converged);
         TORCH_CHECK(results.front().m_gc.isfinite().all().item<bool>());

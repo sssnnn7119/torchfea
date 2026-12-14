@@ -5,7 +5,6 @@
 #include "solver/static/solver.h"
 
 #include <filesystem>
-#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -29,7 +28,7 @@ namespace torchfea
         FEAController &operator=(const FEAController &) = delete;
 
         /// Destroys the solver before the assembly and its named parts.
-        ~FEAController();
+        ~FEAController() = default;
 
         /// Exposes the source tree used to build the next assembly. Changes take effect on a subsequent build.
         ///
@@ -48,23 +47,23 @@ namespace torchfea
 
         /// Provides access to the current assembly for this analysis.
         ///
-        /// @return Current assembly, borrowed until the next build or solve.
+        /// @return Current assembly, borrowed until reinitialization or controller destruction.
         Assembly &get_assembly();
 
         /// Provides read-only access to the current assembly.
         ///
-        /// @return Current assembly, borrowed until the next build or solve.
+        /// @return Current assembly, borrowed until reinitialization or controller destruction.
         const Assembly &get_assembly() const;
 
         /// Provides access to the owned solver for named work-condition configuration.
         ///
         /// @return Solver borrowed until replacement or controller destruction.
-        StaticImplicitSolver &get_solver();
+        StaticImplicitSolver &get_solver() noexcept { return *this->m_solver; }
 
         /// Provides read-only access to the owned solver and its latest work-condition states.
         ///
         /// @return Solver borrowed until replacement or controller destruction.
-        const StaticImplicitSolver &get_solver() const;
+        const StaticImplicitSolver &get_solver() const noexcept { return *this->m_solver; }
 
         /// Replaces the owned static solver by transferring exclusive ownership.
         ///
@@ -76,7 +75,7 @@ namespace torchfea
         /// @param[in] p_path Destination model archive.
         void save_model(const std::filesystem::path &p_path) const;
 
-        /// Restores a model without building runtime tensors or solving.
+        /// Restores a model without building local_assembly tensors or solving.
         ///
         /// @param[in] p_path Source model archive.
         /// @param[in] p_devices Optional replacement workers, for example CPU on a host without CUDA.
@@ -84,29 +83,16 @@ namespace torchfea
         static std::shared_ptr<FEAController> load_model(const std::filesystem::path &p_path,
                                                          std::vector<torch::Device> p_devices = {});
 
-        /// Creates the component tree and binds weak parent links so callers can edit inputs.
-        /// Runtime construction and coordinate numbering are deferred until runtime access or a solve.
-        ///
-        /// @return New assembly, borrowed until the next build or solve.
-        Assembly &build_assembly();
-
-        /// Creates and binds the models, then numbers each device snapshot and prepares its geometry.
-        ///
-        /// @return Prepared assembly, borrowed until the next build, initialization or solve.
+        /// Creates a fresh CPU model from definitions, binds children and assigns coordinates.
+        /// @return Model borrowed until explicit reinitialization or controller destruction.
         Assembly &initialize();
 
-        /// Rebuilds the assembly and device data, then solves the work-condition tree from the supplied root
-        /// guess.
+        /// Solves the controller-owned model, initializing it on first use and releasing device caches on exit.
         ///
-        /// @param[in] p_gc0 Optional float64 root guess [num_gc] on CPU or a configured device. Defaults to zero.
-        /// @return Accepted static states in registered step order, as supplied by the solver.
-        std::vector<StaticResult> solve(torch::Tensor p_gc0 = {});
-
-        /// Solves the tree with independent initial displacements keyed by work-condition name.
-        /// @param[in] p_gc0 Root names mapped to float64 vectors [num_gc]. Omitted roots start at zero.
-        /// @throws c10::Error For unknown names, child names or invalid displacement vectors.
-        /// @return Accepted states in registration order.
-        std::vector<StaticResult> solve(std::map<std::string, torch::Tensor> p_gc0);
+        /// @param[in] p_gc0 Finite float64 vectors [num_gc] keyed by root work-condition name.
+        ///     Omitted roots start at zero. Children inherit their parent's accepted solution.
+        /// @return Accepted states in registration order, including partial and skipped steps.
+        std::vector<StaticResult> solve(const InitialGC &p_gc0 = {});
 
         /// Provides the controller-owned entry point for load Jacobians and design sensitivities.
         ///
@@ -117,9 +103,9 @@ namespace torchfea
         }
 
     private:
-        AssemblyDefinition m_assembly_def;                       ///< Persistent inputs for each new analysis.
-        std::shared_ptr<Assembly> m_assembly;                    ///< Current model, replaced on each build or solve.
-        std::unique_ptr<StaticImplicitSolver> m_solver;          ///< Solver destroyed before its model.
+        AssemblyDefinition m_assembly_def;              ///< Persistent inputs for each new analysis.
+        std::shared_ptr<Assembly> m_assembly;           ///< Current model, replaced on explicit initialization.
+        std::unique_ptr<StaticImplicitSolver> m_solver; ///< Solver destroyed before its model.
         StaticSensitivityAnalyzer m_sensitivity_analyzer{*this}; ///< Static postprocessing of the latest solve.
     };
 } // namespace torchfea

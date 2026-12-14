@@ -47,16 +47,24 @@ namespace torchfea
             static constexpr std::array<int, 3> t3[]{{0, 1, 2}};
             static constexpr std::array<int, 3> q4[]{{0, 1, 2}, {0, 2, 3}};
             static constexpr std::array<int, 3> t6[]{{0, 3, 5}, {1, 4, 3}, {2, 5, 4}, {3, 4, 5}};
-            static constexpr std::array<int, 3> q8[]{{0, 4, 7}, {1, 5, 4}, {2, 6, 5},
-                                                     {3, 7, 6}, {7, 4, 5}, {7, 5, 6}};
+            static constexpr std::array<int, 3> q8[]{{0, 4, 7}, {1, 5, 4}, {2, 6, 5}, {3, 7, 6}, {7, 4, 5}, {7, 5, 6}};
             std::span<const std::array<int, 3>> triangles;
             switch (p_faces.front().size())
             {
-            case 3: triangles = t3; break;
-            case 4: triangles = q4; break;
-            case 6: triangles = t6; break;
-            case 8: triangles = q8; break;
-            default: TORCH_CHECK(false, "Unsupported surface interpolation.");
+            case 3:
+                triangles = t3;
+                break;
+            case 4:
+                triangles = q4;
+                break;
+            case 6:
+                triangles = t6;
+                break;
+            case 8:
+                triangles = q8;
+                break;
+            default:
+                TORCH_CHECK(false, "Unsupported surface interpolation.");
             }
             p_indices.reserve(p_indices.size() + p_faces.size() * triangles.size() * 3);
             for (const auto &triangle : triangles)
@@ -71,12 +79,7 @@ namespace torchfea
             }
         }
 
-    }  // namespace
-
-    std::vector<std::vector<int64_t>> Part::get_surface_connectivity(const std::string &p_name) const
-    {
-        return connectivity(*this, this->get_surface(p_name).get_definition());
-    }
+    } // namespace
 
     void SurfaceDefinition::serialize(archive::Writer &p_out) const
     {
@@ -110,9 +113,9 @@ namespace torchfea
     }
 
     Surface::Surface(std::shared_ptr<const Definition> p_definition, const Part &p_part)
-        : m_definiition(std::move(p_definition)), m_parameters(this->m_definiition->m_parameters)
+        : m_definition(std::move(p_definition))
     {
-        for (const auto &face : create_surface_definitions(connectivity(p_part, *this->m_definiition)))
+        for (const auto &face : create_surface_definitions(connectivity(p_part, *this->m_definition)))
         {
             this->m_faces.push_back(face->create_component());
         }
@@ -127,18 +130,11 @@ namespace torchfea
         }
     }
 
-    void Surface::set_parameters(const ComponentParameters &p_parameters)
-    {
-        const auto *parameters = dynamic_cast<const Parameters *>(&p_parameters);
-        TORCH_CHECK(parameters, "Expected SurfaceParameters.");
-        this->m_parameters = *parameters;
-    }
-
     std::vector<std::vector<int64_t>> Surface::get_connectivity() const
     {
         const auto part = this->m_parent.lock();
         TORCH_CHECK(part, "The owning part is unavailable.");
-        return connectivity(*part, *this->m_definiition);
+        return connectivity(*part, *this->m_definition);
     }
 
     torch::Tensor Surface::get_triangle_mesh() const
@@ -148,55 +144,27 @@ namespace torchfea
         {
             triangulate(face->get_definition().m_elems, indices);
         }
-        return torch::tensor(indices, torch::kLong).view({-1, 3});
-    }
-
-    torch::Tensor SurfaceRuntime::get_triangle_mesh() const
-    {
-        std::vector<int64_t> indices;
-        for (const auto &face : this->m_faces_runtime)
-        {
-            triangulate(face->m_elems, indices);
-        }
         return torch::tensor(indices, torch::kLong).view({-1, 3}).to(this->m_device);
     }
 
-    SurfaceRuntime &Surface::get_runtime(const torch::Device p_device)
+    void Surface::prepare()
     {
-        return *this->m_runtimes.at(resolve_device(p_device));
-    }
-
-    const SurfaceRuntime &Surface::get_runtime(const torch::Device p_device) const
-    {
-        return *this->m_runtimes.at(resolve_device(p_device));
-    }
-
-    std::shared_ptr<SurfaceRuntime> Surface::create_runtime(const torch::Tensor &p_nodes)
-    {
-        auto runtime = std::make_shared<Runtime>();
-        runtime->m_device = p_nodes.device();
         for (const auto &face : this->m_faces)
         {
-            runtime->m_faces_runtime.push_back(face->create_runtime(p_nodes));
-        }
-        this->m_runtimes.insert_or_assign(p_nodes.device(), runtime);
-        return runtime;
-    }
-
-    void SurfaceRuntime::initialize()
-    {
-        for (const auto &face : this->m_faces_runtime)
-        {
-            face->initialize();
+            face->prepare();
         }
     }
 
-    void Surface::clear_runtimes()
+    std::shared_ptr<Surface> Surface::shallow_copy(torch::Device p_device) const
     {
-        this->m_runtimes.clear();
+        auto copy = std::shared_ptr<Surface>(new Surface());
+        copy->m_device = p_device;
+        copy->m_definition = this->m_definition;
         for (const auto &face : this->m_faces)
         {
-            face->clear_runtimes();
+            copy->m_faces.push_back(face->shallow_copy(p_device));
         }
+
+        return copy;
     }
-}  // namespace torchfea
+} // namespace torchfea

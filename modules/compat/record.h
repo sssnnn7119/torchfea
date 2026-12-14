@@ -106,4 +106,4 @@ namespace torchfea::compat
     /// @param[in,out] p_definition Destination model.
     /// @return Root step with the saved load values.
     WorkCondition convert_loads(const Record &p_assembly, AssemblyDefinition &p_definition);
-}  // namespace torchfea::compat
+} // namespace torchfea::compat

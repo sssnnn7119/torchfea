@@ -5,7 +5,6 @@
 
 namespace torchfea
 {
-
     void BoundaryConditionRpDefinition::serialize(archive::Writer &p_out) const
     {
         p_out.text(this->m_rp_name);
@@ -29,37 +28,31 @@ namespace torchfea
         return std::shared_ptr<BoundaryConditionRp>(new BoundaryConditionRp(std::move(definition)));
     }
 
-    void BoundaryConditionRpRuntime::build_dofs()
+    void BoundaryConditionRp::build_dofs()
     {
-        const auto assembly = this->get_assembly_runtime();
-        const auto &def = *this->m_boundary_def;
+        const auto assembly = this->get_parent().lock();
+        TORCH_CHECK(assembly, "Component has no assembly.");
+        const auto &def = this->get_definition();
         const auto &rp = assembly->get_reference_point(def.m_rp_name);
+        this->m_output_dofs.clear();
         for (const auto dof : def.m_components)
         {
             TORCH_CHECK(dof >= 0 && static_cast<uint64_t>(dof) < rp.get_num_rgc_dofs(), "Invalid reference component.");
+            this->m_output_dofs.push_back(rp.get_rgc_slice().first + dof);
         }
-        this->m_output_dofs = torch::tensor(def.m_components, torch::kLong) + rp.get_rgc_slice().first;
     }
 
     void BoundaryConditionRp::set_parameters(const ComponentParameters &p_parameters)
     {
-        const auto *parameters = dynamic_cast<const Parameters *>(&p_parameters);
-        TORCH_CHECK(parameters, "Expected BoundaryConditionRpParameters.");
-        this->m_parameters = parameters->clone();
+        TORCH_CHECK(dynamic_cast<const Parameters *>(&p_parameters), "Expected BoundaryConditionRpParameters.");
     }
 
-    BoundaryConditionRpRuntime &BoundaryConditionRp::get_runtime(const torch::Device p_device)
+    std::shared_ptr<BaseBoundary> BoundaryConditionRp::shallow_copy(torch::Device p_device) const
     {
-        return *this->m_runtimes.at(resolve_device(p_device));
+        auto copy = std::shared_ptr<BoundaryConditionRp>(new BoundaryConditionRp(this->m_definition));
+        copy->m_device = p_device;
+        copy->m_rgc_slice = this->m_rgc_slice;
+        copy->m_output_dofs = this->m_output_dofs;
+        return copy;
     }
-
-    const BoundaryConditionRpRuntime &BoundaryConditionRp::get_runtime(const torch::Device p_device) const
-    {
-        return *this->m_runtimes.at(resolve_device(p_device));
-    }
-
-    std::shared_ptr<const BoundaryConditionRpRuntime> BoundaryConditionRp::get_shared_runtime(const torch::Device p_device) const
-    {
-        return this->m_runtimes.at(resolve_device(p_device));
-    }
-}  // namespace torchfea
+} // namespace torchfea

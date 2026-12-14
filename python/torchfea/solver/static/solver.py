@@ -81,8 +81,7 @@ class StaticImplicitSolver:
             self.options.tolerance = tolerance if tolerance is not None else tol_error
         if worker_devices is not None:
             self.options.worker_devices = _devices(worker_devices)
-        self._steps = {}
-        self._parents = {}
+        self._steps: dict[str, tuple[WorkCondition, str | None]] = {}
         self._results = {}
 
     def add_step(self, step: WorkCondition, parent: str | None = None) -> None:
@@ -93,17 +92,23 @@ class StaticImplicitSolver:
             raise ValueError(f"Missing or duplicate step name {step.name!r}")
         if parent is not None and parent not in self._steps:
             raise KeyError(parent)
-        self._steps[step.name] = step
-        self._parents[step.name] = parent
+        self._steps[step.name] = (step, parent)
 
     def get_step_names(self) -> list[str]:
         return list(self._steps)
 
     def get_step(self, name: str) -> WorkCondition:
-        return self._steps[name]
+        return self._steps[name][0]
 
     def get_parent(self, name: str) -> str | None:
-        return self._parents[name]
+        return self._steps[name][1]
+
+    def get_linear_solver_backend(self) -> str:
+        """Return the last attempted step's backend in registration order."""
+        for result in reversed(self._results.values()):
+            if result._has_gc:
+                return result.backend
+        return "not_run"
 
     def get_results(self) -> list[StaticResult]:
         return list(self._results.values())
@@ -116,15 +121,10 @@ class StaticImplicitSolver:
 
     def _register(self, controller):
         solver = call("FEAController_get_solver", controller)
-        for name, step in self._steps.items():
+        for name, (step, parent) in self._steps.items():
             if step.name != name:
                 raise ValueError("A registered step cannot be renamed")
-            call(
-                "StaticImplicitSolver_add_step",
-                solver,
-                step._native(),
-                self._parents[name],
-            )
+            call("StaticImplicitSolver_add_step", solver, step._native(), parent)
         return solver
 
     @classmethod
@@ -140,13 +140,6 @@ class StaticImplicitSolver:
             )
         return obj
 
-    def _collect(self, solver):
-        self._results = {
-            name: StaticResult(call("StaticImplicitSolver_get_result", solver, name))
-            for name in self._steps
-        }
-        return self.get_results()
-
     def solve(
         self,
         assembly: Assembly,
@@ -154,6 +147,7 @@ class StaticImplicitSolver:
     ) -> list[StaticResult]:
         """Solve on the working assembly, preserving edited parameters.
 
+        The worker assemblies are released when the solve exits.
         gc0 accepts one float64 vector or a dictionary keyed only by root name.
         Missing roots start at zero. Children inherit their parent solution.
         """
@@ -164,16 +158,20 @@ class StaticImplicitSolver:
             self._results.clear()
             call("FEAController_set_solver", controller, self.options._native())
             solver = self._register(controller)
-            assembly._invalidate_runtimes()
             if isinstance(gc0, dict):
                 call(
-                    "StaticImplicitSolver_solve_with_initial_gc",
-                    solver,
-                    assembly._handle,
+                    "FEAController_solve_with_initial_gc",
+                    controller,
                     list(gc0),
                     list(gc0.values()),
                     len(gc0),
                 )
             else:
-                call("StaticImplicitSolver_solve", solver, assembly._handle, gc0)
-            return self._collect(solver)
+                call("FEAController_solve", controller, gc0)
+            self._results = {
+                name: StaticResult(
+                    call("StaticImplicitSolver_get_result", solver, name)
+                )
+                for name in self._steps
+            }
+            return self.get_results()

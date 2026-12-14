@@ -107,8 +107,7 @@ namespace torchfea::compat
         /// @tparam T Concrete solid definition.
         /// @param[in] p_rows Legacy zero-based connectivity.
         /// @return Block preserving the saved node order.
-        template <class T>
-        std::shared_ptr<ElementDefinition> make_block(const torch::Tensor &p_rows)
+        template <class T> std::shared_ptr<ElementDefinition> make_block(const torch::Tensor &p_rows)
         {
             const auto rows = p_rows.accessor<int64_t, 2>();
             TORCH_CHECK(rows.size(1) == T::Model::m_num_nodes_per_elem, "Invalid legacy connectivity width.");
@@ -128,7 +127,8 @@ namespace torchfea::compat
         {
             const auto elems = p_source.get("_elems").m_value.toTensor();
             TORCH_CHECK(elems.dim() == 2 && c10::isIntegralType(elems.scalar_type(), false) &&
-                            static_cast<size_t>(elems.size(0)) == p_count, "Invalid legacy element connectivity.");
+                            static_cast<size_t>(elems.size(0)) == p_count,
+                        "Invalid legacy element connectivity.");
             const auto rows = elems.to(torch::kLong).contiguous();
             struct SolidType
             {
@@ -164,7 +164,7 @@ namespace torchfea::compat
             TORCH_CHECK(!block->get_materials().empty(), "Legacy element has no material: ", p_source.m_type);
             return block;
         }
-    }  // namespace
+    } // namespace
 
     PartDefinition convert_part(const Record &p_part)
     {
@@ -216,4 +216,4 @@ namespace torchfea::compat
         }
         return part;
     }
-}  // namespace torchfea::compat
+} // namespace torchfea::compat

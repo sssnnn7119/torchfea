@@ -54,10 +54,6 @@ namespace torchfea::archive
             this->integer(p_items.size());
             for (const auto &[name, value] : p_items)
             {
-                if constexpr (requires { value.get(); })
-                {
-                    TORCH_CHECK(value, "Missing archive record: ", name);
-                }
                 this->text(name);
                 p_write(value);
             }
@@ -158,5 +154,5 @@ namespace torchfea::archive
     /// @param[in] p_names Required record names.
     /// @return Decompressed records.
     std::map<std::string, std::string> load(const std::filesystem::path &p_path, std::string_view p_format,
-                                           const std::vector<std::string> &p_names);
-}  // namespace torchfea::archive
+                                            const std::vector<std::string> &p_names);
+} // namespace torchfea::archive
