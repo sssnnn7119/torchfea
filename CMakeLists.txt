@@ -205,6 +205,11 @@ if(BUILD_TESTING)
     endif()
 endif()
 
+option(TORCHFEA_ENABLE_COMPAT "Import legacy TorchFEA NPZ models" ON)
+if(TORCHFEA_ENABLE_COMPAT)
+    add_subdirectory(modules/compat)
+endif()
+
 option(TORCHFEA_ENABLE_TOPOLOGY "Enable pointwise material weighting and void stabilization" ON)
 if(TORCHFEA_ENABLE_TOPOLOGY)
     add_subdirectory(modules/topology)

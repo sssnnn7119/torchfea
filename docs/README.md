@@ -9,6 +9,7 @@
 | 已有 `.tfea`，运行计算、查看结果、批处理 | [命令行求解器](cli/README.zh-CN.md) · [Command-line solver](cli/README.md) |
 | 用 Python 建模或计算梯度 | [Python 接口与灵敏度](PYTHON.md) |
 | 读取和导出 Abaqus 输入文件 | [INP 转换及限制](INP.md) |
+| 将旧 Python 或 C++ 模型从 `.npz` 转为 `.tfea` | [旧模型转换模块](../modules/compat/README.md) |
 | 从 C 或 C++ 程序调用共享库 | [C API 与 SDK](CAPI.md) |
 
 ## 构建与依赖
