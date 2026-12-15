@@ -239,16 +239,37 @@ namespace torchfea
         this->m_steps.push_back({std::move(p_step), parent});
     }
 
-    std::vector<StaticResult> StaticImplicitSolver::solve(
-        const std::unordered_map<torch::Device, std::shared_ptr<Assembly>> &p_models, const InitialGC &p_gc0)
+    void StaticImplicitSolver::set_initial_guess(InitialGC p_initial_guess)
     {
-        const auto model_hash = p_models.at(torch::kCPU)->get_definition().get_model_hash();
+        for (auto &[name, gc] : p_initial_guess)
+        {
+            TORCH_CHECK(gc.defined() && gc.layout() == torch::kStrided && gc.dim() == 1 &&
+                            gc.scalar_type() == torch::kDouble,
+                        "Invalid initial GC for ", name, ": expected a float64 vector.");
+            gc = gc.detach().cpu().clone();
+            TORCH_CHECK(torch::isfinite(gc).all().item<bool>(), "Invalid initial GC for ", name,
+                        ": expected finite values.");
+        }
+        this->m_initial_guess = std::move(p_initial_guess);
+    }
+
+    std::vector<StaticResult> StaticImplicitSolver::solve(
+        const std::unordered_map<torch::Device, std::shared_ptr<Assembly>> &p_models)
+    {
+        const auto &model = *p_models.at(torch::kCPU);
+        const auto size = static_cast<int64_t>(model.get_num_gc_dofs());
+        for (const auto &[name, gc] : this->m_initial_guess)
+        {
+            TORCH_CHECK(!this->get_parent(name), "Initial GC is only allowed for root work conditions: ", name);
+            TORCH_CHECK(gc.numel() == size, "Invalid initial GC for ", name, ": expected a vector of length ", size);
+        }
+        const auto model_hash = model.get_definition().get_model_hash();
         const TaskScheduler scheduler(this->m_options.m_worker_devices, p_models);
         std::vector<StaticResult> results(this->m_steps.size());
         log_message(LogLevel::info, "------------------------ FEA Start ------------------------");
 
         // A root uses its supplied initial guess or zero. A child starts from its parent's equilibrium.
-        scheduler.run(this->m_steps, p_gc0,
+        scheduler.run(this->m_steps,
                       [&](Assembly &p_model, const size_t p_index, const std::string &p_label)
                       {
                           const auto &[step, parent] = this->m_steps[p_index];
@@ -257,7 +278,8 @@ namespace torchfea
                           {
                               initial = results[*parent].m_gc;
                           }
-                          else if (const auto it = p_gc0.find(step.m_name); it != p_gc0.end())
+                          else if (const auto it = this->m_initial_guess.find(step.m_name);
+                                   it != this->m_initial_guess.end())
                           {
                               initial = it->second;
                           }

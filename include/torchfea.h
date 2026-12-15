@@ -2140,25 +2140,12 @@ TORCHFEA_API torchfea_status torchfea_function_FEAController_get_assembly(torchf
 /// @return TORCHFEA_OK on success, otherwise an error status.
 TORCHFEA_API torchfea_status torchfea_function_FEAController_initialize(torchfea_handle_fea_controller *p_controller);
 
-/// Reuses the initialized assembly or initializes it on first solve. Runs the step tree. Inspect each result for convergence.
-/// Releases temporary device copies on exit. Geometry-dependent field evaluation requires explicit CPU preparation.
+/// Solves the step tree using the solver's initial guesses. Initializes the assembly on first use.
+/// Releases temporary device copies on exit. Inspect each result for convergence.
 ///
-/// @param[in] p_controller Required FEAController handle.
-/// @param[in] p_gc0 Optional initial GC vector, NULL for zero.
+/// @param[in,out] p_controller Controller holding the assembly and configured solver.
 /// @return TORCHFEA_OK on success, otherwise an error status.
-TORCHFEA_API torchfea_status torchfea_function_FEAController_solve(torchfea_handle_fea_controller *p_controller,
-                                                                   const torchfea_handle_tensor *p_gc0);
-
-/// Solves with per-root initial displacements. Missing roots use zero.
-/// Releases temporary device copies on exit. Geometry-dependent field evaluation requires explicit CPU preparation.
-/// @param[in,out] p_controller Controller whose working assembly will be solved.
-/// @param[in] p_names Unique root names, in the same order as p_values.
-/// @param[in] p_values Borrowed float64 displacement vectors.
-/// @param[in] p_count Number of pairs. Both arrays may be NULL for zero entries.
-/// @return TORCHFEA_OK on success, otherwise an error status.
-TORCHFEA_API torchfea_status torchfea_function_FEAController_solve_with_initial_gc(
-    torchfea_handle_fea_controller *p_controller, const char *const *p_names,
-    const torchfea_handle_tensor *const *p_values, size_t p_count);
+TORCHFEA_API torchfea_status torchfea_function_FEAController_solve(torchfea_handle_fea_controller *p_controller);
 
 /// Checks whether the working assembly has been built.
 ///
@@ -2549,6 +2536,18 @@ TORCHFEA_API torchfea_status torchfea_function_StaticImplicitSolver_get_options(
 TORCHFEA_API torchfea_status
 torchfea_function_StaticImplicitSolver_add_step(torchfea_handle_static_implicit_solver *p_solver,
                                                 const torchfea_handle_work_condition *p_step, const char *p_parent);
+
+/// Replaces the initial displacements for root steps. Omitted roots start at zero.
+/// Child steps start from their parent's equilibrium.
+///
+/// @param[in,out] p_solver Solver borrowed from a live controller.
+/// @param[in] p_names Unique root names in vector order. Required for every nonempty mapping.
+/// @param[in] p_values Borrowed float64 vectors [num_gc]. The solver stores independent CPU copies.
+/// @param[in] p_count Number of vectors. Zero clears the guesses and accepts NULL for both arrays.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_StaticImplicitSolver_set_initial_guess(
+    torchfea_handle_static_implicit_solver *p_solver, const char *const *p_names,
+    const torchfea_handle_tensor *const *p_values, size_t p_count);
 
 /// Counts registered work conditions.
 ///

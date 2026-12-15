@@ -11,6 +11,9 @@
 
 namespace torchfea
 {
+    /// Initial reduced displacements keyed by root work-condition name. Missing roots start at zero.
+    using InitialGC = std::map<std::string, torch::Tensor>;
+
     /// Newton convergence and adaptive load increments.
     struct StaticOptions
     {
@@ -115,6 +118,12 @@ namespace torchfea
         /// @param[in] p_parent Earlier step name. Omit to start an independent root from the initial state.
         void add_step(WorkCondition p_step, std::optional<std::string> p_parent = {});
 
+        /// Replaces the initial displacements for subsequent solves. An empty map resets all roots to zero.
+        ///
+        /// @param[in] p_initial_guess Finite float64 vectors keyed by root name. The solver retains
+        ///     independent CPU values until replaced. Children inherit their parent's equilibrium.
+        void set_initial_guess(InitialGC p_initial_guess);
+
     private:
         /// Newton progress and backend policy local to one work condition.
         struct IterationState
@@ -125,6 +134,7 @@ namespace torchfea
             std::string m_label;               ///< Work condition and device for concurrent progress rows.
         };
 
+        InitialGC m_initial_guess;                ///< Root displacements for this solver, excluded from model archives.
         StaticOptions m_options;                  ///< Newton and increment controls.
         std::vector<TaskScheduler::Step> m_steps; ///< Insertion-ordered conditions.
         std::vector<StaticResult> m_results;      ///< Snapshots from the most recent solve.
@@ -136,10 +146,8 @@ namespace torchfea
         /// Assigns workers in device configuration order, solves the tree and records accepted equilibria.
         ///
         /// @param[in,out] p_models Borrowed device registry. The first worker uses its device's load state and RGC.
-        /// @param[in] p_gc0 Optional initial displacements keyed by root work-condition name.
         /// @return Results in registration order, with displacement tensors only for converged steps.
-        std::vector<StaticResult> solve(const std::unordered_map<torch::Device, std::shared_ptr<Assembly>> &p_models,
-                                        const InitialGC &p_gc0);
+        std::vector<StaticResult> solve(const std::unordered_map<torch::Device, std::shared_ptr<Assembly>> &p_models);
 
         /// Advances one work condition, retrying failed increments from the last accepted equilibrium at a smaller
         /// step.

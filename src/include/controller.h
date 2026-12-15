@@ -88,10 +88,8 @@ namespace torchfea
 
         /// Solves the controller-owned model, initializing it on first use and releasing device caches on exit.
         ///
-        /// @param[in] p_gc0 Finite float64 vectors [num_gc] keyed by root work-condition name.
-        ///     Omitted roots start at zero. Children inherit their parent's accepted solution.
         /// @return Step statuses in registration order, with equilibrium data only for converged steps.
-        std::vector<StaticResult> solve(const InitialGC &p_gc0 = {});
+        std::vector<StaticResult> solve();
 
     private:
         AssemblyDefinition m_assembly_def;              ///< Persistent inputs for each new analysis.

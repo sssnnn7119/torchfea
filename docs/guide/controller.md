@@ -46,11 +46,11 @@ classDiagram
 
 [控制器](../../src/include/controller.h) 的三个成员分别管理建模输入、工作装配和求解器。[灵敏度模块](sensitivity.md) 从定义和结果独立构造分析器。
 
-| 持有者与成员                    | C++ 存储                           | 使用范围                                                                                    |
-| ------------------------------- | ---------------------------------- | ------------------------------------------------------------------------------------------- |
-| `FEAController::m_assembly_def` | `AssemblyDefinition` 值对象        | 控制器的建模输入。子定义常用 `shared_ptr<const T>` 按名称存放，替换其中一个条目保留其他条目 |
-| `FEAController::m_assembly`     | `shared_ptr<Assembly>`             | 首次初始化后可用，按名称查到的本体属于这一代装配。重新初始化后从新装配查询                  |
-| `FEAController::m_solver`       | `unique_ptr<StaticImplicitSolver>` | 每个控制器独占求解器及其结果。Python 赋值时复制选项和工况树，新求解器从空结果开始           |
+| 持有者与成员                    | C++ 存储                           | 使用范围                                                                                      |
+| ------------------------------- | ---------------------------------- | --------------------------------------------------------------------------------------------- |
+| `FEAController::m_assembly_def` | `AssemblyDefinition` 值对象        | 控制器的建模输入。子定义常用 `shared_ptr<const T>` 按名称存放，替换其中一个条目保留其他条目   |
+| `FEAController::m_assembly`     | `shared_ptr<Assembly>`             | 首次初始化后可用，按名称查到的本体属于这一代装配。重新初始化后从新装配查询                    |
+| `FEAController::m_solver`       | `unique_ptr<StaticImplicitSolver>` | 每个控制器独占求解器及其结果。Python 赋值时复制选项、工况树和根工况初值，新求解器从空结果开始 |
 
 装配统一持有 `Part`。两个 `Instance` 可以指向同一 `Part`，分别保留自己的平移、旋转和完整坐标区间。`Instance::m_part` 是弱引用。沿子组件的 `get_parent()` 反向访问时，C++ 通常先对弱引用调用 `lock()`。父级管理子级生命周期，子级借用父级。`Assembly` 位于组件树根，控制器在树外统筹对象的创建和使用。
 
@@ -105,16 +105,16 @@ classDiagram
 
 ## FEAController 方法
 
-| C++ 内核                                        | Python 入口                                                   | 作用及对已有对象的影响                                                                             |
-| ----------------------------------------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `FEAController(definition, options)`            | `fe.FEAController(definition, options)`                       | 保存定义并配置求解器。此时可以先注册工况                                                           |
-| `get_definition()`                              | `controller.definition`                                       | 编辑后续初始化和存档使用的定义。已有本体继续使用此前的构建结果                                     |
-| `has_assembly()`                                | `controller.has_assembly()`                                   | 返回常驻装配的创建状态                                                                             |
-| `initialize()`                                  | `controller.initialize()`                                     | 创建 CPU 组件，绑定父子对象，计算自由度编号，清空旧结果并返回新装配                                |
-| `get_assembly()`                                | `controller.assembly`                                         | 取得当前常驻装配。显式初始化或首次求解后可用                                                       |
-| `get_solver()`、`set_solver(...)`               | `controller.solver`、`controller.set_solver(...)`             | 取得或替换求解器。C++ 通过 `std::move` 转交独占指针                                                |
-| `solve(initial_gc)`                             | `controller.solve(gc0=None)`                                  | 使用当前装配，清空上次结果，按设备准备临时装配。按注册顺序返回状态和收敛解。C++ 初值按根工况名传入 |
-| `save_model(path)`、`load_model(path, devices)` | `controller.save_model(path)`、`fe.load_model(path, devices)` | 读写装配定义、求解选项和完整工况树。读取时可指定工作设备                                           |
+| C++ 内核                                        | Python 入口                                                   | 作用及对已有对象的影响                                                                                                     |
+| ----------------------------------------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `FEAController(definition, options)`            | `fe.FEAController(definition, options)`                       | 保存定义并配置求解器。此时可以先注册工况                                                                                   |
+| `get_definition()`                              | `controller.definition`                                       | 编辑后续初始化和存档使用的定义。已有本体继续使用此前的构建结果                                                             |
+| `has_assembly()`                                | `controller.has_assembly()`                                   | 返回常驻装配的创建状态                                                                                                     |
+| `initialize()`                                  | `controller.initialize()`                                     | 创建 CPU 组件，绑定父子对象，计算自由度编号，清空旧结果并返回新装配                                                        |
+| `get_assembly()`                                | `controller.assembly`                                         | 取得当前常驻装配。显式初始化或首次求解后可用                                                                               |
+| `get_solver()`、`set_solver(...)`               | `controller.solver`、`controller.set_solver(...)`             | 取得或替换求解器。C++ 通过 `std::move` 转交独占指针                                                                        |
+| `solve()`                                       | `controller.solve()`                                          | 清空上次结果，按设备准备临时装配，使用[求解器配置的根工况初值](solver.md#根工况初值与续算)求解，按注册顺序返回状态和收敛解 |
+| `save_model(path)`、`load_model(path, devices)` | `controller.save_model(path)`、`fe.load_model(path, devices)` | 读写装配定义、求解选项和完整工况树。读取时可指定工作设备                                                                   |
 
 ## 参数更新与重算
 

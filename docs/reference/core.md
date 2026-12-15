@@ -21,7 +21,7 @@
 
 ### FEAController
 
-[C++ 声明](../../src/include/controller.h#L14) · [Python 类型](../../python/torchfea/controller.pyi#L14)
+[C++ 声明](../../src/include/controller.h#L14) · [Python 类型](../../python/torchfea/controller.pyi#L12)
 
 -   构造　[`FEAController(p_definition, p_options)`](../../src/include/controller.h#L21)
 -   值成员　`m_assembly_def` → `AssemblyDefinition`
@@ -38,8 +38,8 @@
 | [`save_model(p_path)`](../../src/include/controller.h#L75)            | 将装配定义和求解器工况树写入同一份 `.tfea` 存档                        |
 | [`load_model(p_path, p_devices)`](../../src/include/controller.h#L82) | 恢复完整装配定义、求解选项、工况关系及各工况的载荷参数。可指定工作设备 |
 | [`initialize()`](../../src/include/controller.h#L87)                  | 冻结定义树，创建 CPU 装配并分配自由度，清空上次结果                    |
-| [`solve(p_gc0)`](../../src/include/controller.h#L94)                  | 按根工况初值求解，按登记顺序返回状态，收敛工况附带平衡解               |
-| 私有 · [`_has_complete_loads()`](../../src/include/controller.h#L102) | 按名称和类型核对每个工况的载荷参数与装配中的全部载荷                   |
+| [`solve()`](../../src/include/controller.h#L92)                       | 使用求解器配置的根工况初值求解，按登记顺序返回状态，收敛工况附带平衡解 |
+| 私有 · [`_has_complete_loads()`](../../src/include/controller.h#L100) | 按名称和类型核对每个工况的载荷参数与装配中的全部载荷                   |
 
 ### ComponentDefinition
 

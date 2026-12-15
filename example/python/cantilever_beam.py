@@ -24,7 +24,7 @@ def main(
     cad.save(output / "cantilever.json")
 
     # TorchFEA promotes the CAD mesh from C3D4 to C3D10 when building the part.
-    part = cad.mesh(order=2)
+    part: fe.PartDefinition = cad.mesh(order=2)
     steel = fe.materials.LinearElasticDefinition(
         fe.materials.LinearElasticParameters(E=210000.0, nu=0.3)
     )

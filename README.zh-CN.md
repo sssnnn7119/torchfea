@@ -243,7 +243,7 @@ python example/python/pressure_test.py example/models/pressure_c3d4.inp build/pr
 
 Python 示例默认使用一个 CUDA 工作线程。C 和 C++ 示例默认运行四条路径，使用两个 CPU 和两个 CUDA 工作线程。可先运行 `python -c "import torch; print(torch.cuda.is_available())"` 检查环境。CUDA 可用于张量计算、装配和共轭梯度求解，直接法分解在 CPU 上执行。
 
-自定义工况时，`solver.add_step(step)` 创建独立根节点，`solver.add_step(step, parent="preload")` 从指定父工况续算。`controller.solve(gc0={"preload": initial_gc})` 只允许为根节点指定初始广义坐标，未指定的根节点从零开始。结果按工况注册顺序返回。
+`solver.add_step(step)` 创建独立根工况。`solver.add_step(step, parent="preload")` 创建子工况，继承 `preload` 的平衡解。调用 `controller.solver.set_initial_guess({"preload": initial_gc})` 为根工况 `preload` 指定初值，其余根工况从零位移开始。后续 `controller.solve()` 沿用同一配置，按工况注册顺序返回结果。`controller.solver.set_initial_guess({})` 清空初值。
 
 ### 查看与复用结果
 

@@ -90,6 +90,17 @@ static torchfea_handle_tensor *scalar(double p_value)
     return value;
 }
 
+/* Read the convergence flag while the result is alive. */
+static int step_converged(torchfea_handle_static_implicit_solver *p_solver, const char *p_name)
+{
+    torchfea_handle_static_result *result;
+    torchfea_result_info info;
+    OK(torchfea_function_StaticImplicitSolver_get_result(p_solver, p_name, &result));
+    OK(torchfea_function_StaticResult_get_info(result, &info));
+    torchfea_destroy_StaticResult(result);
+    return info.m_converged;
+}
+
 /* Build the same one-element problem without going through INP. */
 static void test_definition_tree(const char *p_device, double p_expected)
 {
@@ -229,19 +240,18 @@ static void test_definition_tree(const char *p_device, double p_expected)
     torchfea_destroy_Tensor(mu);
     torchfea_destroy_Tensor(kappa);
 
-    OK(torchfea_function_FEAController_solve(controller, NULL));
+    OK(torchfea_function_FEAController_solve(controller));
     torchfea_handle_static_result *result;
-    torchfea_handle_tensor *gc;
+    torchfea_handle_tensor *equilibrium;
     double angle;
     OK(torchfea_function_StaticImplicitSolver_get_result(solver, "pressure", &result));
-    OK(torchfea_function_StaticResult_get_gc(result, &gc));
-    OK(torchfea_function_Tensor_copy_to_cpu(gc, &angle, 1));
+    OK(torchfea_function_StaticResult_get_gc(result, &equilibrium));
+    OK(torchfea_function_Tensor_copy_to_cpu(equilibrium, &angle, 1));
     CHECK(fabs(angle - p_expected) < 1e-11);
     torchfea_destroy_StaticResult(result);
-    torchfea_destroy_Tensor(gc);
 
     torchfea_handle_system *system;
-    torchfea_handle_tensor *force, *coo, *values, *solution;
+    torchfea_handle_tensor *gc, *force, *coo, *values, *solution;
     torchfea_handle_sparse_solver *linear;
     OK(torchfea_function_Assembly_prepare(assembly));
     OK(torchfea_function_Assembly_prepare(assembly));
@@ -268,14 +278,40 @@ static void test_definition_tree(const char *p_device, double p_expected)
     CHECK(angle == 0.);
     torchfea_destroy_Tensor(gc);
 
-    /* Stop before convergence. Only the step status survives the solve. */
+    /* With one Newton evaluation, only roots starting at equilibrium converge. */
     options.m_maximum_iteration = 0;
     options.m_maximum_cutbacks = 0;
     OK(torchfea_function_FEAController_set_solver(controller, &options));
     OK(torchfea_function_FEAController_get_solver(controller, &solver));
     OK(torchfea_function_StaticImplicitSolver_add_step(solver, step, NULL));
+    OK(torchfea_function_WorkCondition_get_load_parameters(step, "p", &parameters));
     torchfea_destroy_WorkCondition(step);
-    OK(torchfea_function_FEAController_solve(controller, NULL));
+    OK(torchfea_create_WorkCondition("repeat", &step));
+    OK(torchfea_function_WorkCondition_set_load_parameters(step, "p", parameters));
+    torchfea_destroy_LoadParameters(parameters);
+    OK(torchfea_function_StaticImplicitSolver_add_step(solver, step, NULL));
+    torchfea_destroy_WorkCondition(step);
+
+    const torchfea_handle_tensor *guesses[] = {equilibrium, equilibrium};
+    const char *roots[] = {"pressure", "pressure"};
+    CHECK(torchfea_function_StaticImplicitSolver_set_initial_guess(solver, roots, guesses, 2) ==
+          TORCHFEA_INVALID_ARGUMENT);
+    CHECK(torchfea_function_StaticImplicitSolver_set_initial_guess(solver, NULL, guesses, 1) ==
+          TORCHFEA_INVALID_ARGUMENT);
+    roots[1] = "repeat";
+    OK(torchfea_function_StaticImplicitSolver_set_initial_guess(solver, roots, guesses, 2));
+    OK(torchfea_function_FEAController_solve(controller));
+    CHECK(step_converged(solver, "pressure") && step_converged(solver, "repeat"));
+
+    /* Replacing the map leaves the omitted root at zero. */
+    OK(torchfea_function_StaticImplicitSolver_set_initial_guess(solver, roots, guesses, 1));
+    torchfea_destroy_Tensor(equilibrium);
+    OK(torchfea_function_FEAController_solve(controller));
+    CHECK(step_converged(solver, "pressure") && !step_converged(solver, "repeat"));
+
+    /* Clearing the settings restores a zero start for every root. */
+    OK(torchfea_function_StaticImplicitSolver_set_initial_guess(solver, NULL, NULL, 0));
+    OK(torchfea_function_FEAController_solve(controller));
     OK(torchfea_function_StaticImplicitSolver_get_result(solver, "pressure", &result));
     torchfea_result_info info;
     OK(torchfea_function_StaticResult_get_info(result, &info));
@@ -382,7 +418,7 @@ static void evaluate(double p_height, const char *p_device, double p_values[2], 
         OK(torchfea_function_StaticImplicitSolver_get_parent(solver, "hold", &parent));
         CHECK(parent && strcmp(parent, "pressure") == 0);
     }
-    OK(torchfea_function_FEAController_solve(controller, NULL));
+    OK(torchfea_function_FEAController_solve(controller));
     torchfea_handle_static_result *result;
     torchfea_result_info info;
     OK(torchfea_function_StaticImplicitSolver_get_result(solver, "pressure", &result));

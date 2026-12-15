@@ -40,10 +40,10 @@ namespace torchfea
         }
     }
 
-    void TaskScheduler::run(const std::vector<Step> &p_steps, const InitialGC &p_gc0,
+    void TaskScheduler::run(const std::vector<Step> &p_steps,
                             const std::function<bool(Assembly &, size_t, const std::string &)> &p_execute) const
     {
-        // The single worker runs on the caller's streams. Threads also need streams for initial guesses.
+        // A single worker already runs on the caller's streams.
         const bool parallel = this->m_workers.size() > 1;
         std::vector<c10::Stream> streams;
         if (parallel)
@@ -52,10 +52,6 @@ namespace torchfea
             for (const auto &worker : this->m_workers)
             {
                 devices.insert(worker->get_device());
-            }
-            for (const auto &[name, gc] : p_gc0)
-            {
-                devices.insert(gc.device());
             }
             for (const auto device : devices)
             {

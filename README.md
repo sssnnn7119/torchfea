@@ -243,7 +243,7 @@ python example/python/pressure_test.py example/models/pressure_c3d4.inp build/pr
 
 The Python example defaults to one CUDA worker. The C and C++ examples run four paths with two CPU and two CUDA workers by default. Check availability with `python -c "import torch; print(torch.cuda.is_available())"`. CUDA supports tensor operations, assembly, and conjugate gradient solves. Direct factorization runs on the CPU.
 
-When defining your own loading paths, `solver.add_step(step)` creates an independent root step. Use `solver.add_step(step, parent="preload")` to continue from the equilibrium solution of `preload`. Only root steps accept initial generalized coordinates through `controller.solve(gc0={"preload": initial_gc})`. Unspecified roots start from zero. The solver returns results in registration order.
+`solver.add_step(step)` creates an independent root step. `solver.add_step(step, parent="preload")` creates a child that starts from the equilibrium solution of `preload`. Set the initial displacement of the root step `preload` with `controller.solver.set_initial_guess({"preload": initial_gc})`. Other roots start from zero. Each call to `controller.solve()` reuses this configuration and returns results in registration order. Call `controller.solver.set_initial_guess({})` to clear the initial guesses.
 
 ### View and reuse results
 

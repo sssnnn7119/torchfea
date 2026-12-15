@@ -202,7 +202,7 @@ const auto gradient = analyzer.get_sensitivity(
 ```
 
 -   `controller.solve()` 在数值阶段关闭梯度。求解返回后，工作线程与临时装配持有的计算数据随之释放。若要在常驻装配上查询体积分数，先调用 `assembly.prepare()` 准备参考体积权重。
--   若目标还依赖载荷 Jacobian，沿用 `get_jacobian_sensitivity`，确保附加切线也连接到设计变量。初始 GC 按根工况指定，子工况延续父解。所有工况共用同一份材料分布和惩罚设置。
+-   若目标还依赖载荷 Jacobian，沿用 `get_jacobian_sensitivity`，确保附加切线也连接到设计变量。通过求解器的 `set_initial_guess(guesses)` 按根工况名称指定初始 GC，子工况继承父工况的平衡解。所有工况共用同一份材料分布和惩罚设置。
 -   只求体积分数梯度时，在启用自动微分的上下文中执行 `apply_design(controller.get_definition(), x)`、`controller.initialize()` 和 `assembly.prepare()`。随后调用 `material.get_volume_fraction(rho)`，直接通过 LibTorch 对设计张量求导。
 
 ## 9. 回归测试

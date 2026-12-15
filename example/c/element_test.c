@@ -94,7 +94,7 @@ static void solve_element(const char *p_input, const char *p_output, const char 
     char *path = output_path(p_output, filename);
     run(torchfea_function_FEAController_save_model(controller, path));
     free(path);
-    run(torchfea_function_FEAController_solve(controller, NULL));
+    run(torchfea_function_FEAController_solve(controller));
     const char *instances[] = {"Part-1"};
     save_result(p_output, name, controller, instances, 1, p_head);
     torchfea_destroy_FEAController(controller);

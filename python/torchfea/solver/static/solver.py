@@ -83,6 +83,7 @@ class StaticImplicitSolver:
         if worker_devices is not None:
             self.options.worker_devices = _devices(worker_devices)
         self._steps: dict[str, tuple[WorkCondition, str | None]] = {}
+        self._initial_guess: dict[str, torch.Tensor] = {}
         self._results = {}
 
     def add_step(self, step: WorkCondition, parent: str | None = None) -> None:
@@ -94,6 +95,20 @@ class StaticImplicitSolver:
         if parent is not None and parent not in self._steps:
             raise KeyError(parent)
         self._steps[step.name] = (step, parent)
+
+    def set_initial_guess(self, gc0: dict[str, torch.Tensor]) -> None:
+        """Replace the root guesses for subsequent solves with independent CPU values.
+
+        Each entry maps a root name to its float64 GC vector. Omitted roots
+        start at zero. Pass an empty dictionary to reset every root.
+        """
+        if not isinstance(gc0, dict):
+            raise TypeError(
+                "Expected a dictionary of initial GC vectors keyed by root name"
+            )
+        self._initial_guess = {
+            name: gc.detach().to(device="cpu", copy=True) for name, gc in gc0.items()
+        }
 
     def get_step_names(self) -> list[str]:
         return list(self._steps)
@@ -120,12 +135,20 @@ class StaticImplicitSolver:
     def get_options(self) -> StaticOptions:
         return self.options
 
-    def _register(self, controller):
+    def _register(self, controller, *, for_solve=False):
         solver = call("FEAController_get_solver", controller)
         for name, (step, parent) in self._steps.items():
             if step.name != name:
                 raise ValueError("A registered step cannot be renamed")
             call("StaticImplicitSolver_add_step", solver, step._native(), parent)
+        if for_solve and self._initial_guess:
+            call(
+                "StaticImplicitSolver_set_initial_guess",
+                solver,
+                list(self._initial_guess),
+                list(self._initial_guess.values()),
+                len(self._initial_guess),
+            )
         return solver
 
     @classmethod

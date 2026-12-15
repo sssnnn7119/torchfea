@@ -699,7 +699,8 @@ namespace
             TORCH_CHECK(torch::equal(prepared.get_part("part").get_nodes(), nodes));
             TORCH_CHECK(controller.get_solver().get_results().empty());
             const auto prepared_model = prepared.weak_from_this();
-            const auto states = controller.solve({{"root", gc0}});
+            controller.get_solver().set_initial_guess({{"root", gc0}});
+            const auto states = controller.solve();
             TORCH_CHECK(prepared_model.lock().get() == &controller.get_assembly());
             TORCH_CHECK(!controller.get_assembly().is_prepared());
             TORCH_CHECK(states.size() == 1 && states.front().m_converged);
@@ -731,11 +732,12 @@ namespace
             TORCH_CHECK(&other_controller.get_assembly() != &controller.get_assembly());
             TORCH_CHECK(controller.get_solver().get_result("root").m_gc.defined());
 
-            // Reject an unknown root before device preparation.
+            // Reject an unknown root before dispatching any work.
             bool invalid_root = false;
             try
             {
-                controller.solve({{"missing", gc0}});
+                controller.get_solver().set_initial_guess({{"missing", gc0}});
+                controller.solve();
             }
             catch (const c10::Error &error)
             {

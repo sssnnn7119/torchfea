@@ -3,7 +3,6 @@
 #include "assembly/assembly.h"
 
 #include <functional>
-#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -12,9 +11,6 @@
 
 namespace torchfea
 {
-    /// Initial reduced displacements keyed by root work-condition name. Missing roots start at zero.
-    using InitialGC = std::map<std::string, torch::Tensor>;
-
     /// Dispatches a work-condition tree to workers with device-local assembly workspaces.
     class TaskScheduler
     {
@@ -34,9 +30,8 @@ namespace torchfea
 
         /// Runs ready tasks, propagates skips and joins all workers before returning.
         /// @param[in] p_steps Tasks in registration order with parents preceding their children.
-        /// @param[in] p_gc0 Initial guesses whose device streams must be ready before the first task.
         /// @param[in] p_execute Solves a step on the supplied assembly and returns its convergence flag.
-        void run(const std::vector<Step> &p_steps, const InitialGC &p_gc0,
+        void run(const std::vector<Step> &p_steps,
                  const std::function<bool(Assembly &, size_t, const std::string &)> &p_execute) const;
 
     private:

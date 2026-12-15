@@ -74,7 +74,7 @@ int main(int argc, char **argv)
     char *path = output_path(output, "contact.tfea");
     run(torchfea_function_FEAController_save_model(controller, path));
     free(path);
-    run(torchfea_function_FEAController_solve(controller, NULL));
+    run(torchfea_function_FEAController_solve(controller));
     const char *instances[] = {"final_model", "Part-2"};
     double head[6];
     save_result(output, "contact", controller, instances, 2, head);

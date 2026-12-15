@@ -147,7 +147,7 @@ int main(int argc, char **argv)
 
     /* Solve all routes and export the final equilibrium of the first route. */
     printf("Solving with workers cpu, cpu, %s, %s...\n", device, device);
-    run(torchfea_function_FEAController_solve(controller, NULL));
+    run(torchfea_function_FEAController_solve(controller));
     const char *step = "route_1_0.06kPa";
     torchfea_handle_static_result *result;
     torchfea_result_info info;

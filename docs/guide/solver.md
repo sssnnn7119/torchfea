@@ -54,19 +54,19 @@ flowchart LR
 
 ## 对象与调用入口
 
-静力求解使用组合关系。`StaticImplicitSolver`、`StaticOptions` 和 `StaticResult` 都是独立类型，和[装配](assembly.md)中的有限元组件分别管理。C++ 中 [FEAController](../../src/include/controller.h) 独占一个 `std::unique_ptr<StaticImplicitSolver>`，通过 `std::shared_ptr<Assembly>` 持有常驻装配。求解器按值保存选项、工况和最近一次求解的结果快照。它在求解期间使用控制器提供的设备装配，返回后释放局部工作区。
+静力求解使用组合关系。`StaticImplicitSolver`、`StaticOptions` 和 `StaticResult` 都是独立类型，和[装配](assembly.md)中的有限元组件分别管理。C++ 中 [FEAController](../../src/include/controller.h) 独占一个 `std::unique_ptr<StaticImplicitSolver>`，通过 `std::shared_ptr<Assembly>` 持有常驻装配。求解器保存选项、工况树、根工况初值和最近一次求解的结果快照。它在求解期间使用控制器提供的设备装配，返回后释放局部工作区。
 
-| 入口                                       | 作用                                                                                                |
-| ------------------------------------------ | --------------------------------------------------------------------------------------------------- |
-| `FEAController(definition, options)`       | 建立控制器并配置静力求解器。第一次 `solve()` 自动初始化，提前查询自由度用 `initialize()`            |
-| `get_solver()`、Python `controller.solver` | 取得当前求解器，注册工况或查询结果                                                                  |
-| `set_solver(solver)`                       | 替换求解器。C++ 先构造 `unique_ptr`，再用 `std::move` 交给控制器。Python 复制选项和工况树，清空结果 |
-| `FEAController::solve(initial_gc)`         | C++ 对外的求解入口，检查初值、准备装配、调用私有的 `StaticImplicitSolver::solve`                    |
-| `controller.solve(gc0=None)`               | Python 求解入口。复用已初始化的装配。编辑定义后先调用 `controller.initialize()`                     |
+| 入口                                       | 作用                                                                                                            |
+| ------------------------------------------ | --------------------------------------------------------------------------------------------------------------- |
+| `FEAController(definition, options)`       | 建立控制器并配置静力求解器。第一次 `solve()` 自动初始化，提前查询自由度用 `initialize()`                        |
+| `get_solver()`、Python `controller.solver` | 取得当前求解器，注册工况、配置根工况初值或查询结果                                                              |
+| `set_solver(solver)`                       | 替换求解器。C++ 先构造 `unique_ptr`，再用 `std::move` 交给控制器。Python 复制选项、工况树和根工况初值，清空结果 |
+| `FEAController::solve()`                   | C++ 对外的求解入口，准备装配并调用私有的 `StaticImplicitSolver::solve`                                          |
+| `controller.solve()`                       | Python 求解入口。复用已初始化的装配。编辑定义后先调用 `controller.initialize()`                                 |
 
 Python 可以用 `fe.StaticImplicitSolver(options, tolerance=1e-8, worker_devices=("cpu", "cpu"))` 建立求解器，关键字参数覆盖求解器内部的选项副本。`tol_error` 是 `tolerance` 的别名，二者选一个。
 
-C++ 可以在创建控制器后单独配置新求解器。以下代码接在已有的 `torchfea::FEAController controller` 后面。替换会一并替换工况树，旧求解器的借用引用至此失效。
+C++ 可以在创建控制器后单独配置新求解器。以下代码接在已有的 `torchfea::FEAController controller` 后面。替换求解器时，工况树和根工况初值一并替换，指向原求解器的借用引用失效。
 
 ```cpp
 torchfea::StaticOptions options;
@@ -86,6 +86,7 @@ const auto results = controller.solve();
 | 方法                                 | 读写内容                                                                                                                                            |
 | ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `add_step(step, parent)`             | 登记绝对目标。省略 `parent` 新建独立根，传入已登记名称建立父子关系                                                                                  |
+| `set_initial_guess(guesses)`         | 整体替换或清空根工况初值。配置适用于同一求解器后续的每次求解                                                                                        |
 | `get_step_names()`                   | 按注册顺序列出名称。C++ 还可用 `get_step_count()` 和 `get_step_name(i)` 按零基索引遍历                                                              |
 | `get_step(name)`、`get_parent(name)` | 查询已登记的目标工况和父名称。根的父名称是 C++ `std::nullopt` 或 Python `None`。Python 返回登记的工况对象，可在下次求解前更新其参数，名称需保持稳定 |
 | `get_options()`                      | C++ 返回只读引用。Python 返回 `solver.options`，修改会在下次求解时传入内核                                                                          |
@@ -98,16 +99,18 @@ C++ 的 `get_step()` 和 `get_step_name()` 借用内部存储，追加工况后�
 
 令 `n = assembly.get_num_gc_dofs()`，此处 `assembly` 指初始化后的装配。初始解是按当前 GC 顺序排列的有限 `float64` 稠密向量 `[n]`。每个根可以单独指定，省略的根从零位移开始。子工况始终继承父工况的收敛解。初始位移仅提供 Newton 起点，载荷路径仍由工况定义。
 
--   Python 传字典 `controller.solve(gc0={"preload": previous.gc})`。传单个张量时，所有根共用这个初值。
--   C++ 传 `torchfea::InitialGC`，即 `std::map<std::string, torch::Tensor>`。用 `controller.solve({{"preload", previous.m_gc}})` 指定一个根。
--   使用旧结果热启动时，应核对装配的自由度编号。热启动要求维度和自由度顺序一致。
+-   Python 调用 `controller.solver.set_initial_guess({"preload": previous.gc})` 为根工况 `preload` 指定初值。参数为根工况名称到初值张量的字典。调用 `controller.solver.set_initial_guess({})` 清空配置。
+-   C++ 调用 `controller.get_solver().set_initial_guess({{"preload", previous.m_gc}})`。参数类型 `torchfea::InitialGC` 是 `std::map<std::string, torch::Tensor>`。调用 `controller.get_solver().set_initial_guess({})` 可清空配置。
+-   C 接口通过 [`torchfea_function_StaticImplicitSolver_set_initial_guess`](../design/CAPI.md#从-inp-配置求解) 按成对的名称和张量句柄数组设置初值，`count = 0` 时清空配置。
+
+求解器保存初值张量的独立 CPU 数值副本。每次设置整体替换原有配置，后续每次 `controller.solve()` 均复用当前配置。初值仅保存在求解器内存中，`.tfea` 存档和模型哈希均不包含初值。热启动时，源结果与当前装配的 GC 维度和编号顺序应一致。
 
 ## 设备与任务调度
 
 1. 控制器在关闭梯度记录的环境中，从常驻装配创建独立 CPU 副本并调用 `prepare()` 准备几何。每个额外设备从该副本通过 `shallow_copy(device)` 得到一份装配。
 2. [TaskScheduler](../../src/include/solver/task_scheduler.h) 按 `worker_devices` 的顺序绑定工作线程。`("cpu", "cpu", "cuda:0")` 表示两个 CPU 工作线程和一个 CUDA 工作线程。同一设备共享已准备的几何、材料和编号，各线程独立持有载荷、当前工况和 RGC 缓冲区。只有一个工作线程时，求解直接在调用线程运行。
 3. 所有根工况先进入就绪队列。等待的线程按到达顺序领取当前最早注册的就绪工况。父工况收敛后，子工况进入队列。父工况未收敛时，后代逐级跳过，其他分支继续。线程发生异常时调度停止，所有线程退出后由调用方接收异常。
-4. 每个工况占用固定结果位置。求解器把收敛位移转回 CPU，子工况可以在另一设备上接着算。线程结束后，求解器为后续分析保留与返回值相互独立的结果快照。
+4. 每个工况占用固定结果位置。求解器把收敛位移转回 CPU，子工况在其他设备上续算时使用父工况的 CPU 平衡位移。线程结束后，求解器为后续分析保留与返回值相互独立的结果快照。
 
 完整实现见[控制器预处理](../../src/kernel/controller.cpp)、[工况调度](../../src/kernel/solver/task_scheduler.cpp)和[静力求解](../../src/kernel/solver/static/solver.cpp)。
 

@@ -139,6 +139,24 @@ torchfea_status torchfea_function_StaticImplicitSolver_add_step(torchfea_handle_
         });
 }
 
+torchfea_status torchfea_function_StaticImplicitSolver_set_initial_guess(
+    torchfea_handle_static_implicit_solver *p_solver, const char *const *p_names,
+    const torchfea_handle_tensor *const *p_values, const size_t p_count)
+{
+    return invoke_api(
+        [&]
+        {
+            auto &solver = required(p_solver).m_controller.get_solver();
+            require(!p_count || (p_names && p_values), "Provide a name and displacement for each root.");
+            torchfea::InitialGC guesses;
+            for (size_t i = 0; i < p_count; ++i)
+            {
+                require(guesses.emplace(name(p_names[i]), tensor(p_values[i])).second, "Duplicate root name.");
+            }
+            solver.set_initial_guess(std::move(guesses));
+        });
+}
+
 torchfea_status torchfea_function_StaticImplicitSolver_get_step_count(torchfea_handle_static_implicit_solver *p_solver,
                                                                       size_t *p_out_count)
 {

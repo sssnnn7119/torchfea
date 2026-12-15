@@ -434,11 +434,7 @@ SIGNATURES = {
     "function_FEAController_get_solver": ("fea_controller", "static_implicit_solver"),
     "function_FEAController_get_assembly": ("fea_controller", "assembly"),
     "function_FEAController_initialize": ("fea_controller", ""),
-    "function_FEAController_solve": ("fea_controller tensor", ""),
-    "function_FEAController_solve_with_initial_gc": (
-        "fea_controller strings tensors size_t",
-        "",
-    ),
+    "function_FEAController_solve": ("fea_controller", ""),
     "function_FEAController_has_assembly": ("fea_controller", "int32_t"),
     "destroy_FEAController": ("fea_controller", ""),
     "create_WorkCondition": ("string", "work_condition"),
@@ -515,6 +511,10 @@ SIGNATURES = {
     "function_StaticImplicitSolver_get_options": ("static_implicit_solver", "options"),
     "function_StaticImplicitSolver_add_step": (
         "static_implicit_solver work_condition string",
+        "",
+    ),
+    "function_StaticImplicitSolver_set_initial_guess": (
+        "static_implicit_solver strings tensors size_t",
         "",
     ),
     "function_StaticImplicitSolver_get_step_count": (

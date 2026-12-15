@@ -1,5 +1,7 @@
 from collections.abc import Sequence
 
+import torch
+
 from ...assembly import WorkCondition
 from ...component import Device
 from .result import StaticResult
@@ -45,6 +47,8 @@ class StaticImplicitSolver:
     ) -> None: ...
     def add_step(self, step: WorkCondition, parent: str | None = None) -> None:
         """Start an independent root unless an earlier step is named as parent."""
+    def set_initial_guess(self, gc0: dict[str, torch.Tensor]) -> None:
+        """Replace root displacements for subsequent solves. An empty dictionary resets every root."""
     def get_step_names(self) -> list[str]: ...
     def get_step(self, name: str) -> WorkCondition: ...
     def get_parent(self, name: str) -> str | None: ...

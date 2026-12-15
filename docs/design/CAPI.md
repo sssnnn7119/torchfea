@@ -77,7 +77,7 @@ torchfea_status solve_model(const char *p_path, const char *p_step,
     *p_out = NULL;
     torchfea_status status = torchfea_function_FEAController_load_model(p_path, NULL, 0, &controller);
     if (status == TORCHFEA_OK)
-        status = torchfea_function_FEAController_solve(controller, NULL);
+        status = torchfea_function_FEAController_solve(controller);
     if (status == TORCHFEA_OK)
         status = torchfea_function_FEAController_get_solver(controller, &solver);
     if (status == TORCHFEA_OK)
@@ -123,14 +123,24 @@ torchfea_status solve_model(const char *p_path, const char *p_step,
 ## 从 INP 配置求解
 
 1. 调用 `FeaInp_from_inp` 和 `FeaInp_to_controller` 导入支持的模型定义。工况和求解选项由调用者提供，详见 [INP 转换](INP.md)。下文方法名省略 `torchfea_function_`。
-2. 按需用 `StaticOptions_get_defaults` 初始化选项，填写 `m_worker_devices` 与 `m_worker_count`，再调用 `FEAController_set_solver`。默认使用单个 CPU 工作线程，CUDA 设备名可填写 `cuda:0`。替换求解器会清空原有步骤。
+2. 按需用 `StaticOptions_get_defaults` 初始化选项，填写 `m_worker_devices` 与 `m_worker_count`，再调用 `FEAController_set_solver`。默认使用单个 CPU 工作线程，CUDA 设备名可填写 `cuda:0`。替换求解器会清空原有工况树和根工况初值。
 3. 通过 `FEAController_get_definition` 和 `AssemblyDefinition_get_load_name` 查出载荷名。每个 WorkCondition 为所有载荷指定目标参数。通过 `StaticImplicitSolver_add_step` 注册工况，父工况传 NULL 时创建独立根工况。要接续之前的步骤，显式传入其名称。
-4. 调用 `FEAController_solve(controller, gc0)`，使用控制器持有的 Assembly。初值可用已保存结果的 GC，传 NULL 时各根工况从零位移开始。也可以调用 `FEAController_solve_with_initial_gc`，传入对应的根工况名数组、借用的 float64 向量句柄数组及条目数。省略的根使用零初值，子工况沿用父工况收敛解。重复、未知或非根名称会返回错误。求解后用 `StaticImplicitSolver_get_result` 按名称取回结果。
-5. 求解结束后，工作线程的装配副本随求解退出而释放。通过 `FEAController_get_assembly` 取得控制器保留的 CPU 模型。对收敛工况，用 `StaticResult_get_gc` 读取结果位移，传给 `Assembly_gc_to_rgc` 展开为完整位移。
+4. 使用 `FEAController_get_solver` 取得求解器借用句柄。按需调用 `StaticImplicitSolver_set_initial_guess(solver, names, values, count)` 设置根工况初值。省略的根工况从零位移开始，子工况继承父工况的平衡解。
+5. 调用 `FEAController_solve(controller)` 求解。通过 `StaticImplicitSolver_get_result` 按名称取得工况结果。
+6. 求解结束后，工作线程的装配副本随求解退出而释放。通过 `FEAController_get_assembly` 取得控制器保留的 CPU 模型。对收敛工况，用 `StaticResult_get_gc` 读取结果位移，传给 `Assembly_gc_to_rgc` 展开为完整位移。
+
+`torchfea_function_StaticImplicitSolver_set_initial_guess` 的 `values` 是借用的张量句柄数组。每个张量为有限的一维 `float64` 向量，长度等于独立自由度数，元素按 GC 编号排列。
+
+| 调用参数               | 作用                                                            |
+| ---------------------- | --------------------------------------------------------------- |
+| `names, values, count` | 按数组下标将 `count` 个初值与已登记的根工况一一对应。名称须唯一 |
+| `NULL, NULL, 0`        | 清空根工况初值                                                  |
+
+求解器在设置时保存独立的 CPU 数值副本。每次设置整体替换原配置，后续调用 `torchfea_function_FEAController_solve(controller)` 时复用当前配置。初值只保存在求解器内存中，模型存档与模型哈希均不包含初值。
 
 ## 模型初始化与后处理
 
-`FEAController_initialize` 从定义快照创建 CPU 模型并完成自由度编号。组件的模型参数只读。装配通过 `prepare` 准备计算数据，通过 `apply` 切换工况。静力求解统一从控制器发起，首次求解时自动初始化，后续求解复用已构建的模型。求解器负责管理工况树和结果。
+`FEAController_initialize` 从定义快照创建 CPU 模型并完成自由度编号。组件的模型参数只读。装配通过 `prepare` 准备计算数据，通过 `apply` 切换工况。静力求解统一从控制器发起，首次求解时自动初始化，后续求解复用已构建的模型。求解器负责管理工况树、根工况初值和结果。
 
 ### 按工况计算力和能量
 

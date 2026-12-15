@@ -26,7 +26,7 @@ flowchart LR
 
 [根目录 CMake 配置](../../CMakeLists.txt)构建 `torchfea_kernel` 和 [`torchfea_sensitivity`](../../modules/sensitivity/CMakeLists.txt) 两个静态库。CLI 链接内核。C 接口同时提供有限元计算与独立灵敏度分析。Python 通过 `ctypes` 调用 C 接口，使用 `torch.Tensor` 交换数据。跨进程传递模型和结果时，使用 `.tfea` 和 `.tres` 文件。
 
-静力求解统一从 `FEAController` 发起。控制器根据定义构建装配，求解器管理工况树、调度工作线程并保存各步状态。[C 适配层](../design/CAPI.md#接口分工)按模块组织在 `src/api`，外部程序和 Python 绑定共用 `include/torchfea.h`。
+静力求解统一从 `FEAController` 发起。控制器根据定义构建装配，求解器管理工况树和根工况初值，调度工作线程并保存各步状态。[C 适配层](../design/CAPI.md#接口分工)按模块组织在 `src/api`，外部程序和 Python 绑定共用 `include/torchfea.h`。
 
 ## 悬臂梁算例
 
@@ -110,7 +110,7 @@ int main(void)
         torchfea_function_FEAController_load_model("example/models/beam.tfea", devices, 1, &controller);
     if (status == TORCHFEA_OK)
     {
-        status = torchfea_function_FEAController_solve(controller, NULL);
+        status = torchfea_function_FEAController_solve(controller);
     }
     if (status == TORCHFEA_OK)
     {
@@ -180,7 +180,8 @@ C 接口使用 `torchfea_create_类名`、`torchfea_function_类名_方法名` �
 | 读模型       | `FEAController::load_model`                                   | `FEAController_load_model`                                                                    | `fe.load_model` 或 `fe.FEAController.load_model`                  |
 | 初始化       | `controller.initialize()`                                     | `FEAController_initialize`                                                                    | `controller.initialize()`                                         |
 | 取得装配     | `controller.get_assembly()`                                   | `FEAController_get_assembly`                                                                  | `controller.assembly`                                             |
-| 求解         | `controller.solve(initial_gc)`                                | `FEAController_solve` 或 `FEAController_solve_with_initial_gc`                                | `controller.solve(gc0=...)`                                       |
+| 根工况初值   | `controller.get_solver().set_initial_guess(guesses)`          | `StaticImplicitSolver_set_initial_guess(solver, names, values, count)`                        | `controller.solver.set_initial_guess(guesses)`                    |
+| 求解         | `controller.solve()`                                          | `FEAController_solve(controller)`                                                             | `controller.solve()`                                              |
 | 结果位移     | `result.m_gc`                                                 | `StaticResult_get_gc`                                                                         | `result.gc`                                                       |
 | 模型哈希     | `definition.get_model_hash()`                                 | `AssemblyDefinition_get_model_hash`                                                           | `definition.get_model_hash()`                                     |
 | 结果哈希     | `result.m_model_hash`                                         | `StaticResult_get_model_hash`                                                                 | `result.model_hash`                                               |
@@ -220,10 +221,10 @@ C 接口使用 `torchfea_create_类名`、`torchfea_function_类名_方法名` �
 
 ## Python 的便利接口与类型提示
 
-[Python 门面](../../python/torchfea/controller.py)维护可编辑的模型定义和求解器选项。`controller.initialize()` 根据定义快照构建装配，组件的模型参数只读。修改 `controller.definition` 后重新调用 `controller.initialize()`，让新坐标、材料或拓扑在新装配中生效。`controller.solve()` 首次求解时自动初始化，每轮将求解选项和工况树同步给内核。
+[Python 门面](../../python/torchfea/controller.py)维护可编辑的模型定义和求解器选项。`controller.initialize()` 根据定义快照构建装配，组件的模型参数只读。修改 `controller.definition` 后重新调用 `controller.initialize()`，让新坐标、材料或拓扑在新装配中生效。`controller.solve()` 首次求解时自动初始化，每轮将求解选项、工况树和根工况初值同步给内核。
 
 -   `fe.from_inp(path)` 直接返回控制器。需要只取一个零件时，用 `fe.FeaInp.from_inp(path).to_part(name)`。`fe.load_model(path, devices="cpu")` 可覆盖存档工作线程。
--   `controller.solve(gc0=vector)` 将一个初值用于全部根工况。字典形式按根工况名称分配初值。`solver.get_step_names()` 和 `get_results()` 直接返回 Python 列表。
+-   `controller.solver.set_initial_guess(guesses)` 接受以根工况名称为键、以 GC 张量为值的字典。调用 `controller.solver.set_initial_guess({})` 清空初值。`solver.get_step_names()` 和 `get_results()` 直接返回 Python 列表。
 -   `get_jacobian` 接受名称字符串或名称序列，结果按工况名和载荷名组成嵌套字典。`get_sensitivity` 和 `get_jacobian_sensitivity` 接受 Python 回调。
 -   `fe.PressureDefinition` 与 `fe.loads.PressureDefinition` 指向同一个类。选择子模块可缩小编辑器的补全范围。包内的 [py.typed](../../python/torchfea/py.typed) 和 [类型声明](../../python/torchfea/controller.pyi) 为编辑器提供属性、参数和返回类型。若 VS Code 的补全缺失，先确认选中的解释器能导入目标包，再用 `fe.__file__` 核对包目录。
 

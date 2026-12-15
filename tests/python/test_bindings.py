@@ -429,7 +429,8 @@ class Bindings(unittest.TestCase):
         )
         c.solver.options.maximum_iteration = 0
         c.solver.options.maximum_cutbacks = 1
-        first, stopped, skipped = c.solve(parent.gc)
+        c.solver.set_initial_guess({"pressure": parent.gc})
+        first, stopped, skipped = c.solve()
         self.assertTrue(first.converged)
         for result in (first, stopped, skipped):
             self.assertFalse(hasattr(result, "factor"))
@@ -959,27 +960,33 @@ class Bindings(unittest.TestCase):
         )
         torch.testing.assert_close(controller.solve()[0].gc, result.gc)
 
-    def test_shared_initial_gc(self):
+    def test_initial_guess_lifetime(self):
+        """Solver guesses are independent of input storage, results and model archives."""
         c = model()
-        c.solver.options.worker_devices = ("cpu", "cpu")
-        c.solver.add_step(
-            fe.WorkCondition("repeat", {"load": fe.PressureParameters(0.01)})
-        )
-        gc = c.solve()[0].gc
+        baseline = c.solve()[0].gc
         c.solver.options.maximum_iteration = 0
         c.solver.options.maximum_cutbacks = 1
-        self.assertFalse(any(step.converged for step in c.solve()))
-        results = c.solve(gc)
-        for step in results:
-            self.assertTrue(step.converged)
-            torch.testing.assert_close(step.gc, gc)
-        with self.assertRaisesRegex(RuntimeError, "Invalid initial GC"):
-            c.solve(gc.float())
-        self.assertEqual(c.solver.get_results(), [])
-        analyzer = fe.StaticSensitivityAnalyzer(c.definition, results)
-        self.assertTrue(
-            analyzer.get_jacobian("pressure")["pressure"]["load"].isfinite().all()
-        )
+        self.assertFalse(c.solve()[0].converged)
+        with self.assertRaises(TypeError):
+            c.solver.set_initial_guess(baseline)
+        initial = baseline.clone()
+        c.solver.set_initial_guess({"pressure": initial})
+        initial.zero_()
+        for _ in range(2):
+            result = c.solve()[0]
+            self.assertTrue(result.converged)
+            torch.testing.assert_close(result.gc, baseline)
+
+        other = model()
+        other.set_solver(c.solver)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "cold.tfea"
+            c.save_model(path)
+            self.assertFalse(fe.load_model(path).solve()[0].converged)
+
+        c.solver.set_initial_guess({})
+        self.assertFalse(c.solve()[0].converged)
+        self.assertTrue(other.solve()[0].converged)
 
     def test_initial_gc_by_root_name(self):
         c = model()
@@ -998,12 +1005,13 @@ class Bindings(unittest.TestCase):
         # With only one trial, each nonzero load needs its own equilibrium to converge.
         c.solver.options.maximum_iteration = 0
         c.solver.options.maximum_cutbacks = 1
-        cold = c.solve({})
+        cold = c.solve()
         self.assertFalse(cold[0].converged)
         self.assertFalse(cold[1].converged)
         self.assertIsNone(cold[2].gc)
         self.assertEqual(cold[3].gc.item(), 0.0)
-        for actual, expected in zip(c.solve(guesses), reference, strict=True):
+        c.solver.set_initial_guess(guesses)
+        for actual, expected in zip(c.solve(), reference, strict=True):
             self.assertTrue(actual.converged)
             torch.testing.assert_close(actual.gc, expected.gc)
         for name, value, message in (
@@ -1014,7 +1022,8 @@ class Bindings(unittest.TestCase):
             ("pressure", torch.tensor([float("nan")], dtype=torch.double), "Invalid"),
         ):
             with self.assertRaisesRegex(RuntimeError, message):
-                c.solve({name: value})
+                c.solver.set_initial_guess({name: value})
+                c.solve()
 
     def test_hyperelastic_fields_and_tangents(self):
         nodes = torch.cat((torch.zeros(1, 3), torch.eye(3))).double()

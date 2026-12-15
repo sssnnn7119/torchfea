@@ -41,45 +41,6 @@ namespace
         }
         return result;
     }
-
-    /// Converts a single C API guess to the root names of the configured solver.
-    /// @param[in] p_solver Solver defining the work-condition tree.
-    /// @param[in] p_gc0 Shared displacement vector, or NULL to start all roots at zero.
-    /// @return Named initial displacements sharing the caller's tensor storage.
-    torchfea::InitialGC initial_gc(const torchfea::StaticImplicitSolver &p_solver, const torchfea_handle_tensor *p_gc0)
-    {
-        torchfea::InitialGC guesses;
-        if (p_gc0)
-        {
-            const auto &gc = tensor(p_gc0);
-            for (size_t i = 0; i < p_solver.get_step_count(); ++i)
-            {
-                const auto &step = p_solver.get_step_name(i);
-                if (!p_solver.get_parent(step))
-                {
-                    guesses.emplace(step, gc);
-                }
-            }
-        }
-        return guesses;
-    }
-
-    /// Reads named initial displacements from parallel C arrays.
-    /// @param[in] p_names Root work-condition names.
-    /// @param[in] p_values Initial displacement handles in the same order.
-    /// @param[in] p_count Number of entries in each array.
-    /// @return Initial displacements keyed by root name.
-    torchfea::InitialGC initial_gc(const char *const *p_names, const torchfea_handle_tensor *const *p_values,
-                                   const size_t p_count)
-    {
-        require(!p_count || (p_names && p_values), "Missing initial GC names or values.");
-        torchfea::InitialGC guesses;
-        for (size_t i = 0; i < p_count; ++i)
-        {
-            require(guesses.emplace(name(p_names[i]), tensor(p_values[i])).second, "Duplicate initial GC name.");
-        }
-        return guesses;
-    }
 } // namespace
 
 extern "C"
@@ -174,23 +135,9 @@ torchfea_status torchfea_function_FEAController_initialize(torchfea_handle_fea_c
     return invoke_api([&] { required(p_controller).m_value->initialize(); });
 }
 
-torchfea_status torchfea_function_FEAController_solve(torchfea_handle_fea_controller *p_controller,
-                                                      const torchfea_handle_tensor *p_gc0)
+torchfea_status torchfea_function_FEAController_solve(torchfea_handle_fea_controller *p_controller)
 {
-    return invoke_api(
-        [&]
-        {
-            auto &controller = *required(p_controller).m_value;
-            controller.solve(initial_gc(controller.get_solver(), p_gc0));
-        });
-}
-
-torchfea_status torchfea_function_FEAController_solve_with_initial_gc(torchfea_handle_fea_controller *p_controller,
-                                                                      const char *const *p_names,
-                                                                      const torchfea_handle_tensor *const *p_values,
-                                                                      const size_t p_count)
-{
-    return invoke_api([&] { required(p_controller).m_value->solve(initial_gc(p_names, p_values, p_count)); });
+    return invoke_api([&] { required(p_controller).m_value->solve(); });
 }
 
 torchfea_status torchfea_function_FEAController_has_assembly(const torchfea_handle_fea_controller *p_controller,

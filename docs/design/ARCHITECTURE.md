@@ -284,7 +284,7 @@ Newton 迭代只复用索引和映射。每次求值重新计算各项贡献，�
 
 ## 5. 工况与静力求解
 
-[`FEAController`](../../src/include/controller.h) 通过 `unique_ptr<StaticImplicitSolver>` 持有求解器。构造时可传入 `StaticOptions`，随后通过 `get_solver()` 配置工况。C++ 的 `set_solver()` 接收移动后的独占指针，Python 对应方法复制求解选项和工况树。替换求解器时清空结果。
+[`FEAController`](../../src/include/controller.h) 通过 `unique_ptr<StaticImplicitSolver>` 持有求解器。构造时可传入 `StaticOptions`，随后通过 `get_solver()` 配置工况。C++ 的 `set_solver()` 接收移动后的独占指针，Python 对应方法复制求解选项、工况树和根工况初值。替换求解器时清空结果。
 
 [`StaticImplicitSolver::add_step()`](../../src/include/solver/static/solver.h) 按登记顺序保存 `TaskScheduler::Step`。每一步包含一个 `WorkCondition` 和可选的父工况索引。每个工况持有全部载荷的绝对目标参数。省略父工况时建立独立的根，指定父工况时沿用其目标载荷和平衡位移作为起点。
 
@@ -292,9 +292,9 @@ Newton 迭代只复用索引和映射。每次求值重新计算各项贡献，�
 
 C++ 和 Python 都通过 `controller.solve()` 发起求解。
 
-1. **控制器**　首次求解自动初始化。后续求解复用常驻装配的定义快照和自由度编号。控制器校验根工况初值，调用 `shallow_copy(torch::kCPU, false)` 和 `prepare()` 准备临时 CPU 装配，再按设备去重并复制到各工作设备。
+1. **控制器**　首次求解自动初始化。后续求解复用常驻装配的定义快照和自由度编号。控制器调用 `shallow_copy(torch::kCPU, false)` 和 `prepare()` 准备临时 CPU 装配，再按设备去重并复制到各工作设备。
 2. **调度器**　[`TaskScheduler`](../../src/include/solver/task_scheduler.h) 从设备表取得装配，按 `m_worker_devices` 的顺序绑定工作线程，维护父子依赖与就绪队列。每个线程独立持有载荷、当前工况和 RGC 缓冲区。
-3. **求解器**　[`StaticImplicitSolver`](../../src/kernel/solver/static/solver.cpp) 为每个就绪步骤选取初值，执行增量加载、Newton 迭代和线搜索。回调将收敛标志返回调度器，结果按工况注册顺序写入各自的位置。
+3. **求解器**　[`StaticImplicitSolver`](../../src/kernel/solver/static/solver.cpp) 校验根工况名称和初值维度，为每个就绪工况选取初值，执行增量加载、Newton 迭代和线搜索。回调将收敛标志返回调度器，结果按工况注册顺序写入各自的位置。
 4. **资源释放**　调度器等待所有线程退出，控制器释放本次求解的设备装配。求解器保留独立的 CPU 结果快照。重新初始化、替换求解器或开始下一次求解时清空旧结果。
 
 ### 工况施加与结果
@@ -331,7 +331,7 @@ if (results.front().m_converged)
 -   `load_model()` 恢复完整工况树。省略设备列表时沿用文件中的配置。示例中指定 CPU，可读取在 CUDA 上保存的模型。
 -   `.tres` 保存一个收敛工况。`work_condition` 与 `gc` 分别记录目标载荷和平衡位移，`status` 记录执行设备和线性求解后端。未收敛或跳过的工况调用 `save()` 时直接返回，目标路径保持原样。
 -   两类文件均为带类型和版本标识的 ZIP。张量保留形状和数据类型，读回时使用独立的 CPU 存储。计算图、计算缓存和矩阵分解在分析时重建。
--   调用方可用 `model->solve({{root.m_work_condition.m_name, root.m_gc}})` 热启动根工况，也可将模型定义和存档的收敛结果直接交给分析器求导。
+-   热启动时，调用 `model->get_solver().set_initial_guess({{root.m_work_condition.m_name, root.m_gc}})` 设置已登记根工况的初值，再调用 `model->solve()`。灵敏度分析可直接使用模型定义与存档的收敛结果。
 
 #### 定义树的读写
 
@@ -367,11 +367,13 @@ if (results.front().m_converged)
 
 `StaticOptions::m_worker_devices` 的每一项对应一个工作线程。例如 `{torch::Device("cpu"), torch::Device("cpu"), torch::Device("cuda:0")}` 分配两个 CPU 线程和一个 GPU 线程。空列表在 CPU 上由调用线程执行。
 
-`InitialGC` 是 `std::map<std::string, torch::Tensor>`。键为已登记的根工况名，值为长度等于独立自由度数的一维有限 float64 张量。例如 `controller.solve({{"preload", gc0}})` 只为根工况 `preload` 指定初值。工作线程按名称查找初值，未指定时直接在当前设备创建零向量。C 和 Python 接口仍接受一个供所有根工况共用的张量，由 C 接口转为名称映射。初始位移只用于本次求解。
+[`InitialGC`](../../src/include/solver/static/solver.h) 是 `std::map<std::string, torch::Tensor>`。键为根工况名，值为长度等于独立自由度数的一维有限 `float64` 张量。`controller.get_solver().set_initial_guess({{"preload", gc}})` 为根工况 `preload` 设置初值。其余根工况从零位移开始，子工况继承父工况的平衡解。Python 使用根工况名称到初值张量的字典，C 接口使用一一对应的名称数组与张量句柄数组。
+
+`StaticImplicitSolver::m_initial_guess` 保存独立的 CPU 数值副本。每次调用 `set_initial_guess` 整体替换原配置，调用 `set_initial_guess({})` 清空初值。同一求解器后续的每次 `controller.solve()` 均复用当前配置。初值只保存在求解器内存中，`.tfea` 存档和模型哈希均不包含初值。
 
 [`TaskScheduler::run()`](../../src/kernel/solver/task_scheduler.cpp) 依据父索引建立子工况列表，所有根工况先进入就绪队列。工作线程按等待顺序领取当前就绪工况中最早注册的一项。父工况收敛后，子工况从父工况的 CPU 平衡位移开始，按需传到目标设备。父工况未收敛时，调度器逐级跳过后代，其他分支继续执行。
 
-单工作线程由调用线程执行。并行时，调度器记录工作设备和初值所在设备的调用方流，为加速设备上的工作线程分配计算流。线程异常时停止分配新任务，所有线程退出后向调用方传递首个异常。
+单工作线程由调用线程执行。并行时，调度器记录工作设备的调用方流，为加速设备上的工作线程分配计算流。线程异常时停止分配新任务，所有线程退出后向调用方传递首个异常。
 
 并行求解时，日志用 `[task=route_1_0.06kPa worker=3 device=cuda:0]` 标识工况。编号从 1 开始，对应设备列表中的位置。INFO 记录任务开始、父工况、结束和耗时，DEBUG 记录每次 Newton 迭代。求解结束时，`tasks` 是各线程实际尝试的任务数，`busy_s` 是计算任务及同步设备的累计墙钟秒数，`pool_s` 是线程池从启动到全部线程结束的墙钟秒数。`busy_s / pool_s` 反映线程有任务的时间比例，包含等待线性求解和设备同步的时间。硬件利用率由设备监控工具统计。
 

@@ -532,7 +532,10 @@ int main()
     warm.get_solver().add_step(step("independent", .04));
     warm.get_solver().add_step(step("repeat", .02), "preload");
     warm.get_solver().add_step(step("zero", 0.));
-    const auto restarted = warm.solve(InitialGC{{"independent", results[1].m_gc}, {"preload", results[0].m_gc}});
+    auto initial = results[0].m_gc.clone();
+    warm.get_solver().set_initial_guess({{"independent", results[1].m_gc}, {"preload", initial}});
+    initial.zero_();
+    const auto restarted = warm.solve();
     for (const auto &state : restarted)
     {
         TORCH_CHECK(state.m_converged);
@@ -542,9 +545,18 @@ int main()
     check_close(restarted[2].m_gc, results[0].m_gc);
     check_close(restarted[3].m_gc, torch::zeros_like(results[0].m_gc));
 
-    // Omitting the guess after a warm start must use zero again, even on the same model.
+    // Repeated solves reuse the solver settings. Replacing the map drops omitted roots.
+    const auto warm_again = warm.solve();
+    TORCH_CHECK(warm_again[0].m_converged && warm_again[1].m_converged);
+    warm.get_solver().set_initial_guess({{"preload", results[0].m_gc}});
+    const auto partial = warm.solve();
+    TORCH_CHECK(partial[0].m_converged && !partial[1].m_converged && partial[2].m_converged);
+
+    // Resetting the guesses restores the same behavior as explicit zeros.
+    warm.get_solver().set_initial_guess({});
     const auto zero_start = warm.solve();
-    const auto explicit_zero = warm.solve({{"preload", warm.get_assembly().get_initial_gc()}});
+    warm.get_solver().set_initial_guess({{"preload", warm.get_assembly().get_initial_gc()}});
+    const auto explicit_zero = warm.solve();
     TORCH_CHECK(!zero_start[0].m_converged && !explicit_zero[0].m_converged);
     TORCH_CHECK(!zero_start[0].m_gc.defined() && !explicit_zero[0].m_gc.defined());
 

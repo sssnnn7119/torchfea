@@ -109,7 +109,7 @@ namespace torchfea
         return *this->m_assembly;
     }
 
-    std::vector<StaticResult> FEAController::solve(const InitialGC &p_gc0)
+    std::vector<StaticResult> FEAController::solve()
     {
         // Reuse the frozen assembly until the caller initializes a new definition.
         const torch::NoGradGuard numeric_phase;
@@ -117,17 +117,6 @@ namespace torchfea
         auto &solver = *this->m_solver;
         solver.clear_results();
         TORCH_CHECK(solver.get_step_count() > 0, "Define a root work condition first.");
-
-        // Validate only the supplied root guesses before preparing device caches.
-        const auto size = static_cast<int64_t>(assembly.get_num_gc_dofs());
-        for (const auto &[name, gc] : p_gc0)
-        {
-            TORCH_CHECK(!solver.get_parent(name), "Initial GC is only allowed for root work conditions: ", name);
-            TORCH_CHECK(gc.defined() && gc.layout() == torch::kStrided && gc.dim() == 1 &&
-                            gc.scalar_type() == torch::kDouble && gc.numel() == size &&
-                            torch::isfinite(gc).all().item<bool>(),
-                        "Invalid initial GC for ", name, ": expected a finite float64 vector of length ", size);
-        }
 
         // Prepare reference geometry once. All device copies are local to this solve.
         const auto cpu = assembly.shallow_copy(torch::kCPU, false);
@@ -141,6 +130,6 @@ namespace torchfea
                 models.emplace(device, cpu->shallow_copy(device));
             }
         }
-        return solver.solve(models, p_gc0);
+        return solver.solve(models);
     }
 } // namespace torchfea

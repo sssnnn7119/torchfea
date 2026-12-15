@@ -34,11 +34,11 @@ residual = assembly.assemble_gc_force(result.gc)
 print(result.name, ry.item(), residual.norm().item())
 ```
 
-**模型与结果按 `model_hash` 配对。** [模型哈希](../../src/include/assembly/assembly.h) 对装配定义的序列化字节计算 64 位 FNV-1a，表示为 16 位十六进制字符串。节点、连接表、材料、实例放置、约束、边界和载荷定义共同确定模型身份。调整工况目标、求解选项或工作设备时，模型哈希保持相同。
+**模型与结果按 `model_hash` 配对。** [模型哈希](../../src/include/assembly/assembly.h) 对装配定义的序列化字节计算 64 位 FNV-1a，表示为 16 位十六进制字符串。节点、连接表、材料、实例放置、约束、边界和载荷定义共同确定模型身份。调整工况目标、根工况初值、求解选项或工作设备时，模型哈希保持相同。
 
 `result.work_condition` 保存平衡位移 `result.gc` 对应的完整目标载荷。重放时直接施加该工况，父工况只在求解过程中提供加载起点。未收敛或跳过的工况仅报告状态，`result.save(path)` 直接返回，已有文件保持原样。
 
-[灵敏度分析](sensitivity.md)可直接使用已加载的定义和收敛结果。若要继续求解，将保存的 GC 作为根工况初值传给 [`solve()`](solver.md)。
+[灵敏度分析](sensitivity.md)可直接使用已加载的定义和收敛结果。复用存档位移时，先核对自由度编号，再调用 [`controller.solver.set_initial_guess({"preload": result.gc})`](solver.md#根工况初值与续算) 设置根工况初值，随后调用 `controller.solve()`。
 
 ```python
 analyzer = fe.StaticSensitivityAnalyzer(controller.definition, [result])
@@ -52,7 +52,7 @@ jacobian = analyzer.get_jacobian("bend", "pressure")["bend"]["pressure"]
 -   [`AssemblyDefinition`](../../src/kernel/assembly/assembly.cpp) 记录装配结构和全部子定义。以压力为例，`PressureDefinition` 指定受力的实例和曲面。
 -   [`StaticImplicitSolver`](../../src/kernel/solver/static/solver.cpp) 记录求解选项、工况顺序和父子关系。每个工况按载荷名称保存一整套 `LoadParameters`。例如 `preload` 和 `bend` 分别保存各自的压力值，父工况提供续算的初始状态。
 
-修改压力值后，模型文件中只有 `solver` 成员的内容发生变化。读取模型后可以直接调用 `controller.solve()`，也可以先查看各个目标值。
+修改压力值后，模型文件中只有 `solver` 成员的内容发生变化。根工况初值只保存在求解器内存中。读取模型后，根工况默认从零位移开始，可通过 `controller.solver.set_initial_guess(guesses)` 按根工况名称重新配置。
 
 ```python
 assert controller.solver.get_parent("bend") == "preload"

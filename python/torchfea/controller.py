@@ -6,8 +6,6 @@ import os
 from collections.abc import Sequence
 from copy import deepcopy
 
-import torch
-
 from ._ffi import call
 from .assembly import Assembly, AssemblyDefinition
 from .component import Device
@@ -53,6 +51,7 @@ class FEAController:
         """Adopt a private copy of the options and load tree, starting with empty results."""
         owned = StaticImplicitSolver(solver.options)
         owned._steps = deepcopy(solver._steps)
+        owned.set_initial_guess(solver._initial_guess)
         self._solver = owned
 
     solver = property(get_solver, set_solver)
@@ -88,14 +87,11 @@ class FEAController:
         self.solver._results.clear()
         return assembly
 
-    def solve(
-        self, gc0: torch.Tensor | dict[str, torch.Tensor] | None = None
-    ) -> list[StaticResult]:
+    def solve(self) -> list[StaticResult]:
         """Solve the tree and return results in registration order.
 
-        Call initialize() after editing the definition. Supply a common initial
-        GC or a mapping by root name. Other roots start at zero. Each child
-        starts from its parent's equilibrium.
+        Call initialize() after editing the definition. Configure initial
+        displacements by root name with solver.set_initial_guess({"root": gc}).
         """
         assembly = self._assembly if self._assembly is not None else self.initialize()
         plan = self.solver
@@ -103,17 +99,8 @@ class FEAController:
         with assembly._analysis():
             plan._results.clear()
             call("FEAController_set_solver", controller, plan.options._native())
-            solver = plan._register(controller)
-            if isinstance(gc0, dict):
-                call(
-                    "FEAController_solve_with_initial_gc",
-                    controller,
-                    list(gc0),
-                    list(gc0.values()),
-                    len(gc0),
-                )
-            else:
-                call("FEAController_solve", controller, gc0)
+            solver = plan._register(controller, for_solve=True)
+            call("FEAController_solve", controller)
             plan._results = {
                 name: StaticResult(
                     call("StaticImplicitSolver_get_result", solver, name)

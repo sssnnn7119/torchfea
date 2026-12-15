@@ -1,8 +1,6 @@
 import os
 from collections.abc import Sequence
 
-import torch
-
 from .assembly import Assembly, AssemblyDefinition
 from .component import Device
 from .solver import (
@@ -29,9 +27,7 @@ class FEAController:
     def get_solver(self) -> StaticImplicitSolver: ...
     def set_solver(self, solver: StaticImplicitSolver) -> None: ...
     def initialize(self) -> Assembly: ...
-    def solve(
-        self, gc0: torch.Tensor | dict[str, torch.Tensor] | None = None
-    ) -> list[StaticResult]: ...
+    def solve(self) -> list[StaticResult]: ...
     def save_model(self, path: str | os.PathLike[str]) -> None: ...
     @classmethod
     def load_model(

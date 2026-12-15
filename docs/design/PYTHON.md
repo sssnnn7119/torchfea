@@ -149,7 +149,7 @@ results = controller.solve()
 
 对 CAD 返回的 `PartDefinition`，可以先调用 `part.get_element("C3D4").add_material(material, "matrix")`。指定 `element_indices=[0, 2]` 可只给第 0、2 行分配材料。各材料作用范围可以重叠，所有单元在构建前都必须分配材料。多材料模型通过 `get_material(name)` 访问指定材料。曲面可以用 `add_group(block_name, rows, face)` 继续加入其他块的面。
 
-每个工况保存所有载荷的绝对目标值。省略 `parent` 或传 `None` 会创建独立根工况。指定 `parent` 时从父工况的收敛解续算。`controller.solve(gc0)` 按注册顺序返回结果，也可用 `controller.solver.get_result("first")` 查询。`result.converged` 为真时可以读取 `gc`、回放载荷和保存结果。`controller.solver.get_linear_solver_backend()` 返回按注册顺序最后一个实际尝试的后端，初始值为 `"not_run"`。
+每个工况保存所有载荷的绝对目标值。省略 `parent` 或传 `None` 会创建独立根工况。指定 `parent` 时从父工况的收敛解续算。`controller.solve()` 按注册顺序返回结果，也可用 `controller.solver.get_result("first")` 查询。`result.converged` 为真时可以读取 `gc`、回放载荷和保存结果。`controller.solver.get_linear_solver_backend()` 返回按注册顺序最后一个实际尝试的后端，初始值为 `"not_run"`。
 
 | 层次       | 访问方式                                                                    | 作用                                                                                                            |
 | ---------- | --------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
@@ -159,7 +159,7 @@ results = controller.solve()
 | 参考几何   | `part_model.get_reference_nodes()`                                          | 根据当前节点参数计算参考坐标，包含升阶中点                                                                      |
 | 工况参数   | `result.work_condition.load_parameters`                                     | 用 `step.set_load_parameters(name, parameters)` 设置目标。施加工况后用 `load.get_parameter_values()` 查询当前值 |
 
-`controller.initialize()` 从当前定义创建独立的 CPU 组件树并分配自由度。首次 `controller.solve()` 自动完成初始化，后续求解复用该装配。修改节点、材料或拓扑后，调用 `controller.initialize()` 启用新定义，同时清空旧结果。调用 `controller.set_solver(solver)` 时，控制器复制求解选项和工况树，独立管理结果。
+`controller.initialize()` 从当前定义创建独立的 CPU 组件树并分配自由度。首次 `controller.solve()` 自动完成初始化，后续求解复用该装配。修改节点、材料或拓扑后，调用 `controller.initialize()` 启用新定义，同时清空旧结果。调用 `controller.set_solver(solver)` 时，控制器复制求解选项、工况树和根工况初值，独立管理结果。
 
 `assembly.get_initial_gc()` 返回 CPU 零初值。`assembly.get_rgc_slice(name)`、`assembly.gc_to_rgc(result.gc)` 和 `assembly.get_instance(name).nodes` 可直接查询位移和参考坐标。求解时根据 `worker_devices` 创建数值缓存，求解结束后释放。灵敏度分析在 CPU 上独立准备装配，从每个结果的工况恢复载荷参数。
 
@@ -184,15 +184,18 @@ gc_ids = instance.get_element_gc_indices(block_name)
 
 ## 多根工况的初始 GC
 
-`controller.solve(gc0=...)` 接受按根工况名称索引的字典。每个值必须是有限的一维 `torch.float64` 张量，长度等于当前模型的独立自由度数。复用历史结果前，请确认自由度排列一致。
+`controller.solver.set_initial_guess(guesses)` 接受以根工况名称为键、以初值张量为值的字典。初值为有限的一维 `torch.float64` 张量，长度等于当前模型的独立自由度数。复用历史结果时，GC 编号顺序应与当前模型一致。
 
 ```python
 controller.solver.add_step(fe.WorkCondition("other", {"load": fe.loads.PressureParameters(0.03)}))
 previous = controller.solver.get_result("first").gc
-results = controller.solve(gc0={"first": previous})
+controller.solver.set_initial_guess({"first": previous})
+results = controller.solve()
 ```
 
-这里 `first` 使用已有解，`other` 从零启动。`second` 和 `release` 都继承本次 `first` 的收敛解。指定子工况或未知名称会报错。传单个张量会给所有根使用同一初值，省略或传空字典时所有根都从零启动。初值只影响本次求解的位移猜测，载荷插值仍按原工况树执行。
+`first` 使用上一次求解的平衡位移，`other` 从零位移开始。`second` 和 `release` 均继承本次 `first` 的平衡解。初值决定 Newton 迭代的起点，载荷插值由工况树决定。
+
+求解器保存独立的 CPU 数值副本。每次调用 `set_initial_guess` 整体替换原配置，同一求解器后续的每次 `controller.solve()` 均复用当前配置。调用 `controller.solver.set_initial_guess({})` 可清空初值。初值仅保存在求解器内存中，`.tfea` 存档和模型哈希均不包含初值。
 
 ## 超弹性材料
 
