@@ -1,9 +1,17 @@
 #include "assembly/boundarys/base.h"
 
+#include "serialization/archive.h"
+
 namespace torchfea
 {
-    BoundaryRuntime::BoundaryRuntime(const torch::Device p_device)
+    BoundaryDefinition::Registry &BoundaryDefinition::_registry()
     {
-        this->m_device = p_device;
+        static Registry readers;
+        return readers;
     }
-}  // namespace torchfea
+
+    std::shared_ptr<const BoundaryDefinition> BoundaryDefinition::deserialize(archive::Reader &p_in)
+    {
+        return p_in.read(BoundaryDefinition::_registry());
+    }
+} // namespace torchfea

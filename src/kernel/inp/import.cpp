@@ -1,4 +1,4 @@
-#include "inp/import.h"
+#include "inp/inp.h"
 
 #include "assembly/boundarys/boundary_condition_rp.h"
 #include "assembly/constraints/couple.h"
@@ -40,56 +40,66 @@ namespace torchfea::inp
         /// Part-local selections derived from assembly-level boundary, coupling and pressure definitions.
         struct PartSelections
         {
-            std::map<std::string, std::vector<int64_t>> m_node_sets;  ///< Derived zero-based node rows.
+            std::map<std::string, std::vector<int64_t>> m_node_sets; ///< Derived zero-based node rows.
             std::map<std::string, std::vector<std::pair<std::vector<int64_t>, int64_t>>>
-                m_surfaces;  ///< Derived Abaqus face groups.
+                m_surfaces; ///< Derived Abaqus face groups.
         };
 
-        /// Copies a parsed integer tensor into an STL sequence.
-        ///
-        /// @param[in] p_values Contiguous CPU int64 labels of any shape.
-        /// @return Labels in flattened input order, with independent storage.
-        std::vector<int64_t> labels(const torch::Tensor &p_values)
+        /// Expands a node or element set into assembly-qualified references.
+        /// @param[in] p_set Explicit or generated Abaqus selection.
+        /// @return Original labels and nested set names with any instance prefix.
+        std::vector<std::string> assembly_members(const LabelSet &p_set)
         {
-            const auto values = p_values.contiguous().view({-1});
-            if (!values.numel())
+            std::vector<std::string> members;
+            const auto prefix = p_set.m_instance ? *p_set.m_instance + "." : "";
+            if (p_set.m_generate)
             {
-                return {};
+                for (const auto label : p_set.get_numeric_labels())
+                {
+                    members.push_back(prefix + std::to_string(label));
+                }
             }
-            return {values.data_ptr<int64_t>(), values.data_ptr<int64_t>() + values.numel()};
+            else
+            {
+                for (const auto &member : p_set.m_members)
+                {
+                    members.push_back(prefix + member);
+                }
+            }
+            return members;
         }
 
         /// Dispatches Abaqus input to the corresponding native solid type.
         ///
+        /// @tparam F Type-specific operation.
         /// @param[in] p_type Abaqus solid element name.
-        /// @param[in] p_operation Operation parameterized by the solid model and its definition.
+        /// @param[in] p_operation Operation parameterized by the solid model.
         /// @return Result of the type-specific operation.
-        template <class F>
-        auto visit_element_type(const std::string &p_type, F p_operation)
+        template <class F> auto visit_element_type(const std::string &p_type, F p_operation)
         {
             if (p_type == "C3D4")
             {
-                return p_operation.template operator()<C3D4, C3D4Definition>();
+                return p_operation.template operator()<C3D4>();
             }
             if (p_type == "C3D6")
             {
-                return p_operation.template operator()<C3D6, C3D6Definition>();
+                return p_operation.template operator()<C3D6>();
             }
             if (p_type == "C3D8")
             {
-                return p_operation.template operator()<C3D8, C3D8Definition>();
+                return p_operation.template operator()<C3D8>();
             }
             if (p_type == "C3D10")
             {
-                return p_operation.template operator()<C3D10, C3D10Definition>();
+                return p_operation.template operator()<C3D10>();
             }
             if (p_type == "C3D15")
             {
-                return p_operation.template operator()<C3D15, C3D15Definition>();
+                return p_operation.template operator()<C3D15>();
             }
             if (p_type == "C3D20")
             {
-                return p_operation.template operator()<C3D20, C3D20Definition>();
+                return p_operation.template operator()<C3D20>();
             }
             throw std::invalid_argument("Unsupported solver element '" + p_type + "'.");
         }
@@ -109,38 +119,83 @@ namespace torchfea::inp
             return materials;
         }
 
-        /// Converts one part's labels, selections, material partitions and Abaqus face groups.
-        ///
-        /// @param[in] p_part Parsed part record.
-        /// @param[in] p_materials Top-level material records indexed by name.
-        /// @param[in] p_selections Additional part-local selections resolved from the assembly.
-        /// @return Native part inputs with independent coordinates and shared element blocks.
-        PartDefinition
-        convert_part(const Part &p_part, const std::map<std::string, const Material *> &p_materials,
-                     const PartSelections &p_selections,
-                     std::map<std::string, std::vector<int64_t>> &p_block_labels)
+        /// One mesh view and node numbering shared by assembly selection and part conversion.
+        struct PartMesh
         {
-            const Mesh source(p_part.m_content);
-            const auto node_labels = labels(source.get_node_labels());
-            if (node_labels.empty())
+            const std::string &m_name;              ///< Name borrowed from the INP document.
+            Mesh m_mesh;                            ///< Records grouped by keyword.
+            std::map<int64_t, int64_t> m_node_rows; ///< Positive node labels to zero-based rows.
+
+            /// Indexes a part once while its source document is alive.
+            /// @param[in] p_part Parsed part owning the mesh records.
+            explicit PartMesh(const Part &p_part) : m_name(p_part.m_name), m_mesh(p_part.m_content)
             {
-                throw std::invalid_argument("Part '" + p_part.m_name + "' has no numeric nodes.");
-            }
-            std::map<int64_t, int64_t> node_rows;
-            for (size_t row = 0; row < node_labels.size(); ++row)
-            {
-                if (node_labels[row] <= 0 || !node_rows.emplace(node_labels[row], row).second)
+                const auto nodes = this->m_mesh.get_node_labels();
+                if (nodes.empty())
                 {
-                    throw std::invalid_argument("Invalid or duplicate node label in part '" + p_part.m_name +
-                                                "'.");
+                    throw std::invalid_argument("Part '" + this->m_name + "' has no numeric nodes.");
+                }
+                for (size_t row = 0; row < nodes.size(); ++row)
+                {
+                    if (nodes[row] <= 0 || !this->m_node_rows.emplace(nodes[row], row).second)
+                    {
+                        throw std::invalid_argument("Invalid or duplicate node label in part '" + this->m_name + "'.");
+                    }
                 }
             }
+        };
+
+        /// Resolves one element reference to zero-based Abaqus labels.
+        /// @param[in] p_mesh Source part with the referenced element sets.
+        /// @param[in] p_target Numeric label or element set name.
+        /// @return Labels in the order used by imported surfaces and body loads.
+        std::vector<int64_t> element_labels(const Mesh &p_mesh, const std::string &p_target)
+        {
+            auto members = text::is_label(p_target) ? std::vector<int64_t>{text::integer(p_target)}
+                                                    : p_mesh.get_element_set_labels(p_target);
+            for (auto &label : members)
+            {
+                if (label <= 0)
+                {
+                    throw std::invalid_argument("Invalid element label in " + p_target);
+                }
+                --label;
+            }
+            return members;
+        }
+
+        /// Converts an Abaqus solid face name to a zero-based local face index.
+        /// @param[in] p_face Source face name such as S1.
+        /// @return Local index in the element's face table.
+        int64_t face_index(const std::string &p_face)
+        {
+            const auto face = text::upper(p_face);
+            if (!face.starts_with('S') || !text::is_label(face.substr(1)))
+            {
+                throw std::invalid_argument("Expected an Abaqus solid face.");
+            }
+            return text::integer(face.substr(1)) - 1;
+        }
+
+        /// Converts one part's labels, selections, material partitions and Abaqus face groups.
+        ///
+        /// @param[in] p_part Indexed part mesh.
+        /// @param[in] p_materials Top-level material records indexed by name.
+        /// @param[in] p_selections Additional part-local selections resolved from the assembly.
+        /// @param[out] p_block_labels Zero-based original labels by block for assembly load selection.
+        /// @return Native part inputs with independent coordinates and shared element blocks.
+        PartDefinition convert_part(const PartMesh &p_part, const std::map<std::string, const Material *> &p_materials,
+                                    const PartSelections &p_selections,
+                                    std::map<std::string, std::vector<int64_t>> &p_block_labels)
+        {
+            const auto &source = p_part.m_mesh;
+            const auto &node_rows = p_part.m_node_rows;
             std::map<int64_t, std::pair<std::string, std::vector<int64_t>>> elements;
             for (const auto *block : source.m_elements)
             {
-                const auto block_labels = labels(block->m_labels);
+                const auto block_labels = block->m_labels.accessor<int64_t, 1>();
                 const auto connectivity = block->m_connectivity.accessor<int64_t, 2>();
-                for (size_t row = 0; row < block_labels.size(); ++row)
+                for (int64_t row = 0; row < block_labels.size(0); ++row)
                 {
                     std::vector<int64_t> nodes;
                     for (int64_t column = 0; column < block->m_connectivity.size(1); ++column)
@@ -148,12 +203,10 @@ namespace torchfea::inp
                         nodes.push_back(node_rows.at(connectivity[row][column]));
                     }
                     if (block_labels[row] <= 0 ||
-                        !elements
-                             .emplace(block_labels[row], std::pair{block->m_element_type, std::move(nodes)})
-                             .second)
+                        !elements.emplace(block_labels[row], std::pair{block->m_element_type, std::move(nodes)}).second)
                     {
-                        throw std::invalid_argument("Invalid or duplicate element label in part '" +
-                                                    p_part.m_name + "'.");
+                        throw std::invalid_argument("Invalid or duplicate element label in part '" + p_part.m_name +
+                                                    "'.");
                     }
                 }
             }
@@ -173,7 +226,7 @@ namespace torchfea::inp
             for (const auto &name : node_set_names)
             {
                 std::vector<int64_t> rows;
-                for (const auto label : labels(source.get_node_set_labels(name)))
+                for (const auto label : source.get_node_set_labels(name))
                 {
                     rows.push_back(node_rows.at(label));
                 }
@@ -181,44 +234,42 @@ namespace torchfea::inp
             }
             // Zero-based input labels live only during INP conversion.
             std::map<int64_t, std::pair<std::string, int64_t>> locations;
-            std::set<int64_t> assigned;
             for (size_t section_index = 0; section_index < source.m_sections.size(); ++section_index)
             {
                 const auto &section = *source.m_sections[section_index];
                 const auto material = import_material(*p_materials.at(section.m_material));
-                std::map<std::string, std::pair<std::vector<int64_t>, std::vector<std::vector<int64_t>>>>
-                    groups;
-                for (const auto label : labels(source.get_element_set_labels(section.m_element_set)))
+                std::map<std::string, std::pair<std::vector<int64_t>, std::vector<std::vector<int64_t>>>> groups;
+                for (const auto label : source.get_element_set_labels(section.m_element_set))
                 {
-                    const auto &element = elements.at(label);
-                    if (!assigned.insert(label).second)
-                    {
-                        throw std::invalid_argument("Overlapping solid sections in part '" + p_part.m_name +
-                                                    "'.");
-                    }
-                    auto &group = groups.try_emplace(element.first).first->second;
+                    auto &element = elements.at(label);
+                    auto &group = groups[element.first];
                     group.first.push_back(label - 1);
-                    group.second.push_back(element.second);
+                    group.second.push_back(std::move(element.second));
                 }
                 for (auto &[type, group] : groups)
                 {
-                    const auto name =
-                        source.m_sections.size() == 1 ? type : type + ":" + std::to_string(section_index);
+                    const auto name = source.m_sections.size() == 1 ? type : type + ":" + std::to_string(section_index);
                     for (size_t row = 0; row < group.first.size(); ++row)
                     {
-                        locations.emplace(group.first[row], std::pair{name, static_cast<int64_t>(row)});
+                        if (!locations.emplace(group.first[row], std::pair{name, static_cast<int64_t>(row)}).second)
+                        {
+                            throw std::invalid_argument("Overlapping solid sections in part '" + p_part.m_name + "'.");
+                        }
                     }
                     p_block_labels.emplace(name, std::move(group.first));
-                    visit_element_type(type, [&]<class, class D>() {
-                        definition.add_element(D(std::move(group.second), material), name);
-                    });
+                    visit_element_type(
+                        type, [&]<class T>()
+                        { definition.add_element(typename T::Definition(std::move(group.second), material), name); });
                 }
             }
-            if (elements.empty() || assigned.size() != elements.size())
+            if (elements.empty() || locations.size() != elements.size())
             {
-                throw std::invalid_argument("Missing solid elements or unassigned sections in part '" +
-                                            p_part.m_name + "'.");
+                throw std::invalid_argument("Missing solid elements or unassigned sections in part '" + p_part.m_name +
+                                            "'.");
             }
+            /// Maps original element labels to block-local rows for one named surface.
+            /// @param[in] p_name Part-local surface name.
+            /// @param[in] p_groups Groups of element labels and local Abaqus face indices.
             const auto add_surface = [&](const std::string &p_name, const auto &p_groups)
             {
                 SurfaceDefinition surface;
@@ -227,7 +278,12 @@ namespace torchfea::inp
                     std::map<std::string, std::vector<int64_t>> groups;
                     for (const auto label : members)
                     {
-                        const auto &[block, row] = locations.at(label);
+                        const auto location = locations.find(label);
+                        if (location == locations.end())
+                        {
+                            throw std::invalid_argument("Unknown element label in surface '" + p_name + "'.");
+                        }
+                        const auto &[block, row] = location->second;
                         groups[block].push_back(row);
                     }
                     for (auto &[block, rows] : groups)
@@ -269,25 +325,7 @@ namespace torchfea::inp
                 auto &faces = part_faces[surface->m_name];
                 for (const auto &entry : surface->m_entries)
                 {
-                    const auto face_name = text::upper(entry.m_face);
-                    if (!face_name.starts_with('S'))
-                    {
-                        throw std::invalid_argument("Solver import requires numbered solid faces.");
-                    }
-                    auto members = !entry.m_target.empty() && entry.m_target.find_first_not_of(
-                                                                  "0123456789") == entry.m_target.npos
-                                       ? std::vector<int64_t>{text::integer(entry.m_target)}
-                                       : labels(source.get_element_set_labels(entry.m_target));
-                    for (auto &label : members)
-                    {
-                        if (!elements.contains(label))
-                        {
-                            throw std::invalid_argument("Unknown element label in surface '" +
-                                                        surface->m_name + "'.");
-                        }
-                        --label;
-                    }
-                    faces.emplace_back(std::move(members), text::integer(face_name.substr(1)) - 1);
+                    faces.emplace_back(element_labels(source, entry.m_target), face_index(entry.m_face));
                 }
             }
             for (const auto &[name, faces] : part_faces)
@@ -306,52 +344,6 @@ namespace torchfea::inp
             }
             return definition;
         }
-        /// Reads one source header option, including options retained as unknown fields by typed records.
-        ///
-        /// @param[in] p_record Source-preserving keyword record.
-        /// @param[in] p_name Lowercase option name.
-        /// @return Unquoted option value, empty text for a flag, or no value when absent.
-        std::optional<std::string> get_option(const InpRecord &p_record, const std::string &p_name)
-        {
-            const auto source = p_record.to_text();
-            std::string header;
-            size_t begin = 0;
-            do
-            {
-                const auto end = source.find('\n', begin);
-                const auto line = text::trim(source.substr(begin, end - begin));
-                header += line;
-                if (line.empty() || line.back() != ',' || end == std::string::npos)
-                {
-                    break;
-                }
-                begin = end + 1;
-            } while (begin < source.size());
-            for (const auto &field : text::_fields(header))
-            {
-                const auto equal = field.find('=');
-                if (text::lower(text::trim(field.substr(0, equal))) == p_name)
-                {
-                    auto value =
-                        equal == std::string::npos ? std::string{} : text::trim(field.substr(equal + 1));
-                    if (value.size() >= 2 && value.front() == '"' && value.back() == '"')
-                    {
-                        value = value.substr(1, value.size() - 2);
-                    }
-                    return value;
-                }
-            }
-            return {};
-        }
-
-        /// Recognizes a positive decimal mesh label in a node or element reference.
-        ///
-        /// @param[in] p_name Candidate label or selection name.
-        /// @return True for nonempty unsigned decimal text.
-        bool is_label(const std::string &p_name)
-        {
-            return !p_name.empty() && p_name.find_first_not_of("0123456789") == std::string::npos;
-        }
 
         /// Resolves part and assembly selections before creating the native owned model.
         class ControllerFromInp
@@ -361,19 +353,12 @@ namespace torchfea::inp
             ///
             /// @param[in] p_content Parsed document retained until build returns.
 
-            explicit ControllerFromInp(const RecordList &p_content)
-                : m_content(p_content)
+            explicit ControllerFromInp(const RecordList &p_content) : m_content(p_content)
             {
                 for (const auto *part : p_content.select<Part>())
                 {
-                    TORCH_CHECK(this->m_parts.emplace(part->m_name, part).second,
+                    TORCH_CHECK(this->m_parts.try_emplace(part->m_name, *part).second,
                                 "Duplicate part: ", part->m_name);
-                    auto &rows = this->m_node_rows.try_emplace(part->m_name).first->second;
-                    const auto values = labels(Mesh(part->m_content).get_node_labels());
-                    for (size_t row = 0; row < values.size(); ++row)
-                    {
-                        TORCH_CHECK(rows.emplace(values[row], row).second, "Duplicate node label.");
-                    }
                 }
             }
 
@@ -397,7 +382,8 @@ namespace torchfea::inp
                 const auto &parts = this->m_assembly_def.get_parts();
                 for (const auto &[name, source] : this->m_parts)
                 {
-                    this->m_assembly_def.add_part(convert_part(*source, materials, this->m_selections[name], block_labels[name]), name);
+                    this->m_assembly_def.add_part(
+                        convert_part(source, materials, this->m_selections[name], block_labels[name]), name);
                 }
                 TORCH_CHECK(!parts.empty() || !this->m_assembly_def.get_reference_points().empty(),
                             "The solver importer needs solid parts or assembly reference points.");
@@ -415,8 +401,8 @@ namespace torchfea::inp
                         size_t matched = 0;
                         for (const auto &[name, ids] : block_labels.at(part_name))
                         {
-                            const auto count = std::count_if(ids.begin(), ids.end(),
-                                [&](const auto label) { return selected.contains(label); });
+                            const auto count = std::count_if(ids.begin(), ids.end(), [&](const auto label)
+                                                             { return selected.contains(label); });
                             if (count)
                             {
                                 TORCH_CHECK(static_cast<size_t>(count) == ids.size(),
@@ -424,45 +410,41 @@ namespace torchfea::inp
                                 matched += count;
                                 if (!this->m_assembly_def.get_loads().contains("body:" + instance + ":" + name))
                                 {
-                                    this->m_assembly_def.add_load(BodyForceDefinition(instance, name), "body:" + instance + ":" + name);
+                                    this->m_assembly_def.add_load(BodyForceDefinition(instance, name),
+                                                                  "body:" + instance + ":" + name);
                                 }
                             }
                         }
                         TORCH_CHECK(matched == selected.size(), "Unknown body force element on ", instance);
                     }
                 }
-                auto controller = std::make_unique<FEAController>(
-                    std::move(this->m_assembly_def));
-                return controller;
+                return std::make_unique<FEAController>(std::move(this->m_assembly_def));
             }
 
         private:
-            const RecordList &m_content;                  ///< Borrowed source document.
-            const RecordList *m_assembly = nullptr;       ///< Borrowed explicit assembly body, when present.
-            std::map<std::string, const Part *> m_parts;  ///< Borrowed part records by name.
-            std::map<std::string, std::map<int64_t, int64_t>>
-                m_node_rows;  ///< Original part labels to native rows.
+            const RecordList &m_content;             ///< Borrowed source document.
+            const RecordList *m_assembly = nullptr;  ///< Borrowed explicit assembly body, when present.
+            std::map<std::string, PartMesh> m_parts; ///< Source geometry indexed by part name.
             std::map<std::string, std::pair<std::string, InstanceParameters>>
-                m_instances;  ///< Part name and placement inputs.
-            std::map<int64_t, torch::Tensor>
-                m_point_nodes;                             ///< Assembly reference coordinates by node label.
-            std::map<int64_t, std::string> m_point_names;  ///< Canonical reference-point names.
-            std::map<std::string, PartSelections> m_selections;  ///< Derived part-local selections.
+                m_instances;                                    ///< Part name and placement inputs.
+            std::map<int64_t, torch::Tensor> m_point_nodes;     ///< Assembly reference coordinates by node label.
+            std::map<int64_t, std::string> m_point_names;       ///< Canonical reference-point names.
+            std::map<std::string, PartSelections> m_selections; ///< Derived part-local selections.
             std::map<std::string, std::vector<std::pair<std::string, std::string>>>
-                m_surface_targets;            ///< Resolved pressure targets.
+                m_surface_targets;               ///< Resolved pressure targets.
             std::set<int64_t> m_fixed_endpoints; ///< Auxiliary fixed nodes generated for point springs.
             std::set<std::tuple<std::string, int64_t, int64_t>> m_penalty_dofs; ///< SPRING1 targets, one-based DOF.
             /// Body-force selections grouped by step, instance and axis before material partitioning.
             std::vector<std::map<std::pair<std::string, std::string>, std::set<int64_t>>> m_body_selections;
-            AssemblyDefinition m_assembly_def;  ///< Exclusive native assembly inputs under construction.
+            AssemblyDefinition m_assembly_def; ///< Exclusive native assembly inputs under construction.
 
             /// Resolves the source mesh corresponding to an instance.
             ///
             /// @param[in] p_instance Registered instance name.
-            /// @return Borrowed mesh view of its source part.
-            Mesh _get_mesh(const std::string &p_instance) const
+            /// @return Indexed mesh borrowed from the current import.
+            const PartMesh &_get_part(const std::string &p_instance) const
             {
-                return Mesh(this->m_parts.at(this->m_instances.at(p_instance).first)->m_content);
+                return this->m_parts.at(this->m_instances.at(p_instance).first);
             }
 
             /// Reads explicit placements or creates identity placements for a part-only mesh deck.
@@ -487,14 +469,13 @@ namespace torchfea::inp
                     const auto matrix = transform.slice(0, 0, 3).slice(1, 0, 3);
                     const auto translation = transform.slice(0, 0, 3).select(1, 3);
                     TORCH_CHECK(transform.isfinite().all().item<bool>(), "Invalid INP instance transform.");
-                    TORCH_CHECK(
-                        this->m_instances
-                            .emplace(instance->m_name,
-                                     std::pair{instance->m_part_name,
-                                               InstanceParameters(translation,
-                                                                  Rotation::from_matrix(matrix).as_rotvec())})
-                            .second,
-                        "Duplicate instance: ", instance->m_name);
+                    TORCH_CHECK(this->m_instances
+                                    .emplace(instance->m_name,
+                                             std::pair{instance->m_part_name,
+                                                       InstanceParameters(translation,
+                                                                          Rotation::from_matrix(matrix).as_rotvec())})
+                                    .second,
+                                "Duplicate instance: ", instance->m_name);
                 }
             }
 
@@ -506,7 +487,7 @@ namespace torchfea::inp
                     return;
                 }
                 const Mesh mesh(*this->m_assembly);
-                const auto node_labels = labels(mesh.get_node_labels());
+                const auto node_labels = mesh.get_node_labels();
                 const auto coordinates = mesh.get_coordinates();
                 for (size_t row = 0; row < node_labels.size(); ++row)
                 {
@@ -517,7 +498,7 @@ namespace torchfea::inp
                     for (const auto *selection : mesh.m_node_sets)
                     {
                         if (!selection->m_instance && !selection->m_name.starts_with('_') &&
-                            selection->m_members.size() == 1 && is_label(selection->m_members.front()) &&
+                            selection->m_members.size() == 1 && text::is_label(selection->m_members.front()) &&
                             text::integer(selection->m_members.front()) == label)
                         {
                             name = selection->m_name;
@@ -538,26 +519,25 @@ namespace torchfea::inp
             /// @param[in] p_visiting Assembly-set names currently being expanded.
             /// @return Instance and native row pairs; an empty instance denotes an assembly reference node
             /// label.
-            std::vector<std::pair<std::string, int64_t>>
-            _get_nodes(const std::string &p_target, std::set<std::string> p_visiting = {}) const
+            std::vector<std::pair<std::string, int64_t>> _get_nodes(const std::string &p_target,
+                                                                    std::set<std::string> p_visiting = {}) const
             {
                 const auto dot = p_target.find('.');
                 if (dot != std::string::npos && this->m_instances.contains(p_target.substr(0, dot)))
                 {
                     const auto instance = p_target.substr(0, dot);
                     const auto target = p_target.substr(dot + 1);
-                    const auto members = is_label(target)
-                                             ? std::vector<int64_t>{text::integer(target)}
-                                             : labels(this->_get_mesh(instance).get_node_set_labels(target));
+                    const auto &part = this->_get_part(instance);
+                    const auto members = text::is_label(target) ? std::vector<int64_t>{text::integer(target)}
+                                                                : part.m_mesh.get_node_set_labels(target);
                     std::vector<std::pair<std::string, int64_t>> result;
                     for (const auto label : members)
                     {
-                        result.emplace_back(
-                            instance, this->m_node_rows.at(this->m_instances.at(instance).first).at(label));
+                        result.emplace_back(instance, part.m_node_rows.at(label));
                     }
                     return result;
                 }
-                if (is_label(p_target))
+                if (text::is_label(p_target))
                 {
                     const auto label = text::integer(p_target);
                     TORCH_CHECK(this->m_point_nodes.contains(label), "Unknown assembly node: ", p_target);
@@ -573,9 +553,10 @@ namespace torchfea::inp
                         if (block->m_node_set == p_target)
                         {
                             found = true;
-                            for (const auto label : labels(block->m_labels))
+                            const auto labels = block->m_labels.accessor<int64_t, 1>();
+                            for (int64_t row = 0; row < labels.size(0); ++row)
                             {
-                                result.emplace_back("", label);
+                                result.emplace_back("", labels[row]);
                             }
                         }
                     }
@@ -586,19 +567,8 @@ namespace torchfea::inp
                             continue;
                         }
                         found = true;
-                        auto members = selection->m_members;
-                        if (selection->m_generate)
+                        for (const auto &name : assembly_members(*selection))
                         {
-                            members.clear();
-                            for (const auto label : labels(selection->get_numeric_labels()))
-                            {
-                                members.push_back(std::to_string(label));
-                            }
-                        }
-                        for (const auto &member : members)
-                        {
-                            const auto name =
-                                selection->m_instance ? *selection->m_instance + "." + member : member;
                             const auto nodes = this->_get_nodes(name, p_visiting);
                             result.insert(result.end(), nodes.begin(), nodes.end());
                         }
@@ -619,22 +589,15 @@ namespace torchfea::inp
             /// @param[in] p_target Element label or set reference.
             /// @param[in] p_visiting Assembly-set names currently being expanded.
             /// @return Native element labels grouped by instance.
-            std::map<std::string, std::vector<int64_t>>
-            _get_element_groups(const std::string &p_target, std::set<std::string> p_visiting = {}) const
+            std::map<std::string, std::vector<int64_t>> _get_element_groups(const std::string &p_target,
+                                                                            std::set<std::string> p_visiting = {}) const
             {
                 const auto dot = p_target.find('.');
                 if (dot != std::string::npos && this->m_instances.contains(p_target.substr(0, dot)))
                 {
                     const auto instance = p_target.substr(0, dot);
                     const auto target = p_target.substr(dot + 1);
-                    auto members = is_label(target)
-                                       ? std::vector<int64_t>{text::integer(target)}
-                                       : labels(this->_get_mesh(instance).get_element_set_labels(target));
-                    for (auto &label : members)
-                    {
-                        --label;
-                    }
-                    return {{instance, std::move(members)}};
+                    return {{instance, element_labels(this->_get_part(instance).m_mesh, target)}};
                 }
                 TORCH_CHECK(p_visiting.insert(p_target).second, "Cyclic assembly element set: ", p_target);
                 std::map<std::string, std::vector<int64_t>> groups;
@@ -648,23 +611,11 @@ namespace torchfea::inp
                             continue;
                         }
                         found = true;
-                        auto members = selection->m_members;
-                        if (selection->m_generate)
+                        for (const auto &target : assembly_members(*selection))
                         {
-                            members.clear();
-                            for (const auto label : labels(selection->get_numeric_labels()))
+                            for (const auto &[instance, values] : this->_get_element_groups(target, p_visiting))
                             {
-                                members.push_back(std::to_string(label));
-                            }
-                        }
-                        for (const auto &member : members)
-                        {
-                            const auto target =
-                                selection->m_instance ? *selection->m_instance + "." + member : member;
-                            for (const auto &[instance, values] :
-                                 this->_get_element_groups(target, p_visiting))
-                            {
-                                auto &rows = groups.try_emplace(instance).first->second;
+                                auto &rows = groups[instance];
                                 rows.insert(rows.end(), values.begin(), values.end());
                             }
                         }
@@ -689,8 +640,7 @@ namespace torchfea::inp
             /// @return Instance and part-local surface name pairs.
             std::vector<std::pair<std::string, std::string>> _get_surface(const std::string &p_target)
             {
-                if (const auto found = this->m_surface_targets.find(p_target);
-                    found != this->m_surface_targets.end())
+                if (const auto found = this->m_surface_targets.find(p_target); found != this->m_surface_targets.end())
                 {
                     return found->second;
                 }
@@ -699,7 +649,7 @@ namespace torchfea::inp
                 {
                     const auto instance = p_target.substr(0, dot);
                     const auto name = p_target.substr(dot + 1);
-                    const auto mesh = this->_get_mesh(instance);
+                    const auto &mesh = this->_get_part(instance).m_mesh;
                     for (const auto *surface : mesh.m_surfaces)
                     {
                         if (surface->m_name == name && text::upper(surface->m_surface_type) == "ELEMENT")
@@ -718,21 +668,16 @@ namespace torchfea::inp
                     {
                         continue;
                     }
-                    TORCH_CHECK(text::upper(surface->m_surface_type) == "ELEMENT",
-                                "Expected an element surface.");
+                    TORCH_CHECK(text::upper(surface->m_surface_type) == "ELEMENT", "Expected an element surface.");
                     for (const auto &entry : surface->m_entries)
                     {
-                        const auto face = text::upper(entry.m_face);
-                        TORCH_CHECK(face.starts_with('S'), "Expected an Abaqus solid face.");
+                        const auto face = face_index(entry.m_face);
                         for (auto &[instance, members] : this->_get_element_groups(entry.m_target))
                         {
                             const auto name = "INP:surface:" + p_target + ":" + instance;
-                            this->m_selections.try_emplace(this->m_instances.at(instance).first)
-                                .first->second.m_surfaces.try_emplace(name)
-                                .first->second.emplace_back(std::move(members),
-                                                            text::integer(face.substr(1)) - 1);
-                            if (std::find(result.begin(), result.end(), std::pair{instance, name}) ==
-                                result.end())
+                            auto &surfaces = this->m_selections[this->m_instances.at(instance).first].m_surfaces;
+                            surfaces[name].emplace_back(std::move(members), face);
+                            if (std::find(result.begin(), result.end(), std::pair{instance, name}) == result.end())
                             {
                                 result.emplace_back(instance, name);
                             }
@@ -749,15 +694,13 @@ namespace torchfea::inp
             /// @param[in] p_instance Instance selecting the shared source mesh.
             /// @param[in] p_surface Resolved part-local surface name.
             /// @return Unique sorted native node rows in the selected faces.
-            std::vector<int64_t> _get_surface_nodes(const std::string &p_instance,
-                                                    const std::string &p_surface) const
+            std::vector<int64_t> _get_surface_nodes(const std::string &p_instance, const std::string &p_surface) const
             {
-                const auto mesh = this->_get_mesh(p_instance);
-                const auto &part_name = this->m_instances.at(p_instance).first;
+                const auto &part = this->_get_part(p_instance);
+                const auto &mesh = part.m_mesh;
                 std::vector<std::pair<std::vector<int64_t>, int64_t>> faces;
-                const auto selections = this->m_selections.find(part_name);
-                if (selections != this->m_selections.end() &&
-                    selections->second.m_surfaces.contains(p_surface))
+                const auto selections = this->m_selections.find(part.m_name);
+                if (selections != this->m_selections.end() && selections->second.m_surfaces.contains(p_surface))
                 {
                     faces = selections->second.m_surfaces.at(p_surface);
                 }
@@ -771,16 +714,7 @@ namespace torchfea::inp
                         }
                         for (const auto &entry : surface->m_entries)
                         {
-                            auto members = is_label(entry.m_target)
-                                               ? std::vector<int64_t>{text::integer(entry.m_target)}
-                                               : labels(mesh.get_element_set_labels(entry.m_target));
-                            for (auto &label : members)
-                            {
-                                --label;
-                            }
-                            const auto face = text::upper(entry.m_face);
-                            TORCH_CHECK(face.starts_with('S'), "Expected an Abaqus solid face.");
-                            faces.emplace_back(std::move(members), text::integer(face.substr(1)) - 1);
+                            faces.emplace_back(element_labels(mesh, entry.m_target), face_index(entry.m_face));
                         }
                     }
                 }
@@ -789,40 +723,38 @@ namespace torchfea::inp
                 {
                     for (const auto label : members)
                     {
-                        selected.try_emplace(label).first->second.push_back(face);
+                        selected[label].push_back(face);
                     }
                 }
                 std::set<int64_t> rows;
-                std::set<int64_t> found;
                 for (const auto *block : mesh.m_elements)
                 {
-                    const auto tables = visit_element_type(block->m_element_type, []<class T, class>() {
-                        return std::span<const std::span<const int64_t>>(T::m_surface_nodes);
-                    });
-                    const auto block_labels = labels(block->m_labels);
+                    const auto tables =
+                        visit_element_type(block->m_element_type, []<class T>()
+                                           { return std::span<const std::span<const int64_t>>(T::m_surface_nodes); });
+                    const auto block_labels = block->m_labels.accessor<int64_t, 1>();
                     const auto connectivity = block->m_connectivity.accessor<int64_t, 2>();
-                    for (size_t row = 0; row < block_labels.size(); ++row)
+                    for (int64_t row = 0; row < block_labels.size(0); ++row)
                     {
                         const auto entry = selected.find(block_labels[row] - 1);
                         if (entry == selected.end())
                         {
                             continue;
                         }
-                        found.insert(entry->first);
                         for (const auto face : entry->second)
                         {
                             TORCH_CHECK(face >= 0 && face < static_cast<int64_t>(tables.size()),
                                         "Invalid Abaqus face number.");
                             for (const auto node : tables[face])
                             {
-                                TORCH_CHECK(node < block->m_connectivity.size(1),
-                                            "Invalid solid connectivity width.");
-                                rows.insert(this->m_node_rows.at(part_name).at(connectivity[row][node]));
+                                TORCH_CHECK(node < block->m_connectivity.size(1), "Invalid solid connectivity width.");
+                                rows.insert(part.m_node_rows.at(connectivity[row][node]));
                             }
                         }
+                        selected.erase(entry);
                     }
                 }
-                TORCH_CHECK(found.size() == selected.size(), "Unknown element in coupling surface.");
+                TORCH_CHECK(selected.empty(), "Unknown element in coupling surface.");
                 return {rows.begin(), rows.end()};
             }
 
@@ -845,8 +777,7 @@ namespace torchfea::inp
                         }
                         found = true;
                         const auto type = text::upper(surface->m_surface_type);
-                        TORCH_CHECK(type == "NODE" || type == "ELEMENT",
-                                    "Unsupported coupling surface type.");
+                        TORCH_CHECK(type == "NODE" || type == "ELEMENT", "Unsupported coupling surface type.");
                         element_surface = type == "ELEMENT";
                         if (!element_surface)
                         {
@@ -862,7 +793,7 @@ namespace torchfea::inp
                 if (!found && dot != std::string::npos && this->m_instances.contains(p_name.substr(0, dot)))
                 {
                     const auto instance = p_name.substr(0, dot);
-                    for (const auto *surface : this->_get_mesh(instance).m_surfaces)
+                    for (const auto *surface : this->_get_part(instance).m_mesh.m_surfaces)
                     {
                         if (surface->m_name != p_name.substr(dot + 1))
                         {
@@ -870,8 +801,7 @@ namespace torchfea::inp
                         }
                         found = true;
                         const auto type = text::upper(surface->m_surface_type);
-                        TORCH_CHECK(type == "NODE" || type == "ELEMENT",
-                                    "Unsupported coupling surface type.");
+                        TORCH_CHECK(type == "NODE" || type == "ELEMENT", "Unsupported coupling surface type.");
                         element_surface = type == "ELEMENT";
                         if (!element_surface)
                         {
@@ -900,7 +830,7 @@ namespace torchfea::inp
                 for (const auto &[instance, row] : nodes)
                 {
                     TORCH_CHECK(!instance.empty(), "A coupling surface must select instance nodes.");
-                    groups.try_emplace(instance).first->second.push_back(row);
+                    groups[instance].push_back(row);
                 }
                 for (auto &[name, rows] : groups)
                 {
@@ -935,16 +865,15 @@ namespace torchfea::inp
                         const auto node = text::integer(value.m_nodes[0]);
                         const auto master = text::integer(value.m_nodes[1]);
                         TORCH_CHECK(node != master && this->m_point_names.contains(node) &&
-                                        this->m_point_names.contains(master) &&
-                                        anchors.emplace(node, master).second,
+                                        this->m_point_names.contains(master) && anchors.emplace(node, master).second,
                                     "Invalid BEAM anchor.");
                     }
                 }
                 for (const auto *spring : this->m_assembly->select<Spring>())
                 {
                     const auto &set = spring->m_element_set;
-                    TORCH_CHECK(sets.contains(set) && std::isfinite(spring->m_stiffness) &&
-                                    spring->m_stiffness > 0. && !spring->m_second_dof,
+                    TORCH_CHECK(sets.contains(set) && std::isfinite(spring->m_stiffness) && spring->m_stiffness > 0. &&
+                                    !spring->m_second_dof,
                                 "Expected a positive linear SPRINGA or SPRING1: ", set);
                     const auto &element = *sets.at(set);
                     sets.erase(set);
@@ -957,8 +886,7 @@ namespace torchfea::inp
                     {
                         const auto nodes = element.m_connectivity[i];
                         const auto a = nodes[0].item<int64_t>();
-                        const auto name =
-                            "spring:" + set + ":" + std::to_string(element.m_labels[i].item<int64_t>());
+                        const auto name = "spring:" + set + ":" + std::to_string(element.m_labels[i].item<int64_t>());
                         if (axial)
                         {
                             const auto b = nodes[1].item<int64_t>();
@@ -980,13 +908,11 @@ namespace torchfea::inp
                         const auto instance = element.m_node_instance.value_or("");
                         const auto dof = *spring->m_first_dof;
                         TORCH_CHECK(dof >= 1 && dof <= (instance.empty() ? 6 : 3), "Invalid SPRING1 component.");
-                        const auto row = instance.empty()
-                                             ? a
-                                             : this->m_node_rows.at(this->m_instances.at(instance).first).at(a);
+                        const auto row = instance.empty() ? a : this->_get_part(instance).m_node_rows.at(a);
                         const auto target = instance.empty() ? this->m_point_names.at(a) : instance;
                         const auto local = (instance.empty() ? 0 : 3 * row) + dof - 1;
-                        this->m_assembly_def.add_load(PenaltyDofDefinition(
-                                                target, local, instance.empty() ? "rp" : "instance"), name);
+                        this->m_assembly_def.add_load(
+                            PenaltyDofDefinition(target, local, instance.empty() ? "rp" : "instance"), name);
                         this->m_penalty_dofs.emplace(instance, row, dof);
                     }
                 }
@@ -999,9 +925,8 @@ namespace torchfea::inp
                 {
                     const auto &set = section->m_element_set;
                     const auto type = text::upper(section->m_connection_type);
-                    TORCH_CHECK(sets.contains(set) &&
-                                    (type == "JOIN" || type == "HINGE" || type == "TRANSLATOR") &&
-                                    !get_option(*section, "behavior"),
+                    TORCH_CHECK(sets.contains(set) && (type == "JOIN" || type == "HINGE" || type == "TRANSLATOR") &&
+                                    !section->get_extra_option("behavior"),
                                 "Unsupported connector: ", set);
                     for (const auto &orientation : {section->m_first_orientation, section->m_second_orientation})
                     {
@@ -1031,8 +956,7 @@ namespace torchfea::inp
                         const auto &second = owner(b);
                         TORCH_CHECK(first != second && this->m_point_nodes.at(a).equal(this->m_point_nodes.at(b)),
                                     "Expected coincident connector endpoints with distinct owners: ", set);
-                        const auto name =
-                            "joint:" + set + ":" + std::to_string(element.m_labels[i].item<int64_t>());
+                        const auto name = "joint:" + set + ":" + std::to_string(element.m_labels[i].item<int64_t>());
                         if (type == "JOIN")
                         {
                             this->m_assembly_def.add_load(SphericalJointDefinition(first, second), name);
@@ -1060,8 +984,7 @@ namespace torchfea::inp
                 {
                     return;
                 }
-                TORCH_CHECK(contacts.size() == 1 && !inclusions.empty(),
-                            "Expected explicit general contact pairs.");
+                TORCH_CHECK(contacts.size() == 1 && !inclusions.empty(), "Expected explicit general contact pairs.");
                 for (const auto *property : this->m_content.select<SurfaceBehavior>())
                 {
                     TORCH_CHECK(text::upper(property->m_pressure_overclosure) == "HARD",
@@ -1082,7 +1005,7 @@ namespace torchfea::inp
                 }
                 for (const auto *group : inclusions)
                 {
-                    TORCH_CHECK(!group->m_pairs.empty() && !get_option(*group, "all exterior"),
+                    TORCH_CHECK(!group->m_pairs.empty() && !group->get_extra_option("all exterior"),
                                 "General contact requires named surfaces.");
                     for (const auto &pair : group->m_pairs)
                     {
@@ -1106,7 +1029,8 @@ namespace torchfea::inp
                         {
                             if (!this->m_assembly_def.get_loads().contains(name))
                             {
-                                this->m_assembly_def.add_load(ContactDefinition(instance1, instance2, surface1, surface2), name);
+                                this->m_assembly_def.add_load(
+                                    ContactDefinition(instance1, instance2, surface1, surface2), name);
                             }
                         }
                     }
@@ -1128,7 +1052,7 @@ namespace torchfea::inp
                     {
                         continue;
                     }
-                    TORCH_CHECK(!get_option(*coupling, "influence radius"),
+                    TORCH_CHECK(!coupling->get_extra_option("influence radius"),
                                 "Coupling influence-radius filtering is not supported.");
                     size_t next = index + 1;
                     while (next < records.size() && records[next]->get_keyword().empty())
@@ -1151,8 +1075,7 @@ namespace torchfea::inp
                         while (std::getline(source, line))
                         {
                             const auto data = text::trim(line);
-                            TORCH_CHECK(data.empty() || data.starts_with("**"),
-                                        "Unsupported kinematic coupling data.");
+                            TORCH_CHECK(data.empty() || data.starts_with("**"), "Unsupported kinematic coupling data.");
                         }
                     }
                     const auto reference = this->_get_nodes(coupling->m_reference_node);
@@ -1165,10 +1088,10 @@ namespace torchfea::inp
                         const auto constraint_name =
                             groups.size() == 1 ? coupling->m_name : coupling->m_name + ":" + instance;
                         const auto name = "INP:coupling:" + constraint_name;
-                        this->m_selections.try_emplace(this->m_instances.at(instance).first)
-                            .first->second.m_node_sets.emplace(name, rows);
-                        this->m_assembly_def.add_constraint(CoupleDefinition(
-                                          instance, name, this->m_point_names.at(reference.front().second)), constraint_name);
+                        this->m_selections[this->m_instances.at(instance).first].m_node_sets.emplace(name, rows);
+                        this->m_assembly_def.add_constraint(
+                            CoupleDefinition(instance, name, this->m_point_names.at(reference.front().second)),
+                            constraint_name);
                     }
                 }
             }
@@ -1189,7 +1112,7 @@ namespace torchfea::inp
                     }
                     const auto *boundary = dynamic_cast<const Boundary *>(record.get());
                     TORCH_CHECK(boundary, "Unsupported boundary data.");
-                    const auto operation = text::upper(get_option(*boundary, "op").value_or("MOD"));
+                    const auto operation = text::upper(boundary->get_extra_option("op").value_or("MOD"));
                     TORCH_CHECK(operation == "NEW" || operation == "MOD", "Unsupported boundary operation.");
                     if (operation == "NEW")
                     {
@@ -1202,8 +1125,7 @@ namespace torchfea::inp
                                     "Only zero displacement boundaries are supported.");
                         for (const auto &[instance, row] : this->_get_nodes(value.m_target))
                         {
-                            for (auto component = value.m_first_dof; component <= value.m_last_dof;
-                                 ++component)
+                            for (auto component = value.m_first_dof; component <= value.m_last_dof; ++component)
                             {
                                 if (instance.empty() || component <= 3)
                                 {
@@ -1245,7 +1167,8 @@ namespace torchfea::inp
                                 {
                                     if (!this->m_assembly_def.get_loads().contains("force:" + point))
                                     {
-                                        this->m_assembly_def.add_load(ConcentrateForceDefinition(point), "force:" + point);
+                                        this->m_assembly_def.add_load(ConcentrateForceDefinition(point),
+                                                                      "force:" + point);
                                     }
                                 }
                                 else
@@ -1259,10 +1182,9 @@ namespace torchfea::inp
                         }
                         continue;
                     }
-                    if (&p_records == this->m_assembly &&
-                        (dynamic_cast<const MultiPointConstraint *>(record.get()) ||
-                         dynamic_cast<const Spring *>(record.get()) ||
-                         dynamic_cast<const ConnectorSection *>(record.get())))
+                    if (&p_records == this->m_assembly && (dynamic_cast<const MultiPointConstraint *>(record.get()) ||
+                                                           dynamic_cast<const Spring *>(record.get()) ||
+                                                           dynamic_cast<const ConnectorSection *>(record.get())))
                     {
                         continue;
                     }
@@ -1273,8 +1195,7 @@ namespace torchfea::inp
                     }
                     if (word == "ELEMENT" && &p_records == this->m_assembly)
                     {
-                        TORCH_CHECK(dynamic_cast<const Elements *>(record.get()),
-                                    "Invalid assembly element block.");
+                        TORCH_CHECK(dynamic_cast<const Elements *>(record.get()), "Invalid assembly element block.");
                     }
                     if (word == "MPC" || word == "SPRING" || word == "CONTACT" || word == "CONTACT INCLUSIONS" ||
                         word == "CONTACT EXCLUSIONS" || word == "FRICTION" || word == "CONNECTOR SECTION" ||
@@ -1316,10 +1237,7 @@ namespace torchfea::inp
                             for (auto &[instance, members] : this->_get_element_groups(value.m_target))
                             {
                                 const auto name = "INP:pressure:" + value.m_target + ":" + type;
-                                auto &faces =
-                                    this->m_selections.try_emplace(this->m_instances.at(instance).first)
-                                        .first->second.m_surfaces.try_emplace(name)
-                                        .first->second;
+                                auto &faces = this->m_selections[this->m_instances.at(instance).first].m_surfaces[name];
                                 if (faces.empty())
                                 {
                                     faces.emplace_back(std::move(members), text::integer(type.substr(1)) - 1);
@@ -1329,8 +1247,7 @@ namespace torchfea::inp
                         }
                         for (const auto &[instance, surface] : targets)
                         {
-                            const auto name =
-                                prefix + value.m_target + ":" + value.m_load_type + ":" + instance;
+                            const auto name = prefix + value.m_target + ":" + value.m_load_type + ":" + instance;
                             if (!this->m_assembly_def.get_loads().contains(name))
                             {
                                 this->m_assembly_def.add_load(PressureDefinition(instance, surface), name);
@@ -1377,35 +1294,35 @@ namespace torchfea::inp
                 {
                     if (instance.empty())
                     {
-                        point_groups.try_emplace(row).first->second.push_back(component);
+                        point_groups[row].push_back(component);
                     }
                     else
                     {
-                        groups.try_emplace(std::pair{instance, component}).first->second.push_back(row);
+                        groups[{instance, component}].push_back(row);
                     }
                 }
                 for (const auto &[key, rows] : groups)
                 {
                     const auto &[instance, component] = key;
                     const auto name = "INP:boundary:" + instance + ":" + std::to_string(component);
-                    this->m_selections.try_emplace(this->m_instances.at(instance).first)
-                        .first->second.m_node_sets.emplace(name, rows);
-                    this->m_assembly_def.add_boundary(BoundaryConditionDefinition(
-                                            instance, name, std::vector<int64_t>{component}), name);
+                    this->m_selections[this->m_instances.at(instance).first].m_node_sets.emplace(name, rows);
+                    this->m_assembly_def.add_boundary(
+                        BoundaryConditionDefinition(instance, name, std::vector<int64_t>{component}), name);
                 }
                 for (const auto &[label, components] : point_groups)
                 {
                     const auto &name = this->m_point_names.at(label);
-                    this->m_assembly_def.add_boundary(BoundaryConditionRpDefinition(name, components), "INP:boundary:" + name);
+                    this->m_assembly_def.add_boundary(BoundaryConditionRpDefinition(name, components),
+                                                      "INP:boundary:" + name);
                 }
             }
         };
-    }  // namespace
+    } // namespace
 
-    PartDefinition import_part(const RecordList &p_content, const std::string &p_name)
+    PartDefinition FeaInp::to_part(const std::string &p_name) const
     {
         const Part *selected = nullptr;
-        for (const auto *part : p_content.select<Part>())
+        for (const auto *part : this->m_content.select<Part>())
         {
             if (part->m_name == p_name)
             {
@@ -1418,12 +1335,11 @@ namespace torchfea::inp
             throw std::out_of_range("Unknown INP part: " + p_name);
         }
         std::map<std::string, std::vector<int64_t>> block_labels;
-        return convert_part(*selected, collect_materials(p_content), {}, block_labels);
+        return convert_part(PartMesh(*selected), collect_materials(this->m_content), {}, block_labels);
     }
 
-    std::unique_ptr<FEAController>
-    import_controller(const RecordList &p_content, const bool p_create_instance)
+    std::unique_ptr<FEAController> FeaInp::to_controller(const bool p_create_instance) const
     {
-        return ControllerFromInp(p_content).build(p_create_instance);
+        return ControllerFromInp(this->m_content).build(p_create_instance);
     }
-}  // namespace torchfea::inp
+} // namespace torchfea::inp

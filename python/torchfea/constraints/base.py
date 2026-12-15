@@ -6,10 +6,9 @@ import torch
 
 from .._ffi import call
 from ..component import (
-    Component,
     ComponentDefinition,
-    ComponentRuntime,
     EmptyParameters,
+    _AssemblyComponent,
     _create,
     _read_fields,
 )
@@ -31,15 +30,17 @@ class ConstraintDefinition(ComponentDefinition):
         return _read_fields(CoupleDefinition, handle)
 
 
-class BaseConstraintRuntime(ComponentRuntime):
-    _family = "BaseConstraintRuntime"
+class BaseConstraint(_AssemblyComponent):
+    _slice_query = "Assembly_get_constraint_rgc_slice"
 
     def get_input_dofs(self) -> torch.Tensor:
-        return call("BaseConstraintRuntime_get_input_dofs", self._handle)
+        """Return the driving RGC indices from the initialized assembly."""
+        return call(
+            "Assembly_get_constraint_input_dofs", self._parent._handle, self._name
+        )
 
     def get_output_dofs(self) -> torch.Tensor:
-        return call("BaseConstraintRuntime_get_output_dofs", self._handle)
-
-
-class BaseConstraint(Component):
-    _lookup = "get_constraint"
+        """Return the dependent RGC indices from the initialized assembly."""
+        return call(
+            "Assembly_get_constraint_output_dofs", self._parent._handle, self._name
+        )

@@ -1,0 +1,136 @@
+"""Check the public component responses against the assembled finite-element system."""
+
+import unittest
+
+import torch
+import torchfea as fe
+from test_bindings import apply_design, model
+
+
+class Contributions(unittest.TestCase):
+    def test_component_assembly(self):
+        """Reconstruct force, tangent and energy from the separate model contributions."""
+        controller = model()
+        assembly = controller.initialize()
+        instance = assembly.get_instance("ins")
+        block = instance.get_part().get_element("solid")
+        load = assembly.get_load("load")
+        gc = torch.tensor([0.001], dtype=torch.float64, requires_grad=True)
+        rgc = assembly.gc_to_rgc(gc)
+        local = instance.get_local_displacement(rgc)
+        with self.assertRaisesRegex(ValueError, "prepare"):
+            block.get_force(local)
+        assembly.prepare()
+        assembly.apply(None, controller.solver.get_step("pressure"))
+
+        def evaluate(component, displacement):
+            """Scatter the unassembled contributions, including repeated indices."""
+            response = component.get_force_and_tangent(displacement)
+            self.assertIsInstance(response, fe.ForceAndTangent)
+            force = component.get_force(displacement)
+            torch.testing.assert_close(force, response.force)
+            response.force.indices.zero_()
+            torch.testing.assert_close(component.get_force(displacement), force)
+            size = displacement.numel()
+            return (
+                component.get_potential_energy(displacement),
+                torch.zeros_like(displacement).index_add(
+                    0, force.indices, force.values
+                ),
+                torch.sparse_coo_tensor(
+                    response.indices, response.values, (size, size)
+                ).to_dense(),
+            )
+
+        internal = evaluate(instance, rgc)
+        external = evaluate(load, rgc)
+        energy, force, tangent = evaluate(block, local)
+        n = local.numel()
+        torch.testing.assert_close(energy, internal[0])
+        torch.testing.assert_close(force, internal[1][:n])
+        torch.testing.assert_close(tangent, internal[2][:n, :n])
+        system = assembly.assemble_rgc_system(gc)
+        torch.testing.assert_close(
+            internal[0] - external[0], assembly.total_potential_energy(gc)
+        )
+        torch.testing.assert_close(
+            internal[1] - external[1], assembly.assemble_rgc_force(gc)
+        )
+        torch.testing.assert_close(
+            internal[2] - external[2], system.stiffness.to_dense()
+        )
+
+    def test_mixed_parameter_columns(self):
+        """Check a three-column moment followed by a scalar pressure against finite differences."""
+
+        def solve(height):
+            controller = model(height)
+            controller.definition.add_load(fe.MomentDefinition("rp"), "moment")
+            controller.solver.get_step("pressure").set_load_parameters(
+                "moment", fe.MomentParameters([0.0, 0.001, 0.0])
+            )
+            results = controller.solve()
+            self.assertTrue(results[0].converged)
+            analyzer = fe.StaticSensitivityAnalyzer(controller.definition, results)
+            return analyzer, controller.definition.get_part("P").parameters.nodes
+
+        def objective(blocks):
+            return blocks["moment"][0, 1] + 2 * blocks["load"][0, 0]
+
+        analyzer, design = solve(1.0)
+        gradient = analyzer.get_jacobian_sensitivity(
+            "pressure",
+            ["moment", "load"],
+            design,
+            apply_design,
+            lambda states: objective(states["pressure"].jacobian),
+        )
+        h = 1e-4
+        plus, minus = (
+            objective(solve(height)[0].get_jacobian("pressure")["pressure"])
+            for height in (1 + h, 1 - h)
+        )
+        torch.testing.assert_close(
+            gradient[3, 2], (plus - minus) / (2 * h), rtol=1e-5, atol=1e-8
+        )
+
+    def test_jacobian_blocks(self):
+        """Two pressure loads on the same face have identical columns at each equilibrium."""
+        controller = model()
+        solver = controller.solver
+        self.assertEqual(solver.get_linear_solver_backend(), "not_run")
+        controller.definition.add_load(fe.PressureDefinition("ins", "face"), "extra")
+        solver.get_step("pressure").set_load_parameters(
+            "extra", fe.PressureParameters(0.002)
+        )
+        solver.add_step(
+            fe.WorkCondition(
+                "second",
+                {
+                    "load": fe.PressureParameters(0.015),
+                    "extra": fe.PressureParameters(0.005),
+                },
+            ),
+            "pressure",
+        )
+        first, second = controller.solve()
+        self.assertTrue(first.converged and second.converged)
+        self.assertEqual(solver.get_linear_solver_backend(), second.backend)
+        original = first.gc
+        first.gc.zero_()
+        torch.testing.assert_close(first.gc, original)
+        analyzer = fe.StaticSensitivityAnalyzer(controller.definition, [first, second])
+        blocks = analyzer.get_jacobian(["second", "pressure"], ["extra", "load"])
+        self.assertEqual(list(blocks), ["second", "pressure"])
+        for step, columns in blocks.items():
+            self.assertEqual(list(columns), ["extra", "load"])
+            reference = analyzer.get_jacobian(step, "load")[step]["load"]
+            self.assertGreater(reference.abs().sum().item(), 0)
+            torch.testing.assert_close(columns["extra"], reference)
+            torch.testing.assert_close(columns["load"], reference)
+        controller.initialize()
+        self.assertEqual(solver.get_linear_solver_backend(), "not_run")
+
+
+if __name__ == "__main__":
+    unittest.main()

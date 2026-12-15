@@ -1,17 +1,22 @@
 #pragma once
 
+#include "component.h"
 #include "energy_provider.h"
 #include "part/elements/materials/base.h"
 
+#include <array>
 #include <cstdint>
+#include <functional>
+#include <map>
 #include <memory>
 #include <span>
+#include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 namespace torchfea
 {
-
     /// Continuous inputs accepted by the BaseElement family.
     struct ElementParameters : EmptyParameters
     {
@@ -19,10 +24,10 @@ namespace torchfea
     };
 
     /// Dimension-independent element topology and its assigned material.
-    struct ElementDefinition : ComponentDefinition
+    struct ElementDefinition : TaggedDefinition
     {
         using Model = BaseElement; ///< Model interface created by this definition.
-        using Parent = Part; ///< Direct model owner.
+        using Parent = Part;       ///< Direct model owner.
 
         std::vector<std::vector<int64_t>> m_elems; ///< Local node connectivity in element row order.
 
@@ -50,12 +55,14 @@ namespace torchfea
         /// @param[in] p_name Optional unique name.
         /// @param[in] p_element_indices Zero-based rows, omitted for the whole block.
         /// @return Assigned material name.
-        template<class D> requires std::is_base_of_v<MaterialDefinition, D>
+        template <class D>
+            requires std::is_base_of_v<MaterialDefinition, D>
         std::string add_material(D p_definition, std::string p_name = {},
                                  std::optional<std::vector<int64_t>> p_element_indices = std::nullopt)
         {
-            return this->add_material(std::shared_ptr<const MaterialDefinition>(
-                std::make_shared<D>(std::move(p_definition))), std::move(p_name), std::move(p_element_indices));
+            return this->add_material(
+                std::shared_ptr<const MaterialDefinition>(std::make_shared<D>(std::move(p_definition))),
+                std::move(p_name), std::move(p_element_indices));
         }
 
         /// Attaches a shared material read from a model or supplied through the C API.
@@ -66,27 +73,95 @@ namespace torchfea
         std::string add_material(std::shared_ptr<const MaterialDefinition> p_definition, std::string p_name = {},
                                  std::optional<std::vector<int64_t>> p_element_indices = std::nullopt);
 
+        /// Local edge endpoints follow the order of the appended midside nodes.
+        struct MidsideNodes
+        {
+            size_t m_corners = 0;                                 ///< Number of corner nodes at the start of each row.
+            std::span<const std::pair<int64_t, int64_t>> m_edges; ///< Pairs of local corner indices.
+        };
+
+        /// @return Edge layout for an existing quadratic element, empty for other interpolations.
+        virtual MidsideNodes get_midside_nodes() const { return {}; }
+
+        /// @return Empty higher-order block with the same assignments, or null for unchanged blocks.
+        virtual std::shared_ptr<ElementDefinition> create_quadratic() const { return {}; }
+
         /// Creates the concrete element selected by the dynamic type of this definition.
         ///
         /// @return Model selected by this definition in a heterogeneous collection.
-        virtual std::shared_ptr<BaseElement> create_component() const = 0;
+        std::shared_ptr<BaseElement> create_component() const { return this->clone()->_create_component(); }
+
+        /// @return Independent snapshot of the concrete definition and all child inputs.
+        virtual std::shared_ptr<const ElementDefinition> clone() const = 0;
+
+        /// Registers one concrete element definition before model archives are read.
+        /// @tparam D Concrete definition providing a stable type name and field reader.
+        /// @return True for a new type name. Existing readers remain unchanged.
+        template <class D> static bool register_type()
+        {
+            /// @param[in,out] p_in Archive member positioned at the element fields.
+            /// @return Concrete block with its child definitions restored.
+            const auto read_fields = [](archive::Reader &p_in) -> std::shared_ptr<const ElementDefinition>
+            {
+                auto block = std::make_shared<D>(std::vector<std::vector<int64_t>>{});
+                return block->read_fields(p_in) ? block : nullptr;
+            };
+            return !D::m_type.empty() && _registry().emplace(D::m_type, read_fields).second;
+        }
+
+        /// Reads the type name and the corresponding definition fields.
+        /// @param[in,out] p_in Archive member positioned at the type name.
+        /// @return Concrete definition, or an empty pointer for an unknown type.
+        static std::shared_ptr<const ElementDefinition> deserialize(archive::Reader &p_in);
 
     private:
-        std::map<std::string, std::shared_ptr<const MaterialDefinition>>
-            m_materials_def; ///< Named constitutive laws.
+        /// @return Component sharing this already frozen definition.
+        virtual std::shared_ptr<BaseElement> _create_component() const = 0;
+
+        friend class Part;
+
+        using Registry = std::map<std::string, std::function<std::shared_ptr<const ElementDefinition>(
+                                                   archive::Reader &)>>; ///< Registered element readers.
+
+        /// @return Readers owned by the element family.
+        static Registry &_registry();
+
+        std::map<std::string, std::shared_ptr<const MaterialDefinition>> m_materials_def; ///< Named constitutive laws.
         std::map<std::string, std::vector<int64_t>>
             m_material_element_indices; ///< Optional sorted local rows for each restricted material.
 
-        friend class Part;
+        friend struct Element3DDefinition;
     };
 
-    /// Dimension-independent calculations of one prepared element block.
-    class BaseElementRuntime : public EnergyProvider
+    /// Standard C++ coordinate numbering shared by the model and its placements.
+    struct ElementDofs
+    {
+        std::vector<int64_t> m_indices;   ///< Flat indices in connectivity order.
+        std::array<int64_t, 3> m_shape{}; ///< Element count, nodes per element and coordinates per node.
+    };
+
+    /// Dimension-independent model inputs, topology queries and geometry preparation.
+    class BaseElement : public Component, public EnergyProvider, public std::enable_shared_from_this<BaseElement>
     {
     public:
-        using Model = BaseElement; ///< Model interface preparing this runtime.
+        using Model = BaseElement;            ///< Heterogeneous model interface.
+        using Definition = ElementDefinition; ///< Family topology.
+        using Parameters = ElementParameters; ///< Family inputs.
 
-        /// Counts the elements represented by this runtime.
+        /// Creates a device-local component without copying immutable inputs.
+        /// @param[in] p_device Target device.
+        /// @return Concrete component for the selected device.
+        virtual std::shared_ptr<BaseElement> shallow_copy(torch::Device p_device) const = 0;
+
+        /// Materializes the model's numbering for CPU evaluation or a tensor query.
+        /// @param[in] p_dofs Local, full or reduced element numbering.
+        /// @return Independent int64 tensor in element, node and coordinate order.
+        static torch::Tensor index_tensor(const ElementDofs &p_dofs)
+        {
+            return torch::tensor(p_dofs.m_indices, torch::kLong).reshape(p_dofs.m_shape);
+        }
+
+        /// Counts the elements in this block.
         ///
         /// @return Number of element connectivity rows.
         virtual int64_t get_num_elements() const = 0;
@@ -95,16 +170,6 @@ namespace torchfea
         ///
         /// @return Fixed interpolation node count of this block.
         virtual int64_t get_num_nodes_per_element() const = 0;
-    };
-
-    /// Dimension-independent model inputs, topology queries and runtime preparation.
-    class BaseElement : public Component, public std::enable_shared_from_this<BaseElement>
-    {
-    public:
-        using Model = BaseElement; ///< Heterogeneous model interface.
-        using Definition = ElementDefinition; ///< Family topology.
-        using Parameters = ElementParameters; ///< Family inputs.
-        using Runtime = BaseElementRuntime; ///< Family runtime.
 
         /// Releases an element through its polymorphic interface.
         virtual ~BaseElement();
@@ -113,18 +178,6 @@ namespace torchfea
         ///
         /// @return Weak parent reference, empty before binding or expired after the owner is released.
         std::weak_ptr<const Part> get_parent() const noexcept { return this->m_parent; }
-
-        /// Borrows the prepared calculations for runtime ownership transfer or updates.
-        ///
-        /// @param[in] p_device Calculation device, CPU by default.
-        /// @return Runtime borrowed until the next build on this device or model destruction.
-        virtual BaseElementRuntime &get_runtime(torch::Device p_device = torch::kCPU) override = 0;
-
-        /// Borrows the prepared calculations without accessing model inputs.
-        ///
-        /// @param[in] p_device Calculation device, CPU by default.
-        /// @return Read-only runtime borrowed until the next build on this device or model destruction.
-        virtual const BaseElementRuntime &get_runtime(torch::Device p_device = torch::kCPU) const override = 0;
 
         /// Provides the topology and material assigned to this element block.
         ///
@@ -136,24 +189,20 @@ namespace torchfea
         /// @return Read-only boundary node rows in Abaqus order, borrowed from static type data.
         virtual std::span<const std::span<const int64_t>> get_surface_nodes() const = 0;
 
+        /// @return Read-only local numbering in element connectivity order.
+        const ElementDofs &get_local_rgc_indices() const { return *this->m_local_rgc_indices; }
+
     protected:
+        std::shared_ptr<const ElementDofs> m_local_rgc_indices; ///< Part-local numbering shared by all placements.
+
         /// Records a weak link to the owning part after the model tree is complete.
         ///
         /// @param[in] p_parent Direct owner in the completed model tree.
-        virtual void bind_parent(std::weak_ptr<const Part> p_parent)
-        {
-            this->m_parent = std::move(p_parent);
-        }
+        virtual void bind_parent(std::weak_ptr<const Part> p_parent) { this->m_parent = std::move(p_parent); }
 
     private:
         std::weak_ptr<const Part> m_parent; ///< Direct model owner.
 
-        /// Registers the block topology needed to activate coordinates before integration.
-        ///
-        /// @param[in] p_nodes Complete reference nodes on the calculation device.
-        /// @return Shared block runtime awaiting geometry preparation.
-        virtual std::shared_ptr<BaseElementRuntime> create_runtime(const torch::Tensor &p_nodes) = 0;
-
         friend class Part;
     };
-}  // namespace torchfea
+} // namespace torchfea

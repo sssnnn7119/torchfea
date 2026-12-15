@@ -13,14 +13,26 @@ void run(torchfea_status p_status);
 /// @return Allocated path to release with free().
 char *output_path(const char *p_directory, const char *p_file);
 
-/// Writes a three-component field beside the corresponding reference nodes.
+/// Writes derivatives of the two-step rotation increment for the mesh and material.
 /// @param[in] p_directory Output directory.
-/// @param[in] p_file CSV file name.
-/// @param[in] p_columns Three comma-separated field names.
-/// @param[in] p_nodes Reference positions [node,3].
-/// @param[in] p_field Values in node-major order, three doubles per node.
-void write_csv(const char *p_directory, const char *p_file, const char *p_columns,
-               const torchfea_handle_tensor *p_nodes, const torchfea_handle_tensor *p_field);
+/// @param[in] p_part Source part name.
+/// @param[in] p_element Solid block name.
+/// @param[in] p_material Neo-Hookean material name.
+/// @param[in] p_design Flattened coordinates followed by mu and kappa.
+/// @param[in] p_gradient Objective derivatives in design order.
+/// @param[in] p_count Number of coordinate entries before the two material constants.
+void write_sensitivity(const char *p_directory, const char *p_part, const char *p_element, const char *p_material,
+                       const double *p_design, const double *p_gradient, size_t p_count);
+
+/// Exports the full displacement field of selected instances.
+/// @param[in] p_output Output directory.
+/// @param[in] p_name File stem.
+/// @param[in] p_assembly Numbered model with placed nodes.
+/// @param[in] p_rgc Full displacement vector in assembly order.
+/// @param[in] p_instances Names in output order.
+/// @param[in] p_count Number of instances.
+void write_displacements(const char *p_output, const char *p_name, torchfea_handle_assembly *p_assembly,
+                         const torchfea_handle_tensor *p_rgc, const char *const *p_instances, size_t p_count);
 
 /// Exports a solved step and selected instance displacements.
 /// @param[in] p_output Output directory.

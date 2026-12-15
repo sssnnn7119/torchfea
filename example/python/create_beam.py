@@ -1,4 +1,4 @@
-"""Create a two-step CPU model for the standalone TorchFEA solver."""
+"""Save a two-step CPU beam model in a single TorchFEA archive."""
 
 import sys
 from pathlib import Path
@@ -7,6 +7,7 @@ import torchfea as fe
 
 
 def create_beam() -> fe.FEAController:
+    """Build the beam and attach the preload and bending steps."""
     # Stack square cross sections along X, with the four nodes of each section in YZ order.
     nodes = [[x, y, z] for x in range(11) for y, z in [(0, 0), (1, 0), (1, 1), (0, 1)]]
     cells = [list(range(4 * i, 4 * i + 8)) for i in range(10)]
@@ -41,4 +42,6 @@ def create_beam() -> fe.FEAController:
 
 
 if __name__ == "__main__":
-    create_beam().save_model(Path(sys.argv[1] if len(sys.argv) > 1 else "beam.tfea"))
+    path = Path(sys.argv[1] if len(sys.argv) > 1 else "build/example/output/beam.tfea")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    create_beam().save_model(path)

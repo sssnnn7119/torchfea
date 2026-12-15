@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 import torch
 
-from .base import BaseLoad, BaseLoadRuntime, LoadDefinition, LoadParameters
+from .base import BaseLoad, LoadDefinition, LoadParameters
 
 
 @dataclass
@@ -18,11 +18,7 @@ class BodyForceDefinition(LoadDefinition):
     element_name: str
 
 
-class BodyForceRuntime(BaseLoadRuntime):
-    pass
-
-
 class BodyForce(BaseLoad):
+    __slots__ = ()
     Definition = BodyForceDefinition
     Parameters = BodyForceParameters
-    Runtime = BodyForceRuntime

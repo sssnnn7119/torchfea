@@ -2,13 +2,15 @@
 
 #include "energy_provider.h"
 
+#include <functional>
+#include <map>
 #include <memory>
+#include <string>
+#include <string_view>
 
 namespace torchfea
 {
     class BaseConstraint;
-
-    class BaseConstraintRuntime;
 
     /// Continuous inputs accepted by the BaseConstraint family.
     struct ConstraintParameters : EmptyParameters
@@ -16,45 +18,60 @@ namespace torchfea
         using Model = BaseConstraint; ///< Model interface using these inputs.
     };
 
-    /// Defines a kinematic relation and constructs its private runtime.
-    struct ConstraintDefinition : ComponentDefinition
+    /// Describes a kinematic relation and creates its model.
+    struct ConstraintDefinition : TaggedDefinition
     {
         using Model = BaseConstraint; ///< Model interface created by this definition.
-        using Parent = Assembly; ///< Direct model owner.
+        using Parent = Assembly;      ///< Direct model owner.
 
         /// Creates the concrete constraint selected by the dynamic type of this definition.
         ///
         /// @return Model selected by this definition in a heterogeneous collection.
-        virtual std::shared_ptr<BaseConstraint> create_component() const = 0;
-    };
+        std::shared_ptr<BaseConstraint> create_component() const { return this->clone()->_create_component(); }
 
-    /// Reconstructs dependent coordinates and pulls back force and tangent.
-    class BaseConstraintRuntime : public ComponentRuntime
-    {
-    public:
-        using Model = BaseConstraint; ///< Model interface preparing this runtime.
+        /// @return Independent snapshot of the concrete definition and all child inputs.
+        virtual std::shared_ptr<const ConstraintDefinition> clone() const = 0;
 
-        /// Lists the coordinates this relation reads, including any drivers owned by the constraint itself.
-        ///
-        /// @return CPU indices read by this kinematic relation.
-        const torch::Tensor &get_input_dofs() const { return this->m_input_dofs; }
-
-        /// Lists coordinates written by this constraint so Assembly can detect multiple writers and order
-        /// dependent constraints.
-        ///
-        /// @return CPU indices reconstructed by this kinematic relation.
-        const torch::Tensor &get_output_dofs() const { return this->m_output_dofs; }
-
-        /// Removes dependent outputs from GC and activates the inputs that reconstruct them. Assembly calls
-        /// constraints in reverse dependency order.
-        ///
-        /// @param[in,out] p_mask Activate the drivers and eliminate the dependent coordinates.
-        void set_required_DoFs(torch::Tensor &p_mask) const override
+        /// Registers one concrete constraint definition before model archives are read.
+        /// @tparam D Concrete definition providing a stable type name and field reader.
+        /// @return True for a new type name. Existing readers remain unchanged.
+        template <class D> static bool register_type()
         {
-            p_mask.index_fill_(0, this->m_output_dofs, false);
-            p_mask.index_fill_(0, this->m_input_dofs, true);
+            return !D::m_type.empty() && _registry().emplace(D::m_type, D::read_fields).second;
         }
 
+        /// Reads the type name and the corresponding definition fields.
+        /// @param[in,out] p_in Archive member positioned at the type name.
+        /// @return Concrete definition, or an empty pointer for an unknown type.
+        static std::shared_ptr<const ConstraintDefinition> deserialize(archive::Reader &p_in);
+
+    private:
+        /// @return Component sharing this already frozen definition.
+        virtual std::shared_ptr<BaseConstraint> _create_component() const = 0;
+
+        friend class Assembly;
+
+        using Registry = std::map<std::string, std::function<std::shared_ptr<const ConstraintDefinition>(
+                                                   archive::Reader &)>>; ///< Registered constraint readers.
+
+        /// @return Readers owned by the constraint family.
+        static Registry &_registry();
+    };
+
+    /// Constraint inputs preparing independent kinematic calculations.
+    class BaseConstraint : public AssemblyMember, public std::enable_shared_from_this<BaseConstraint>
+    {
+    public:
+        using Model = BaseConstraint;            ///< Heterogeneous model interface.
+        using Definition = ConstraintDefinition; ///< Family topology.
+        using Parameters = ConstraintParameters; ///< Family inputs.
+
+        /// Creates a device-local component without copying immutable inputs.
+        /// @param[in] p_device Target device.
+        /// @return Concrete component for the selected device.
+        virtual std::shared_ptr<BaseConstraint> shallow_copy(torch::Device p_device) const = 0;
+        torch::Tensor m_input_indices;  ///< Flat device indices of all driving coordinates.
+        torch::Tensor m_output_indices; ///< Flat device indices of all dependent coordinates.
         /// Reconstructs dependent displacements from the driving coordinates.
         ///
         /// @param[in,out] p_rgc Full coordinates with upstream relations applied, updated at dependent rows.
@@ -69,70 +86,52 @@ namespace torchfea
         virtual void modify_R_K(const torch::Tensor &p_rgc, torch::Tensor &p_force, torch::Tensor &p_indices,
                                 torch::Tensor &p_values) const = 0;
 
-    protected:
-        torch::Tensor m_input_dofs;  ///< Flat CPU indices of all driving coordinates.
-        torch::Tensor m_output_dofs; ///< Flat CPU indices of all dependent coordinates.
+        /// @return Read-only model indices of the affected coordinates.
+        const std::vector<int64_t> &get_output_dofs() const { return this->m_output_dofs; }
 
-    private:
+        /// @return Read-only model indices of the driving coordinates.
+        const std::vector<int64_t> &get_input_dofs() const { return this->m_input_dofs; }
+
+        /// Prepares the common driver and dependent coordinate indices.
+        void prepare() override
+        {
+            this->m_input_indices = torch::tensor(this->m_input_dofs, torch::kLong);
+            this->m_output_indices = torch::tensor(this->m_output_dofs, torch::kLong);
+        }
+
+        /// Removes dependent outputs from GC and activates the inputs that reconstruct them. Assembly calls
+        /// constraints in reverse dependency order.
+        ///
+        /// @param[in,out] p_mask Activate the drivers and eliminate the dependent coordinates.
+        void set_required_DoFs(std::span<uint8_t> p_mask) const override
+        {
+            for (const auto dof : this->m_output_dofs)
+            {
+                p_mask[dof] = 0;
+            }
+            for (const auto dof : this->m_input_dofs)
+            {
+                p_mask[dof] = 1;
+            }
+        }
+
+        /// Allows destruction through the BaseConstraint interface.
+        virtual ~BaseConstraint() = default;
+
+        /// Borrows the persistent definition of this kinematic relation without copying component parameters.
+        ///
+        /// @return Definition of this constraint model.
+        virtual const ConstraintDefinition &get_definition() const override = 0;
+
+    protected:
+        std::vector<int64_t> m_output_dofs; ///< Model indices of affected coordinates.
+        std::vector<int64_t> m_input_dofs;  ///< Model indices of driving coordinates.
+
         /// Resolves the independent drivers and dependent outputs for constraint ordering.
         ///
         /// @post m_input_dofs and m_output_dofs hold CPU int64 indices.
         virtual void build_dofs() = 0;
 
-        friend class AssemblyRuntime;
-    };
-
-    /// Constraint inputs preparing independent kinematic calculations.
-    class BaseConstraint : public Component, public std::enable_shared_from_this<BaseConstraint>
-    {
-    public:
-        using Model = BaseConstraint; ///< Heterogeneous model interface.
-        using Definition = ConstraintDefinition; ///< Family topology.
-        using Parameters = ConstraintParameters; ///< Family inputs.
-        using Runtime = BaseConstraintRuntime; ///< Family runtime.
-
-        /// Allows destruction through the BaseConstraint interface.
-        virtual ~BaseConstraint() = default;
-
-        /// Borrows the persistent definition of this kinematic relation without copying working parameters.
-        ///
-        /// @return Definition of this constraint model.
-        virtual const ConstraintDefinition &get_definition() const override = 0;
-
-        /// Locates the owning assembly without extending its lifetime.
-        ///
-        /// @return Weak parent reference, empty before binding or expired after the owner is released.
-        std::weak_ptr<const Assembly> get_parent() const noexcept { return this->m_parent; }
-
-        /// Borrows the prepared kinematics for runtime ownership transfer.
-        ///
-        /// @param[in] p_device Calculation device, CPU by default.
-        /// @return Mutable runtime borrowed until the next build on this device or model destruction.
-        virtual BaseConstraintRuntime &get_runtime(torch::Device p_device = torch::kCPU) override = 0;
-
-        /// Borrows the prepared kinematics without accessing model inputs.
-        ///
-        /// @param[in] p_device Calculation device, CPU by default.
-        /// @return Read-only runtime borrowed until the next build on this device or model destruction.
-        virtual const BaseConstraintRuntime &get_runtime(torch::Device p_device = torch::kCPU) const override = 0;
-
-    private:
-        std::weak_ptr<const Assembly> m_parent; ///< Direct model owner.
-
-        /// Records a weak link to the owning assembly after the model tree is complete.
-        ///
-        /// @param[in] p_parent Direct owner in the completed model tree.
-        virtual void bind_parent(std::weak_ptr<const Assembly> p_parent)
-        {
-            this->m_parent = std::move(p_parent);
-        }
-
-        /// Creates the constraint runtime before its drivers and dependent coordinates are numbered.
-        ///
-        /// @param[in] p_device Calculation device for the unnumbered snapshot.
-        /// @return Lightweight runtime awaiting coordinate numbering.
-        virtual std::shared_ptr<BaseConstraintRuntime> create_runtime(torch::Device p_device) = 0;
-
         friend class Assembly;
     };
-}  // namespace torchfea
+} // namespace torchfea

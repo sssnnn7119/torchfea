@@ -40,7 +40,6 @@ class ResultInfo(ct.Structure):
         ("name", ct.c_char_p),
         ("backend", ct.c_char_p),
         ("execution_device", ct.c_char_p),
-        ("factor", ct.c_double),
         ("converged", ct.c_int32),
         ("has_gc", ct.c_int32),
     ]
@@ -118,8 +117,9 @@ for _name, (_inputs, _outputs) in SIGNATURES.items():
         raise ImportError(
             f"Outdated TorchFEA library {_lib._name}. Missing torchfea_{_name}. Rebuild torchfea_capi."
         ) from exc
-    _fn.argtypes = [_types.get(k, Ptr) for k in _inputs.split()] + [
-        ct.POINTER(_types.get(k, Ptr)) for k in _outputs.split()
+    _args, _results = _inputs.split(), _outputs.split()
+    _fn.argtypes = [_types.get(k, Ptr) for k in _args] + [
+        ct.POINTER(_types.get(k, Ptr)) for k in _results
     ]
     if _name.startswith("destroy_"):
         _fn.restype = None
@@ -128,11 +128,7 @@ for _name, (_inputs, _outputs) in SIGNATURES.items():
         _fn.restype = ct.c_char_p
     else:
         _fn.restype = ct.c_int
-        _functions[_name.removeprefix("function_")] = (
-            _fn,
-            _inputs.split(),
-            _outputs.split(),
-        )
+        _functions[_name.removeprefix("function_")] = (_fn, _args, _results)
 
 
 def load_library() -> ct.CDLL:
@@ -151,12 +147,14 @@ def _check(status):
 class Handle:
     """Own a C handle or keep the parent of a checked, borrowed view alive."""
 
+    __slots__ = ("__weakref__", "address", "kind", "owner")
+
     def __init__(self, kind, address, owner=None, *, borrowed=False):
         self.kind = kind
         self.address = address
         self.owner = owner
         if not borrowed and kind in _free:
-            self._finalizer = finalize(self, _free[kind], address)
+            finalize(self, _free[kind], address)
 
     def check(self, expected):
         if self.kind != expected:
@@ -194,20 +192,16 @@ def tensor_handle(value: torch.Tensor) -> int:
     return result.value
 
 
-def tensor_value(handle: int, *, borrowed=False) -> torch.Tensor:
-    """Wrap the same TensorImpl in Python. Callback inputs stay owned by C."""
+def tensor_value(handle: int) -> torch.Tensor:
+    """Wrap a borrowed tensor. Its C handle stays with the caller."""
     pointer = Ptr()
+    _check(_lib.torchfea_function_Tensor_to_aten(handle, ct.byref(pointer)))
     try:
-        _check(_lib.torchfea_function_Tensor_to_aten(handle, ct.byref(pointer)))
-        try:
-            capsule = _capsule(pointer, None, None)
-        except BaseException:
-            _lib.torchfea_destroy_AtenTensor(pointer)
-            raise
-        return torch._C._aoti.alloc_tensor_by_stealing_from_void_ptr(capsule)
-    finally:
-        if not borrowed:
-            _free["tensor"](handle)
+        capsule = _capsule(pointer, None, None)
+    except BaseException:
+        _lib.torchfea_destroy_AtenTensor(pointer)
+        raise
+    return torch._C._aoti.alloc_tensor_by_stealing_from_void_ptr(capsule)
 
 
 def _string(value):
@@ -223,13 +217,23 @@ def strings(values):
     return (ct.c_char_p * len(values))(*map(_string, values))
 
 
-def indices(values):
-    data = torch.as_tensor(values, device="cpu")
+def indices(values, *, copy=False):
+    """Use contiguous CPU int64 indices, with independent storage for model inputs."""
+    data = (
+        values
+        if isinstance(values, torch.Tensor)
+        else torch.as_tensor(values, device="cpu")
+    )
     if data.numel() and (
         data.is_floating_point() or data.is_complex() or data.dtype == torch.bool
     ):
         raise TypeError("Indices must be integers")
-    return data.to(torch.int64).contiguous()
+    return data.to(
+        device="cpu",
+        dtype=torch.int64,
+        copy=copy or not data.is_contiguous(),
+        memory_format=torch.contiguous_format,
+    )
 
 
 def _input(kind, value, temporary):
@@ -274,29 +278,36 @@ def call(name, *args):
     try:
         params = [_input(k, v, temporary) for k, v in zip(inputs, args, strict=True)]
         _check(fn(*params, *(ct.byref(value) for value in results)))
+        values = []
+        for kind, slot in zip(outputs, results):
+            if kind == "tensor":
+                value = tensor_value(slot.value) if slot.value else None
+            elif kind not in _types:
+                borrowed = kind not in _free or name == "FEAController_get_definition"
+                value = (
+                    Handle(
+                        kind,
+                        slot.value,
+                        args[0] if borrowed else None,
+                        borrowed=borrowed,
+                    )
+                    if slot.value
+                    else None
+                )
+            elif kind == "string":
+                value = slot.value.decode() if slot.value is not None else None
+            elif kind in ("options", "result_info", "indices"):
+                value = slot
+            else:
+                value = slot.value
+            values.append(value)
     finally:
         for pointer in temporary:
             _free["tensor"](pointer)
-    values = []
-    for kind, slot in zip(outputs, results):
-        if kind == "tensor":
-            value = tensor_value(slot.value) if slot.value else None
-        elif kind not in _types:
-            borrowed = kind not in _free or name == "FEAController_get_definition"
-            value = (
-                Handle(
-                    kind, slot.value, args[0] if borrowed else None, borrowed=borrowed
-                )
-                if slot.value
-                else None
-            )
-        elif kind == "string":
-            value = slot.value.decode() if slot.value is not None else None
-        elif kind in ("options", "result_info", "indices"):
-            value = slot
-        else:
-            value = slot.value
-        values.append(value)
+        # Multi-output calls own every tensor slot even if wrapping one fails.
+        for kind, slot in zip(outputs, results):
+            if kind == "tensor" and slot.value:
+                _free["tensor"](slot.value)
     if not values:
         return None
     return values[0] if len(values) == 1 else tuple(values)

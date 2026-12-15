@@ -29,32 +29,30 @@ namespace torchfea::inp
         /// Returns parameter names rendered from typed fields.
         ///
         /// @return Recognized option names with static storage duration.
-        virtual std::span<const std::string_view> get_known_parameters() const
-        {
-            return {};
-        }
+        virtual std::span<const std::string_view> get_known_parameters() const { return {}; }
 
         /// Returns typed header parameters in output order, including valueless flags.
         ///
         /// @return Option names and optional values in declaration order.
-        virtual std::vector<std::pair<std::string, std::optional<std::string>>> get_header_values() const
-        {
-            return {};
-        }
+        virtual std::vector<std::pair<std::string, std::optional<std::string>>> get_header_values() const { return {}; }
 
         /// Returns formatted data lines without line terminators.
         ///
         /// @return Formatted rows belonging to this keyword.
-        virtual std::vector<std::string> get_data_lines() const
-        {
-            return {};
-        }
+        virtual std::vector<std::string> get_data_lines() const { return {}; }
 
         /// Captures input bytes and the original canonical rendering.
         ///
         /// @param[in] p_header Source header including continuation lines.
         /// @param[in] p_data Source data and comment lines including terminators.
-        void bind_source(const std::string &p_header, const std::vector<std::string> &p_data);
+        /// @param[in] p_options Parsed options following the keyword.
+        void bind_source(const std::string &p_header, const std::vector<std::string> &p_data,
+                         std::span<const std::string> p_options);
+
+        /// Reads a source option without a corresponding typed field.
+        /// @param[in] p_name Lowercase option name.
+        /// @return Unquoted value, an empty string for a flag, or no value when absent.
+        std::optional<std::string> get_extra_option(const std::string &p_name) const;
 
         /// Returns the original bytes for an unchanged record or renders edited fields.
         ///
@@ -67,6 +65,9 @@ namespace torchfea::inp
 
         /// Original data and comment lines.
         std::vector<std::string> m_source_data;
+
+        /// Untyped options in source order for import and lossless editing.
+        std::vector<std::string> m_extra_options;
 
         /// Canonical text captured when parsing the record.
         std::string m_original_render;
@@ -90,8 +91,7 @@ namespace torchfea::inp
         /// @tparam Args Constructor argument types forwarded to the new record.
         /// @param[in] p_args Arguments forwarded to its constructor.
         /// @return The inserted record, valid until it is removed from the document.
-        template <class T, class... Args>
-        T &emplace(Args &&...p_args)
+        template <class T, class... Args> T &emplace(Args &&...p_args)
         {
             auto record = std::make_unique<T>(std::forward<Args>(p_args)...);
             T &inserted = *record;
@@ -103,21 +103,13 @@ namespace torchfea::inp
         ///
         /// @tparam T Record type to select.
         /// @return Borrowed pointers valid while the selected records remain in the document.
-        template <class T>
-        std::vector<T *> select()
-        {
-            return this->select_records<T>();
-        }
+        template <class T> std::vector<T *> select() { return this->select_records<T>(); }
 
         /// Selects read-only immediate children of the requested C++ type.
         ///
         /// @tparam T Record type to select.
         /// @return Borrowed pointers in input order.
-        template <class T>
-        std::vector<const T *> select() const
-        {
-            return this->select_records<const T>();
-        }
+        template <class T> std::vector<const T *> select() const { return this->select_records<const T>(); }
 
         /// Serializes records in document order, preserving original text for unchanged records.
         ///
@@ -129,8 +121,7 @@ namespace torchfea::inp
         ///
         /// @tparam T Mutable or read-only record type to select.
         /// @return Borrowed matching records in document order.
-        template <class T>
-        std::vector<T *> select_records() const
+        template <class T> std::vector<T *> select_records() const
         {
             std::vector<T *> result;
             for (const auto &record : this->m_records)
@@ -166,10 +157,7 @@ namespace torchfea::inp
         /// Returns the keyword used in this record header.
         ///
         /// @return Abaqus keyword without a leading asterisk.
-        std::string_view get_keyword() const override
-        {
-            return this->m_keyword_name;
-        }
+        std::string_view get_keyword() const override { return this->m_keyword_name; }
 
         /// Returns the source bytes verbatim.
         ///
@@ -198,18 +186,14 @@ namespace torchfea::inp
         explicit Nodes(torch::Tensor p_labels = torch::empty({0}, torch::kLong),
                        torch::Tensor p_coordinates = torch::empty({0, 3}, torch::kDouble),
                        std::optional<std::string> p_node_set = {})
-            : m_labels(p_labels.cpu()), m_coordinates(p_coordinates.cpu()),
-              m_node_set(std::move(p_node_set))
+            : m_labels(p_labels.cpu()), m_coordinates(p_coordinates.cpu()), m_node_set(std::move(p_node_set))
         {
         }
 
         /// Returns the keyword used in this record header.
         ///
         /// @return Abaqus keyword without a leading asterisk.
-        std::string_view get_keyword() const override
-        {
-            return "NODE";
-        }
+        std::string_view get_keyword() const override { return "NODE"; }
 
         /// Returns the header options represented by typed fields.
         ///
@@ -257,22 +241,18 @@ namespace torchfea::inp
         /// @param[in] p_labels Original Abaqus labels in record order.
         /// @param[in] p_connectivity Original Abaqus node labels for each element.
         /// @param[in] p_element_set Element set for this record.
-        explicit Elements(std::string p_element_type = "C3D4",
-                          torch::Tensor p_labels = torch::empty({0}, torch::kLong),
+        explicit Elements(std::string p_element_type = "C3D4", torch::Tensor p_labels = torch::empty({0}, torch::kLong),
                           torch::Tensor p_connectivity = torch::empty({0, 4}, torch::kLong),
                           std::optional<std::string> p_element_set = {})
-            : m_element_type(std::move(p_element_type)), m_labels(p_labels.cpu()),
-              m_connectivity(p_connectivity.cpu()), m_element_set(std::move(p_element_set))
+            : m_element_type(std::move(p_element_type)), m_labels(p_labels.cpu()), m_connectivity(p_connectivity.cpu()),
+              m_element_set(std::move(p_element_set))
         {
         }
 
         /// Returns the keyword used in this record header.
         ///
         /// @return Abaqus keyword without a leading asterisk.
-        std::string_view get_keyword() const override
-        {
-            return "ELEMENT";
-        }
+        std::string_view get_keyword() const override { return "ELEMENT"; }
 
         /// Returns the header options represented by typed fields.
         ///
@@ -317,8 +297,8 @@ namespace torchfea::inp
         /// @param[in] p_members Set members as labels or nested set names.
         /// @param[in] p_generate Interpret members as start, end and stride triples.
         /// @param[in] p_instance Instance for this record.
-        explicit LabelSet(std::string p_name = "", std::vector<std::string> p_members = {},
-                          bool p_generate = false, std::optional<std::string> p_instance = {})
+        explicit LabelSet(std::string p_name = "", std::vector<std::string> p_members = {}, bool p_generate = false,
+                          std::optional<std::string> p_instance = {})
             : m_name(std::move(p_name)), m_members(std::move(p_members)), m_generate(p_generate),
               m_instance(std::move(p_instance))
         {
@@ -336,8 +316,8 @@ namespace torchfea::inp
 
         /// Returns unique sorted set labels, expanding generated ranges.
         ///
-        /// @return Sorted integer tensor of set members.
-        torch::Tensor get_numeric_labels() const;
+        /// @return Sorted integer labels of set members.
+        std::vector<int64_t> get_numeric_labels() const;
     };
 
     /// Abaqus node labels and nested node sets.
@@ -349,10 +329,7 @@ namespace torchfea::inp
         /// Returns the keyword used in this record header.
         ///
         /// @return Abaqus keyword without a leading asterisk.
-        std::string_view get_keyword() const override
-        {
-            return "NSET";
-        }
+        std::string_view get_keyword() const override { return "NSET"; }
 
         /// Returns the header options represented by typed fields.
         ///
@@ -375,10 +352,7 @@ namespace torchfea::inp
         /// Returns the keyword used in this record header.
         ///
         /// @return Abaqus keyword without a leading asterisk.
-        std::string_view get_keyword() const override
-        {
-            return "ELSET";
-        }
+        std::string_view get_keyword() const override { return "ELSET"; }
 
         /// Returns the header options represented by typed fields.
         ///
@@ -424,18 +398,14 @@ namespace torchfea::inp
         /// @param[in] p_entries Surface targets in source order.
         explicit Surface(std::string p_name = "", std::string p_surface_type = "ELEMENT",
                          std::vector<SurfaceEntry> p_entries = {})
-            : m_name(std::move(p_name)), m_surface_type(std::move(p_surface_type)),
-              m_entries(std::move(p_entries))
+            : m_name(std::move(p_name)), m_surface_type(std::move(p_surface_type)), m_entries(std::move(p_entries))
         {
         }
 
         /// Returns the keyword used in this record header.
         ///
         /// @return Abaqus keyword without a leading asterisk.
-        std::string_view get_keyword() const override
-        {
-            return "SURFACE";
-        }
+        std::string_view get_keyword() const override { return "SURFACE"; }
 
         /// Returns the header options represented by typed fields.
         ///
@@ -486,10 +456,7 @@ namespace torchfea::inp
         /// Returns the keyword used in this record header.
         ///
         /// @return Abaqus keyword without a leading asterisk.
-        std::string_view get_keyword() const override
-        {
-            return "SOLID SECTION";
-        }
+        std::string_view get_keyword() const override { return "SOLID SECTION"; }
 
         /// Returns the header options represented by typed fields.
         ///
@@ -522,9 +489,7 @@ namespace torchfea::inp
         /// Stores the name used to reference this keyword from other records.
         ///
         /// @param[in] p_name Name in the Abaqus keyword header.
-        explicit NamedRecord(std::string p_name = "") : m_name(std::move(p_name))
-        {
-        }
+        explicit NamedRecord(std::string p_name = "") : m_name(std::move(p_name)) {}
 
         /// Returns the header options represented by typed fields.
         ///
@@ -571,17 +536,12 @@ namespace torchfea::inp
         /// Groups mesh, sets, surfaces and section assignments under a named Abaqus part.
         ///
         /// @param[in] p_name Name in the opening keyword.
-        explicit Part(std::string p_name = "") : NamedBlock(std::move(p_name), "Part")
-        {
-        }
+        explicit Part(std::string p_name = "") : NamedBlock(std::move(p_name), "Part") {}
 
         /// Returns the keyword used in this record header.
         ///
         /// @return Abaqus keyword without a leading asterisk.
-        std::string_view get_keyword() const override
-        {
-            return "PART";
-        }
+        std::string_view get_keyword() const override { return "PART"; }
     };
 
     /// Material keyword record.
@@ -594,10 +554,7 @@ namespace torchfea::inp
         /// Returns the keyword used in this record header.
         ///
         /// @return Abaqus keyword without a leading asterisk.
-        std::string_view get_keyword() const override
-        {
-            return "MATERIAL";
-        }
+        std::string_view get_keyword() const override { return "MATERIAL"; }
     };
 
     /// Assembly keyword record.
@@ -607,17 +564,12 @@ namespace torchfea::inp
         /// Creates the named assembly block that groups placements, reference nodes and constraints.
         ///
         /// @param[in] p_name Name in the opening keyword.
-        explicit Assembly(std::string p_name = "") : NamedBlock(std::move(p_name), "Assembly")
-        {
-        }
+        explicit Assembly(std::string p_name = "") : NamedBlock(std::move(p_name), "Assembly") {}
 
         /// Returns the keyword used in this record header.
         ///
         /// @return Abaqus keyword without a leading asterisk.
-        std::string_view get_keyword() const override
-        {
-            return "ASSEMBLY";
-        }
+        std::string_view get_keyword() const override { return "ASSEMBLY"; }
     };
 
     /// Step keyword record.
@@ -636,18 +588,14 @@ namespace torchfea::inp
         /// @param[in] p_nlgeom Enable geometric nonlinearity.
         /// @param[in] p_maximum_increments Maximum number of increments for the step.
         explicit Step(std::string p_name = "", bool p_nlgeom = false, int64_t p_maximum_increments = 100)
-            : NamedBlock(std::move(p_name), "Step"), m_nlgeom(p_nlgeom),
-              m_maximum_increments(p_maximum_increments)
+            : NamedBlock(std::move(p_name), "Step"), m_nlgeom(p_nlgeom), m_maximum_increments(p_maximum_increments)
         {
         }
 
         /// Returns the keyword used in this record header.
         ///
         /// @return Abaqus keyword without a leading asterisk.
-        std::string_view get_keyword() const override
-        {
-            return "STEP";
-        }
+        std::string_view get_keyword() const override { return "STEP"; }
 
         /// Returns the header options represented by typed fields.
         ///
@@ -687,10 +635,7 @@ namespace torchfea::inp
         /// Returns the keyword used in this record header.
         ///
         /// @return Abaqus keyword without a leading asterisk.
-        std::string_view get_keyword() const override
-        {
-            return "ELASTIC";
-        }
+        std::string_view get_keyword() const override { return "ELASTIC"; }
 
         /// Formats data entries in Abaqus output order.
         ///
@@ -725,10 +670,7 @@ namespace torchfea::inp
         /// Returns the keyword used in this record header.
         ///
         /// @return Abaqus keyword without a leading asterisk.
-        std::string_view get_keyword() const override
-        {
-            return "HYPERELASTIC";
-        }
+        std::string_view get_keyword() const override { return "HYPERELASTIC"; }
 
         /// Returns the header options represented by typed fields.
         ///
@@ -737,8 +679,8 @@ namespace torchfea::inp
         {
             /// Header options represented by this record's typed fields.
             static constexpr std::string_view names[]{
-                "neo hooke",  "mooney-rivlin",      "yeoh", "ogden", "arruda-boyce",
-                "polynomial", "reduced polynomial", "n", "user", "type", "properties"};
+                "neo hooke", "mooney-rivlin", "yeoh", "ogden",     "arruda-boyce", "polynomial", "reduced polynomial",
+                "n",         "user",          "type", "properties"};
             return names;
         }
 
@@ -763,17 +705,12 @@ namespace torchfea::inp
         /// Records the mass density of the current material.
         ///
         /// @param[in] p_value Value for this record.
-        explicit Density(double p_value = 0.0) : m_value(p_value)
-        {
-        }
+        explicit Density(double p_value = 0.0) : m_value(p_value) {}
 
         /// Returns the keyword used in this record header.
         ///
         /// @return Abaqus keyword without a leading asterisk.
-        std::string_view get_keyword() const override
-        {
-            return "DENSITY";
-        }
+        std::string_view get_keyword() const override { return "DENSITY"; }
 
         /// Formats data entries in Abaqus output order.
         ///
@@ -811,10 +748,7 @@ namespace torchfea::inp
         /// Returns the keyword used in this record header.
         ///
         /// @return Abaqus keyword without a leading asterisk.
-        std::string_view get_keyword() const override
-        {
-            return "INSTANCE";
-        }
+        std::string_view get_keyword() const override { return "INSTANCE"; }
 
         /// Returns the header options represented by typed fields.
         ///
@@ -865,21 +799,16 @@ namespace torchfea::inp
         /// @param[in] p_minimum_increment Minimum increment for this record.
         /// @param[in] p_maximum_increment Maximum increment for this record.
         explicit Static(double p_initial_increment = 0.1, double p_time_period = 1.0,
-                        std::optional<double> p_minimum_increment = {},
-                        std::optional<double> p_maximum_increment = {})
+                        std::optional<double> p_minimum_increment = {}, std::optional<double> p_maximum_increment = {})
             : m_initial_increment(p_initial_increment), m_time_period(p_time_period),
-              m_minimum_increment(std::move(p_minimum_increment)),
-              m_maximum_increment(std::move(p_maximum_increment))
+              m_minimum_increment(std::move(p_minimum_increment)), m_maximum_increment(std::move(p_maximum_increment))
         {
         }
 
         /// Returns the keyword used in this record header.
         ///
         /// @return Abaqus keyword without a leading asterisk.
-        std::string_view get_keyword() const override
-        {
-            return "STATIC";
-        }
+        std::string_view get_keyword() const override { return "STATIC"; }
 
         /// Formats data entries in Abaqus output order.
         ///
@@ -913,17 +842,12 @@ namespace torchfea::inp
         /// Groups prescribed nodal components and their values into a boundary condition block.
         ///
         /// @param[in] p_values Data entries in source order.
-        explicit Boundary(std::vector<BoundaryValue> p_values = {}) : m_values(std::move(p_values))
-        {
-        }
+        explicit Boundary(std::vector<BoundaryValue> p_values = {}) : m_values(std::move(p_values)) {}
 
         /// Returns the keyword used in this record header.
         ///
         /// @return Abaqus keyword without a leading asterisk.
-        std::string_view get_keyword() const override
-        {
-            return "BOUNDARY";
-        }
+        std::string_view get_keyword() const override { return "BOUNDARY"; }
 
         /// Formats data entries in Abaqus output order.
         ///
@@ -954,17 +878,12 @@ namespace torchfea::inp
         /// Associates force or moment values with individual nodal components.
         ///
         /// @param[in] p_values Data entries in source order.
-        explicit ConcentratedLoad(std::vector<NodalForce> p_values = {}) : m_values(std::move(p_values))
-        {
-        }
+        explicit ConcentratedLoad(std::vector<NodalForce> p_values = {}) : m_values(std::move(p_values)) {}
 
         /// Returns the keyword used in this record header.
         ///
         /// @return Abaqus keyword without a leading asterisk.
-        std::string_view get_keyword() const override
-        {
-            return "CLOAD";
-        }
+        std::string_view get_keyword() const override { return "CLOAD"; }
 
         /// Formats data entries in Abaqus output order.
         ///
@@ -995,17 +914,12 @@ namespace torchfea::inp
         /// Groups distributed load entries by their element or set targets.
         ///
         /// @param[in] p_values Data entries in source order.
-        explicit DistributedLoad(std::vector<DistributedForce> p_values = {}) : m_values(std::move(p_values))
-        {
-        }
+        explicit DistributedLoad(std::vector<DistributedForce> p_values = {}) : m_values(std::move(p_values)) {}
 
         /// Returns the keyword used in this record header.
         ///
         /// @return Abaqus keyword without a leading asterisk.
-        std::string_view get_keyword() const override
-        {
-            return "DLOAD";
-        }
+        std::string_view get_keyword() const override { return "DLOAD"; }
 
         /// Formats data entries in Abaqus output order.
         ///
@@ -1023,10 +937,7 @@ namespace torchfea::inp
         /// Returns the keyword used in this record header.
         ///
         /// @return Abaqus keyword without a leading asterisk.
-        std::string_view get_keyword() const override
-        {
-            return "DSLOAD";
-        }
+        std::string_view get_keyword() const override { return "DSLOAD"; }
     };
 
     /// Coupling keyword record.
@@ -1047,20 +958,15 @@ namespace torchfea::inp
         /// @param[in] p_name Name in the Abaqus keyword header.
         /// @param[in] p_reference_node Reference node for this record.
         /// @param[in] p_surface Surface for this record.
-        explicit Coupling(std::string p_name = "", std::string p_reference_node = "",
-                          std::string p_surface = "")
-            : m_name(std::move(p_name)), m_reference_node(std::move(p_reference_node)),
-              m_surface(std::move(p_surface))
+        explicit Coupling(std::string p_name = "", std::string p_reference_node = "", std::string p_surface = "")
+            : m_name(std::move(p_name)), m_reference_node(std::move(p_reference_node)), m_surface(std::move(p_surface))
         {
         }
 
         /// Returns the keyword used in this record header.
         ///
         /// @return Abaqus keyword without a leading asterisk.
-        std::string_view get_keyword() const override
-        {
-            return "COUPLING";
-        }
+        std::string_view get_keyword() const override { return "COUPLING"; }
 
         /// Returns the header options represented by typed fields.
         ///
@@ -1100,10 +1006,7 @@ namespace torchfea::inp
         /// Returns the keyword used in this record header.
         ///
         /// @return Abaqus keyword without a leading asterisk.
-        std::string_view get_keyword() const override
-        {
-            return "KINEMATIC";
-        }
+        std::string_view get_keyword() const override { return "KINEMATIC"; }
 
         /// Formats data entries in Abaqus output order.
         ///
@@ -1135,18 +1038,15 @@ namespace torchfea::inp
         /// @param[in] p_second_dof Second dof for this record.
         explicit Spring(std::string p_element_set = "", double p_stiffness = 1.0,
                         std::optional<int64_t> p_first_dof = {}, std::optional<int64_t> p_second_dof = {})
-            : m_element_set(std::move(p_element_set)), m_stiffness(p_stiffness),
-              m_first_dof(std::move(p_first_dof)), m_second_dof(std::move(p_second_dof))
+            : m_element_set(std::move(p_element_set)), m_stiffness(p_stiffness), m_first_dof(std::move(p_first_dof)),
+              m_second_dof(std::move(p_second_dof))
         {
         }
 
         /// Returns the keyword used in this record header.
         ///
         /// @return Abaqus keyword without a leading asterisk.
-        std::string_view get_keyword() const override
-        {
-            return "SPRING";
-        }
+        std::string_view get_keyword() const override { return "SPRING"; }
 
         /// Returns the header options represented by typed fields.
         ///
@@ -1195,18 +1095,14 @@ namespace torchfea::inp
                                   std::optional<std::string> p_first_orientation = {},
                                   std::optional<std::string> p_second_orientation = {})
             : m_element_set(std::move(p_element_set)), m_connection_type(std::move(p_connection_type)),
-              m_first_orientation(std::move(p_first_orientation)),
-              m_second_orientation(std::move(p_second_orientation))
+              m_first_orientation(std::move(p_first_orientation)), m_second_orientation(std::move(p_second_orientation))
         {
         }
 
         /// Returns the keyword used in this record header.
         ///
         /// @return Abaqus keyword without a leading asterisk.
-        std::string_view get_keyword() const override
-        {
-            return "CONNECTOR SECTION";
-        }
+        std::string_view get_keyword() const override { return "CONNECTOR SECTION"; }
 
         /// Returns the header options represented by typed fields.
         ///
@@ -1256,21 +1152,17 @@ namespace torchfea::inp
         /// @param[in] p_rotation_axis Rotation axis for this record.
         /// @param[in] p_additional_angle Additional angle for this record.
         explicit Orientation(std::string p_name = "", std::array<double, 3> p_first_axis = {1.0, 0.0, 0.0},
-                             std::array<double, 3> p_second_axis = {0.0, 1.0, 0.0},
-                             int64_t p_rotation_axis = 1, double p_additional_angle = 0.0)
-            : m_name(std::move(p_name)), m_first_axis(std::move(p_first_axis)),
-              m_second_axis(std::move(p_second_axis)), m_rotation_axis(p_rotation_axis),
-              m_additional_angle(p_additional_angle)
+                             std::array<double, 3> p_second_axis = {0.0, 1.0, 0.0}, int64_t p_rotation_axis = 1,
+                             double p_additional_angle = 0.0)
+            : m_name(std::move(p_name)), m_first_axis(std::move(p_first_axis)), m_second_axis(std::move(p_second_axis)),
+              m_rotation_axis(p_rotation_axis), m_additional_angle(p_additional_angle)
         {
         }
 
         /// Returns the keyword used in this record header.
         ///
         /// @return Abaqus keyword without a leading asterisk.
-        std::string_view get_keyword() const override
-        {
-            return "ORIENTATION";
-        }
+        std::string_view get_keyword() const override { return "ORIENTATION"; }
 
         /// Returns the header options represented by typed fields.
         ///
@@ -1313,17 +1205,12 @@ namespace torchfea::inp
         /// Groups dependent and driving nodes by their multipoint constraint type.
         ///
         /// @param[in] p_values Data entries in source order.
-        explicit MultiPointConstraint(std::vector<MpcValue> p_values = {}) : m_values(std::move(p_values))
-        {
-        }
+        explicit MultiPointConstraint(std::vector<MpcValue> p_values = {}) : m_values(std::move(p_values)) {}
 
         /// Returns the keyword used in this record header.
         ///
         /// @return Abaqus keyword without a leading asterisk.
-        std::string_view get_keyword() const override
-        {
-            return "MPC";
-        }
+        std::string_view get_keyword() const override { return "MPC"; }
 
         /// Formats data entries in Abaqus output order.
         ///
@@ -1353,10 +1240,7 @@ namespace torchfea::inp
         /// Returns the keyword used in this record header.
         ///
         /// @return Abaqus keyword without a leading asterisk.
-        std::string_view get_keyword() const override
-        {
-            return "OUTPUT";
-        }
+        std::string_view get_keyword() const override { return "OUTPUT"; }
 
         /// Returns the header options represented by typed fields.
         ///
@@ -1397,10 +1281,7 @@ namespace torchfea::inp
         /// Returns the keyword used in this record header.
         ///
         /// @return Abaqus keyword without a leading asterisk.
-        std::string_view get_keyword() const override
-        {
-            return "NODE OUTPUT";
-        }
+        std::string_view get_keyword() const override { return "NODE OUTPUT"; }
 
         /// Returns the header options represented by typed fields.
         ///
@@ -1446,10 +1327,7 @@ namespace torchfea::inp
         /// Returns the keyword used in this record header.
         ///
         /// @return Abaqus keyword without a leading asterisk.
-        std::string_view get_keyword() const override
-        {
-            return "ELEMENT OUTPUT";
-        }
+        std::string_view get_keyword() const override { return "ELEMENT OUTPUT"; }
 
         /// Returns the header options represented by typed fields.
         ///
@@ -1482,10 +1360,7 @@ namespace torchfea::inp
         /// Returns the keyword used in this record header.
         ///
         /// @return Abaqus keyword without a leading asterisk.
-        std::string_view get_keyword() const override
-        {
-            return "SURFACE INTERACTION";
-        }
+        std::string_view get_keyword() const override { return "SURFACE INTERACTION"; }
     };
 
     /// SurfaceBehavior keyword record.
@@ -1506,10 +1381,7 @@ namespace torchfea::inp
         /// Returns the keyword used in this record header.
         ///
         /// @return Abaqus keyword without a leading asterisk.
-        std::string_view get_keyword() const override
-        {
-            return "SURFACE BEHAVIOR";
-        }
+        std::string_view get_keyword() const override { return "SURFACE BEHAVIOR"; }
 
         /// Returns the header options represented by typed fields.
         ///
@@ -1534,10 +1406,7 @@ namespace torchfea::inp
         /// Returns the keyword used in this record header.
         ///
         /// @return Abaqus keyword without a leading asterisk.
-        std::string_view get_keyword() const override
-        {
-            return "CONTACT";
-        }
+        std::string_view get_keyword() const override { return "CONTACT"; }
     };
 
     /// ContactPair entry in an Abaqus data row.
@@ -1560,17 +1429,12 @@ namespace torchfea::inp
         /// Selects the surface pairs included in general contact.
         ///
         /// @param[in] p_pairs Included contact surface pairs.
-        explicit ContactInclusions(std::vector<ContactPair> p_pairs = {}) : m_pairs(std::move(p_pairs))
-        {
-        }
+        explicit ContactInclusions(std::vector<ContactPair> p_pairs = {}) : m_pairs(std::move(p_pairs)) {}
 
         /// Returns the keyword used in this record header.
         ///
         /// @return Abaqus keyword without a leading asterisk.
-        std::string_view get_keyword() const override
-        {
-            return "CONTACT INCLUSIONS";
-        }
+        std::string_view get_keyword() const override { return "CONTACT INCLUSIONS"; }
 
         /// Formats data entries in Abaqus output order.
         ///
@@ -1609,14 +1473,11 @@ namespace torchfea::inp
         /// Returns the keyword used in this record header.
         ///
         /// @return Abaqus keyword without a leading asterisk.
-        std::string_view get_keyword() const override
-        {
-            return "CONTACT PROPERTY ASSIGNMENT";
-        }
+        std::string_view get_keyword() const override { return "CONTACT PROPERTY ASSIGNMENT"; }
 
         /// Formats data entries in Abaqus output order.
         ///
         /// @return One string per data line, without line terminators.
         std::vector<std::string> get_data_lines() const override;
     };
-}  // namespace torchfea::inp
+} // namespace torchfea::inp

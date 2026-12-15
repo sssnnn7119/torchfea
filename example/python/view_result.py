@@ -21,11 +21,11 @@ CELL_TYPES = {
 
 def main(model: str, screenshot: str | None = None) -> None:
     path = Path(model)
-    assembly = fe.load_model(path, devices="cpu").build_assembly()
+    assembly = fe.load_model(path, devices="cpu").initialize()
     fields = {}
     with path.with_name(f"{path.stem}_displacements.csv").open() as file:
         for row in csv.DictReader(file):
-            fields.setdefault(row["part"], []).append(
+            fields.setdefault(row["instance"], []).append(
                 [row[key] for key in ("node_index", "x", "y", "z", "ux", "uy", "uz")]
             )
 
@@ -36,7 +36,7 @@ def main(model: str, screenshot: str | None = None) -> None:
         data = np.asarray(rows, dtype=float)
         field = np.empty((len(rows), 6))
         field[data[:, 0].astype(int)] = data[:, 1:]
-        part = assembly.get_part(name)
+        part = assembly.get_instance(name).get_part()
         blocks = {}
         for key in part.definition.elements:
             element = part.get_element(key)

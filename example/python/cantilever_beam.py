@@ -4,10 +4,9 @@ import logging
 import sys
 from pathlib import Path
 
+import torchfea as fe
 from output import save_result
 from torchfea_cad import CADHistory
-
-import torchfea as fe
 
 
 def main(
@@ -25,7 +24,7 @@ def main(
     cad.save(output / "cantilever.json")
 
     # TorchFEA promotes the CAD mesh from C3D4 to C3D10 when building the part.
-    part = cad.mesh(order=2)
+    part: fe.PartDefinition = cad.mesh(order=2)
     steel = fe.materials.LinearElasticDefinition(
         fe.materials.LinearElasticParameters(E=210000.0, nu=0.3)
     )
@@ -57,7 +56,8 @@ def main(
     controller.save_model(output / "cantilever.tfea")
     controller.solve()
     tip = save_result(output, "cantilever", controller, ["beam"], "RP")
-    print(f"Tip displacement Uz = {tip[2]:.6f} mm")
+    if tip:
+        print(f"Tip displacement Uz = {tip[2]:.6f} mm")
 
 
 if __name__ == "__main__":

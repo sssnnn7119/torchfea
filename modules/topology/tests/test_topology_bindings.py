@@ -47,8 +47,8 @@ def cube(rho):
     return controller
 
 
-def apply_design(assembly, rho):
-    block = assembly.get_part("cube").get_element("body")
+def apply_design(definition, rho):
+    block = definition.get_part("cube").get_element("body")
     ratio, penalty = parameters(rho)
     block.get_material("matrix").parameters = ratio
     block.get_energy("void").parameters = penalty
@@ -66,6 +66,7 @@ class TopologyTest(unittest.TestCase):
             path = Path(temp) / "topology.tfea"
             controller.save_model(path)
             restored = fe.load_model(path)
+            self.assertEqual(restored.solver.get_step_names(), ["press"])
         block = restored.definition.parts["cube"].elements["body"]
         self.assertEqual(block.material_element_indices["matrix"].tolist(), [0])
         self.assertIsInstance(block.material.material, fe.LinearElasticDefinition)
@@ -79,31 +80,27 @@ class TopologyTest(unittest.TestCase):
         result = restored.solve()[0]
         self.assertTrue(result.converged)
         torch.testing.assert_close(result.gc, original.gc)
+        restored.assembly.prepare()
         body = restored.assembly.get_part("cube").get_element("body")
         self.assertIsInstance(body, fe.C3D20)
-        self.assertEqual(
-            body.get_runtime().get_shape_hessians().shape, (1, 27, 20, 3, 3)
-        )
+        self.assertEqual(body.get_shape_hessians().shape, (1, 27, 20, 3, 3))
         self.assertIsInstance(body.material, fe.topology.WeightedMaterial)
         self.assertIsInstance(body.energies["void"], fe.FSkewPenalty)
         base = body.material.get_material()
-        base.parameters = fe.LinearElasticParameters(12.0, 0.3)
-        old = body.get_runtime().get_energy("void")
-        torch.testing.assert_close(old.penalty_factor, penalty.penalty_factor)
+        with self.assertRaises(AttributeError):
+            base.parameters = fe.LinearElasticParameters(12.0, 0.3)
+        block.material.material.parameters = fe.LinearElasticParameters(12.0, 0.3)
         x = self.rho.clone().requires_grad_()
-        apply_design(restored.assembly, x)
-        restored.assembly.build_runtimes()
-        with self.assertRaises(ReferenceError):
-            old.get_penalty_factor()
-        self.assertEqual(base.get_runtime().E.item(), 12.0)
+        apply_design(restored.definition, x)
+        restored.initialize().prepare()
+        body = restored.assembly.get_part("cube").get_element("body")
+        self.assertEqual(body.material.get_material().E.item(), 12.0)
         mat = body.material
-        torch.testing.assert_close(
-            mat.get_runtime().material_ratio, ratio.material_ratio
-        )
+        torch.testing.assert_close(mat.material_ratio, ratio.material_ratio)
         torch.testing.assert_close(
             body.get_energy("void").parameters.penalty_factor, penalty.penalty_factor
         )
-        weights = body.get_runtime().get_weights()
+        weights = body.get_weights()
         volume = mat.get_volume_fraction(x)
         torch.testing.assert_close(
             torch.autograd.grad(volume, x)[0], weights / weights.sum()
@@ -122,26 +119,30 @@ class TopologyTest(unittest.TestCase):
             path = Path(temp) / "energy.tfea"
             controller.save_model(path)
             restored = fe.load_model(path)
+            self.assertEqual(restored.solver.get_step_names(), ["press"])
         body = restored.initialize().get_part("cube").get_element("body")
-        runtime = body.get_runtime().energies[name]
-        self.assertEqual(runtime.penalty_factor.shape, (1, 27))
+        restored.assembly.prepare()
+        prepared_model = body.energies[name]
+        self.assertEqual(prepared_model.penalty_factor.shape, (1, 27))
         u = (
             torch.arange(60, dtype=torch.double)
             .sin()
             .reshape(1, 20, 3)
             .requires_grad_()
         )
-        energy = runtime.get_potential_energy(u)
+        energy = prepared_model.get_potential_energy(u)
         self.assertGreater(energy.item(), 0.0)
-        force, tangent = runtime.get_force_and_tangent(u)
+        force, tangent = prepared_model.get_force_and_tangent(u)
         torch.testing.assert_close(force, torch.autograd.grad(energy, u)[0])
         torch.testing.assert_close(force, torch.einsum("eabij,ebj->eai", tangent, u))
-        self.assertIsNone(runtime.get_force_and_tangent(u, False)[1])
+        self.assertIsNone(prepared_model.get_force_and_tangent(u, False)[1])
 
     def test_adjoint(self):
         controller = cube(self.rho)
-        self.assertTrue(controller.solve()[0].converged)
-        gradient = controller.sensitivity_analyzer.get_sensitivity(
+        results = controller.solve()
+        self.assertTrue(results[0].converged)
+        analyzer = fe.StaticSensitivityAnalyzer(controller.definition, results)
+        gradient = analyzer.get_sensitivity(
             "press",
             self.rho,
             apply_design,

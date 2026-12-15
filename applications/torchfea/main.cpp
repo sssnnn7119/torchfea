@@ -5,6 +5,10 @@
 #include <exception>
 #include <iostream>
 
+/// Runs one standalone TorchFEA command.
+/// @param[in] p_argc Number of native arguments, including the executable.
+/// @param[in] p_argv Command-line arguments in the platform's native encoding.
+/// @return Process status listed in the command's help text.
 #ifdef _WIN32
 int wmain(const int p_argc, wchar_t **p_argv)
 #else
@@ -29,8 +33,12 @@ int main(const int p_argc, char **p_argv)
             std::cout << "TorchFEA " TORCHFEA_VERSION " (built with LibTorch " TORCH_VERSION ")\n";
             if (args.m_help)
             {
-                std::cout << "Usage: " TORCHFEA_CLI_NAME R"( MODEL.tfea [options]
-
+                std::cout << "Usage: " TORCHFEA_CLI_NAME " MODEL.tfea [options]\n";
+#ifdef TORCHFEA_ENABLE_COMPAT
+                std::cout << "       " TORCHFEA_CLI_NAME " --convert INPUT OUTPUT\n"
+                             "\n  --convert INPUT OUTPUT     Convert a legacy NPZ model to a new TFEA file\n";
+#endif
+                std::cout << R"(
   -o, --output DIR           Write results under DIR (default: MODEL/)
   -d, --devices DEV...       One worker per device, e.g. cpu cpu cuda:0 cuda:0
       --device DEV           Use one worker instead of the stored worker list
@@ -38,12 +46,12 @@ int main(const int p_argc, char **p_argv)
       --log FILE             Append diagnostics to FILE (default: MODEL/MODEL.log)
       --verbose              Print detailed iteration records
       --quiet                Suppress solver progress
-      --info                 Inspect the stored model without initializing devices
-      --check                Initialize devices and check all load steps without solving
+      --info                 Inspect the mesh, solver settings and work conditions
+      --check                Check the mesh and all stored load steps on CPU
       --version              Print version
   -h, --help                 Print this help
 
-Exit codes: 0 success, 1 model or solver error, 2 usage, 3 incomplete, 4 output error.
+Exit codes: 0 success, 1 input or solver error, 2 usage or unknown type, 3 incomplete, 4 output error.
 )";
             }
             return 0;

@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 import torch
 
-from .base import BaseLoad, BaseLoadRuntime, LoadDefinition, LoadParameters
+from .base import BaseLoad, LoadDefinition, LoadParameters
 
 
 @dataclass
@@ -18,11 +18,7 @@ class PressureDefinition(LoadDefinition):
     surface_name: str
 
 
-class PressureRuntime(BaseLoadRuntime):
-    pass
-
-
 class Pressure(BaseLoad):
+    __slots__ = ()
     Definition = PressureDefinition
     Parameters = PressureParameters
-    Runtime = PressureRuntime

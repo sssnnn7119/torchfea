@@ -12,11 +12,13 @@ from pathlib import Path
 
 
 def main():
+    """Check stored steps and restrict result files to converged equilibria."""
     cli, beam, partial = map(Path, sys.argv[1:])
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
 
         def run(*args, code=0):
+            """Run one command in the isolated output directory."""
             proc = subprocess.run(
                 [cli, *args],
                 cwd=root,
@@ -36,9 +38,13 @@ def main():
 
         model = root / "my beam.tfea"
         model.write_bytes(beam.read_bytes())
-        version, torch_version = run("--version").strip().split(" (built with LibTorch ")
+        version, torch_version = (
+            run("--version").strip().split(" (built with LibTorch ")
+        )
         assert cli.name.startswith(f"torchfea-{version.removeprefix('TorchFEA ')}-")
-        assert cli.name.removesuffix(".exe").endswith(f"-torch{torch_version.removesuffix(')')}")
+        assert cli.name.removesuffix(".exe").endswith(
+            f"-torch{torch_version.removesuffix(')')}"
+        )
         help_text = run("--help")
         assert f"Usage: {cli.name} MODEL.tfea" in help_text and "--devices" in help_text
         assert "bend  <- preload" in run(model, "--info")
@@ -58,10 +64,12 @@ def main():
         output = root / "my beam"
         assert "iter:" in (output / "my beam.log").read_text()
         report = json.loads((output / "summary.json").read_bytes())
+        assert Path(report["model"]) == model
         assert report["success"] and len(report["steps"]) == 2
         assert report["steps"][1]["parent"] == "preload"
         for step in report["steps"]:
-            assert step["converged"] and step["factor"] == 1 and step["device"] == "cpu"
+            assert step["converged"] and step["device"] == "cpu"
+            assert "factor" not in step
             with zipfile.ZipFile(output / step["result"]) as archive:
                 assert archive.testzip() is None
         piece = ET.parse(output / "bend.vtu").find(".//Piece")
@@ -96,26 +104,29 @@ def main():
         assert not report["success"] and "worker=" in (root / "jobs.log").read_text()
         assert [s["status"] for s in report["steps"]] == [
             "converged",
-            "incomplete",
+            "not_converged",
             "skipped",
             "converged",
+            "not_converged",
         ]
-        assert report["steps"][1]["factor"] == 0.25
-        assert report["steps"][2]["device"] is None
-        assert (incomplete / "skipped.tres").is_file() and not (
-            incomplete / "skipped.vtu"
-        ).exists()
+        for step in report["steps"]:
+            if step["converged"]:
+                assert (incomplete / step["result"]).is_file()
+                assert (incomplete / step["vtu"]).is_file()
+            else:
+                assert set(step) == {"name", "parent", "status", "converged"}
+                assert not (incomplete / (step["name"] + ".tres")).exists()
+                assert not (incomplete / (step["name"] + ".vtu")).exists()
 
         if "TORCHFEA_LIBRARY" in os.environ:
             import torch
-
             import torchfea as fe
 
             controller = fe.load_model(model)
             for expected in controller.solve():
                 actual = fe.StaticResult.load(output / (expected.name + ".tres"))
+                assert actual.model_hash == expected.model_hash
                 torch.testing.assert_close(actual.gc, expected.gc)
-            assert fe.StaticResult.load(incomplete / "skipped.tres").gc is None
             for name in ("../escape", 'a"b', "BEND", "aux", "step-3"):
                 controller.solver.add_step(
                     fe.WorkCondition(name, {"body": fe.BodyForceParameters([0, 0, 0])})

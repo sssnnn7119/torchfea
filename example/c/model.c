@@ -28,8 +28,8 @@ void add_instance(torchfea_handle_assembly_definition *p_model, const torchfea_h
     torchfea_destroy_InstanceDefinition(instance);
 }
 
-void fix_nodes(torchfea_handle_assembly_definition *p_model, const char *p_name,
-               const char *p_instance, const char *p_set)
+void fix_nodes(torchfea_handle_assembly_definition *p_model, const char *p_name, const char *p_instance,
+               const char *p_set)
 {
     const int64_t fixed[] = {0, 1, 2};
     torchfea_handle_boundary_definition *boundary;
@@ -38,8 +38,8 @@ void fix_nodes(torchfea_handle_assembly_definition *p_model, const char *p_name,
     torchfea_destroy_BoundaryDefinition(boundary);
 }
 
-void couple_head(torchfea_handle_assembly_definition *p_model, const char *p_instance,
-                 const char *p_set, double p_height)
+void couple_head(torchfea_handle_assembly_definition *p_model, const char *p_instance, const char *p_set,
+                 double p_height)
 {
     torchfea_handle_tensor *center = vector3(0., 0., p_height);
     torchfea_handle_reference_point_definition *point;

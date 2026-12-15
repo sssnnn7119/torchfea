@@ -13,9 +13,13 @@ def verify_graph(library, device="cpu"):
     import torch
 
     aoti = getattr(torch._C, "_aoti", None)
-    if not all(hasattr(aoti, key) for key in (
-        "unsafe_alloc_void_ptr_from_tensor", "alloc_tensor_by_stealing_from_void_ptr"
-    )):
+    if not all(
+        hasattr(aoti, key)
+        for key in (
+            "unsafe_alloc_void_ptr_from_tensor",
+            "alloc_tensor_by_stealing_from_void_ptr",
+        )
+    ):
         sys.exit(77)
 
     api.torchfea_function_Error_get_last_error.restype = ct.c_char_p
@@ -42,7 +46,9 @@ def verify_graph(library, device="cpu"):
     capsule.argtypes = [ct.c_void_p, ct.c_char_p, ct.c_void_p]
     capsule.restype = ct.py_object
 
-    x = torch.tensor([1., 2., 3.], device=device, dtype=torch.float64, requires_grad=True)
+    x = torch.tensor(
+        [1.0, 2.0, 3.0], device=device, dtype=torch.float64, requires_grad=True
+    )
     source = aoti.unsafe_alloc_void_ptr_from_tensor(3 * x)
     original = call(tensor_in, pointer(source, None))
     squared = call(square, original)

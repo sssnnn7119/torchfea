@@ -2,13 +2,8 @@ from typing import ClassVar
 
 import torch
 
-from ..component import Device, TensorLike
-from .base import (
-    MaterialDefinition,
-    MaterialParameters,
-    MaterialsBase,
-    MaterialsBaseRuntime,
-)
+from ..component import TensorLike
+from .base import MaterialDefinition, MaterialParameters, MaterialsBase
 
 class YeohParameters(MaterialParameters):
     c1: torch.Tensor
@@ -23,7 +18,12 @@ class YeohDefinition(MaterialDefinition):
     parameters: YeohParameters
     def __init__(self, parameters: YeohParameters) -> None: ...
 
-class YeohRuntime(MaterialsBaseRuntime):
+class Yeoh(MaterialsBase[YeohParameters]):
+    Definition: ClassVar[type[YeohDefinition]]
+    Parameters: ClassVar[type[YeohParameters]]
+    @property
+    def definition(self) -> YeohDefinition: ...
+    def get_definition(self) -> YeohDefinition: ...
     @property
     def c1(self) -> torch.Tensor: ...
     @property
@@ -32,18 +32,3 @@ class YeohRuntime(MaterialsBaseRuntime):
     def c3(self) -> torch.Tensor: ...
     @property
     def kappa(self) -> torch.Tensor: ...
-
-class Yeoh(MaterialsBase[YeohParameters]):
-    Definition: ClassVar[type[YeohDefinition]]
-    Parameters: ClassVar[type[YeohParameters]]
-    Runtime: ClassVar[type[YeohRuntime]]
-    @property
-    def definition(self) -> YeohDefinition: ...
-    def get_definition(self) -> YeohDefinition: ...
-    def get_parameters(self) -> YeohParameters: ...
-    @property
-    def parameters(self) -> YeohParameters: ...
-    @parameters.setter
-    def parameters(self, value: YeohParameters) -> None: ...
-    def set_parameters(self, parameters: YeohParameters) -> None: ...
-    def get_runtime(self, device: Device = "cpu") -> YeohRuntime: ...

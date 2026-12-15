@@ -2,13 +2,8 @@ from typing import ClassVar
 
 import torch
 
-from ..component import Device, TensorLike
-from .base import (
-    MaterialDefinition,
-    MaterialParameters,
-    MaterialsBase,
-    MaterialsBaseRuntime,
-)
+from ..component import TensorLike
+from .base import MaterialDefinition, MaterialParameters, MaterialsBase
 
 class MooneyRivlinParameters(MaterialParameters):
     c10: torch.Tensor
@@ -20,25 +15,15 @@ class MooneyRivlinDefinition(MaterialDefinition):
     parameters: MooneyRivlinParameters
     def __init__(self, parameters: MooneyRivlinParameters) -> None: ...
 
-class MooneyRivlinRuntime(MaterialsBaseRuntime):
+class MooneyRivlin(MaterialsBase[MooneyRivlinParameters]):
+    Definition: ClassVar[type[MooneyRivlinDefinition]]
+    Parameters: ClassVar[type[MooneyRivlinParameters]]
+    @property
+    def definition(self) -> MooneyRivlinDefinition: ...
+    def get_definition(self) -> MooneyRivlinDefinition: ...
     @property
     def c10(self) -> torch.Tensor: ...
     @property
     def c01(self) -> torch.Tensor: ...
     @property
     def kappa(self) -> torch.Tensor: ...
-
-class MooneyRivlin(MaterialsBase[MooneyRivlinParameters]):
-    Definition: ClassVar[type[MooneyRivlinDefinition]]
-    Parameters: ClassVar[type[MooneyRivlinParameters]]
-    Runtime: ClassVar[type[MooneyRivlinRuntime]]
-    @property
-    def definition(self) -> MooneyRivlinDefinition: ...
-    def get_definition(self) -> MooneyRivlinDefinition: ...
-    def get_parameters(self) -> MooneyRivlinParameters: ...
-    @property
-    def parameters(self) -> MooneyRivlinParameters: ...
-    @parameters.setter
-    def parameters(self, value: MooneyRivlinParameters) -> None: ...
-    def set_parameters(self, parameters: MooneyRivlinParameters) -> None: ...
-    def get_runtime(self, device: Device = "cpu") -> MooneyRivlinRuntime: ...

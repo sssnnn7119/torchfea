@@ -9,11 +9,14 @@ namespace torchfea
 {
     namespace
     {
+        const bool registered =
+            ElementDefinition::register_type<C3D20Definition>(); ///< Registers the C3D20 definition.
+
         /// Fixed tensor-product integration data for the quadratic hexahedron.
         struct TensorProductQuadrature
         {
-            std::array<double, C3D20::m_num_gaussian * 3> m_points{};  ///< Row-major natural points [q,3].
-            std::array<double, C3D20::m_num_gaussian> m_weights{};     ///< Natural weights [q].
+            std::array<double, C3D20::m_num_gaussian * 3> m_points{}; ///< Row-major natural points [q,3].
+            std::array<double, C3D20::m_num_gaussian> m_weights{};    ///< Natural weights [q].
         };
 
         /// Generates the original three-dimensional product rule during constant evaluation.
@@ -43,54 +46,26 @@ namespace torchfea
             }
             return result;
         }
-    }  // namespace
+    } // namespace
 
-    std::shared_ptr<BaseElement> C3D20Definition::create_component() const
+    std::shared_ptr<BaseElement> C3D20Definition::_create_component() const
     {
-        auto definition = this->weak_from_this().lock();
-        if (!definition)
-        {
-            definition = std::make_shared<C3D20Definition>(*this);
-        }
-        return std::shared_ptr<C3D20>(new C3D20(std::move(definition)));
+        return std::shared_ptr<C3D20>(new C3D20(this->shared_from_this()));
     }
 
     namespace
     {
         /// Original local node rows for faces with 8 nodes.
         constexpr std::array<std::array<int64_t, 8>, 6> face_nodes{{{0, 3, 2, 1, 11, 10, 9, 8},
-                                                                           {4, 5, 6, 7, 12, 13, 14, 15},
-                                                                           {0, 1, 5, 4, 8, 17, 12, 16},
-                                                                           {1, 2, 6, 5, 9, 18, 13, 17},
-                                                                           {2, 3, 7, 6, 10, 19, 14, 18},
-                                                                           {0, 4, 7, 3, 16, 15, 19, 11}}};
-    }  // namespace
+                                                                    {4, 5, 6, 7, 12, 13, 14, 15},
+                                                                    {0, 1, 5, 4, 8, 17, 12, 16},
+                                                                    {1, 2, 6, 5, 9, 18, 13, 17},
+                                                                    {2, 3, 7, 6, 10, 19, 14, 18},
+                                                                    {0, 4, 7, 3, 16, 15, 19, 11}}};
+    } // namespace
 
     constinit const std::array<std::span<const int64_t>, C3D20::m_num_surfaces> C3D20::m_surface_nodes{
-        face_nodes[0], face_nodes[1], face_nodes[2],
-        face_nodes[3], face_nodes[4], face_nodes[5]};
-
-    void C3D20::set_parameters(const ComponentParameters &p_parameters)
-    {
-        const auto *parameters = dynamic_cast<const Parameters *>(&p_parameters);
-        TORCH_CHECK(parameters, "Expected C3D20Parameters.");
-        this->m_parameters = parameters->clone();
-    }
-
-    C3D20Runtime &C3D20::get_runtime(const torch::Device p_device)
-    {
-        return static_cast<Runtime &>(this->Element3D::get_runtime(p_device));
-    }
-
-    const C3D20Runtime &C3D20::get_runtime(const torch::Device p_device) const
-    {
-        return static_cast<const Runtime &>(this->Element3D::get_runtime(p_device));
-    }
-
-    std::shared_ptr<const C3D20Runtime> C3D20::get_shared_runtime(const torch::Device p_device) const
-    {
-        return std::static_pointer_cast<const Runtime>(this->Element3D::get_shared_runtime(p_device));
-    }
+        face_nodes[0], face_nodes[1], face_nodes[2], face_nodes[3], face_nodes[4], face_nodes[5]};
 
     const SolidQuadrature &C3D20::quadrature() const
     {
@@ -101,7 +76,7 @@ namespace torchfea
         static constexpr auto coefficients = []
         {
             constexpr int corners[8][3] = {{-1, -1, -1}, {1, -1, -1}, {1, 1, -1}, {-1, 1, -1},
-                                           {-1, -1, 1}, {1, -1, 1}, {1, 1, 1}, {-1, 1, 1}};
+                                           {-1, -1, 1},  {1, -1, 1},  {1, 1, 1},  {-1, 1, 1}};
             constexpr int edges[12][2] = {{0, 1}, {1, 2}, {2, 3}, {3, 0}, {4, 5}, {5, 6},
                                           {6, 7}, {7, 4}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
             constexpr auto terms = m_powers.size();
@@ -143,18 +118,26 @@ namespace torchfea
             }
             return table;
         }();
+
         /// Original product points and weights generated at compile time.
-        static constexpr auto quadrature_data =
-            make_tensor_product_rule(std::array{-gauss_coordinate, 0.0, gauss_coordinate},
-                                     std::array{5.0 / 9.0, 8.0 / 9.0, 5.0 / 9.0});
+        static constexpr auto quadrature_data = make_tensor_product_rule(
+            std::array{-gauss_coordinate, 0.0, gauss_coordinate}, std::array{5.0 / 9.0, 8.0 / 9.0, 5.0 / 9.0});
         static_assert(quadrature_data.m_points.size() == m_num_gaussian * 3);
         static_assert(quadrature_data.m_weights.size() == m_num_gaussian);
+
         /// Shape data evaluated at compile time from the original coefficients and integration points.
-        static constexpr auto shape =
-            make_shape<m_num_nodes_per_elem>(coefficients, quadrature_data.m_points);
-        static constexpr auto hessians = make_shape_hessians<m_num_nodes_per_elem>(coefficients, quadrature_data.m_points);
-        static const SolidQuadrature rule =
-            make_rule(shape, hessians, m_num_nodes_per_elem, quadrature_data.m_weights);
+        static constexpr auto shape = make_shape<m_num_nodes_per_elem>(coefficients, quadrature_data.m_points);
+        static constexpr auto hessians =
+            make_shape_hessians<m_num_nodes_per_elem>(coefficients, quadrature_data.m_points);
+        static const SolidQuadrature rule = make_rule(shape, hessians, m_num_nodes_per_elem, quadrature_data.m_weights);
         return rule;
     }
-}  // namespace torchfea
+
+    std::shared_ptr<BaseElement> C3D20::shallow_copy(torch::Device p_device) const
+    {
+        auto copy = std::shared_ptr<C3D20>(new C3D20());
+        copy->m_definition = this->m_definition;
+        this->Element3D::shallow_copy(*copy, p_device);
+        return copy;
+    }
+} // namespace torchfea

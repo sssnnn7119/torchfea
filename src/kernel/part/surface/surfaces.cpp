@@ -1,46 +1,30 @@
 #include "part/surface/surfaces.h"
 
-#include "part/surface/q4.h"
-#include "part/surface/q8.h"
-#include "part/surface/t3.h"
-#include "part/surface/t6.h"
-
 #include <algorithm>
-#include <array>
 #include <utility>
 
 namespace torchfea
 {
-    std::vector<std::shared_ptr<const BaseSurfaceDefinition>>
-    create_surface_definitions(std::vector<std::vector<int64_t>> p_faces)
+    std::vector<std::shared_ptr<const BaseSurfaceDefinition>> create_surface_definitions(
+        std::vector<std::vector<int64_t>> p_faces)
     {
-        static constexpr std::array<std::size_t, 4> node_counts{
-            T3::m_num_nodes_per_elem, T6::m_num_nodes_per_elem, Q4::m_num_nodes_per_elem, Q8::m_num_nodes_per_elem};
-        std::array<std::vector<std::vector<int64_t>>, node_counts.size()> groups;
+        const auto &types = BaseSurfaceDefinition::_registry();
+        std::vector<std::vector<std::vector<int64_t>>> groups(types.size());
         for (auto &face : p_faces)
         {
-            const auto family = std::find(node_counts.begin(), node_counts.end(), face.size());
-            TORCH_CHECK(family != node_counts.end(), "Unsupported surface interpolation type.");
-            groups[family - node_counts.begin()].push_back(std::move(face));
+            const auto type = std::ranges::find(types, face.size(), &BaseSurfaceDefinition::Type::m_node_count);
+            TORCH_CHECK(type != types.end(), "Unsupported surface interpolation type.");
+            groups[type - types.begin()].push_back(std::move(face));
         }
 
         std::vector<std::shared_ptr<const BaseSurfaceDefinition>> surfaces;
-        if (!groups[0].empty())
+        for (std::size_t index = 0; index < types.size(); ++index)
         {
-            surfaces.push_back(std::make_shared<T3Definition>(std::move(groups[0])));
-        }
-        if (!groups[1].empty())
-        {
-            surfaces.push_back(std::make_shared<T6Definition>(std::move(groups[1])));
-        }
-        if (!groups[2].empty())
-        {
-            surfaces.push_back(std::make_shared<Q4Definition>(std::move(groups[2])));
-        }
-        if (!groups[3].empty())
-        {
-            surfaces.push_back(std::make_shared<Q8Definition>(std::move(groups[3])));
+            if (!groups[index].empty())
+            {
+                surfaces.push_back(types[index].m_create(std::move(groups[index])));
+            }
         }
         return surfaces;
     }
-}  // namespace torchfea
+} // namespace torchfea

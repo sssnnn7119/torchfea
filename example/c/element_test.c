@@ -42,8 +42,8 @@ static void add_end_sets(torchfea_handle_part_definition *p_part)
     free(coordinates);
 }
 
-static void solve_element(const char *p_input, const char *p_output, const char *p_device,
-                          const char *p_element, double *p_head)
+static void solve_element(const char *p_input, const char *p_output, const char *p_device, const char *p_element,
+                          double *p_head)
 {
     char name[32], filename[40];
     snprintf(name, sizeof(name), "element_c3d%s", p_element + 3);
@@ -94,7 +94,7 @@ static void solve_element(const char *p_input, const char *p_output, const char 
     char *path = output_path(p_output, filename);
     run(torchfea_function_FEAController_save_model(controller, path));
     free(path);
-    run(torchfea_function_FEAController_solve(controller, NULL));
+    run(torchfea_function_FEAController_solve(controller));
     const char *instances[] = {"Part-1"};
     save_result(p_output, name, controller, instances, 1, p_head);
     torchfea_destroy_FEAController(controller);
@@ -124,8 +124,8 @@ int main(int argc, char **argv)
         printf("Solving %s\n", elements[i]);
         double head[6];
         solve_element(input, output, device, elements[i], head);
-        fprintf(summary, "%s,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g\n",
-                elements[i], head[0], head[1], head[2], head[3], head[4], head[5]);
+        fprintf(summary, "%s,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g\n", elements[i], head[0], head[1], head[2], head[3],
+                head[4], head[5]);
     }
     if (ferror(summary) || fclose(summary) != 0)
     {

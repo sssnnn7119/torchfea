@@ -4,7 +4,13 @@
 
 namespace torchfea
 {
-    void ArrudaBoyceDefinition::serialize(archive::Writer &p_out) const
+    namespace
+    {
+        const bool registered =
+            MaterialDefinition::register_type<ArrudaBoyceDefinition>(); ///< Registers the ArrudaBoyce definition.
+    } // namespace
+
+    void ArrudaBoyceDefinition::write_fields(archive::Writer &p_out) const
     {
         p_out.tensor(this->m_parameters.m_mu);
         p_out.tensor(this->m_parameters.m_N);
@@ -12,7 +18,7 @@ namespace torchfea
         p_out.integer(this->m_abaqus_volume);
     }
 
-    std::shared_ptr<const MaterialDefinition> ArrudaBoyceDefinition::deserialize(archive::Reader &p_in)
+    std::shared_ptr<const MaterialDefinition> ArrudaBoyceDefinition::read_fields(archive::Reader &p_in)
     {
         const ArrudaBoyceParameters parameters{p_in.tensor(), p_in.tensor(), p_in.tensor()};
         const auto abaqus = p_in.integer();
@@ -20,32 +26,28 @@ namespace torchfea
         return std::make_shared<ArrudaBoyceDefinition>(parameters, abaqus == 1);
     }
 
-    std::shared_ptr<MaterialsBase> ArrudaBoyceDefinition::create_component() const
+    std::shared_ptr<MaterialsBase> ArrudaBoyceDefinition::_create_component() const
     {
-        auto definition = this->weak_from_this().lock();
-        if (!definition)
-        {
-            definition = std::make_shared<ArrudaBoyceDefinition>(*this);
-        }
-        return std::shared_ptr<ArrudaBoyce>(new ArrudaBoyce(std::move(definition)));
+        return std::shared_ptr<ArrudaBoyce>(new ArrudaBoyce(this->shared_from_this()));
     }
 
-    ArrudaBoyceRuntime::ArrudaBoyceRuntime(const ArrudaBoyceParameters &p_parameters,
-                                           const torch::Device p_device, const bool p_abaqus_volume)
-        : InvariantHyperelasticRuntime(p_parameters.m_kappa, p_device,
-                                       p_abaqus_volume ? Volume::abaqus_arruda : Volume::quadratic, false)
+    void ArrudaBoyce::prepare()
     {
-        TORCH_CHECK(p_parameters.m_mu.is_floating_point() && p_parameters.m_N.is_floating_point(),
+        const auto &parameters = this->m_definition->m_parameters;
+        this->m_kappa = parameters.m_kappa;
+        TORCH_CHECK(this->m_kappa.is_floating_point(), "Bulk modulus must be floating point.");
+        this->m_volume_type = this->get_definition().m_abaqus_volume ? Volume::abaqus_arruda : Volume::quadratic;
+
+        TORCH_CHECK(parameters.m_mu.is_floating_point() && parameters.m_N.is_floating_point(),
                     "ArrudaBoyce parameters must be floating tensors.");
-        this->m_mu = p_parameters.m_mu.to(p_device).clone();
-        this->m_N = p_parameters.m_N.to(p_device).clone();
+        this->m_mu = parameters.m_mu;
+        this->m_N = parameters.m_N;
     }
 
-    InvariantHyperelasticRuntime::Derivatives ArrudaBoyceRuntime::_derivatives(const torch::Tensor &p_I1,
-                                                                               const torch::Tensor &) const
+    InvariantHyperelastic::Derivatives ArrudaBoyce::_derivatives(const torch::Tensor &p_I1, const torch::Tensor &) const
     {
-        const auto mu = this->_field(this->m_mu, p_I1);
-        const auto N = this->_field(this->m_N, p_I1);
+        const auto mu = MaterialsBase::_field(this->m_mu, p_I1);
+        const auto N = MaterialsBase::_field(this->m_N, p_I1);
         const auto c2 = 1. / (20. * N);
         const auto c3 = 11. / (1050. * N.square());
         const auto c4 = 19. / (7000. * N.pow(3));
@@ -57,26 +59,19 @@ namespace torchfea
                 {}};
     }
 
-    void ArrudaBoyce::set_parameters(const ComponentParameters &p_parameters)
+    std::shared_ptr<MaterialsBase> ArrudaBoyce::shallow_copy(torch::Device p_device) const
     {
-        const auto *parameters = dynamic_cast<const Parameters *>(&p_parameters);
-        TORCH_CHECK(parameters, "Expected ArrudaBoyceParameters.");
-        this->m_parameters = parameters->clone();
-    }
+        auto copy = std::shared_ptr<ArrudaBoyce>(new ArrudaBoyce());
+        copy->m_device = p_device;
+        copy->m_definition = this->m_definition;
+        copy->m_volume_type = this->m_volume_type;
 
-    ArrudaBoyceRuntime &ArrudaBoyce::get_runtime(const torch::Device p_device)
-    {
-        return *this->m_runtimes.at(resolve_device(p_device));
+        if (this->m_kappa.defined())
+        {
+            copy->m_kappa = this->m_kappa.to(p_device);
+            copy->m_mu = this->m_mu.to(p_device);
+            copy->m_N = this->m_N.to(p_device);
+        }
+        return copy;
     }
-
-    const ArrudaBoyceRuntime &ArrudaBoyce::get_runtime(const torch::Device p_device) const
-    {
-        return *this->m_runtimes.at(resolve_device(p_device));
-    }
-
-    std::shared_ptr<const ArrudaBoyceRuntime> ArrudaBoyce::get_shared_runtime(
-        const torch::Device p_device) const
-    {
-        return this->m_runtimes.at(resolve_device(p_device));
-    }
-}  // namespace torchfea
+} // namespace torchfea

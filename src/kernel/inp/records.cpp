@@ -22,8 +22,7 @@ namespace torchfea::inp
         std::string number(const double p_value)
         {
             char buffer[64];
-            const auto result =
-                std::to_chars(buffer, buffer + sizeof(buffer), p_value, std::chars_format::general, 16);
+            const auto result = std::to_chars(buffer, buffer + sizeof(buffer), p_value, std::chars_format::general, 16);
             return std::string(buffer, result.ptr);
         }
 
@@ -40,13 +39,29 @@ namespace torchfea::inp
             }
             return text::join(entries, ", ");
         }
-    }  // namespace
+    } // namespace
 
-    void InpRecord::bind_source(const std::string &p_header, const std::vector<std::string> &p_data)
+    void InpRecord::bind_source(const std::string &p_header, const std::vector<std::string> &p_data,
+                                const std::span<const std::string> p_options)
     {
         this->m_source_header = p_header;
         this->m_source_data = p_data;
+        this->m_extra_options.clear();
+        const auto known = this->get_known_parameters();
+        for (const auto &token : p_options)
+        {
+            const auto key = text::lower(text::trim(token.substr(0, token.find('='))));
+            if (std::find(known.begin(), known.end(), key) == known.end())
+            {
+                this->m_extra_options.push_back(token);
+            }
+        }
         this->m_original_render = this->_render();
+    }
+
+    std::optional<std::string> InpRecord::get_extra_option(const std::string &p_name) const
+    {
+        return text::find_option(this->m_extra_options, p_name);
     }
 
     std::string InpRecord::to_text() const
@@ -70,42 +85,17 @@ namespace torchfea::inp
     std::string InpRecord::_render() const
     {
         const std::string newline = this->m_source_header.find("\r\n") != std::string::npos ? "\r\n" : "\n";
-        auto header_text = this->m_source_header;
-        std::erase(header_text, '\n');
-        std::erase(header_text, '\r');
-        header_text = text::trim(header_text);
-        const auto fields =
-            header_text.empty() ? std::vector<std::string>{} : text::_fields(header_text.substr(1));
-        std::vector<std::string> extra;
-        const auto known = this->get_known_parameters();
-        for (size_t i = 1; i < fields.size(); ++i)
-        {
-            const auto &token = fields[i];
-            const auto key = text::lower(text::trim(token.substr(0, token.find('='))));
-            if (std::find(known.begin(), known.end(), key) == known.end())
-            {
-                extra.push_back(token);
-            }
-        }
-        std::vector<std::string> parameters;
+        std::string header = "*" + std::string(this->get_keyword());
         for (const auto &[name, value] : this->get_header_values())
         {
-            if (!value)
+            header += ", " + name;
+            if (value)
             {
-                parameters.push_back(name);
-            }
-            else
-            {
-                const auto quoted = value->find(',') != std::string::npos ? "\"" + *value + "\"" : *value;
-                parameters.push_back(name + "=" + quoted);
+                header += "=";
+                header += value->find(',') == std::string::npos ? *value : "\"" + *value + "\"";
             }
         }
-        std::string header = "*" + std::string(this->get_keyword());
-        for (const auto &token : parameters)
-        {
-            header += ", " + token;
-        }
-        for (const auto &token : extra)
+        for (const auto &token : this->m_extra_options)
         {
             header += ", " + token;
         }
@@ -218,15 +208,14 @@ namespace torchfea::inp
         std::vector<std::string> result;
         for (size_t i = 0; i < this->m_members.size(); i += size)
         {
-            result.push_back(
-                text::join({this->m_members.begin() + i,
-                            this->m_members.begin() + std::min(i + size, this->m_members.size())},
-                           ", "));
+            result.push_back(text::join(
+                {this->m_members.begin() + i, this->m_members.begin() + std::min(i + size, this->m_members.size())},
+                ", "));
         }
         return result;
     }
 
-    torch::Tensor LabelSet::get_numeric_labels() const
+    std::vector<int64_t> LabelSet::get_numeric_labels() const
     {
         std::set<int64_t> result;
         if (this->m_generate)
@@ -260,7 +249,7 @@ namespace torchfea::inp
                 result.insert(text::integer(member));
             }
         }
-        return torch::tensor(std::vector<int64_t>(result.begin(), result.end()), torch::kLong);
+        return {result.begin(), result.end()};
     }
 
     std::vector<std::pair<std::string, std::optional<std::string>>> Surface::get_header_values() const
@@ -302,8 +291,7 @@ namespace torchfea::inp
         return result;
     }
 
-    NamedBlock::NamedBlock(std::string p_name, const std::string_view p_end_name)
-        : NamedRecord(std::move(p_name))
+    NamedBlock::NamedBlock(std::string p_name, const std::string_view p_end_name) : NamedRecord(std::move(p_name))
     {
         if (!p_end_name.empty())
         {
@@ -357,8 +345,8 @@ namespace torchfea::inp
         std::vector<std::string> result;
         for (size_t i = 0; i < this->m_constants.size(); i += 8)
         {
-            result.push_back(_numeric(
-                std::span(this->m_constants).subspan(i, std::min<size_t>(8, this->m_constants.size() - i))));
+            result.push_back(
+                _numeric(std::span(this->m_constants).subspan(i, std::min<size_t>(8, this->m_constants.size() - i))));
         }
         return result;
     }
@@ -404,9 +392,7 @@ namespace torchfea::inp
             const auto origin = values.narrow(0, 0, 3);
             const auto axis = values.narrow(0, 3, 3) - origin;
             const auto matrix =
-                Rotation::from_rotvec(axis / axis.norm() * (values[6] * (std::numbers::pi / 180.)))
-                    .as_matrix()
-                    .cpu();
+                Rotation::from_rotvec(axis / axis.norm() * (values[6] * (std::numbers::pi / 180.))).as_matrix().cpu();
             transform.narrow(0, 0, 3).narrow(1, 0, 3).copy_(matrix);
             auto translation = transform.narrow(0, 0, 3).select(1, 3);
             translation.copy_(matrix.matmul(translation) + origin - matrix.matmul(origin));
@@ -433,8 +419,8 @@ namespace torchfea::inp
         std::vector<std::string> result;
         for (const auto &v : this->m_values)
         {
-            result.push_back(v.m_target + ", " + std::to_string(v.m_first_dof) + ", " +
-                             std::to_string(v.m_last_dof) + ", " + number(v.m_value));
+            result.push_back(v.m_target + ", " + std::to_string(v.m_first_dof) + ", " + std::to_string(v.m_last_dof) +
+                             ", " + number(v.m_value));
         }
         return result;
     }
@@ -490,8 +476,7 @@ namespace torchfea::inp
         return {dofs, number(this->m_stiffness)};
     }
 
-    std::vector<std::pair<std::string, std::optional<std::string>>>
-    ConnectorSection::get_header_values() const
+    std::vector<std::pair<std::string, std::optional<std::string>>> ConnectorSection::get_header_values() const
     {
         std::vector<std::pair<std::string, std::optional<std::string>>> result;
         result.emplace_back("elset", this->m_element_set);
@@ -523,8 +508,7 @@ namespace torchfea::inp
     {
         std::vector<double> values(this->m_first_axis.begin(), this->m_first_axis.end());
         values.insert(values.end(), this->m_second_axis.begin(), this->m_second_axis.end());
-        return {_numeric(values),
-                std::to_string(this->m_rotation_axis) + ", " + number(this->m_additional_angle)};
+        return {_numeric(values), std::to_string(this->m_rotation_axis) + ", " + number(this->m_additional_angle)};
     }
 
     std::vector<std::string> MultiPointConstraint::get_data_lines() const
@@ -601,10 +585,9 @@ namespace torchfea::inp
         std::vector<std::string> result;
         for (const auto &value : this->m_assignments)
         {
-            result.push_back(value.m_first_surface + ", " + value.m_second_surface + ", " +
-                             value.m_interaction);
+            result.push_back(value.m_first_surface + ", " + value.m_second_surface + ", " + value.m_interaction);
         }
         return result;
     }
 
-}  // namespace torchfea::inp
+} // namespace torchfea::inp

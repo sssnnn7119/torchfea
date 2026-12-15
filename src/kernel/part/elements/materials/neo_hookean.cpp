@@ -4,54 +4,53 @@
 
 namespace torchfea
 {
+    namespace
+    {
+        const bool registered =
+            MaterialDefinition::register_type<NeoHookeanDefinition>(); ///< Registers the NeoHookean definition.
+    } // namespace
 
-    void NeoHookeanDefinition::serialize(archive::Writer &p_out) const
+    void NeoHookeanDefinition::write_fields(archive::Writer &p_out) const
     {
         p_out.tensor(this->m_parameters.m_mu);
         p_out.tensor(this->m_parameters.m_kappa);
     }
 
-    std::shared_ptr<const MaterialDefinition> NeoHookeanDefinition::deserialize(archive::Reader &p_in)
+    std::shared_ptr<const MaterialDefinition> NeoHookeanDefinition::read_fields(archive::Reader &p_in)
     {
-        return std::make_shared<NeoHookeanDefinition>(
-            NeoHookeanParameters{p_in.tensor(), p_in.tensor()});
+        return std::make_shared<NeoHookeanDefinition>(NeoHookeanParameters{p_in.tensor(), p_in.tensor()});
     }
 
-    std::shared_ptr<MaterialsBase> NeoHookeanDefinition::create_component() const
+    std::shared_ptr<MaterialsBase> NeoHookeanDefinition::_create_component() const
     {
-        auto definition = this->weak_from_this().lock();
-        if (!definition)
-        {
-            definition = std::make_shared<NeoHookeanDefinition>(*this);
-        }
-        return std::shared_ptr<NeoHookean>(new NeoHookean(std::move(definition)));
+        return std::shared_ptr<NeoHookean>(new NeoHookean(this->shared_from_this()));
     }
 
-    NeoHookeanRuntime::NeoHookeanRuntime(const NeoHookeanParameters &p_parameters,
-                                         const torch::Device p_device)
+    void NeoHookean::prepare()
     {
-        TORCH_CHECK(p_parameters.m_mu.defined() && p_parameters.m_mu.is_floating_point() &&
-                        p_parameters.m_kappa.defined() && p_parameters.m_kappa.is_floating_point(),
+        const auto &parameters = this->m_definition->m_parameters;
+
+        TORCH_CHECK(parameters.m_mu.defined() && parameters.m_mu.is_floating_point() && parameters.m_kappa.defined() &&
+                        parameters.m_kappa.is_floating_point(),
                     "Neo-Hookean moduli must be floating tensors.");
-        this->m_mu = p_parameters.m_mu.to(p_device).clone();
-        this->m_kappa = p_parameters.m_kappa.to(p_device).clone();
-        this->m_device = this->m_mu.device();
+        this->m_mu = parameters.m_mu;
+        this->m_kappa = parameters.m_kappa;
     }
 
-    torch::Tensor NeoHookeanRuntime::strain_energy_density_C3(const torch::Tensor &p_F) const
+    torch::Tensor NeoHookean::strain_energy_density_C3(const torch::Tensor &p_F) const
     {
         TORCH_CHECK(this->m_mu.defined() && this->m_kappa.defined(),
-                    "Material runtime has no constitutive parameters.");
+                    "Prepare the material before evaluating its constitutive law.");
         const auto jacobian = p_F.det();
         const auto invariant = p_F.square().sum({-1, -2}) * jacobian.pow(-2. / 3.);
         return this->m_mu.to(p_F) / 2 * (invariant - 3) + this->m_kappa.to(p_F) / 2 * (jacobian - 1).square();
     }
 
-    std::pair<torch::Tensor, torch::Tensor>
-    NeoHookeanRuntime::material_Constitutive_C3(const torch::Tensor &p_F, const bool p_tangent) const
+    std::pair<torch::Tensor, torch::Tensor> NeoHookean::material_Constitutive_C3(const torch::Tensor &p_F,
+                                                                                 const bool p_tangent) const
     {
         TORCH_CHECK(this->m_mu.defined() && this->m_kappa.defined(),
-                    "Material runtime has no constitutive parameters.");
+                    "Prepare the material before evaluating its constitutive law.");
         const auto inverse = p_F.inverse();
         const auto determinant = p_F.det();
         const auto isochoric = determinant.pow(-2. / 3.);
@@ -63,52 +62,42 @@ namespace torchfea
         const auto ft_mu_isochoric = p_F.transpose(-1, -2) * mu_isochoric;
         const auto mu_invariant_inverse = mu * invariant.unsqueeze(-1).unsqueeze(-1) * inverse;
         const auto kappa_jacobian_inverse = kappa * jacobian * inverse;
-        const auto stress_transposed =
-            ft_mu_isochoric - mu_invariant_inverse / 3. + kappa_jacobian_inverse * (jacobian - 1);
+        const auto correction = mu_invariant_inverse / 3.;
+        const auto volumetric = kappa_jacobian_inverse * (jacobian - 1);
+        const auto stress_transposed = ft_mu_isochoric - correction + volumetric;
         if (!p_tangent)
         {
             return {stress_transposed.transpose(-1, -2), {}};
         }
-        auto tangent = torch::einsum("eqij,eqlk->eqijkl", {-2. / 3. * ft_mu_isochoric +
-                                                               kappa_jacobian_inverse * (2 * jacobian - 1) +
-                                                               2. / 9. * mu_invariant_inverse,
-                                                           inverse});
+        auto tangent = torch::einsum(
+            "eqij,eqlk->eqijkl",
+            {-2. / 3. * ft_mu_isochoric + kappa_jacobian_inverse * (2 * jacobian - 1) + 2. / 9. * mu_invariant_inverse,
+             inverse});
         tangent = tangent + torch::einsum("eqij,eqkl->eqijkl", {-2. / 3. * mu_isochoric * inverse, p_F});
-        tangent =
-            tangent +
-            torch::einsum("eqik,eqlj->eqijkl",
-                          {mu_invariant_inverse / 3. - kappa_jacobian_inverse * (jacobian - 1), inverse});
+        tangent = tangent + torch::einsum("eqik,eqlj->eqijkl", {correction - volumetric, inverse});
         using torch::indexing::Slice;
+        const auto shear = mu_isochoric.squeeze(-1).squeeze(-1);
         for (int row = 0; row < 3; ++row)
         {
             for (int column = 0; column < 3; ++column)
             {
-                tangent.index({Slice(), Slice(), row, column, column, row}) +=
-                    mu_isochoric.squeeze(-1).squeeze(-1);
+                tangent.index({Slice(), Slice(), row, column, column, row}) += shear;
             }
         }
         return {stress_transposed.transpose(-1, -2), tangent.transpose(-4, -3)};
     }
 
-    void NeoHookean::set_parameters(const ComponentParameters &p_parameters)
+    std::shared_ptr<MaterialsBase> NeoHookean::shallow_copy(torch::Device p_device) const
     {
-        const auto *parameters = dynamic_cast<const Parameters *>(&p_parameters);
-        TORCH_CHECK(parameters, "Expected NeoHookeanParameters.");
-        this->m_parameters = parameters->clone();
-    }
+        auto copy = std::shared_ptr<NeoHookean>(new NeoHookean());
+        copy->m_device = p_device;
+        copy->m_definition = this->m_definition;
 
-    NeoHookeanRuntime &NeoHookean::get_runtime(const torch::Device p_device)
-    {
-        return *this->m_runtimes.at(resolve_device(p_device));
+        if (this->m_mu.defined())
+        {
+            copy->m_mu = this->m_mu.to(p_device);
+            copy->m_kappa = this->m_kappa.to(p_device);
+        }
+        return copy;
     }
-
-    const NeoHookeanRuntime &NeoHookean::get_runtime(const torch::Device p_device) const
-    {
-        return *this->m_runtimes.at(resolve_device(p_device));
-    }
-
-    std::shared_ptr<const NeoHookeanRuntime> NeoHookean::get_shared_runtime(const torch::Device p_device) const
-    {
-        return this->m_runtimes.at(resolve_device(p_device));
-    }
-}  // namespace torchfea
+} // namespace torchfea

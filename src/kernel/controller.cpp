@@ -2,157 +2,134 @@
 
 #include "assembly/assembly.h"
 #include "serialization/archive.h"
-#include "serialization/definition.h"
 
-#include <limits>
+#include <unordered_map>
 #include <utility>
 
 namespace torchfea
 {
     namespace
     {
-        constexpr std::string_view model_format = "TorchFEA.Model.3";
+        constexpr std::string_view model_format = "TorchFEA.Model.4";
     }
 
-    FEAController::FEAController(AssemblyDefinition p_definition,
-                                 const StaticOptions p_options)
+    FEAController::FEAController(AssemblyDefinition p_definition, StaticOptions p_options)
         : m_assembly_def(std::move(p_definition)),
-          m_solver(std::make_unique<StaticImplicitSolver>(p_options))
+          m_solver(std::make_unique<StaticImplicitSolver>(std::move(p_options)))
     {
     }
-
-    FEAController::~FEAController() = default;
 
     Assembly &FEAController::get_assembly()
     {
-        TORCH_CHECK(this->m_assembly, "Build the assembly or solve before accessing the model.");
+        TORCH_CHECK(this->m_assembly, "Initialize the assembly or solve before accessing the model.");
         return *this->m_assembly;
     }
 
     const Assembly &FEAController::get_assembly() const
     {
-        TORCH_CHECK(this->m_assembly, "Build the assembly or solve before accessing the model.");
+        TORCH_CHECK(this->m_assembly, "Initialize the assembly or solve before accessing the model.");
         return *this->m_assembly;
-    }
-
-    StaticImplicitSolver &FEAController::get_solver()
-    {
-        return *this->m_solver;
-    }
-
-    const StaticImplicitSolver &FEAController::get_solver() const
-    {
-        return *this->m_solver;
     }
 
     void FEAController::set_solver(std::unique_ptr<StaticImplicitSolver> p_solver)
     {
         TORCH_CHECK(p_solver, "Provide a static solver for this controller.");
         this->m_solver = std::move(p_solver);
+        this->m_solver->clear_results();
+    }
+
+    bool FEAController::_has_complete_loads() const
+    {
+        const auto &loads = this->m_assembly_def.get_loads();
+        for (const auto &step : this->m_solver->get_step_names())
+        {
+            const auto &parameters = this->m_solver->get_step(step).m_load_parameters;
+            if (parameters.size() != loads.size())
+            {
+                return false;
+            }
+            for (const auto &[name, load] : loads)
+            {
+                const auto target = parameters.find(name);
+                if (target == parameters.end() || !target->second || target->second->get_type() != load->get_type())
+                {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     void FEAController::save_model(const std::filesystem::path &p_path) const
     {
-        const auto definition = archive::write_definition(this->m_assembly_def);
-        const auto &solver = *this->m_solver;
-        const auto &options = solver.get_options();
-        archive::Writer settings;
-        settings.integer(options.m_maximum_iteration);
-        settings.real(options.m_tolerance);
-        settings.real(options.m_initial_increment);
-        settings.real(options.m_maximum_increment);
-        settings.real(options.m_minimum_increment);
-        settings.real(options.m_cutback_factor);
-        settings.real(options.m_growth_factor);
-        settings.integer(options.m_maximum_cutbacks);
-        settings.real(options.m_maximum_step_length);
-        settings.integer(options.m_worker_devices.size());
-        for (const auto device : options.m_worker_devices)
-        {
-            settings.text(device.str());
-        }
-
-        archive::Writer steps;
-        const auto names = solver.get_step_names();
-        steps.integer(names.size());
-        for (const auto &name : names)
-        {
-            steps.condition(solver.get_step(name));
-            steps.text(solver.get_parent(name).value_or(""));
-        }
-        archive::save(p_path, {{"format", model_format}, {"definition", definition},
-                               {"solver", settings.m_data}, {"work_conditions", steps.m_data}});
+        TORCH_CHECK(this->_has_complete_loads(), "Provide matching parameters for every load in each work condition.");
+        archive::Writer definition;
+        this->m_assembly_def.serialize(definition);
+        archive::Writer solver;
+        this->m_solver->serialize(solver);
+        archive::save(p_path, {{"format", model_format},
+                               {"model_hash", AssemblyDefinition::model_hash(definition.m_data)},
+                               {"definition", definition.m_data},
+                               {"solver", solver.m_data}});
     }
 
     std::shared_ptr<FEAController> FEAController::load_model(const std::filesystem::path &p_path,
-                                                           std::vector<torch::Device> p_devices)
+                                                             std::vector<torch::Device> p_devices)
     {
-        const auto data = archive::load(p_path, model_format, {"definition", "solver", "work_conditions"});
-        archive::Reader settings(data.at("solver"));
-        const auto read_limit = [&]
+        const auto data = archive::load(p_path, model_format, {"model_hash", "definition", "solver"});
+        archive::Reader model(data.at("definition"));
+        auto definition = AssemblyDefinition::deserialize(model);
+        if (!definition)
         {
-            const auto value = settings.integer();
-            TORCH_CHECK(value >= 0 && value <= std::numeric_limits<int>::max(), "Invalid static solver limit.");
-            return static_cast<int>(value);
-        };
-        StaticOptions options;
-        options.m_maximum_iteration = read_limit();
-        options.m_tolerance = settings.real();
-        options.m_initial_increment = settings.real();
-        options.m_maximum_increment = settings.real();
-        options.m_minimum_increment = settings.real();
-        options.m_cutback_factor = settings.real();
-        options.m_growth_factor = settings.real();
-        options.m_maximum_cutbacks = read_limit();
-        options.m_maximum_step_length = settings.real();
-        for (auto n = settings.count(); n; --n)
-        {
-            options.m_worker_devices.emplace_back(settings.text());
+            return {};
         }
-        settings.finish();
-        if (!p_devices.empty())
-        {
-            options.m_worker_devices = std::move(p_devices);
-        }
+        model.finish();
+        TORCH_CHECK(data.at("model_hash") == AssemblyDefinition::model_hash(data.at("definition")),
+                    "Stored model hash does not match the assembly definition.");
 
-        auto controller = std::make_shared<FEAController>(archive::read_definition(data.at("definition")), options);
-        archive::Reader steps(data.at("work_conditions"));
-        const auto count = steps.count();
-        for (size_t i = 0; i < count; ++i)
+        archive::Reader tasks(data.at("solver"));
+        auto solver = StaticImplicitSolver::deserialize(tasks, std::move(p_devices));
+        if (!solver)
         {
-            auto step = steps.condition();
-            const auto parent = steps.text();
-            controller->get_solver().add_step(std::move(step), parent.empty() ? std::nullopt : std::optional(parent));
+            return {};
         }
-        steps.finish();
-        return controller;
-    }
+        tasks.finish();
 
-    Assembly &FEAController::build_assembly()
-    {
-        auto assembly = this->m_assembly_def.create_component();
-        assembly->bind_parents();
-        this->m_assembly = std::move(assembly);
-        return *this->m_assembly;
+        auto controller = std::make_shared<FEAController>(std::move(*definition));
+        controller->set_solver(std::move(solver));
+        return controller->_has_complete_loads() ? controller : nullptr;
     }
 
     Assembly &FEAController::initialize()
     {
-        auto &assembly = this->build_assembly();
+        auto assembly = this->m_assembly_def.create_component();
+        assembly->initialize();
+        this->m_assembly = std::move(assembly);
+        this->m_solver->clear_results();
+        return *this->m_assembly;
+    }
+
+    std::vector<StaticResult> FEAController::solve()
+    {
+        // Reuse the frozen assembly until the caller initializes a new definition.
         const torch::NoGradGuard numeric_phase;
-        assembly.build_runtimes(this->m_solver->get_options().m_worker_devices);
-        return assembly;
-    }
+        auto &assembly = this->m_assembly ? *this->m_assembly : this->initialize();
+        auto &solver = *this->m_solver;
+        solver.clear_results();
+        TORCH_CHECK(solver.get_step_count() > 0, "Define a root work condition first.");
 
-    std::vector<StaticResult> FEAController::solve(torch::Tensor p_gc0)
-    {
-        // Take the handle by value before replacing the assembly that may own the initial guess.
-        auto &assembly = this->build_assembly();
-        return this->m_solver->solve(assembly, std::move(p_gc0));
+        // Prepare reference geometry once. All device copies are local to this solve.
+        const auto cpu = assembly.shallow_copy(torch::kCPU, false);
+        cpu->prepare();
+        std::unordered_map<torch::Device, std::shared_ptr<Assembly>> models{{torch::kCPU, cpu}};
+        for (const auto requested : solver.get_options().m_worker_devices)
+        {
+            const auto device = resolve_device(requested);
+            if (!models.contains(device))
+            {
+                models.emplace(device, cpu->shallow_copy(device));
+            }
+        }
+        return solver.solve(models);
     }
-
-    std::vector<StaticResult> FEAController::solve(std::map<std::string, torch::Tensor> p_gc0)
-    {
-        return this->m_solver->solve(this->build_assembly(), std::move(p_gc0));
-    }
-}  // namespace torchfea
+} // namespace torchfea

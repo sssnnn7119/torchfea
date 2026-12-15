@@ -3,11 +3,10 @@ from collections.abc import Sequence
 import torch
 
 from ..component import (
-    Component,
     ComponentDefinition,
-    Device,
     EmptyParameters,
     EnergyProvider,
+    _ParameterizedComponent,
 )
 from ..materials import MaterialDefinition
 
@@ -39,16 +38,10 @@ class ElementDefinition(ComponentDefinition):
     @property
     def material(self) -> MaterialDefinition: ...
 
-class BaseElementRuntime(EnergyProvider): ...
-
-class BaseElement[P: ElementParameters](Component[P]):
+class BaseElement[P: ElementParameters](_ParameterizedComponent[P], EnergyProvider):
     @property
     def definition(self) -> ElementDefinition: ...
     def get_definition(self) -> ElementDefinition: ...
     def get_parameters(self) -> P: ...
     @property
     def parameters(self) -> P: ...
-    @parameters.setter
-    def parameters(self, value: P) -> None: ...
-    def set_parameters(self, parameters: P) -> None: ...
-    def get_runtime(self, device: Device = "cpu") -> BaseElementRuntime: ...

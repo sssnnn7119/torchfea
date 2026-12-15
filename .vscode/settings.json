@@ -27,9 +27,7 @@
     },
     "python-envs.defaultEnvManager": "ms-python.python:conda",
     "python-envs.defaultPackageManager": "ms-python.python:conda",
-    "python.analysis.extraPaths": [
-        "${workspaceFolder}/python"
-    ],
+    "python.analysis.extraPaths": ["${workspaceFolder}/python"],
     "[python]": {
         "editor.defaultFormatter": "charliermarsh.ruff",
         "editor.formatOnSave": true,
@@ -37,9 +35,7 @@
             "source.fixAll.ruff": "explicit"
         }
     },
-    "python.testing.pytestArgs": [
-        "tests"
-    ],
+    "python.testing.pytestArgs": ["tests"],
     "python.testing.unittestEnabled": false,
     "python.testing.pytestEnabled": true
 }

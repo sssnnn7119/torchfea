@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 import torch
 
-from .base import BaseLoad, BaseLoadRuntime, LoadDefinition, LoadParameters
+from .base import BaseLoad, LoadDefinition, LoadParameters
 
 
 @dataclass
@@ -19,11 +19,7 @@ class SpringRpRpDefinition(LoadDefinition):
     rp_name2: str
 
 
-class SpringRpRpRuntime(BaseLoadRuntime):
-    pass
-
-
 class SpringRpRp(BaseLoad):
+    __slots__ = ()
     Definition = SpringRpRpDefinition
     Parameters = SpringRpRpParameters
-    Runtime = SpringRpRpRuntime

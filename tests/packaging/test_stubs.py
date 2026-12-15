@@ -64,3 +64,7 @@ class StubTest(unittest.TestCase):
             exports(PACKAGE / "__init__.py"), exports(PACKAGE / "__init__.pyi")
         )
         self.assertTrue((PACKAGE / "py.typed").is_file())
+
+
+if __name__ == "__main__":
+    unittest.main()

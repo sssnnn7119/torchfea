@@ -5,12 +5,10 @@ from dataclasses import dataclass
 import torch
 
 from .._ffi import call
-from ..component import Device
 from ..materials import (
     MaterialDefinition,
     MaterialParameters,
     MaterialsBase,
-    MaterialsBaseRuntime,
     _materials,
 )
 
@@ -43,34 +41,14 @@ class WeightedMaterialDefinition(MaterialDefinition):
         child = call("WeightedMaterialDefinition_get_material", handle)
         ratio = call("WeightedMaterialDefinition_get_material_ratio", handle)
         return WeightedMaterialDefinition(
-            MaterialDefinition._read(child), WeightedMaterialParameters(ratio)
-        )
-
-
-class WeightedMaterialRuntime(MaterialsBaseRuntime):
-    def get_material_ratio(self) -> torch.Tensor:
-        """Effective multipliers [selected element, integration point]."""
-        return call("WeightedMaterialRuntime_get_material_ratio", self._handle)
-
-    @property
-    def material_ratio(self) -> torch.Tensor:
-        return self.get_material_ratio()
-
-    def get_material(self) -> MaterialsBaseRuntime:
-        child = self._definition.material
-        model = _materials[type(child).__name__.removesuffix("Definition")]
-        return model.Runtime(
-            call("WeightedMaterialRuntime_get_material", self._handle),
-            child,
-            self.device,
+            MaterialDefinition._read(child),
+            WeightedMaterialParameters._from_native((ratio,)),
         )
 
 
 class WeightedMaterial(MaterialsBase):
     Definition = WeightedMaterialDefinition
     Parameters = WeightedMaterialParameters
-    Runtime = WeightedMaterialRuntime
-    _fields = ("material_ratio",)
 
     def get_material(self) -> MaterialsBase:
         """Return the editable constitutive law inside this multiplier."""
@@ -80,13 +58,17 @@ class WeightedMaterial(MaterialsBase):
             call("WeightedMaterial_get_material", self._handle), child, self, None
         )
 
-    def get_volume_fraction(
-        self, density: torch.Tensor, device: Device = "cpu"
-    ) -> torch.Tensor:
+    def get_volume_fraction(self, density: torch.Tensor) -> torch.Tensor:
         """Integrate physical density over the material's active region."""
-        return call(
-            "WeightedMaterial_get_volume_fraction", self._handle, density, device
-        )
+        return call("WeightedMaterial_get_volume_fraction", self._handle, density)
+
+    def get_material_ratio(self) -> torch.Tensor:
+        """Effective multipliers [selected element, integration point]."""
+        return call("WeightedMaterial_get_material_ratio", self._handle)
+
+    @property
+    def material_ratio(self) -> torch.Tensor:
+        return self.get_material_ratio()
 
 
 _materials["WeightedMaterial"] = WeightedMaterial

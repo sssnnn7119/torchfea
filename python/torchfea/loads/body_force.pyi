@@ -2,8 +2,8 @@ from typing import ClassVar
 
 import torch
 
-from ..component import Device, TensorLike
-from .base import BaseLoad, BaseLoadRuntime, LoadDefinition, LoadParameters
+from ..component import TensorLike
+from .base import BaseLoad, LoadDefinition, LoadParameters
 
 class BodyForceParameters(LoadParameters):
     force_density: torch.Tensor
@@ -14,19 +14,9 @@ class BodyForceDefinition(LoadDefinition):
     element_name: str
     def __init__(self, instance_name: str, element_name: str) -> None: ...
 
-class BodyForceRuntime(BaseLoadRuntime): ...
-
 class BodyForce(BaseLoad[BodyForceParameters]):
     Definition: ClassVar[type[BodyForceDefinition]]
     Parameters: ClassVar[type[BodyForceParameters]]
-    Runtime: ClassVar[type[BodyForceRuntime]]
     @property
     def definition(self) -> BodyForceDefinition: ...
     def get_definition(self) -> BodyForceDefinition: ...
-    def get_parameters(self) -> BodyForceParameters | None: ...
-    @property
-    def parameters(self) -> BodyForceParameters | None: ...
-    @parameters.setter
-    def parameters(self, value: BodyForceParameters) -> None: ...
-    def set_parameters(self, parameters: BodyForceParameters) -> None: ...
-    def get_runtime(self, device: Device = "cpu") -> BodyForceRuntime: ...

@@ -6,8 +6,6 @@ import os
 from collections.abc import Sequence
 from copy import deepcopy
 
-import torch
-
 from ._ffi import call
 from .assembly import Assembly, AssemblyDefinition
 from .component import Device
@@ -15,13 +13,12 @@ from .solver import (
     StaticImplicitSolver,
     StaticOptions,
     StaticResult,
-    StaticSensitivityAnalyzer,
 )
 from .solver.static.solver import _devices
 
 
 class FEAController:
-    """Edit definition and solver, then solve to create a new working tree."""
+    """Initialize the working model once and reuse it across solves."""
 
     def __init__(
         self,
@@ -29,20 +26,16 @@ class FEAController:
         options: StaticOptions | None = None,
     ):
         self.definition = definition if definition is not None else AssemblyDefinition()
-        self.solver = StaticImplicitSolver(options)
+        self._solver = StaticImplicitSolver(options)
         self._assembly = None
 
     @property
     def assembly(self) -> Assembly:
         return self.get_assembly()
 
-    @property
-    def sensitivity_analyzer(self) -> StaticSensitivityAnalyzer:
-        return StaticSensitivityAnalyzer(self)
-
     def get_assembly(self) -> Assembly:
         if self._assembly is None:
-            raise RuntimeError("Build or solve the assembly first")
+            raise RuntimeError("Initialize or solve the assembly first")
         return self._assembly
 
     def has_assembly(self) -> bool:
@@ -52,13 +45,16 @@ class FEAController:
         return self.definition
 
     def get_solver(self) -> StaticImplicitSolver:
-        return self.solver
+        return self._solver
 
     def set_solver(self, solver: StaticImplicitSolver) -> None:
-        self.solver = solver
+        """Adopt a private copy of the options and load tree, starting with empty results."""
+        owned = StaticImplicitSolver(solver.options)
+        owned._steps = deepcopy(solver._steps)
+        owned.set_initial_guess(solver._initial_guess)
+        self._solver = owned
 
-    def get_sensitivity_analyzer(self) -> StaticSensitivityAnalyzer:
-        return self.sensitivity_analyzer
+    solver = property(get_solver, set_solver)
 
     def _native(self):
         handle = call(
@@ -75,12 +71,13 @@ class FEAController:
             call("FEAController_get_definition", handle)
         )
         result = cls(definition)
-        result.solver = StaticImplicitSolver._read(handle)
+        result._solver = StaticImplicitSolver._read(handle)
         return result
 
-    def _build(self, method, *args):
-        handle = self._native()
-        call("FEAController_" + method, handle, *args)
+    def initialize(self) -> Assembly:
+        """Rebuild CPU components and number coordinates before numerical preparation."""
+        handle = call("create_FEAController", self.definition._native(), None)
+        call("FEAController_initialize", handle)
         assembly = Assembly._view(
             call("FEAController_get_assembly", handle), deepcopy(self.definition)
         )
@@ -90,39 +87,37 @@ class FEAController:
         self.solver._results.clear()
         return assembly
 
-    def build_assembly(self) -> Assembly:
-        """Construct working components and bind parent links."""
-        return self._build("build_assembly")
-
-    def initialize(self) -> Assembly:
-        """Build components, number coordinates and prepare solver devices."""
-        return self._build("initialize")
-
-    def solve(
-        self, gc0: torch.Tensor | dict[str, torch.Tensor] | None = None
-    ) -> list[StaticResult]:
+    def solve(self) -> list[StaticResult]:
         """Solve the tree and return results in registration order.
 
-        gc0 may map root names to float64 vectors or provide one vector for all
-        roots. Missing roots start at zero. Children inherit their parent solution.
+        Call initialize() after editing the definition. Configure initial
+        displacements by root name with solver.set_initial_guess({"root": gc}).
         """
-        if isinstance(gc0, dict):
-            assembly = self._build(
-                "solve_with_initial_gc", list(gc0), list(gc0.values()), len(gc0)
-            )
-        else:
-            assembly = self._build("solve", gc0)
-        return self.solver._collect(
-            call("FEAController_get_solver", assembly._handle.owner)
-        )
+        assembly = self._assembly if self._assembly is not None else self.initialize()
+        plan = self.solver
+        controller = assembly._handle.owner
+        with assembly._analysis():
+            plan._results.clear()
+            call("FEAController_set_solver", controller, plan.options._native())
+            solver = plan._register(controller, for_solve=True)
+            call("FEAController_solve", controller)
+            plan._results = {
+                name: StaticResult(
+                    call("StaticImplicitSolver_get_result", solver, name)
+                )
+                for name in plan._steps
+            }
+            return plan.get_results()
 
     def save_model(self, path: str | os.PathLike[str]) -> None:
+        """Save the model, solver settings and complete work-condition tree."""
         call("FEAController_save_model", self._native(), path)
 
     @classmethod
     def load_model(
         cls, path: str | os.PathLike[str], devices: Sequence[Device] | Device = ()
     ) -> FEAController:
+        """Restore the model, solver settings and complete work-condition tree."""
         requested = _devices(devices)
         return cls._read(
             call("FEAController_load_model", path, requested, len(requested))

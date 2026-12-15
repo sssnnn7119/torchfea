@@ -52,6 +52,11 @@ namespace torchfea::inp::text
         return result;
     }
 
+    bool is_label(const std::string_view p_text)
+    {
+        return !p_text.empty() && p_text.find_first_not_of("0123456789") == p_text.npos;
+    }
+
     int64_t integer(const std::string &p_text)
     {
         int64_t value;
@@ -71,6 +76,26 @@ namespace torchfea::inp::text
             throw std::invalid_argument("Invalid integer field: " + p_text);
         }
         return value;
+    }
+
+    std::optional<std::string> find_option(const std::span<const std::string> p_options, const std::string &p_name)
+    {
+        for (const auto &token : p_options)
+        {
+            const auto separator = token.find('=');
+            if (lower(trim(token.substr(0, separator))) != p_name)
+            {
+                continue;
+            }
+            if (separator == token.npos)
+            {
+                return "";
+            }
+            const auto value = trim(token.substr(separator + 1));
+            const auto first = value.find_first_not_of('"');
+            return first == value.npos ? "" : value.substr(first, value.find_last_not_of('"') - first + 1);
+        }
+        return std::nullopt;
     }
 
     std::vector<std::string> _fields(const std::string_view p_text)
@@ -94,4 +119,4 @@ namespace torchfea::inp::text
         result.push_back(trim(p_text.substr(start)));
         return result;
     }
-}  // namespace torchfea::inp::text
+} // namespace torchfea::inp::text

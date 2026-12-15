@@ -52,7 +52,7 @@ int main(int argc, char **argv)
     char *path = output_path(output, "surface.tfea");
     run(torchfea_function_FEAController_save_model(controller, path));
     free(path);
-    run(torchfea_function_FEAController_solve(controller, NULL));
+    run(torchfea_function_FEAController_solve(controller));
     const char *instances[] = {"Part-2"};
     save_result(output, "surface", controller, instances, 1, NULL);
     torchfea_destroy_FEAController(controller);

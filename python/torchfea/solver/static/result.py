@@ -9,13 +9,13 @@ from ...assembly import WorkCondition
 
 
 class StaticResult:
-    """Owned snapshot of the last accepted state. Skipped steps have no GC."""
+    """Converged equilibrium or status of a failed or skipped step."""
 
     def __init__(self, handle: Handle):
         self._handle = handle
         info = call("StaticResult_get_info", handle)
         self.name = info.name.decode()
-        self.factor = info.factor
+        self.model_hash = call("StaticResult_get_model_hash", handle)
         self.converged = bool(info.converged)
         self.backend = info.backend.decode()
         self.execution_device = torch.device(info.execution_device.decode())
@@ -23,9 +23,7 @@ class StaticResult:
 
     @property
     def gc(self) -> torch.Tensor | None:
-        return (
-            call("StaticResult_get_gc", self._handle).clone() if self._has_gc else None
-        )
+        return call("StaticResult_get_gc", self._handle) if self._has_gc else None
 
     @property
     def GC(self) -> torch.Tensor | None:

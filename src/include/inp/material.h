@@ -21,5 +21,5 @@ namespace torchfea::inp
     /// @param[in] p_values Finite scalar values for one element.
     /// @return Material with an elastic or hyperelastic record.
     std::unique_ptr<Material> export_material(const std::string &p_name, const std::string &p_type,
-                                             const std::vector<double> &p_values);
-}  // namespace torchfea::inp
+                                              const std::vector<double> &p_values);
+} // namespace torchfea::inp

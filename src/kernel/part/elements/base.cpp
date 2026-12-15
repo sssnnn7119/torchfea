@@ -1,9 +1,22 @@
 #include "part/elements/base.h"
 
+#include "serialization/archive.h"
+
 #include <algorithm>
 
 namespace torchfea
 {
+    ElementDefinition::Registry &ElementDefinition::_registry()
+    {
+        static Registry readers;
+        return readers;
+    }
+
+    std::shared_ptr<const ElementDefinition> ElementDefinition::deserialize(archive::Reader &p_in)
+    {
+        return p_in.read(ElementDefinition::_registry());
+    }
+
     std::string ElementDefinition::add_material(std::shared_ptr<const MaterialDefinition> p_definition,
                                                 std::string p_name,
                                                 std::optional<std::vector<int64_t>> p_element_indices)
@@ -32,4 +45,4 @@ namespace torchfea
     }
 
     BaseElement::~BaseElement() = default;
-}  // namespace torchfea
+} // namespace torchfea

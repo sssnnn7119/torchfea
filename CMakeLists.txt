@@ -9,15 +9,18 @@ endif()
 
 add_subdirectory(thirdparty EXCLUDE_FROM_ALL)
 
-add_library(torchfea_kernel STATIC
+add_library(
+    torchfea_kernel STATIC
     src/kernel/logging.cpp
+    src/kernel/component.cpp
     src/kernel/controller.cpp
+    src/kernel/assembly/work_condition.cpp
     src/kernel/serialization/archive.cpp
-    src/kernel/serialization/definition.cpp
     src/kernel/solver/static/result.cpp
     src/kernel/energy_provider.cpp
     src/kernel/part/part.cpp
     src/kernel/part/surface/surface.cpp
+    src/kernel/part/elements/materials/base.cpp
     src/kernel/part/elements/materials/linear_elastic.cpp
     src/kernel/part/elements/materials/neo_hookean.cpp
     src/kernel/part/elements/materials/invariant_hyperelastic.cpp
@@ -37,6 +40,7 @@ add_library(torchfea_kernel STATIC
     src/kernel/inp/text.cpp
     src/kernel/part/elements/base.cpp
     src/kernel/part/elements/dimension3/element_3d.cpp
+    src/kernel/part/elements/dimension3/element_energy.cpp
     src/kernel/part/elements/dimension3/c3d4.cpp
     src/kernel/part/elements/dimension3/c3d6.cpp
     src/kernel/part/elements/dimension3/c3d8.cpp
@@ -50,6 +54,7 @@ add_library(torchfea_kernel STATIC
     src/kernel/part/surface/q4.cpp
     src/kernel/part/surface/q8.cpp
     src/kernel/assembly/reference_point.cpp
+    src/kernel/assembly/constraints/base.cpp
     src/kernel/assembly/constraints/couple.cpp
     src/kernel/utils/rotation.cpp
     src/kernel/assembly/assembly.cpp
@@ -75,43 +80,69 @@ add_library(torchfea_kernel STATIC
     src/kernel/assembly/boundarys/boundary_condition_rp.cpp
     src/kernel/assembly/boundarys/boundary_condition.cpp
     src/kernel/solver/sparse_solver.cpp
-    src/kernel/solver/static/sensitivity_analyzer.cpp
+    src/kernel/solver/task_scheduler.cpp
     src/kernel/solver/static/solver.cpp)
 target_precompile_headers(torchfea_kernel PRIVATE <torch/types.h>)
-set_source_files_properties(
-    src/kernel/logging.cpp
-    thirdparty/ckdtree/build.cxx
-    thirdparty/ckdtree/query_pairs.cxx
-    thirdparty/ckdtree/sparse_distances.cxx
-    PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
-set_source_files_properties(src/kernel/assembly/loads/contact_base.cpp PROPERTIES
-    INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/ckdtree")
+set_source_files_properties(src/kernel/logging.cpp thirdparty/ckdtree/build.cxx thirdparty/ckdtree/query_pairs.cxx
+                            thirdparty/ckdtree/sparse_distances.cxx PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+set_source_files_properties(src/kernel/assembly/loads/contact_base.cpp
+                            PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/ckdtree")
 target_compile_features(torchfea_kernel PUBLIC cxx_std_20)
 target_include_directories(torchfea_kernel PUBLIC src/include)
 target_include_directories(torchfea_kernel SYSTEM PRIVATE thirdparty/eigen)
 find_package(Threads REQUIRED)
-target_link_libraries(torchfea_kernel PUBLIC torch Threads::Threads PRIVATE zip torchfea_zlib ${CMAKE_DL_LIBS})
+target_link_libraries(
+    torchfea_kernel
+    PUBLIC torch Threads::Threads
+    PRIVATE zip torchfea_zlib ${CMAKE_DL_LIBS})
 set_target_properties(torchfea_kernel PROPERTIES POSITION_INDEPENDENT_CODE ON)
+# Link every kernel object into final binaries so each component's static registration runs.
+# Intermediate static libraries forward these objects to their consumers.
+target_sources(
+    torchfea_kernel
+    INTERFACE
+        "$<$<IN_LIST:$<TARGET_PROPERTY:TYPE>,EXECUTABLE;SHARED_LIBRARY;MODULE_LIBRARY>:$<TARGET_OBJECTS:torchfea_kernel>>"
+)
 if(MSVC)
     target_compile_options(torchfea_kernel PRIVATE /utf-8 /bigobj)
-    # MSBuild parallelizes projects. Ninja already schedules individual source files.
+    # MSBuild parallelizes projects. Ninja already schedules individual source
+    # files.
     if(CMAKE_GENERATOR MATCHES "^Visual Studio" AND CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
         target_compile_options(torchfea_kernel PRIVATE /MP2)
     endif()
 endif()
 
+add_subdirectory(modules/sensitivity)
+
 option(TORCHFEA_BUILD_CAPI "Build the public C99 shared library" ON)
 if(TORCHFEA_BUILD_CAPI)
     include(GNUInstallDirs)
-    add_library(torchfea_capi SHARED src/torchfea.cpp)
+    add_library(
+        torchfea_capi SHARED
+        src/api/common.cpp
+        src/api/tensor.cpp
+        src/api/inp.cpp
+        src/api/materials.cpp
+        src/api/topology.cpp
+        src/api/elements.cpp
+        src/api/part.cpp
+        src/api/assembly.cpp
+        src/api/loads.cpp
+        src/api/controller.cpp
+        src/api/solver.cpp
+        src/api/sensitivity.cpp)
+    target_precompile_headers(torchfea_capi PRIVATE "src/api/common.h")
     add_library(TorchFEA::capi ALIAS torchfea_capi)
-    target_link_libraries(torchfea_capi PRIVATE torchfea_kernel)
-    target_include_directories(torchfea_capi PUBLIC
-        "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
-        "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
+    target_link_libraries(torchfea_capi PRIVATE torchfea_sensitivity)
+    target_include_directories(torchfea_capi PUBLIC "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
+                                                    "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
     target_compile_definitions(torchfea_capi PRIVATE TORCHFEA_BUILDING_CAPI)
-    set_target_properties(torchfea_capi PROPERTIES OUTPUT_NAME torchfea EXPORT_NAME capi
-        CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN YES)
+    set_target_properties(
+        torchfea_capi
+        PROPERTIES OUTPUT_NAME torchfea
+                   EXPORT_NAME capi
+                   CXX_VISIBILITY_PRESET hidden
+                   VISIBILITY_INLINES_HIDDEN YES)
     if(MSVC)
         target_compile_options(torchfea_capi PRIVATE /utf-8 /bigobj)
     endif()
@@ -121,13 +152,22 @@ if(TORCHFEA_BUILD_CAPI)
         target_link_options(torchfea_capi PRIVATE "LINKER:-exported_symbol,_torchfea_*")
     elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         set(torchfea_export_map "${CMAKE_CURRENT_BINARY_DIR}/torchfea.map")
-        file(GENERATE OUTPUT "${torchfea_export_map}" CONTENT "{ global: torchfea_*; local: *; };\n")
+        file(
+            GENERATE
+            OUTPUT "${torchfea_export_map}"
+            CONTENT "{ global: torchfea_*; local: *; };\n")
         target_link_options(torchfea_capi PRIVATE "LINKER:--version-script=${torchfea_export_map}")
-        set_property(TARGET torchfea_capi APPEND PROPERTY LINK_DEPENDS "${torchfea_export_map}")
+        set_property(
+            TARGET torchfea_capi
+            APPEND
+            PROPERTY LINK_DEPENDS "${torchfea_export_map}")
     endif()
     install(TARGETS torchfea_capi EXPORT TorchFEACapiTargets)
     install(FILES include/torchfea.h DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
-    install(EXPORT TorchFEACapiTargets FILE TorchFEAConfig.cmake NAMESPACE TorchFEA::
+    install(
+        EXPORT TorchFEACapiTargets
+        FILE TorchFEAConfig.cmake
+        NAMESPACE TorchFEA::
         DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/TorchFEA")
 endif()
 
@@ -138,14 +178,25 @@ if(TORCHFEA_BUILD_EXAMPLES)
     if(TORCHFEA_BUILD_CAPI)
         add_library(torchfea_example_c STATIC example/c/model.c example/c/output.c)
         target_link_libraries(torchfea_example_c PUBLIC TorchFEA::capi)
-        set_target_properties(torchfea_example_c PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED YES C_EXTENSIONS OFF)
+        set_target_properties(
+            torchfea_example_c
+            PROPERTIES C_STANDARD 99
+                       C_STANDARD_REQUIRED YES
+                       C_EXTENSIONS OFF)
     endif()
     foreach(example IN ITEMS pressure_test contact_test self_contact_test element_test surface_test)
         add_executable(${example} example/kernel/${example}.cpp)
         target_link_libraries(${example} PRIVATE torchfea_example_output)
+        if(example STREQUAL "pressure_test")
+            target_link_libraries(pressure_test PRIVATE torchfea_sensitivity)
+        endif()
         if(TORCHFEA_BUILD_CAPI)
             add_executable(${example}_c example/c/${example}.c)
-            set_target_properties(${example}_c PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED YES C_EXTENSIONS OFF)
+            set_target_properties(
+                ${example}_c
+                PROPERTIES C_STANDARD 99
+                           C_STANDARD_REQUIRED YES
+                           C_EXTENSIONS OFF)
             target_link_libraries(${example}_c PRIVATE torchfea_example_c)
         endif()
     endforeach()
@@ -163,24 +214,43 @@ endif()
 if(BUILD_TESTING)
     if(TORCHFEA_BUILD_CAPI)
         add_executable(test_capi tests/c/test_capi.c)
-        set_target_properties(test_capi PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED YES C_EXTENSIONS OFF)
+        set_target_properties(
+            test_capi
+            PROPERTIES C_STANDARD 99
+                       C_STANDARD_REQUIRED YES
+                       C_EXTENSIONS OFF)
         target_link_libraries(test_capi PRIVATE TorchFEA::capi)
         file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/tests/capi")
         add_test(NAME capi COMMAND test_capi)
-        set_tests_properties(capi PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1"
-            WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/tests/capi")
+        set_tests_properties(capi PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1" WORKING_DIRECTORY
+                                             "${CMAKE_CURRENT_BINARY_DIR}/tests/capi")
         if(torch_package AND Python3_Interpreter_FOUND)
-            add_test(NAME capi_graph COMMAND "${Python3_EXECUTABLE}"
-                "${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_capi_graph.py" "$<TARGET_FILE:torchfea_capi>")
+            add_test(NAME capi_graph
+                     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_capi_graph.py"
+                             "$<TARGET_FILE:torchfea_capi>")
             set_tests_properties(capi_graph PROPERTIES SKIP_RETURN_CODE 77)
         endif()
     endif()
-    foreach(test_name IN ITEMS static_kernel solid_elements solid_hessian surfaces couple component_parameters neo_hookean inp archive loads)
+    foreach(
+        test_name IN
+        ITEMS static_kernel
+              solid_elements
+              solid_hessian
+              surfaces
+              couple
+              component_parameters
+              neo_hookean
+              inp
+              archive
+              loads)
         add_executable(test_${test_name} tests/cpp/test_${test_name}.cpp)
         target_link_libraries(test_${test_name} PRIVATE torchfea_kernel)
+        if(test_name MATCHES "^(static_kernel|inp|loads)$")
+            target_link_libraries(test_${test_name} PRIVATE torchfea_sensitivity)
+        endif()
         if(test_name STREQUAL "inp")
-            add_test(NAME ${test_name} COMMAND test_${test_name}
-                "${CMAKE_CURRENT_BINARY_DIR}/tests/inp" "${CMAKE_CURRENT_SOURCE_DIR}/example/models/pressure_c3d4.inp")
+            add_test(NAME ${test_name} COMMAND test_${test_name} "${CMAKE_CURRENT_BINARY_DIR}/tests/inp"
+                                               "${CMAKE_CURRENT_SOURCE_DIR}/example/models/pressure_c3d4.inp")
         elseif(test_name STREQUAL "archive" OR test_name STREQUAL "loads")
             add_test(NAME ${test_name} COMMAND test_${test_name} "${CMAKE_CURRENT_BINARY_DIR}/tests/${test_name}")
         else()
@@ -193,31 +263,30 @@ if(BUILD_TESTING)
         find_package(Python3 QUIET COMPONENTS Interpreter)
         if(Python3_Interpreter_FOUND)
             set_tests_properties(archive PROPERTIES FIXTURES_SETUP archive_model)
-            add_test(NAME cli COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/cli/check_solver.py"
-                "$<TARGET_FILE:torchfea_cli>" "${PROJECT_SOURCE_DIR}/example/models/beam.tfea"
-                "${PROJECT_BINARY_DIR}/tests/archive/model.tfea")
+            add_test(
+                NAME cli
+                COMMAND
+                    "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/cli/check_solver.py"
+                    "$<TARGET_FILE:torchfea_cli>" "${PROJECT_SOURCE_DIR}/example/models/beam.tfea"
+                    "${PROJECT_BINARY_DIR}/tests/archive/model.tfea")
             set_tests_properties(cli PROPERTIES FIXTURES_REQUIRED archive_model ENVIRONMENT "OMP_NUM_THREADS=1")
             if(TARGET torchfea_python AND torch_package)
-                set_property(TEST cli APPEND PROPERTY ENVIRONMENT
-                    "PYTHONPATH=${PROJECT_SOURCE_DIR}/python" "TORCHFEA_LIBRARY=$<TARGET_FILE:torchfea_capi>")
+                set_property(
+                    TEST cli
+                    APPEND
+                    PROPERTY ENVIRONMENT "PYTHONPATH=${PROJECT_SOURCE_DIR}/python"
+                             "TORCHFEA_LIBRARY=$<TARGET_FILE:torchfea_capi>")
             endif()
         endif()
     endif()
 endif()
 
+option(TORCHFEA_ENABLE_COMPAT "Import legacy TorchFEA NPZ models" ON)
+if(TORCHFEA_ENABLE_COMPAT)
+    add_subdirectory(modules/compat)
+endif()
+
 option(TORCHFEA_ENABLE_TOPOLOGY "Enable pointwise material weighting and void stabilization" ON)
 if(TORCHFEA_ENABLE_TOPOLOGY)
     add_subdirectory(modules/topology)
-    if(TORCHFEA_BUILD_EXAMPLES)
-        add_executable(topology_test example/kernel/topology_test.cpp)
-        target_link_libraries(topology_test PRIVATE torchfea_topology)
-    endif()
-    if(TARGET torchfea_capi)
-        target_sources(torchfea_capi PRIVATE $<TARGET_OBJECTS:torchfea_topology_objects>)
-        target_compile_definitions(torchfea_capi PRIVATE TORCHFEA_ENABLE_TOPOLOGY)
-        target_include_directories(torchfea_capi PRIVATE "${PROJECT_SOURCE_DIR}/modules")
-    endif()
-    if(TARGET torchfea_cli)
-        target_sources(torchfea_cli PRIVATE $<TARGET_OBJECTS:torchfea_topology_objects>)
-    endif()
 endif()

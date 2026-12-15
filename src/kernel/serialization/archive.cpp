@@ -1,8 +1,5 @@
 #include "serialization/archive.h"
 
-#include "assembly/work_condition.h"
-#include "serialization/definition.h"
-
 #include <zip.h>
 
 #include <array>
@@ -14,6 +11,12 @@
 namespace torchfea::archive
 {
     static_assert(std::endian::native == std::endian::little);
+
+    Record Writer::begin_record(const std::string_view p_type)
+    {
+        this->text(p_type);
+        return Record(this->m_depth);
+    }
 
     void Writer::integer(const int64_t p_value)
     {
@@ -58,13 +61,24 @@ namespace torchfea::archive
         }
     }
 
-    void Writer::condition(const WorkCondition &p_step)
+    void Writer::named_indices(const std::map<std::string, std::vector<int64_t>> &p_items)
     {
-        this->text(p_step.m_name);
-        this->named(p_step.m_load_parameters, [&](const auto &p_parameters)
+        this->integer(p_items.size());
+        for (const auto &[name, rows] : p_items)
         {
-            registry().m_parameters.write(*this, *p_parameters);
-        });
+            this->text(name);
+            this->indices(rows);
+        }
+    }
+
+    void Reader::named_indices(std::map<std::string, std::vector<int64_t>> &p_items)
+    {
+        for (auto n = this->count(); n; --n)
+        {
+            const auto name = this->text();
+            TORCH_CHECK(!name.empty(), "Empty archive key.");
+            TORCH_CHECK(p_items.emplace(name, this->indices()).second, "Duplicate archive key: ", name);
+        }
     }
 
     int64_t Reader::integer()
@@ -130,13 +144,6 @@ namespace torchfea::archive
         return value;
     }
 
-    WorkCondition Reader::condition()
-    {
-        WorkCondition step{this->text(), {}};
-        this->named(step.m_load_parameters, [&] { return registry().m_parameters.read(*this); });
-        return step;
-    }
-
     void Reader::finish() const
     {
         TORCH_CHECK(this->m_data.empty(), "Unexpected trailing archive data.");
@@ -171,16 +178,18 @@ namespace torchfea::archive
     }
 
     std::map<std::string, std::string> load(const std::filesystem::path &p_path, const std::string_view p_format,
-                                           const std::vector<std::string> &p_names)
+                                            const std::vector<std::string> &p_names)
     {
         const auto path = p_path.u8string();
         std::unique_ptr<zip_t, decltype(&zip_discard)> file(
             zip_open(reinterpret_cast<const char *>(path.c_str()), ZIP_RDONLY | ZIP_CHECKCONS, nullptr), zip_discard);
         TORCH_CHECK(file, "Cannot open archive: ", p_path);
+        /// @param[in] p_name Required ZIP member.
+        /// @return Uncompressed bytes of that member.
         const auto read = [&](const std::string &p_name)
         {
-            std::unique_ptr<zip_file_t, decltype(&zip_fclose)> member(
-                zip_fopen(file.get(), p_name.c_str(), 0), zip_fclose);
+            std::unique_ptr<zip_file_t, decltype(&zip_fclose)> member(zip_fopen(file.get(), p_name.c_str(), 0),
+                                                                      zip_fclose);
             TORCH_CHECK(member, "Missing archive member: ", p_name);
             std::string data;
             std::array<char, 65536> buffer;
@@ -199,4 +208,4 @@ namespace torchfea::archive
         }
         return result;
     }
-}  // namespace torchfea::archive
+} // namespace torchfea::archive

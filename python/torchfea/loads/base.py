@@ -7,10 +7,10 @@ import torch
 
 from .._ffi import call
 from ..component import (
-    Component,
     ComponentDefinition,
     ComponentParameters,
     EnergyProvider,
+    _AssemblyMember,
     _create,
     _read_fields,
 )
@@ -18,7 +18,14 @@ from ..component import (
 
 class LoadParameters(ComponentParameters):
     def _native(self):
-        return _create(self.clone())
+        # The native constructor packs tensors into independent storage.
+        for field in fields(self):
+            value = getattr(self, field.name)
+            if value is not None and not (
+                isinstance(value, torch.Tensor) and value.is_floating_point()
+            ):
+                return _create(self.clone())
+        return _create(self)
 
     @staticmethod
     def _read(handle):
@@ -32,7 +39,7 @@ class LoadParameters(ComponentParameters):
                 base for base in cls.__mro__ if field.name in get_annotations(base)
             )
             values.append(call(owner.__name__ + "_get_" + field.name, handle))
-        return cls(*values)
+        return cls._from_native(values)
 
 
 class LoadDefinition(ComponentDefinition):
@@ -47,22 +54,16 @@ class LoadDefinition(ComponentDefinition):
         return _create(self)
 
 
-class BaseLoadRuntime(EnergyProvider):
-    _family = "BaseLoadRuntime"
+class BaseLoad(_AssemblyMember, EnergyProvider):
+    _energy_type = "BaseLoad"
+
+    __slots__ = ()
+    _slice_query = "Assembly_get_load_rgc_slice"
+
+    def has_parameters(self) -> bool:
+        """Report whether an active work condition supplies this load's parameters."""
+        return bool(call("BaseLoad_has_parameters", self._handle))
 
     def get_parameter_values(self) -> torch.Tensor:
         """Flattened active load values in Jacobian column order."""
-        return call("BaseLoadRuntime_get_parameter_values", self._handle)
-
-
-class BaseLoad(Component):
-    _lookup = "get_load"
-
-    def get_parameters(self) -> LoadParameters | None:
-        """Return explicit working parameters. Active step values live on the runtime."""
-        handle = call("BaseLoad_get_parameters", self._handle)
-        return LoadParameters._read(handle) if handle is not None else None
-
-    def set_parameters(self, parameters: LoadParameters) -> None:
-        self._validate(parameters)
-        call("BaseLoad_set_parameters", self._handle, parameters._native())
+        return call("BaseLoad_get_parameter_values", self._handle)

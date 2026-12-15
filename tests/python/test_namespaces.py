@@ -16,6 +16,9 @@ class NamespaceTest(unittest.TestCase):
         self.assertIs(LinearElasticParameters, fe.materials.LinearElasticParameters)
         self.assertIs(C3D20Definition, fe.elements.C3D20Definition)
         self.assertIs(StaticResult, fe.solver.StaticResult)
+        self.assertIs(
+            fe.sensitivity.StaticSensitivityAnalyzer, fe.StaticSensitivityAnalyzer
+        )
         self.assertIs(fe.elements.dimension3.C3D20, fe.C3D20)
 
     def test_model_families(self):
@@ -37,7 +40,8 @@ class NamespaceTest(unittest.TestCase):
                 model = getattr(leaf, name)
                 self.assertIs(getattr(group, name), model)
                 self.assertIs(getattr(fe, name), model)
-                for suffix in ("Definition", "Parameters", "Runtime"):
+                self.assertFalse(hasattr(model, "Runtime"))
+                for suffix in ("Definition", "Parameters"):
                     record = getattr(leaf, name + suffix)
                     self.assertIs(getattr(group, name + suffix), record)
                     self.assertIs(getattr(model, suffix), record)

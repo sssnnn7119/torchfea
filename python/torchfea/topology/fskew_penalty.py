@@ -5,12 +5,7 @@ from dataclasses import dataclass
 import torch
 
 from .._ffi import call
-from ..elements import (
-    ElementEnergy,
-    ElementEnergyDefinition,
-    ElementEnergyParameters,
-    ElementEnergyRuntime,
-)
+from ..elements import ElementEnergy, ElementEnergyDefinition, ElementEnergyParameters
 from ..elements.dimension3.element_energy import _energies
 
 
@@ -33,30 +28,24 @@ class FSkewPenaltyDefinition(ElementEnergyDefinition):
     @staticmethod
     def _read(handle):
         factor = call("FSkewPenaltyDefinition_get_penalty_factor", handle)
-        return FSkewPenaltyDefinition(FSkewPenaltyParameters(factor))
-
-
-class FSkewPenaltyRuntime(ElementEnergyRuntime):
-    def get_penalty_factor(self) -> torch.Tensor:
-        """Coefficients [element, integration point] before quadrature weighting."""
-        return call("FSkewPenaltyRuntime_get_penalty_factor", self._handle)
-
-    @property
-    def penalty_factor(self) -> torch.Tensor:
-        return self.get_penalty_factor()
+        return FSkewPenaltyDefinition(FSkewPenaltyParameters._from_native((factor,)))
 
 
 class FSkewPenalty(ElementEnergy):
     Definition = FSkewPenaltyDefinition
     Parameters = FSkewPenaltyParameters
-    Runtime = FSkewPenaltyRuntime
 
     def get_parameters(self) -> FSkewPenaltyParameters:
-        return self.Parameters(call("FSkewPenalty_get_penalty_factor", self._handle))
+        factor = call("FSkewPenalty_get_parameters", self._handle)
+        return self.Parameters._from_native((factor,))
 
-    def set_parameters(self, parameters: FSkewPenaltyParameters) -> None:
-        self._validate(parameters)
-        call("FSkewPenalty_set_parameters", self._handle, parameters.penalty_factor)
+    def get_penalty_factor(self) -> torch.Tensor:
+        """Coefficients [element, integration point] before quadrature weighting."""
+        return call("FSkewPenalty_get_penalty_factor", self._handle)
+
+    @property
+    def penalty_factor(self) -> torch.Tensor:
+        return self.get_penalty_factor()
 
 
 _energies["FSkewPenalty"] = FSkewPenalty

@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from copy import deepcopy
 from dataclasses import dataclass, fields
 
 import torch
 
 from ..._ffi import Options, call, names, strings
-from ...assembly import Assembly, WorkCondition
+from ...assembly import WorkCondition
 from ...component import Device
 from .result import StaticResult
 
@@ -74,15 +75,15 @@ class StaticImplicitSolver:
         worker_devices: Sequence[Device] | Device | None = None,
         tol_error: float | None = None,
     ):
-        self.options = options if options is not None else StaticOptions()
+        self.options = deepcopy(options) if options is not None else StaticOptions()
         if tolerance is not None and tol_error is not None:
             raise TypeError("Specify tolerance only once")
         if tolerance is not None or tol_error is not None:
             self.options.tolerance = tolerance if tolerance is not None else tol_error
         if worker_devices is not None:
             self.options.worker_devices = _devices(worker_devices)
-        self._steps = {}
-        self._parents = {}
+        self._steps: dict[str, tuple[WorkCondition, str | None]] = {}
+        self._initial_guess: dict[str, torch.Tensor] = {}
         self._results = {}
 
     def add_step(self, step: WorkCondition, parent: str | None = None) -> None:
@@ -93,17 +94,37 @@ class StaticImplicitSolver:
             raise ValueError(f"Missing or duplicate step name {step.name!r}")
         if parent is not None and parent not in self._steps:
             raise KeyError(parent)
-        self._steps[step.name] = step
-        self._parents[step.name] = parent
+        self._steps[step.name] = (step, parent)
+
+    def set_initial_guess(self, gc0: dict[str, torch.Tensor]) -> None:
+        """Replace the root guesses for subsequent solves with independent CPU values.
+
+        Each entry maps a root name to its float64 GC vector. Omitted roots
+        start at zero. Pass an empty dictionary to reset every root.
+        """
+        if not isinstance(gc0, dict):
+            raise TypeError(
+                "Expected a dictionary of initial GC vectors keyed by root name"
+            )
+        self._initial_guess = {
+            name: gc.detach().to(device="cpu", copy=True) for name, gc in gc0.items()
+        }
 
     def get_step_names(self) -> list[str]:
         return list(self._steps)
 
     def get_step(self, name: str) -> WorkCondition:
-        return self._steps[name]
+        return self._steps[name][0]
 
     def get_parent(self, name: str) -> str | None:
-        return self._parents[name]
+        return self._steps[name][1]
+
+    def get_linear_solver_backend(self) -> str:
+        """Return the last attempted step's backend in registration order."""
+        for result in reversed(self._results.values()):
+            if result.backend != "not_run":
+                return result.backend
+        return "not_run"
 
     def get_results(self) -> list[StaticResult]:
         return list(self._results.values())
@@ -114,16 +135,19 @@ class StaticImplicitSolver:
     def get_options(self) -> StaticOptions:
         return self.options
 
-    def _register(self, controller):
+    def _register(self, controller, *, for_solve=False):
         solver = call("FEAController_get_solver", controller)
-        for name, step in self._steps.items():
+        for name, (step, parent) in self._steps.items():
             if step.name != name:
                 raise ValueError("A registered step cannot be renamed")
+            call("StaticImplicitSolver_add_step", solver, step._native(), parent)
+        if for_solve and self._initial_guess:
             call(
-                "StaticImplicitSolver_add_step",
+                "StaticImplicitSolver_set_initial_guess",
                 solver,
-                step._native(),
-                self._parents[name],
+                list(self._initial_guess),
+                list(self._initial_guess.values()),
+                len(self._initial_guess),
             )
         return solver
 
@@ -139,41 +163,3 @@ class StaticImplicitSolver:
                 call("StaticImplicitSolver_get_parent", solver, name),
             )
         return obj
-
-    def _collect(self, solver):
-        self._results = {
-            name: StaticResult(call("StaticImplicitSolver_get_result", solver, name))
-            for name in self._steps
-        }
-        return self.get_results()
-
-    def solve(
-        self,
-        assembly: Assembly,
-        gc0: torch.Tensor | dict[str, torch.Tensor] | None = None,
-    ) -> list[StaticResult]:
-        """Solve on the working assembly, preserving edited parameters.
-
-        gc0 accepts one float64 vector or a dictionary keyed only by root name.
-        Missing roots start at zero. Children inherit their parent solution.
-        """
-        controller = assembly._handle.owner
-        if controller is None:
-            raise ValueError("A design callback cannot run a solver")
-        with assembly._analysis():
-            self._results.clear()
-            call("FEAController_set_solver", controller, self.options._native())
-            solver = self._register(controller)
-            assembly._invalidate_runtimes()
-            if isinstance(gc0, dict):
-                call(
-                    "StaticImplicitSolver_solve_with_initial_gc",
-                    solver,
-                    assembly._handle,
-                    list(gc0),
-                    list(gc0.values()),
-                    len(gc0),
-                )
-            else:
-                call("StaticImplicitSolver_solve", solver, assembly._handle, gc0)
-            return self._collect(solver)

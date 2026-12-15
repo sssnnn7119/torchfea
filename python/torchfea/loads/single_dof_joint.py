@@ -4,12 +4,7 @@ from dataclasses import dataclass
 
 import torch
 
-from .penalty_joint import (
-    PenaltyJoint,
-    PenaltyJointDefinition,
-    PenaltyJointParameters,
-    PenaltyJointRuntime,
-)
+from .penalty_joint import PenaltyJoint, PenaltyJointDefinition, PenaltyJointParameters
 
 
 @dataclass
@@ -22,11 +17,7 @@ class SingleDoFJointDefinition(PenaltyJointDefinition):
     pass
 
 
-class SingleDoFJointRuntime(PenaltyJointRuntime):
-    pass
-
-
 class SingleDoFJoint(PenaltyJoint):
+    __slots__ = ()
     Definition = SingleDoFJointDefinition
     Parameters = SingleDoFJointParameters
-    Runtime = SingleDoFJointRuntime

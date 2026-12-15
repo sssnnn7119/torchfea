@@ -6,10 +6,10 @@ import torch
 from ...assembly import WorkCondition
 
 class StaticResult:
-    """Owned snapshot of the last accepted state. Skipped steps have no GC."""
+    """Converged equilibrium or status of a failed or skipped step."""
 
     name: str
-    factor: float
+    model_hash: str
     converged: bool
     backend: str
     execution_device: torch.device

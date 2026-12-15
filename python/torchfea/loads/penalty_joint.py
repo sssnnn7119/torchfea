@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 import torch
 
-from .base import BaseLoad, BaseLoadRuntime, LoadDefinition, LoadParameters
+from .base import BaseLoad, LoadDefinition, LoadParameters
 
 
 @dataclass
@@ -19,9 +19,5 @@ class PenaltyJointDefinition(LoadDefinition):
     rp_name2: str
 
 
-class PenaltyJointRuntime(BaseLoadRuntime):
-    pass
-
-
 class PenaltyJoint(BaseLoad):
-    pass
+    __slots__ = ()

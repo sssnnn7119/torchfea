@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 import torch
 
 from ._ffi import call, indices
-from .component import Component, ComponentDefinition, EmptyParameters, Runtime
+from .component import ComponentDefinition, EmptyParameters, _ParameterizedComponent
 
 
 @dataclass
@@ -35,7 +35,7 @@ class SurfaceDefinition(ComponentDefinition):
         element_indices: Sequence[int] | torch.Tensor,
         face: int,
     ) -> None:
-        rows = indices(element_indices)
+        rows = indices(element_indices, copy=True)
         if (
             not element_name
             or rows.ndim != 1
@@ -46,7 +46,7 @@ class SurfaceDefinition(ComponentDefinition):
             raise ValueError(
                 "Expected a named block, nonempty local rows and a zero-based face"
             )
-        self.groups.append((element_name, rows.clone(), face))
+        self.groups.append((element_name, rows, face))
 
     def _native(self):
         handle = call("create_SurfaceDefinition")
@@ -67,41 +67,31 @@ class SurfaceDefinition(ComponentDefinition):
         return surface
 
 
-class SurfaceRuntime(Runtime):
-    """Device tensors grouped by face interpolation type."""
-
-    def get_triangle_mesh(self) -> torch.Tensor:
-        """Part-local triangle indices [triangle, 3] including midside nodes."""
-        return call("SurfaceRuntime_get_triangle_mesh", self._handle)
-
-    def get_group_count(self) -> int:
-        return call("SurfaceRuntime_get_group_count", self._handle)
-
-    def get_connectivity(self, index: int = 0) -> torch.Tensor:
-        return call("SurfaceRuntime_get_connectivity", self._handle, index)
-
-    def get_normals(self, index: int = 0) -> torch.Tensor:
-        return call("SurfaceRuntime_get_normals", self._handle, index)
-
-    def get_points(self, index: int = 0) -> torch.Tensor:
-        return call("SurfaceRuntime_get_points", self._handle, index)
-
-    def get_weights(self, index: int = 0) -> torch.Tensor:
-        return call("SurfaceRuntime_get_weights", self._handle, index)
-
-    def get_jacobian(self, index: int = 0) -> torch.Tensor:
-        return call("SurfaceRuntime_get_jacobian", self._handle, index)
-
-    def get_det_jacobian(self, index: int = 0) -> torch.Tensor:
-        return call("SurfaceRuntime_get_det_jacobian", self._handle, index)
-
-
-class Surface(Component):
+class Surface(_ParameterizedComponent):
     Definition = SurfaceDefinition
     Parameters = SurfaceParameters
-    Runtime = SurfaceRuntime
-    _lookup = "get_surface"
 
     def get_triangle_mesh(self) -> torch.Tensor:
         """Part-local triangle indices [triangle, 3] including midside nodes."""
         return call("Surface_get_triangle_mesh", self._handle)
+
+    def get_group_count(self) -> int:
+        return call("Surface_get_group_count", self._handle)
+
+    def get_connectivity(self, index: int = 0) -> torch.Tensor:
+        return call("Surface_get_connectivity", self._handle, index)
+
+    def get_normals(self, index: int = 0) -> torch.Tensor:
+        return call("Surface_get_normals", self._handle, index)
+
+    def get_points(self, index: int = 0) -> torch.Tensor:
+        return call("Surface_get_points", self._handle, index)
+
+    def get_weights(self, index: int = 0) -> torch.Tensor:
+        return call("Surface_get_weights", self._handle, index)
+
+    def get_jacobian(self, index: int = 0) -> torch.Tensor:
+        return call("Surface_get_jacobian", self._handle, index)
+
+    def get_det_jacobian(self, index: int = 0) -> torch.Tensor:
+        return call("Surface_get_det_jacobian", self._handle, index)

@@ -29,8 +29,8 @@ int main(const int p_argc, char **p_argv)
         assembly.add_part(deck.to_part("final_model"), "final_model");
         assembly.add_instance(InstanceDefinition("final_model"), "final_model");
         assembly.add_boundary(BoundaryConditionDefinition("final_model", "surface_0_Bottom"), "base");
-        assembly.add_reference_point(ReferencePointDefinition(
-            ReferencePointParameters(torch::tensor({0., 0., 70.}, torch::kDouble))), "RP1");
+        assembly.add_reference_point(
+            ReferencePointDefinition(ReferencePointParameters(torch::tensor({0., 0., 70.}, torch::kDouble))), "RP1");
         assembly.add_constraint(CoupleDefinition("final_model", "surface_0_Head", "RP1"), "head");
         assembly.add_load(PressureDefinition("final_model", "surface_1_All"), "pressure");
 

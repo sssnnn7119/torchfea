@@ -19,10 +19,9 @@ namespace torchfea
         std::ofstream log_file;
         std::optional<LogLevel> console_level;
         LogLevel file_level = LogLevel::info;
-    }  // namespace
+    } // namespace
 
-    void enable_logging(const LogLevel p_level,
-                        const std::optional<std::filesystem::path> &p_log_file,
+    void enable_logging(const LogLevel p_level, const std::optional<std::filesystem::path> &p_log_file,
                         const LogLevel p_file_log_level)
     {
         const std::lock_guard lock(log_mutex);
@@ -66,8 +65,7 @@ namespace torchfea
         const auto index = static_cast<std::size_t>(p_level);
         const auto level = index < std::size(names) ? names[index] : "UNKNOWN";
         std::ostringstream line;
-        line << std::put_time(&date, "%Y-%m-%d %H:%M:%S") << " | " << level << " | "
-             << p_message << '\n';
+        line << std::put_time(&date, "%Y-%m-%d %H:%M:%S") << " | " << level << " | " << p_message << '\n';
         const auto record = line.str();
         if (to_console)
         {
@@ -78,4 +76,4 @@ namespace torchfea
             log_file << record << std::flush;
         }
     }
-}  // namespace torchfea
+} // namespace torchfea

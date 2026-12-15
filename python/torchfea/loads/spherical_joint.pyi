@@ -1,12 +1,7 @@
 from typing import ClassVar
 
-from ..component import Device, TensorLike
-from .penalty_joint import (
-    PenaltyJoint,
-    PenaltyJointDefinition,
-    PenaltyJointParameters,
-    PenaltyJointRuntime,
-)
+from ..component import TensorLike
+from .penalty_joint import PenaltyJoint, PenaltyJointDefinition, PenaltyJointParameters
 
 class SphericalJointParameters(PenaltyJointParameters):
     def __init__(self, k: TensorLike, connection_point: TensorLike) -> None: ...
@@ -14,19 +9,9 @@ class SphericalJointParameters(PenaltyJointParameters):
 class SphericalJointDefinition(PenaltyJointDefinition):
     def __init__(self, rp_name1: str, rp_name2: str) -> None: ...
 
-class SphericalJointRuntime(PenaltyJointRuntime): ...
-
 class SphericalJoint(PenaltyJoint[SphericalJointParameters]):
     Definition: ClassVar[type[SphericalJointDefinition]]
     Parameters: ClassVar[type[SphericalJointParameters]]
-    Runtime: ClassVar[type[SphericalJointRuntime]]
     @property
     def definition(self) -> SphericalJointDefinition: ...
     def get_definition(self) -> SphericalJointDefinition: ...
-    def get_parameters(self) -> SphericalJointParameters | None: ...
-    @property
-    def parameters(self) -> SphericalJointParameters | None: ...
-    @parameters.setter
-    def parameters(self, value: SphericalJointParameters) -> None: ...
-    def set_parameters(self, parameters: SphericalJointParameters) -> None: ...
-    def get_runtime(self, device: Device = "cpu") -> SphericalJointRuntime: ...

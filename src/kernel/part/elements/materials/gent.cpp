@@ -4,66 +4,60 @@
 
 namespace torchfea
 {
-    void GentDefinition::serialize(archive::Writer &p_out) const
+    namespace
+    {
+        const bool registered = MaterialDefinition::register_type<GentDefinition>(); ///< Registers the Gent definition.
+    } // namespace
+
+    void GentDefinition::write_fields(archive::Writer &p_out) const
     {
         p_out.tensor(this->m_parameters.m_mu);
         p_out.tensor(this->m_parameters.m_Jm);
         p_out.tensor(this->m_parameters.m_kappa);
     }
 
-    std::shared_ptr<const MaterialDefinition> GentDefinition::deserialize(archive::Reader &p_in)
+    std::shared_ptr<const MaterialDefinition> GentDefinition::read_fields(archive::Reader &p_in)
     {
-        return std::make_shared<GentDefinition>(
-            GentParameters{p_in.tensor(), p_in.tensor(), p_in.tensor()});
+        return std::make_shared<GentDefinition>(GentParameters{p_in.tensor(), p_in.tensor(), p_in.tensor()});
     }
 
-    std::shared_ptr<MaterialsBase> GentDefinition::create_component() const
+    std::shared_ptr<MaterialsBase> GentDefinition::_create_component() const
     {
-        auto definition = this->weak_from_this().lock();
-        if (!definition)
-        {
-            definition = std::make_shared<GentDefinition>(*this);
-        }
-        return std::shared_ptr<Gent>(new Gent(std::move(definition)));
+        return std::shared_ptr<Gent>(new Gent(this->shared_from_this()));
     }
 
-    GentRuntime::GentRuntime(const GentParameters &p_parameters, const torch::Device p_device)
-        : InvariantHyperelasticRuntime(p_parameters.m_kappa, p_device, Volume::quadratic, false)
+    void Gent::prepare()
     {
-        TORCH_CHECK(p_parameters.m_mu.is_floating_point() && p_parameters.m_Jm.is_floating_point(),
+        const auto &parameters = this->m_definition->m_parameters;
+        this->m_kappa = parameters.m_kappa;
+        TORCH_CHECK(this->m_kappa.is_floating_point(), "Bulk modulus must be floating point.");
+
+        TORCH_CHECK(parameters.m_mu.is_floating_point() && parameters.m_Jm.is_floating_point(),
                     "Gent parameters must be floating tensors.");
-        this->m_mu = p_parameters.m_mu.to(p_device).clone();
-        this->m_Jm = p_parameters.m_Jm.to(p_device).clone();
+        this->m_mu = parameters.m_mu;
+        this->m_Jm = parameters.m_Jm;
     }
 
-    InvariantHyperelasticRuntime::Derivatives GentRuntime::_derivatives(const torch::Tensor &p_I1,
-                                                                        const torch::Tensor &) const
+    InvariantHyperelastic::Derivatives Gent::_derivatives(const torch::Tensor &p_I1, const torch::Tensor &) const
     {
-        const auto mu = this->_field(this->m_mu, p_I1);
-        const auto Jm = this->_field(this->m_Jm, p_I1);
+        const auto mu = MaterialsBase::_field(this->m_mu, p_I1);
+        const auto Jm = MaterialsBase::_field(this->m_Jm, p_I1);
         const auto remaining = 1. - (p_I1 - 3.) / Jm;
         return {-.5 * mu * Jm * remaining.log(), .5 * mu / remaining, .5 * mu / (Jm * remaining.square()), {}};
     }
 
-    void Gent::set_parameters(const ComponentParameters &p_parameters)
+    std::shared_ptr<MaterialsBase> Gent::shallow_copy(torch::Device p_device) const
     {
-        const auto *parameters = dynamic_cast<const Parameters *>(&p_parameters);
-        TORCH_CHECK(parameters, "Expected GentParameters.");
-        this->m_parameters = parameters->clone();
-    }
+        auto copy = std::shared_ptr<Gent>(new Gent());
+        copy->m_device = p_device;
+        copy->m_definition = this->m_definition;
 
-    GentRuntime &Gent::get_runtime(const torch::Device p_device)
-    {
-        return *this->m_runtimes.at(resolve_device(p_device));
+        if (this->m_kappa.defined())
+        {
+            copy->m_kappa = this->m_kappa.to(p_device);
+            copy->m_mu = this->m_mu.to(p_device);
+            copy->m_Jm = this->m_Jm.to(p_device);
+        }
+        return copy;
     }
-
-    const GentRuntime &Gent::get_runtime(const torch::Device p_device) const
-    {
-        return *this->m_runtimes.at(resolve_device(p_device));
-    }
-
-    std::shared_ptr<const GentRuntime> Gent::get_shared_runtime(const torch::Device p_device) const
-    {
-        return this->m_runtimes.at(resolve_device(p_device));
-    }
-}  // namespace torchfea
+} // namespace torchfea

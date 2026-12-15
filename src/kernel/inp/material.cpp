@@ -30,10 +30,17 @@ namespace torchfea::inp
             const auto a4 = 19. * p_mu / (7000. * std::pow(p_N, 3));
             const auto a5 = 519. * p_mu / (673750. * std::pow(p_N, 4));
             return {a1 + 6 * a2 + 27 * a3 + 108 * a4 + 405 * a5,
-                    a2 + 9 * a3 + 54 * a4 + 270 * a5, a3 + 12 * a4 + 90 * a5,
-                    a4 + 15 * a5, a5, p_d1, 0., 0., 0., 0.};
+                    a2 + 9 * a3 + 54 * a4 + 270 * a5,
+                    a3 + 12 * a4 + 90 * a5,
+                    a4 + 15 * a5,
+                    a5,
+                    p_d1,
+                    0.,
+                    0.,
+                    0.,
+                    0.};
         }
-    }  // namespace
+    } // namespace
 
     std::pair<std::string, std::vector<torch::Tensor>> material_fields(const MaterialsBase &p_material)
     {
@@ -78,8 +85,8 @@ namespace torchfea::inp
             const auto p = law->get_parameters();
             const auto mu = p.m_mu.flatten();
             const auto alpha = p.m_alpha.flatten();
-            TORCH_CHECK(p.m_mu.dim() <= 1 && p.m_alpha.dim() <= 1 && mu.numel() == alpha.numel() &&
-                            mu.numel() >= 1 && mu.numel() <= 6 && (alpha != 0).all().item<bool>(),
+            TORCH_CHECK(p.m_mu.dim() <= 1 && p.m_alpha.dim() <= 1 && mu.numel() == alpha.numel() && mu.numel() >= 1 &&
+                            mu.numel() <= 6 && (alpha != 0).all().item<bool>(),
                         "INP requires one to six matching Ogden terms with nonzero exponents.");
             std::vector<torch::Tensor> fields;
             for (int64_t i = 0; i < mu.numel(); ++i)
@@ -155,10 +162,7 @@ namespace torchfea::inp
 
     std::shared_ptr<const MaterialDefinition> import_material(const Material &p_material)
     {
-        const auto scalar = [](const double p_value)
-        {
-            return torch::tensor(p_value, torch::kDouble);
-        };
+        const auto scalar = [](const double p_value) { return torch::tensor(p_value, torch::kDouble); };
         const auto elastic = p_material.m_content.select<Elastic>();
         if (!elastic.empty())
         {
@@ -177,10 +181,7 @@ namespace torchfea::inp
         const auto check = [&](const size_t p_length, const size_t p_optional = 0)
         {
             if (c.size() < p_length - p_optional || c.size() > p_length ||
-                !std::all_of(c.begin(), c.end(), [](const double p_x)
-                {
-                    return std::isfinite(p_x);
-                }))
+                !std::all_of(c.begin(), c.end(), [](const double p_x) { return std::isfinite(p_x); }))
             {
                 throw std::invalid_argument("Invalid or temperature-dependent " + model + " constants.");
             }
@@ -214,8 +215,7 @@ namespace torchfea::inp
         if (model == "YEOH" || (model == "REDUCED POLYNOMIAL" && record.m_order == 3))
         {
             check(6, 2);
-            return std::make_shared<YeohDefinition>(
-                YeohParameters(scalar(c[0]), scalar(c[1]), scalar(c[2]), bulk(3)));
+            return std::make_shared<YeohDefinition>(YeohParameters(scalar(c[0]), scalar(c[1]), scalar(c[2]), bulk(3)));
         }
         if (model == "OGDEN" && record.m_order >= 1 && record.m_order <= 6)
         {
@@ -231,9 +231,8 @@ namespace torchfea::inp
                 mu.push_back(c[2 * i]);
                 alpha.push_back(c[2 * i + 1]);
             }
-            return std::make_shared<OgdenDefinition>(
-                OgdenParameters(torch::tensor(mu, torch::kDouble), torch::tensor(alpha, torch::kDouble),
-                                bulk(2 * count)));
+            return std::make_shared<OgdenDefinition>(OgdenParameters(
+                torch::tensor(mu, torch::kDouble), torch::tensor(alpha, torch::kDouble), bulk(2 * count)));
         }
         if (model == "ARRUDA-BOYCE")
         {
@@ -258,11 +257,10 @@ namespace torchfea::inp
                 const auto N = mu / (20. * a2);
                 const auto expected = arruda_coefficients(mu, N, c[5]);
                 if (std::equal(c.begin(), c.end(), expected.begin(), [](const double p_a, const double p_b)
-                    {
-                        return std::abs(p_a - p_b) <= 1.e-9 * std::abs(p_b);
-                    }))
+                               { return std::abs(p_a - p_b) <= 1.e-9 * std::abs(p_b); }))
                 {
-                    return std::make_shared<ArrudaBoyceDefinition>(ArrudaBoyceParameters(scalar(mu), scalar(N), bulk(5)));
+                    return std::make_shared<ArrudaBoyceDefinition>(
+                        ArrudaBoyceParameters(scalar(mu), scalar(N), bulk(5)));
                 }
             }
         }
@@ -278,4 +276,4 @@ namespace torchfea::inp
         }
         throw std::invalid_argument("Unsupported hyperelastic law " + model + " in " + p_material.m_name);
     }
-}  // namespace torchfea::inp
+} // namespace torchfea::inp

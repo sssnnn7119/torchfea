@@ -6,10 +6,18 @@
 #include <exception>
 #include <memory>
 #include <mutex>
+#include <stdexcept>
 #include <string>
 
 namespace torchfea
 {
+    /// A numerical failure that permits retrying the current load increment at a smaller step.
+    class NumericalError : public std::runtime_error
+    {
+    public:
+        using std::runtime_error::runtime_error;
+    };
+
     /// Solves one fixed sparse square matrix for one or more right-hand sides.
     class SparseSolver
     {
@@ -51,9 +59,7 @@ namespace torchfea
         /// @param[in] p_size Number of rows and columns in the square system.
         /// @param[in] p_backend Backend selector: auto, pardiso, scipy or cg.
         /// @return Solver retaining the assembled sparse matrix.
-        static SparseSolver from_coo(const torch::Tensor &p_indices,
-                                     const torch::Tensor &p_values,
-                                     int64_t p_size,
+        static SparseSolver from_coo(const torch::Tensor &p_indices, const torch::Tensor &p_values, int64_t p_size,
                                      const std::string &p_backend = "auto");
 
         /// Reports the loaded MKL path or the paths and loader errors from discovery.
@@ -71,16 +77,13 @@ namespace torchfea
         /// @param[in] p_tol Tolerance for the iterative convergence test.
         /// @param[in] p_max_iter Upper bound on conjugate-gradient iterations.
         /// @return Solution vector or matrix with right-hand sides in columns.
-        [[nodiscard]] torch::Tensor solve(const torch::Tensor &p_rhs,
-                                          const torch::Tensor &p_x0 = {},
-                                          double p_tol = 1e-3,
-                                          int64_t p_max_iter = 1500);
+        [[nodiscard]] torch::Tensor solve(const torch::Tensor &p_rhs, const torch::Tensor &p_x0 = {},
+                                          double p_tol = 1e-3, int64_t p_max_iter = 1500);
 
     private:
         class DirectFactors;
         class Pardiso;
-        template <class Scalar>
-        class SparseLU;
+        template <class Scalar> class SparseLU;
 
         /// Active backend, including any automatic fallback.
         std::atomic<Backend> m_backend;
@@ -115,9 +118,7 @@ namespace torchfea
         /// @param[in] p_tol Tolerance for the iterative convergence test.
         /// @param[in] p_max_iter Upper bound on conjugate-gradient iterations.
         /// @return Approximate solution on the right-hand side device.
-        torch::Tensor _solve_cg(const torch::Tensor &p_rhs,
-                                const torch::Tensor &p_x0,
-                                double p_tol,
+        torch::Tensor _solve_cg(const torch::Tensor &p_rhs, const torch::Tensor &p_x0, double p_tol,
                                 int64_t p_max_iter) const;
 
         /// Runs CG with the Python squared-relative-residual stopping rule.
@@ -128,10 +129,7 @@ namespace torchfea
         /// @param[in] p_tol Tolerance for the iterative convergence test.
         /// @param[in] p_max_iter Upper bound on conjugate-gradient iterations.
         /// @return Approximate solution of the single right-hand side.
-        static torch::Tensor _cg_vector(const torch::Tensor &p_matrix,
-                                        const torch::Tensor &p_b,
-                                        torch::Tensor p_x,
-                                        double p_tol,
-                                        int64_t p_max_iter);
+        static torch::Tensor _cg_vector(const torch::Tensor &p_matrix, const torch::Tensor &p_b, torch::Tensor p_x,
+                                        double p_tol, int64_t p_max_iter);
     };
-}  // namespace torchfea
+} // namespace torchfea

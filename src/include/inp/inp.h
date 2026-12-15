@@ -54,11 +54,11 @@ namespace torchfea::inp
         void to_inp(const std::filesystem::path &p_path) const;
 
     private:
-        RecordList m_content;  ///< Ordered source-preserving records owned by this document.
+        RecordList m_content; ///< Ordered source-preserving records owned by this document.
 
         /// Takes ownership of parsed or exported document records.
         ///
         /// @param[in] p_content Ordered keyword records transferred into this document.
         explicit FeaInp(RecordList p_content);
     };
-}  // namespace torchfea::inp
+} // namespace torchfea::inp

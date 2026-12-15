@@ -32,8 +32,8 @@ namespace torchfea::inp
 
         /// Copies the source node labels in block order.
         ///
-        /// @return Original Abaqus node labels as an independent CPU int64 vector.
-        torch::Tensor get_node_labels() const;
+        /// @return Original Abaqus node labels in record order.
+        std::vector<int64_t> get_node_labels() const;
 
         /// Copies the source reference coordinates in node block order.
         ///
@@ -44,12 +44,12 @@ namespace torchfea::inp
         ///
         /// @param[in] p_name Node set name.
         /// @return Unique sorted Abaqus labels.
-        torch::Tensor get_node_set_labels(const std::string &p_name) const;
+        std::vector<int64_t> get_node_set_labels(const std::string &p_name) const;
 
         /// Resolves element labels across repeated or nested element sets.
         ///
         /// @param[in] p_name Element set name.
         /// @return Unique sorted Abaqus labels.
-        torch::Tensor get_element_set_labels(const std::string &p_name) const;
+        std::vector<int64_t> get_element_set_labels(const std::string &p_name) const;
     };
-}  // namespace torchfea::inp
+} // namespace torchfea::inp

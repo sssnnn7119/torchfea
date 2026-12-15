@@ -1,12 +1,7 @@
 from typing import ClassVar
 
-from ..component import Device, TensorLike
-from .contact_base import (
-    ContactBase,
-    ContactBaseDefinition,
-    ContactBaseParameters,
-    ContactBaseRuntime,
-)
+from ..component import TensorLike
+from .contact_base import ContactBase, ContactBaseDefinition, ContactBaseParameters
 
 class ContactSelfParameters(ContactBaseParameters):
     def __init__(
@@ -38,19 +33,9 @@ class ContactSelfDefinition(ContactBaseDefinition):
         pair_batch_size: int = 256,
     ) -> None: ...
 
-class ContactSelfRuntime(ContactBaseRuntime): ...
-
 class ContactSelf(ContactBase[ContactSelfParameters]):
     Definition: ClassVar[type[ContactSelfDefinition]]
     Parameters: ClassVar[type[ContactSelfParameters]]
-    Runtime: ClassVar[type[ContactSelfRuntime]]
     @property
     def definition(self) -> ContactSelfDefinition: ...
     def get_definition(self) -> ContactSelfDefinition: ...
-    def get_parameters(self) -> ContactSelfParameters | None: ...
-    @property
-    def parameters(self) -> ContactSelfParameters | None: ...
-    @parameters.setter
-    def parameters(self, value: ContactSelfParameters) -> None: ...
-    def set_parameters(self, parameters: ContactSelfParameters) -> None: ...
-    def get_runtime(self, device: Device = "cpu") -> ContactSelfRuntime: ...

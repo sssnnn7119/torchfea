@@ -2,10 +2,15 @@
 
 #include "component.h"
 
+#include <functional>
+#include <map>
+#include <memory>
+#include <string>
+#include <string_view>
+
 namespace torchfea
 {
     class Element3D;
-    class Element3DRuntime;
     class ElementEnergy;
 
     /// Continuous inputs of a material-independent element energy.
@@ -15,19 +20,54 @@ namespace torchfea
     };
 
     /// Polymorphic configuration retained by a solid block, including after order promotion.
-    struct ElementEnergyDefinition : ComponentDefinition
+    struct ElementEnergyDefinition : TaggedDefinition
     {
         using Model = ElementEnergy; ///< Model family selected by this definition.
 
         /// @return Independent working model for one block.
-        virtual std::shared_ptr<ElementEnergy> create_component() const = 0;
+        std::shared_ptr<ElementEnergy> create_component() const { return this->clone()->_create_component(); }
+
+        /// @return Independent snapshot of the concrete definition and all child inputs.
+        virtual std::shared_ptr<const ElementEnergyDefinition> clone() const = 0;
+
+        /// Registers one concrete energy definition before model archives are read.
+        /// @tparam D Concrete definition providing a stable type name and field reader.
+        /// @return True for a new type name. Existing readers remain unchanged.
+        template <class D> static bool register_type()
+        {
+            return !D::m_type.empty() && _registry().emplace(D::m_type, D::read_fields).second;
+        }
+
+        /// Reads the type name and the corresponding definition fields.
+        /// @param[in,out] p_in Archive member positioned at the type name.
+        /// @return Concrete definition, or an empty pointer for an unknown type.
+        static std::shared_ptr<const ElementEnergyDefinition> deserialize(archive::Reader &p_in);
+
+    private:
+        /// @return Component sharing this already frozen definition.
+        virtual std::shared_ptr<ElementEnergy> _create_component() const = 0;
+
+        friend class Element3D;
+
+        using Registry = std::map<std::string, std::function<std::shared_ptr<const ElementEnergyDefinition>(
+                                                   archive::Reader &)>>; ///< Registered energy readers.
+
+        /// @return Readers owned by the energy family.
+        static Registry &_registry();
     };
 
-    /// Device-local energy evaluated before the solid merges contributions at shared nodes.
-    class ElementEnergyRuntime : public Runtime
+    /// Optional child of a solid block. The parent prepares its integration data first.
+    class ElementEnergy : public Component, public std::enable_shared_from_this<ElementEnergy>
     {
     public:
-        using Model = ElementEnergy; ///< Model preparing this snapshot.
+        using Model = ElementEnergy;                ///< Model interface.
+        using Definition = ElementEnergyDefinition; ///< Persistent configuration.
+        using Parameters = ElementEnergyParameters; ///< Component inputs.
+
+        /// Creates a device-local component without copying immutable inputs.
+        /// @param[in] p_device Target device.
+        /// @return Concrete component for the selected device.
+        virtual std::shared_ptr<ElementEnergy> shallow_copy(torch::Device p_device) const = 0;
 
         /// @param[in] p_u Block-local displacements [element,node,3].
         /// @return Total integrated energy of this term over the block.
@@ -39,37 +79,14 @@ namespace torchfea
         virtual std::pair<torch::Tensor, torch::Tensor> get_force_and_tangent(const torch::Tensor &p_u,
                                                                               bool p_tangent = true) const = 0;
 
-        /// @return Owning solid geometry, valid while its device tree is alive.
-        std::weak_ptr<const Element3DRuntime> get_parent() const { return this->m_parent; }
-
-    private:
-        std::weak_ptr<const Element3DRuntime> m_parent; ///< Owning integration geometry.
-
         /// Prepares coefficients after the reference geometry is available.
-        void initialize() override = 0;
-
-        friend class Element3D;
-        friend class Element3DRuntime;
-    };
-
-    /// Optional child of a solid block. Only the parent starts runtime construction.
-    class ElementEnergy : public Component
-    {
-    public:
-        using Model = ElementEnergy;                ///< Model interface.
-        using Definition = ElementEnergyDefinition; ///< Persistent configuration.
-        using Parameters = ElementEnergyParameters; ///< Working inputs.
-        using Runtime = ElementEnergyRuntime;       ///< Prepared solid response.
+        void prepare() override = 0;
 
         /// @return Solid owning this response.
         std::weak_ptr<const Element3D> get_parent() const { return this->m_parent; }
 
     private:
         std::weak_ptr<const Element3D> m_parent; ///< Non-owning model link.
-
-        /// @param[in] p_device Device selected by the parent solid.
-        /// @return Uninitialized snapshot for this block.
-        virtual std::shared_ptr<ElementEnergyRuntime> create_runtime(torch::Device p_device) = 0;
 
         friend class Element3D;
     };

@@ -8,6 +8,7 @@ from pathlib import Path
 
 
 def main():
+    """Solve the topology model with its stored load steps."""
     cli, model = sys.argv[1:]
     with tempfile.TemporaryDirectory() as directory:
         output = Path(directory) / "results"
