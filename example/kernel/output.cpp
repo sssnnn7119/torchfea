@@ -32,8 +32,21 @@ namespace example
     {
         std::ofstream file(p_path);
         file.exceptions(std::ios::badbit | std::ios::failbit);
-        file << "part,node_index,x,y,z,dRy_dx,dRy_dy,dRy_dz\n" << std::setprecision(17);
+        file << "part,node_index,x,y,z,dJ_dx,dJ_dy,dJ_dz\n" << std::setprecision(17);
         write_rows(file, p_part, p_nodes, p_gradient);
+        file.close();
+    }
+
+    void write_material_sensitivity(const std::filesystem::path &p_path, const std::string &p_part,
+                                    const std::string &p_element, const std::string &p_material,
+                                    const torch::Tensor &p_moduli, const torch::Tensor &p_gradient)
+    {
+        std::ofstream file(p_path);
+        file.exceptions(std::ios::badbit | std::ios::failbit);
+        file << "part,element,material,mu,kappa,dJ_dmu,dJ_dkappa\n" << std::setprecision(17);
+        file << p_part << ',' << p_element << ',' << p_material << ',' << p_moduli[0].item<double>() << ','
+             << p_moduli[1].item<double>() << ',' << p_gradient[0].item<double>() << ',' << p_gradient[1].item<double>()
+             << '\n';
         file.close();
     }
 

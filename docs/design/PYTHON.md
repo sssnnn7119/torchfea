@@ -84,11 +84,19 @@ assembly.add_part(part, "final_model")
 assembly.add_instance(fe.InstanceDefinition("final_model"), "final_model-1")
 ```
 
-`to_part(name)` 按 INP 中的零件名称精确匹配，返回可编辑的 `PartDefinition`，保留网格、材料、零件集合和曲面。名称不存在时抛出 `KeyError`。示例使用这个方式导入零件，随后在 Python 中创建参考点、耦合、边界和压力。
+`to_part(name)` 按 INP 中的零件名称精确匹配，返回可编辑的 `PartDefinition`，保留网格、材料、零件集合和曲面。名称不存在时抛出 `KeyError`。[软体执行器算例](../../example/python/pressure_test.py)通过该接口导入零件，随后在 Python 中创建参考点、耦合、边界和压力。
+
+### 两步加压与设计灵敏度
+
+`pressure_test.py` 默认使用一个 CUDA 工作线程。第三个命令行参数指定设备，传入 `cpu` 时使用 CPU。`route_count` 指定独立加载路径的数量。各路径先加载至 0.04 kPa，再从该平衡状态加载至 0.06 kPa。
+
+第一条路径的两个工况共同定义目标 `J = Ry(0.06 kPa) − Ry(0.04 kPa)`，其中 `Ry` 表示参考点 `RP1` 绕 Y 轴的平衡转角。设计向量由 `nodes.reshape(-1)`、`mu` 和 `kappa` 依次拼接。后两项来自 `C3D4` 单元块的 `NeoHookean` 材料 `material_0`，分别为初始剪切模量和体积模量。
+
+一次 `get_sensitivity()` 调用返回 `J` 对整个设计向量的梯度。`pressure_preload.tres` 和 `pressure.tres` 分别保存预压和末步平衡解。节点坐标梯度写入 `pressure_sensitivity.csv`，材料参数导数写入 `pressure_material_sensitivity.csv`。各列定义见[两工况灵敏度分析](../guide/sensitivity.md#两工况转角增量对节点坐标和材料参数的导数)。
 
 ## 从 INP 导入整个模型并求解
 
-[完整压力示例](../../example/python/pressure_test.py) 使用一个工作线程，依次加载至 0.04 kPa 和 0.06 kPa，导出最终位移和转角灵敏度。第三个命令行参数指定设备，默认值为 `cuda`，使用 CPU 时传 `cpu`。`route_count` 控制独立加载路径的数量。下面的示例配置一个 CPU 工况。
+以下示例通过 `fe.from_inp()` 导入整个模型，配置单个 CPU 工况，求解 0.06 kPa 下的平衡状态。
 
 ```python
 import torchfea as fe

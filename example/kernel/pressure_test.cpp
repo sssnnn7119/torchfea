@@ -1,10 +1,12 @@
 #include "assembly/constraints/couple.h"
 #include "assembly/loads/pressure.h"
 #include "controller.h"
-#include "sensitivity/sensitivity_analyzer.h"
 #include "inp/inp.h"
 #include "logging.h"
 #include "output.h"
+#include "part/elements/dimension3/c3d4.h"
+#include "part/elements/materials/neo_hookean.h"
+#include "sensitivity/sensitivity_analyzer.h"
 #include "solver/sparse_solver.h"
 
 #include <cstdlib>
@@ -12,11 +14,12 @@
 #include <filesystem>
 #include <iomanip>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <string>
 #include <utility>
 
-/// Solves the original single-part C3D4 pressure model and its full coordinate sensitivity.
+/// Differentiates the change in RP1 rotation between two pressures with respect to geometry and material.
 ///
 /// @param[in] p_argc Number of command-line arguments including the executable name.
 /// @param[in] p_argv Optional input INP, output directory and device for workers 3 and 4, in that order.
@@ -57,59 +60,82 @@ int main(const int p_argc, char **p_argv)
                             root);
         }
         controller.save_model(output / "pressure.tfea");
-        std::cout << "Nodes: "
-                  << controller.get_definition().get_parts().at("final_model")->m_parameters.m_nodes.size(0)
-                  << "; workers: cpu, cpu, " << device << ", " << device << std::endl;
+        const auto &definition = controller.get_definition();
+        const auto &part = *definition.get_parts().at("final_model");
+        const auto &nodes = part.m_parameters.m_nodes;
+        std::cout << "Nodes: " << nodes.size(0) << "; workers: cpu, cpu, " << device << ", " << device << std::endl;
         std::cout << SparseSolver::pardiso_diagnostic() << std::endl;
         std::cout << "Solving pressure equilibrium..." << std::endl;
         controller.solve();
-        // Export the final equilibrium of the first route.
+
+        // Both equilibria of the first route contribute to the rotation increment.
+        const std::string preload_step = "route_1_0.04kPa";
         const std::string output_step = "route_1_0.06kPa";
+        const auto &preload = solver.get_result(preload_step);
         const auto &result = solver.get_result(output_step);
-        if (!result.m_converged)
+        if (!preload.m_converged || !result.m_converged)
         {
-            std::cerr << output_step << " did not converge" << std::endl;
+            std::cerr << (preload.m_converged ? output_step : preload_step) << " did not converge" << std::endl;
             return EXIT_FAILURE;
         }
+        preload.save(output / "pressure_preload.tres");
         result.save(output / "pressure.tres");
-        std::cout << "Converged: yes" << std::endl;
-
-        /// Reads the physical y rotation independently of reduced-coordinate ordering.
-        ///
-        /// @param[in] p_assembly Prepared assembly defining the reference-point full-coordinate range.
-        /// @param[in] p_rgc Full displacements in assembly order.
-        /// @return Scalar head reference-point rotation about y, in radians.
-        const auto reference_rotation = [](const Assembly &p_assembly, const torch::Tensor &p_rgc)
-        {
-            const auto begin = p_assembly.get_rgc_slice("RP1").first;
-            return p_rgc.select(0, begin + 4);
-        };
-        std::cout << "Computing rotation sensitivity to all node coordinates..." << std::endl;
-        const auto &definition = controller.get_definition();
-        const auto &design = definition.get_parts().at("final_model")->m_parameters.m_nodes;
-        /// @param[in,out] p_definition Independent inputs for the design graph.
-        /// @param[in] p_nodes Coordinates of the source mesh before interpolation.
-        const auto set_nodes = [](AssemblyDefinition &p_definition, const torch::Tensor &p_nodes)
-        { p_definition.set_part_parameters("final_model", PartParameters(p_nodes)); };
-        const StaticSensitivityAnalyzer analyzer(definition, {result});
-        const auto gradient =
-            analyzer.get_sensitivity({output_step}, design, set_nodes,
-                                     [&](const auto &p_states)
-                                     {
-                                         const auto &state = p_states.at(output_step);
-                                         const auto &assembly = state.apply();
-                                         return reference_rotation(assembly, assembly.gc_to_rgc(state.m_gc));
-                                     });
-        example::write_sensitivity(output / "pressure_sensitivity.csv", "final_model", design, gradient);
-
         const auto &model = controller.get_assembly();
-        const auto rgc = model.gc_to_rgc(result.m_gc);
         std::cout << "Independent coordinates: " << result.m_gc.numel() << std::endl;
+        example::write_displacements(output / "pressure_displacements.csv", model, model.gc_to_rgc(result.m_gc),
+                                     {"final_model-1"});
 
-        std::cout << "Head reference-point rotation about y: " << std::setprecision(12)
-                  << reference_rotation(model, rgc).item<double>() << " rad" << std::endl;
-        example::write_displacements(output / "pressure_displacements.csv", model, rgc, {"final_model-1"});
-        std::cout << "Saved displacements and sensitivities [" << gradient.size(0) << ",3] to " << output << std::endl;
+        const auto &block = *part.get_elements().at("C3D4");
+        const auto &material = dynamic_cast<const NeoHookeanDefinition &>(*block.get_materials().at("material_0"));
+        const auto &parameters = material.m_parameters;
+        const auto moduli = torch::stack({parameters.m_mu, parameters.m_kappa});
+        const auto design = torch::cat({nodes.flatten(), moduli});
+
+        /// Connects the original C3D4 mesh and its uniform material to the same design graph.
+        ///
+        /// @param[in,out] p_definition Temporary definition shared by both analysis steps.
+        /// @param[in] p_design Flattened node coordinates followed by the shear and bulk moduli.
+        const auto apply_design = [](AssemblyDefinition &p_definition, const torch::Tensor &p_design)
+        {
+            auto mesh = std::make_shared<PartDefinition>(*p_definition.get_parts().at("final_model"));
+            const auto &connectivity = mesh->get_elements().at("C3D4")->m_elems;
+            mesh->m_parameters = PartParameters(p_design.slice(0, 0, -2).reshape({-1, 3}));
+            const auto law = std::make_shared<NeoHookeanDefinition>(NeoHookeanParameters(p_design[-2], p_design[-1]));
+            mesh->set_element(std::make_shared<C3D4Definition>(connectivity, law), "C3D4");
+            p_definition.set_part(std::move(mesh), "final_model");
+        };
+
+        /// @param[in] p_state Converged pressure step on the shared analysis assembly.
+        /// @return RP1 rotation about the y axis in radians.
+        const auto rotation = [](const StaticSensitivityState &p_state)
+        {
+            const auto &assembly = p_state.apply();
+            const auto begin = assembly.get_rgc_slice("RP1").first;
+            return assembly.gc_to_rgc(p_state.m_gc).select(0, begin + 4);
+        };
+        /// @param[in] p_states Equilibria along the first pressure route.
+        /// @return Differentiable rotation increment from 0.04 to 0.06 kPa.
+        const auto objective = [&](const std::map<std::string, StaticSensitivityState> &p_states)
+        {
+            const auto initial = rotation(p_states.at(preload_step));
+            const auto final = rotation(p_states.at(output_step));
+            const auto increment = final - initial;
+            std::cout << std::setprecision(12) << "RP1 Ry at 0.04 kPa: " << initial.item<double>() << " rad\n"
+                      << "RP1 Ry at 0.06 kPa: " << final.item<double>() << " rad\n"
+                      << "J = Ry(0.06) - Ry(0.04): " << increment.item<double>() << " rad" << std::endl;
+            return increment;
+        };
+
+        const StaticSensitivityAnalyzer analyzer(definition, {preload, result});
+        const auto gradient = analyzer.get_sensitivity({preload_step, output_step}, design, apply_design, objective);
+        const auto node_gradient = gradient.slice(0, 0, -2).reshape_as(nodes);
+        const auto material_gradient = gradient.slice(0, -2);
+        example::write_sensitivity(output / "pressure_sensitivity.csv", "final_model", nodes, node_gradient);
+        example::write_material_sensitivity(output / "pressure_material_sensitivity.csv", "final_model", "C3D4",
+                                            "material_0", moduli, material_gradient);
+        std::cout << "dJ/dmu = " << material_gradient[0].item<double>()
+                  << ", dJ/dkappa = " << material_gradient[1].item<double>() << '\n';
+        std::cout << "Saved displacements and sensitivities to " << output << std::endl;
         return EXIT_SUCCESS;
     }
     catch (const std::exception &error)

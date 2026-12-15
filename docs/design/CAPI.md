@@ -27,13 +27,15 @@ ctest --test-dir build/native -C Release -R '^capi' --output-on-failure
 cmake --install build/native --config Release --prefix /path/to/sdk
 ```
 
-在仓库根目录运行示例。默认输入为 `example/models/pressure_c3d4.inp`，输出目录为 `build/example/output/pressure_test`。四个工作线程默认使用两个 CPU 和两个 CUDA 工作槽。四条路线分别从零载荷加载到 0.04 kPa，再继续到 0.06 kPa。第三个参数指定后两个工作线程的设备，以下命令让四个线程全部使用 CPU。
+在仓库根目录运行示例。默认输入为 `example/models/pressure_c3d4.inp`，输出目录为 `build/example/output/pressure_test`。默认配置两个 CPU 工作线程和两个 CUDA 工作线程。四条独立路径分别从零载荷加载至 0.04 kPa，再继续加载至 0.06 kPa。第三个参数指定后两个工作线程的设备，以下命令让四个线程全部使用 CPU。
 
 ```sh
 build/native/pressure_test_c example/models/pressure_c3d4.inp build/c3d4-c cpu
 ```
 
-示例的求解容差为 1e-8，输出模型、单步结果、日志、节点位移和参考点绕 Y 轴转角对原始节点坐标的梯度。C 和 C++ 示例使用相同的文件名，做对照时请分别指定输出目录。
+静力求解容差为 `1e-8`。第一条路径的预压和末步平衡解分别保存为 `pressure_preload.tres` 和 `pressure.tres`，末步节点位移保存为 `pressure_displacements.csv`。C 与 C++ 示例采用相同的输出文件名，数值对照时应分别指定输出目录。
+
+两个工况共同定义参考点 `RP1` 绕 Y 轴的平衡转角增量 `J = Ry(0.06 kPa) − Ry(0.04 kPa)`。设计向量按初始节点坐标、初始剪切模量 `mu`、体积模量 `kappa` 的顺序排列。材料参数来自 `C3D4` 单元块的 `NeoHookean` 材料 `material_0`。一次灵敏度调用计算 `J` 对全部设计变量的梯度，节点坐标梯度和材料参数导数分别写入 `pressure_sensitivity.csv` 和 `pressure_material_sensitivity.csv`。各列定义见[两工况灵敏度分析](../guide/sensitivity.md#两工况转角增量对节点坐标和材料参数的导数)。
 
 外部项目的 `CMakeLists.txt` 仅需声明 C 编译器及已安装的库。
 

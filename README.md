@@ -4,7 +4,7 @@
 
 **A differentiable finite element solver for 3D static analysis, built on LibTorch** · C++20 · C99 · Python · CPU / CUDA
 
-TorchFEA computes displacements, reaction forces, and stresses, along with their derivatives with respect to design variables. In the [soft actuator example](example/python/pressure_test.py), the solver predicts how far the tip rotates when the actuator inflates. An adjoint solve then gives the derivative of that rotation with respect to every node’s initial coordinates. An optimizer can use this gradient to change the actuator’s shape.
+TorchFEA computes displacements, reaction forces, and stresses, along with their derivatives with respect to design variables. The [soft actuator example](example/python/pressure_test.py) uses the change in equilibrium tip rotation between two pressure levels as its objective. Adjoint analysis gives the gradient with respect to the initial nodal coordinates and material parameters.
 
 [Quick start](#quick-start) · [Shape gradients](#compute-a-shape-gradient) · [Build from source](#build-from-source) · [Examples](#examples) · [User manual (Chinese)](docs/README.md) · [Class reference](docs/reference/README.md)
 
@@ -213,7 +213,7 @@ All examples except the cantilever beam have [Python](example/python), [C++](exa
 | [element_test](example/python/element_test.py)           | Responses of six solid element types under the same body force                                                               | CPU             |
 | [contact_test](example/python/contact_test.py)           | Contact between an inflatable actuator and a rotated solid                                                                   | CPU             |
 | [self_contact_test](example/python/self_contact_test.py) | Self-contact across four groups of surfaces on an inflatable actuator                                                        | CPU             |
-| [pressure_test](example/python/pressure_test.py)         | Two pressure steps and the shape gradient of the tip rotation                                                                | One CUDA worker |
+| [pressure_test](example/python/pressure_test.py)         | Sensitivities of the rotation increment to nodal coordinates and material parameters over two pressure steps                 | One CUDA worker |
 
 Run the native examples from the repository root, passing the input file, output directory, and device. Multi-configuration generators such as Visual Studio typically put the executables in `build/native/Release/`.
 
@@ -235,7 +235,9 @@ Gmsh meshes a 100 × 10 × 10 mm steel beam. TorchFEA converts the linear C3D4 e
 
 ### Run multiple load steps with CPU and CUDA workers
 
-The pressure example uses 94,240 tetrahedral elements. Each path starts at 0.04 kPa and continues from that equilibrium state to 0.06 kPa. To run both steps on the CPU, pass `cpu` as the third argument.
+The pressure example uses 20,723 nodes and 94,240 C3D4 elements. Each loading path reaches equilibrium at 0.04 kPa and then at 0.06 kPa. The objective is the change in equilibrium rotation of reference point `RP1` about the Y axis on the first path, `J = Ry(0.06 kPa) − Ry(0.04 kPa)`. One call to `get_sensitivity()` computes the derivatives of `J` with respect to all initial nodal coordinates and two `NeoHookean` parameters, the initial shear modulus `mu` and bulk modulus `kappa`.
+
+Pass `cpu` as the third argument to run both steps on the CPU.
 
 ```sh
 python example/python/pressure_test.py example/models/pressure_c3d4.inp build/pressure-cpu cpu
@@ -249,13 +251,15 @@ The Python example defaults to one CUDA worker. The C and C++ examples run four 
 
 Examples write to `build/example/output/<example_name>/` by default. You can specify a different directory on the command line.
 
-| File                       | Contents and usage                                                                                                                     |
-| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `.tfea`                    | Assembly definition and solver settings, including the full step tree and load targets. Read with `fe.load_model(path, devices="cpu")` |
-| `.tres`                    | Loads, generalized coordinates, and solver details for one converged step. Read with `fe.solver.StaticResult.load(path)`               |
-| `*_displacements.csv`      | Reference coordinates and all three displacement components at each node, used by [view_result.py](example/python/view_result.py)      |
-| `pressure_sensitivity.csv` | Gradient of the reference point’s Y-axis rotation with respect to nodal coordinates at the end of the first loading path               |
-| `.log`                     | Iteration residuals, load increments, and timings. Multi-worker runs also record the step, worker, and device                          |
+| File                                        | Contents and usage                                                                                                                       |
+| ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `.tfea`                                     | Assembly definition and solver settings, including the full step tree and load targets. Read with `fe.load_model(path, devices="cpu")`   |
+| `.tres`                                     | Loads, generalized coordinates, and solver details for one converged step. Read with `fe.solver.StaticResult.load(path)`                 |
+| `*_displacements.csv`                       | Reference coordinates and all three displacement components at each node, used by [view_result.py](example/python/view_result.py)        |
+| `pressure_preload.tres` and `pressure.tres` | Equilibria at 0.04 kPa and 0.06 kPa on the first path, respectively. `pressure_displacements.csv` contains the final nodal displacements |
+| `pressure_sensitivity.csv`                  | Derivatives of `J` with respect to each node’s initial coordinates in columns `dJ_dx`, `dJ_dy`, and `dJ_dz`                              |
+| `pressure_material_sensitivity.csv`         | Parameters of `material_0` in the `C3D4` block and their corresponding derivatives `dJ_dmu` and `dJ_dkappa`                              |
+| `.log`                                      | Iteration residuals, load increments, and timings. Multi-worker runs also record the step, worker, and device                            |
 
 TorchFEA saves models and results separately. Archives omit autograd graphs, runtime caches, and stiffness matrix factorizations. After loading a model, call `initialize()` to prepare runtime data or `solve()` to run the analysis again.
 

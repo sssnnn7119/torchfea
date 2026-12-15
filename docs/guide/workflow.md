@@ -166,4 +166,4 @@ print(model.gc_to_rgc(result.gc)[offset + 4].item())
 
 分析器直接使用存档的模型定义、目标工况和收敛位移。计算设计梯度时，沿用第 5 节的两个回调，调用 `offline.get_sensitivity(...)`。模型配对规则见[模型与结果存档](io.md)。
 
-大规模受压结构的网格、参考点耦合、分步加载与转角灵敏度计算示例见 [C++ 内核](../../example/kernel/pressure_test.cpp)、[C 接口](../../example/c/pressure_test.c)和 [Python](../../example/python/pressure_test.py)。
+[软体执行器两步加压算例](sensitivity.md#两工况转角增量对节点坐标和材料参数的导数)使用 20,723 个节点和 94,240 个 C3D4 单元。目标为参考点 `RP1` 在 0.06 kPa 与 0.04 kPa 下绕 Y 轴的平衡转角之差。设计向量包含初始节点坐标和两个材料参数。各语言实现见 [C++ 内核](../../example/kernel/pressure_test.cpp)、[C 接口](../../example/c/pressure_test.c)和 [Python](../../example/python/pressure_test.py)。

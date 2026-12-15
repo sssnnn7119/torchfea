@@ -30,37 +30,22 @@ char *output_path(const char *p_directory, const char *p_file)
 /// @param[in] p_name Name of the source part or instance.
 /// @param[in] p_nodes Reference positions.
 /// @param[in] p_field Field values in node order.
+/// @param[in] p_count Number of coordinate entries, three per node.
 /// @return Maximum first component.
-static double write_rows(FILE *p_file, const char *p_name, const torchfea_handle_tensor *p_nodes,
-                         const torchfea_handle_tensor *p_field)
+static double write_rows(FILE *p_file, const char *p_name, const double *p_nodes, const double *p_field, size_t p_count)
 {
-    const int64_t *shape;
-    size_t rank;
-    run(torchfea_function_Tensor_get_shape(p_nodes, &shape, &rank));
-    const size_t count = (size_t)shape[0] * 3;
-    double *nodes = malloc(count * sizeof(double));
-    double *field = malloc(count * sizeof(double));
-    if (!nodes || !field)
+    double maximum = p_field[0];
+    for (size_t i = 0; i < p_count; i += 3)
     {
-        exit(EXIT_FAILURE);
+        maximum = p_field[i] > maximum ? p_field[i] : maximum;
+        fprintf(p_file, "%s,%zu,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g\n", p_name, i / 3, p_nodes[i], p_nodes[i + 1],
+                p_nodes[i + 2], p_field[i], p_field[i + 1], p_field[i + 2]);
     }
-    run(torchfea_function_Tensor_copy_to_cpu(p_nodes, nodes, count));
-    run(torchfea_function_Tensor_copy_to_cpu(p_field, field, count));
-
-    double maximum = field[0];
-    for (size_t i = 0; i < count; i += 3)
-    {
-        maximum = field[i] > maximum ? field[i] : maximum;
-        fprintf(p_file, "%s,%zu,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g\n", p_name, i / 3, nodes[i], nodes[i + 1],
-                nodes[i + 2], field[i], field[i + 1], field[i + 2]);
-    }
-    free(nodes);
-    free(field);
     return maximum;
 }
 
-void write_sensitivity(const char *p_directory, const char *p_part, const torchfea_handle_tensor *p_nodes,
-                       const torchfea_handle_tensor *p_gradient)
+void write_sensitivity(const char *p_directory, const char *p_part, const char *p_element, const char *p_material,
+                       const double *p_design, const double *p_gradient, size_t p_count)
 {
     char *path = output_path(p_directory, "pressure_sensitivity.csv");
     FILE *file = fopen(path, "w");
@@ -69,8 +54,25 @@ void write_sensitivity(const char *p_directory, const char *p_part, const torchf
         perror(path);
         exit(EXIT_FAILURE);
     }
-    fprintf(file, "part,node_index,x,y,z,dRy_dx,dRy_dy,dRy_dz\n");
-    write_rows(file, p_part, p_nodes, p_gradient);
+    fprintf(file, "part,node_index,x,y,z,dJ_dx,dJ_dy,dJ_dz\n");
+    write_rows(file, p_part, p_design, p_gradient, p_count);
+    if (ferror(file) || fclose(file) != 0)
+    {
+        perror(path);
+        exit(EXIT_FAILURE);
+    }
+    free(path);
+
+    path = output_path(p_directory, "pressure_material_sensitivity.csv");
+    file = fopen(path, "w");
+    if (!file)
+    {
+        perror(path);
+        exit(EXIT_FAILURE);
+    }
+    fprintf(file, "part,element,material,mu,kappa,dJ_dmu,dJ_dkappa\n");
+    fprintf(file, "%s,%s,%s,%.17g,%.17g,%.17g,%.17g\n", p_part, p_element, p_material, p_design[p_count],
+            p_design[p_count + 1], p_gradient[p_count], p_gradient[p_count + 1]);
     if (ferror(file) || fclose(file) != 0)
     {
         perror(path);
@@ -101,7 +103,17 @@ void write_displacements(const char *p_output, const char *p_name, torchfea_hand
         run(torchfea_function_Instance_get_nodes(instance, &nodes));
         run(torchfea_function_Assembly_get_rgc_slice(p_assembly, p_instances[i], &begin, &end));
         run(torchfea_function_Tensor_slice(p_rgc, 0, begin, end, &displacement));
-        const double maximum = write_rows(file, p_instances[i], nodes, displacement);
+        size_t count;
+        run(torchfea_function_Tensor_get_numel(nodes, &count));
+        double *data = malloc(2 * count * sizeof(double));
+        if (!data)
+        {
+            exit(EXIT_FAILURE);
+        }
+        run(torchfea_function_Tensor_copy_to_cpu(nodes, data, count));
+        run(torchfea_function_Tensor_copy_to_cpu(displacement, data + count, count));
+        const double maximum = write_rows(file, p_instances[i], data, data + count, count);
+        free(data);
         printf("%s max Ux = %.12g\n", p_instances[i], maximum);
         torchfea_destroy_Tensor(displacement);
         torchfea_destroy_Tensor(nodes);

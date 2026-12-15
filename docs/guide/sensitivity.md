@@ -138,6 +138,27 @@ response_gradient = analyzer.get_jacobian_sensitivity(
 
 使用 `get_jacobian_sensitivity` 时，从回调参数读取 Jacobian 才能得到它对设计变量的贡献。预先在外部调用 `get_jacobian()` 得到的是数值快照，适合读取响应或独立校验。
 
+## 两工况转角增量对节点坐标和材料参数的导数
+
+[软体执行器算例](../../example/python/pressure_test.py)从 [INP 网格](../../example/models/pressure_c3d4.inp)导入零件 `final_model`。第一条加载路径包含预压工况 `route_1_0.04kPa` 和后续工况 `route_1_0.06kPa`。两步均收敛后，将两个结果传给同一个 `StaticSensitivityAnalyzer`，在一次 `get_sensitivity()` 调用中指定这两个工况。
+
+**设计向量。** 将初始坐标 `nodes.reshape(-1)` 与 `C3D4` 单元块中 `material_0` 的两个 `NeoHookean` 标量参数依次拼接。20,723 个节点对应 62,169 个坐标分量，设计向量共 62,171 个分量。`apply_design` 按下表拆分设计向量，将各分量写入临时定义，保留计算图。
+
+| 设计向量切片                 | 物理量                | 梯度分量                          |
+| ---------------------------- | --------------------- | --------------------------------- |
+| `design[:-2].reshape(-1, 3)` | 节点初始 X、Y、Z 坐标 | `gradient[:-2].reshape_as(nodes)` |
+| `design[-2]`                 | 初始剪切模量 `mu`     | `gradient[-2]`                    |
+| `design[-1]`                 | 体积模量 `kappa`      | `gradient[-1]`                    |
+
+**两工况目标。** 目标回调对每个工况调用 `state.apply()`，通过 `gc_to_rgc(state.gc)` 恢复完整广义位移。`Ry(p)` 表示压力为 `p` 时参考点 `RP1` 绕 Y 轴的平衡转角，对应参考点区间的零基偏移 4。目标为 `J = Ry(0.06 kPa) − Ry(0.04 kPa)`，单位为弧度。目标梯度等于末步与预压步的平衡转角对同一设计向量的梯度之差。
+
+| 文件                                     | 内容                                                                                                   |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `pressure_preload.tres`、`pressure.tres` | 预压和末步的平衡解，分别对应 0.04 kPa 和 0.06 kPa                                                      |
+| `pressure_displacements.csv`             | 末步的节点位移                                                                                         |
+| `pressure_sensitivity.csv`               | 节点坐标梯度，形状为 `[20723, 3]`，对应 `dJ_dx`、`dJ_dy`、`dJ_dz` 三列                                 |
+| `pressure_material_sensitivity.csv`      | 零件、单元块、材料名称、参数值和两个标量导数，表头为 `part,element,material,mu,kappa,dJ_dmu,dJ_dkappa` |
+
 ## 平衡方程与伴随灵敏度计算
 
 记平衡位移为 `u = gc`，设计变量为 `x`，载荷展平参数为 `p`。在已收敛工况上，组装残差满足 `R(u, x, p) = 0`，切线刚度为 `K = ∂R/∂u`。三种求导均复用平衡位移和目标工况。
