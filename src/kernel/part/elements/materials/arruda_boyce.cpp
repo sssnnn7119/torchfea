@@ -4,7 +4,13 @@
 
 namespace torchfea
 {
-    void ArrudaBoyceDefinition::serialize(archive::Writer &p_out) const
+    namespace
+    {
+        const bool registered =
+            MaterialDefinition::register_type<ArrudaBoyceDefinition>(); ///< Registers the ArrudaBoyce definition.
+    } // namespace
+
+    void ArrudaBoyceDefinition::write_fields(archive::Writer &p_out) const
     {
         p_out.tensor(this->m_parameters.m_mu);
         p_out.tensor(this->m_parameters.m_N);
@@ -12,7 +18,7 @@ namespace torchfea
         p_out.integer(this->m_abaqus_volume);
     }
 
-    std::shared_ptr<const MaterialDefinition> ArrudaBoyceDefinition::deserialize(archive::Reader &p_in)
+    std::shared_ptr<const MaterialDefinition> ArrudaBoyceDefinition::read_fields(archive::Reader &p_in)
     {
         const ArrudaBoyceParameters parameters{p_in.tensor(), p_in.tensor(), p_in.tensor()};
         const auto abaqus = p_in.integer();

@@ -6,7 +6,7 @@
 
 TorchFEA 可以计算结构在载荷下的变形、反力和应力，也能计算这些响应对设计变量的导数。在[软体执行器算例](example/python/pressure_test.py)中，求解器先算出充气后的末端转角，再通过伴随法计算转角对每个网格节点初始坐标的导数。优化器可以用这个梯度调整执行器的形状。
 
-[快速上手](#快速上手) · [计算形状梯度](#计算形状梯度) · [从源码构建](#从源码构建) · [示例](#示例) · [文档](#文档)
+[快速上手](#快速上手) · [计算形状梯度](#计算形状梯度) · [从源码构建](#从源码构建) · [示例](#示例) · [使用说明书](docs/README.md) · [类与方法](docs/reference/README.md)
 
 ## 可以用来做什么
 
@@ -15,21 +15,21 @@ TorchFEA 可以计算结构在载荷下的变形、反力和应力，也能计�
 | 分析大变形结构         | 线弹性与超弹性实体、随动压力、体力、集中力和力矩                     | [受压板](example/python/surface_test.py)          |
 | 分析装配体             | 同一零件的多个实例、参考点、刚性耦合、弹簧、关节、接触和自接触       | [接触算例](example/python/contact_test.py)        |
 | 比较多条加载路径       | 独立根工况、分支续算、按根工况指定初值、CPU 与 CUDA 多线程调度       | [多工况压力算例](example/python/pressure_test.py) |
-| 做形状和材料优化       | 对节点坐标、材料参数等张量求伴随灵敏度，计算载荷 Jacobian 及其灵敏度 | [Python 灵敏度接口](docs/PYTHON.md#灵敏度)        |
-| 在已有程序中嵌入求解器 | Python 通过 ctypes 与 PyTorch 交换张量，C 和 C++ 可链接共享库        | [C API](docs/CAPI.md)                             |
+| 做形状和材料优化       | 对节点坐标、材料参数等张量求伴随灵敏度，计算载荷 Jacobian 及其灵敏度 | [Python 灵敏度接口](docs/design/PYTHON.md#灵敏度) |
+| 在已有程序中嵌入求解器 | Python 通过 ctypes 与 PyTorch 交换张量，C 和 C++ 可链接共享库        | [C API](docs/design/CAPI.md)                      |
 
-当前内核面向三维实体静力分析。可以读取 Abaqus INP 中的零件或装配定义，也可以直接用代码建模。导入后由调用方配置求解器和工况，支持的关键字及导出限制见 [INP 转换](docs/INP.md)。
+当前内核面向三维实体静力分析。可以读取 Abaqus INP 中的零件或装配定义，也可以直接用代码建模。导入后由调用方配置求解器和工况，支持的关键字及导出限制见 [INP 转换](docs/design/INP.md)。
 
 ## 快速上手
 
 ### 从命令行运行模型
 
-[命令行求解器](docs/cli/README.zh-CN.md) 读取一个 `.tfea` 文件，按工况生成 `.tres`。运行时需要外部提供匹配的 LibTorch。完成[源码构建](#从源码构建)后，在仓库根目录运行[两步加载梁模型](example/models/beam.tfea)。
+[命令行求解器](docs/design/cli/README.zh-CN.md) 从同一个 `.tfea` 文件读取装配定义和求解器工况树，按工况生成 `.tres`。运行时需要外部提供匹配的 LibTorch。完成[源码构建](#从源码构建)后，在仓库根目录运行[两步加载梁模型](example/models/beam.tfea)。
 
 以下示例使用 Linux x86-64 和 LibTorch 2.9.1，请将 `solver` 设为 `build/native/bin/` 中实际生成的文件路径。
 
 ```sh
-solver=build/native/bin/torchfea-2.0.0-linux-x86_64-torch2.9.1
+solver=build/native/bin/torchfea-2.0.1-linux-x86_64-torch2.9.1
 "$solver" example/models/beam.tfea --check
 "$solver" example/models/beam.tfea -o results --export vtu
 ```
@@ -103,23 +103,25 @@ print(result.converged, result.factor, result.backend)
 
 ### 2. 指定设计变量和目标函数
 
-`apply_design` 把带计算图的节点坐标写入临时 CPU 装配副本中的零件。坐标值与求解时保持一致，分析器就能在已收敛的平衡点求导。控制器中的模型保持原状。
+灵敏度分析器接收装配定义和已收敛的结果。`apply_design` 在临时定义中为求解时的节点坐标连接计算图。分析器在 CPU 上重建装配、分配自由度并施加结果中保存的工况。也可以从 `.tfea` 和 `.tres` 读取这两项输入，直接求导。
 
 目标函数通过 `gc_to_rgc(state.gc)` 恢复包含受约束分量的完整位移，再按实例提取节点位移。
 
 ```python
-def apply_design(assembly, nodes):
-    assembly.get_part("plate").set_parameters(fe.PartParameters(nodes))
+def apply_design(definition, nodes):
+    definition.get_part("plate").parameters = fe.PartParameters(nodes)
 
 
 def objective(states):
     state = states["bend"]
-    start, end = state.assembly.get_rgc_slice("plate-1")
-    u = state.assembly.gc_to_rgc(state.gc)[start:end].reshape(-1, 3)
+    assembly = state.assembly
+    start, end = assembly.get_rgc_slice("plate-1")
+    u = assembly.gc_to_rgc(state.gc)[start:end].reshape(-1, 3)
     return u[part.node_sets["surfacepressure"], 0].mean()
 
 
-gradient = controller.sensitivity_analyzer.get_sensitivity(
+analyzer = fe.StaticSensitivityAnalyzer(controller.definition, [result])
+gradient = analyzer.get_sensitivity(
     "bend", part.parameters.nodes, apply_design, objective
 )
 print(gradient.shape)
@@ -127,7 +129,7 @@ print(gradient.shape)
 
 该模型输出 `torch.Size([3813, 3])`。每行对应一个原始节点，三列依次对应 X、Y、Z 坐标。例如，`gradient[i, 2]` 是受压面平均 X 向位移对第 `i` 个节点初始 Z 坐标的偏导数。求解器在收敛状态上建立伴随方程，无需为每个坐标单独扰动再求解。
 
-多工况目标可在同一个回调里读取多个状态。若目标还依赖载荷 Jacobian，使用 `get_jacobian_sensitivity()`。推导与实现见[设计变量与伴随灵敏度](docs/ARCHITECTURE.md#6-设计变量与伴随灵敏度)。
+多工况目标可在同一个回调里读取多个状态。若目标还依赖载荷 Jacobian，使用 `get_jacobian_sensitivity()`。推导与实现见[设计变量与伴随灵敏度](docs/design/ARCHITECTURE.md#6-设计变量与伴随灵敏度)。
 
 <a id="build"></a>
 
@@ -163,15 +165,16 @@ ctest --test-dir build/native -C Release --output-on-failure
 cmake -S . -B build/native -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=/path/to/libtorch -DTORCHFEA_BUILD_PYTHON=OFF
 ```
 
-| 构建目标                            | 产物与用途                                                                                                                     | 对应开关，默认开启         |
-| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | -------------------------- |
-| `torchfea_kernel`                   | C++ 静态库，原生头文件在 [src/include](src/include)                                                                            | 始终构建                   |
-| `torchfea_topology`                 | [拓扑建模模组](docs/TOPOLOGY.md)，支持逐高斯点材料权重和 FSkew 空单元惩罚 · [示例](modules/topology/example/topology_test.cpp) | `TORCHFEA_ENABLE_TOPOLOGY` |
-| `torchfea_cli`                      | `bin/` 下的[命令行求解器](docs/cli/README.zh-CN.md)                                                                            | `TORCHFEA_BUILD_CLI`       |
-| `torchfea_capi`                     | C99 共享库和 [torchfea.h](include/torchfea.h)                                                                                  | `TORCHFEA_BUILD_CAPI`      |
-| `torchfea_python`                   | 含动态库和类型提示的 Python 包，依赖 C API                                                                                     | `TORCHFEA_BUILD_PYTHON`    |
-| `surface_test`、`surface_test_c` 等 | 原生 C++ 和 C 示例                                                                                                             | `TORCHFEA_BUILD_EXAMPLES`  |
-| `test_*`                            | 内核与接口回归测试                                                                                                             | `BUILD_TESTING`            |
+| 构建目标                            | 产物与用途                                                                                                                            | 对应开关，默认开启         |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | -------------------------- |
+| `torchfea_kernel`                   | C++ 静态库，原生头文件在 [src/include](src/include)                                                                                   | 始终构建                   |
+| `torchfea_sensitivity`              | [静力灵敏度模块](modules/sensitivity)，链接内核，支持独立读取的求解结果                                                               | 始终构建                   |
+| `torchfea_topology`                 | [拓扑建模模组](docs/design/TOPOLOGY.md)，支持逐高斯点材料权重和 FSkew 空单元惩罚 · [示例](modules/topology/example/topology_test.cpp) | `TORCHFEA_ENABLE_TOPOLOGY` |
+| `torchfea_cli`                      | `bin/` 下的[命令行求解器](docs/design/cli/README.zh-CN.md)                                                                            | `TORCHFEA_BUILD_CLI`       |
+| `torchfea_capi`                     | C99 共享库和 [torchfea.h](include/torchfea.h)                                                                                         | `TORCHFEA_BUILD_CAPI`      |
+| `torchfea_python`                   | 含动态库和类型提示的 Python 包，依赖 C API                                                                                            | `TORCHFEA_BUILD_PYTHON`    |
+| `surface_test`、`surface_test_c` 等 | 原生 C++ 和 C 示例                                                                                                                    | `TORCHFEA_BUILD_EXAMPLES`  |
+| `test_*`                            | 内核与接口回归测试                                                                                                                    | `BUILD_TESTING`            |
 
 只需某个目标时，可用 `cmake --build build/native --config Release --target torchfea_capi --parallel 4`。使用 CMake 生成的 Python 包时，把 `build/native/python` 加入 `PYTHONPATH` 即可，无需再次安装。
 
@@ -197,7 +200,7 @@ target_link_libraries(my_analysis PRIVATE TorchFEA::capi)
 export LD_LIBRARY_PATH="$(python -c 'import pathlib, torch; print(pathlib.Path(torch.__file__).parent / "lib")')${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 ```
 
-其他平台的配置见 [SDK 安装与库搜索路径](docs/CAPI.md#构建与安装)。
+其他平台的配置见 [SDK 安装与库搜索路径](docs/design/CAPI.md#构建与安装)。
 
 ## 示例
 
@@ -228,7 +231,7 @@ python -m pip install -e ../torchfea_cad
 python example/python/cantilever_beam.py
 ```
 
-该示例用 Gmsh 剖分一根 100 × 10 × 10 mm 的钢梁，TorchFEA 将 C3D4 自动升阶为 C3D10。左端固定，右端截面耦合到中心参考点，沿负 Z 方向施加 100 N。自由端位移约为 **−0.1903 mm**。建模步骤见[悬臂梁说明](docs/PYTHON.md#从-cad-创建悬臂梁)。
+该示例用 Gmsh 剖分一根 100 × 10 × 10 mm 的钢梁，TorchFEA 将 C3D4 自动升阶为 C3D10。左端固定，右端截面耦合到中心参考点，沿负 Z 方向施加 100 N。自由端位移约为 **−0.1903 mm**。建模步骤见[悬臂梁说明](docs/design/PYTHON.md#从-cad-创建悬臂梁)。
 
 ### 多工况与 CUDA
 
@@ -246,20 +249,20 @@ python example/python/pressure_test.py example/models/pressure_c3d4.inp build/pr
 
 示例默认写入 `build/example/output/<示例名>/`，可通过命令行指定其他目录。
 
-| 文件                       | 内容与读取方式                                                                          |
-| -------------------------- | --------------------------------------------------------------------------------------- |
-| `.tfea`                    | 模型定义、初始参数、求解选项与工况树。用 `fe.load_model(path, devices="cpu")` 读取      |
-| `.tres`                    | 单个工况的载荷、已接受的广义坐标和收敛状态。用 `fe.solver.StaticResult.load(path)` 读取 |
-| `*_displacements.csv`      | 节点参考坐标和三向位移，供 [view_result.py](example/python/view_result.py) 使用         |
-| `pressure_sensitivity.csv` | 第一条路径终点的参考点绕 Y 轴转角对各节点坐标的梯度                                     |
-| `.log`                     | 迭代残差、载荷步和求解耗时，多线程时还记录工况、线程和设备                              |
+| 文件                       | 内容与读取方式                                                                                 |
+| -------------------------- | ---------------------------------------------------------------------------------------------- |
+| `.tfea`                    | 装配定义、求解选项、工况树和各工况的完整载荷参数。用 `fe.load_model(path, devices="cpu")` 读取 |
+| `.tres`                    | 单个工况的载荷、已接受的广义坐标和收敛状态。用 `fe.solver.StaticResult.load(path)` 读取        |
+| `*_displacements.csv`      | 节点参考坐标和三向位移，供 [view_result.py](example/python/view_result.py) 使用                |
+| `pressure_sensitivity.csv` | 第一条路径终点的参考点绕 Y 轴转角对各节点坐标的梯度                                            |
+| `.log`                     | 迭代残差、载荷步和求解耗时，多线程时还记录工况、线程和设备                                     |
 
 模型与结果分别保存。存档不包含自动微分图、运行时缓存或刚度矩阵分解。加载模型后调用 `initialize()` 准备运行时数据，或直接调用 `solve()` 重新求解。
 
 ## 支持范围
 
 -   **实体与曲面**　C3D4、C3D6、C3D8、C3D10、C3D15、C3D20，以及 T3、T6、Q4、Q8。自动提取只出现一次的面组成 `part_extern`，支持查询面拓扑和三角网格。
--   **材料**　LinearElastic、NeoHookean、NeoHookeanLnJ、MooneyRivlin、Yeoh、Gent、ArrudaBoyce、Ogden。可按单元分区赋材，也可叠加材料响应。导出 INP 时需满足[材料映射限制](docs/INP.md#材料与单元)。
+-   **材料**　LinearElastic、NeoHookean、NeoHookeanLnJ、MooneyRivlin、Yeoh、Gent、ArrudaBoyce、Ogden。可按单元分区赋材，也可叠加材料响应。导出 INP 时需满足[材料映射限制](docs/design/INP.md#材料与单元)。
 -   **后处理**　完整坐标力和刚度、积分点坐标与权重、形函数、变形梯度、应变能密度和第一类 Piola 应力。
 
 ## 构建排查
@@ -274,8 +277,8 @@ python example/python/pressure_test.py example/models/pressure_c3d4.inp build/pr
 
 ## 文档
 
-[文档分类索引](docs/README.md) · [命令行求解器](docs/cli/README.zh-CN.md) · [求解器构建与依赖](docs/cli/BUILD.md)
+[使用说明书](docs/README.md) · [整体流程](docs/guide/workflow.md) · [设计资料](docs/design/README.md) · [命令行求解器](docs/design/cli/README.zh-CN.md) · [求解器构建与依赖](docs/design/cli/BUILD.md)
 
-[Python 接口](docs/PYTHON.md) · [C API](docs/CAPI.md) · [INP 转换](docs/INP.md) · [内核架构](docs/ARCHITECTURE.md) · [编码规范](docs/CODING_RULES.md)
+[Python 接口](docs/design/PYTHON.md) · [C API](docs/design/CAPI.md) · [INP 转换](docs/design/INP.md) · [内核架构](docs/design/ARCHITECTURE.md) · [编码规范](docs/design/CODING_RULES.md)
 
 Developed by Zenan Song

@@ -82,6 +82,11 @@ namespace torchfea
         /// Allows destruction through the ComponentDefinition interface.
         virtual ~ComponentDefinition() = default;
 
+        /// Writes the definition and its children in archive order.
+        ///
+        /// @param[in,out] p_out Destination archive member.
+        virtual void serialize(archive::Writer &p_out) const = 0;
+
     protected:
         /// Stores a concrete child without slicing its definition.
         /// @param[in,out] p_children Definitions owned by the parent.
@@ -108,6 +113,22 @@ namespace torchfea
             p_children.emplace(p_name, std::make_shared<D>(std::move(p_definition)));
             return p_name;
         }
+    };
+
+    /// Persistent definition identified by a type name within its component family.
+    struct TaggedDefinition : ComponentDefinition
+    {
+        /// @return Stable type name used by model archives and the C API.
+        virtual std::string_view get_type() const noexcept = 0;
+
+        /// Writes one type name followed by the fields of the concrete definition.
+        /// @param[in,out] p_out Destination archive member.
+        void serialize(archive::Writer &p_out) const final;
+
+    protected:
+        /// Writes the fields after the type name.
+        /// @param[in,out] p_out Destination archive member.
+        virtual void write_fields(archive::Writer &p_out) const = 0;
     };
 
     /// Common model interface and calculation device.
@@ -141,6 +162,15 @@ namespace torchfea
         torch::Device get_device() const noexcept { return this->m_device; }
 
     protected:
+        /// Copies the definition inputs for the active construction phase.
+        /// @tparam P Concrete CPU parameter record.
+        /// @param[in] p_parameters Initial values supplied by the definition.
+        /// @return Isolated values retaining the design graph during differentiable construction.
+        template <class P> static std::shared_ptr<const P> _initial_parameters(const P &p_parameters)
+        {
+            return std::make_shared<P>(at::GradMode::is_enabled() ? p_parameters.clone() : p_parameters.detached());
+        }
+
         /// Initializes a model without any device-specific state.
         Component() = default;
 

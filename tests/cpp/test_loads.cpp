@@ -13,10 +13,12 @@
 #include "assembly/boundarys/boundary_condition_rp.h"
 #include "assembly/constraints/couple.h"
 #include "controller.h"
+#include "sensitivity/sensitivity_analyzer.h"
 #include "inp/inp.h"
 #include "inp/parse.h"
 #include "part/elements/dimension3/c3d4.h"
 #include "part/elements/materials/linear_elastic.h"
+#include "serialization/archive.h"
 
 #include <torch/csrc/autograd/autograd.h>
 #include <torch/cuda.h>
@@ -45,6 +47,28 @@ namespace
     {
         TORCH_CHECK(torch::allclose(p_actual, p_expected.to(p_actual), 3e-6, 2e-8), p_name, " maximum error ",
                     (p_actual - p_expected.to(p_actual)).abs().max().item<double>());
+    }
+
+    /// Checks that each load name selects both its definition reader and its parameter factory.
+    void check_load_registration()
+    {
+        TORCH_CHECK(!LoadDefinition::register_type<PressureDefinition>());
+        archive::Writer output;
+        PressureDefinition("body", "face").serialize(output);
+        WorkCondition{"step", {{"pressure", std::make_shared<PressureParameters>(scalar(2.))}}}.serialize(output);
+        output.text("UnknownLoad");
+        output.text("UnknownLoad");
+
+        archive::Reader input(output.m_data);
+        const auto definition = std::dynamic_pointer_cast<const PressureDefinition>(LoadDefinition::deserialize(input));
+        TORCH_CHECK(definition && definition->m_instance_name == "body" && definition->m_surface_name == "face");
+        const auto step = WorkCondition::deserialize(input);
+        const auto parameters =
+            std::dynamic_pointer_cast<const PressureParameters>(step.m_load_parameters.at("pressure"));
+        TORCH_CHECK(parameters && parameters->get_pressure().item<double>() == 2.);
+        TORCH_CHECK(!LoadDefinition::deserialize(input));
+        TORCH_CHECK(!LoadParameters::deserialize(input));
+        input.finish();
     }
 
     // Load records must own their data, including fields inherited from a family parameter type.
@@ -319,26 +343,29 @@ namespace
         options.m_tolerance = 1e-11;
         FEAController model(std::move(p_definition), options);
         model.get_solver().add_step({"step", {{"contact", p_step.m_load_parameters.at("contact")}}});
-        auto &instance = model.initialize().get_instance("b");
+        /// @param[in,out] p_model Definition receiving the placement of instance b.
+        /// @param[in] p_gap Vertical contact gap.
+        const auto place = [](AssemblyDefinition &p_model, const torch::Tensor &p_gap)
+        {
+            const auto shift = torch::stack({scalar(.02), scalar(0.), p_gap});
+            p_model.set_instance(std::make_shared<InstanceDefinition>("mesh", InstanceParameters(shift)), "b");
+        };
+        /// @param[in] p_gap Contact gap of the solved model.
+        /// @return Independent analyzer for the solved contact state.
         const auto solve = [&](const double p_gap)
         {
-            instance.set_parameters(InstanceParameters(xyz(.02, 0., p_gap)));
-            const auto result = model.solve().front();
-            TORCH_CHECK(result.m_converged && result.m_gc.numel() == 1);
-            return model.get_sensitivity_analyzer().get_jacobian({"step"}).at("step").at("contact")[0][0];
+            place(model.get_definition(), scalar(p_gap));
+            model.initialize();
+            const auto results = model.solve();
+            TORCH_CHECK(results.front().m_converged && results.front().m_gc.numel() == 1);
+            return StaticSensitivityAnalyzer(model.get_definition(), results);
         };
         constexpr double h = 1e-5;
-        const auto plus = solve(.01 + h);
-        const auto minus = solve(.01 - h);
-        solve(.01);
-        const auto gradient = model.get_sensitivity_analyzer().get_jacobian_sensitivity(
-            {"step"}, {"contact"}, scalar(.01),
-            [](Assembly &p_model, const torch::Tensor &p_design)
-            {
-                p_model.get_instance("b").set_parameters(
-                    InstanceParameters(torch::stack({scalar(.02), scalar(0.), p_design})));
-            },
-            [](const auto &p_states) { return p_states.at("step").m_jacobian.at("contact")[0][0]; });
+        const auto plus = solve(.01 + h).get_jacobian({"step"}).at("step").at("contact")[0][0];
+        const auto minus = solve(.01 - h).get_jacobian({"step"}).at("step").at("contact")[0][0];
+        const auto gradient =
+            solve(.01).get_jacobian_sensitivity({"step"}, {"contact"}, scalar(.01), place, [](const auto &p_states)
+                                                { return p_states.at("step").m_jacobian.at("contact")[0][0]; });
         TORCH_CHECK(gradient.abs().item<double>() > 1e-6);
         close(gradient, (plus - minus) / (2 * h), "contact Jacobian sensitivity");
     }
@@ -414,6 +441,17 @@ namespace
         state.save(p_dir / "loads.tres");
         const auto loaded = FEAController::load_model(p_dir / "loads.tfea", {p_device});
         const auto restored = StaticResult::load(p_dir / "loads.tres");
+        TORCH_CHECK(loaded && restored.m_work_condition.m_name == step.m_name);
+        const auto &targets = loaded->get_solver().get_step(step.m_name).m_load_parameters;
+        for (const auto &[name, parameters] : values)
+        {
+            const auto &target = targets.at(name);
+            const auto &result = restored.m_work_condition.m_load_parameters.at(name);
+            TORCH_CHECK(loaded->get_definition().get_loads().at(name)->get_type() == parameters->get_type());
+            TORCH_CHECK(target->get_type() == parameters->get_type() && result->get_type() == parameters->get_type());
+            TORCH_CHECK(torch::equal(target->m_values, parameters->m_values));
+            TORCH_CHECK(torch::equal(result->m_values, parameters->m_values));
+        }
         if (p_device.is_cpu())
         {
             auto &assembly = loaded->initialize();
@@ -551,7 +589,8 @@ namespace
         TORCH_CHECK(results[0].m_converged && results[1].m_converged);
         close(results[0].m_gc, scalar(.1), "first displacement");
         close(results[1].m_gc, scalar(.2), "second displacement");
-        const auto jacobian = controller.get_sensitivity_analyzer().get_jacobian({"next"}).at("next");
+        const StaticSensitivityAnalyzer analyzer(controller.get_definition(), results);
+        const auto jacobian = analyzer.get_jacobian({"next"}).at("next");
         close(jacobian.at("force"), xyz(.2, 0., 0.), "force Jacobian");
         close(jacobian.at("spring"), torch::tensor({-.04, 1.}, torch::kDouble), "spring Jacobian");
     }
@@ -562,6 +601,7 @@ int main(int argc, char **argv)
     TORCH_CHECK(argc == 2, "Provide the test output directory.");
     const std::filesystem::path dir(argv[1]);
     std::filesystem::create_directories(dir);
+    check_load_registration();
     check_load_parameter_copies();
     check_solve();
     check_components(dir, torch::kCPU, 1);

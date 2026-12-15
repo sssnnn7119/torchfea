@@ -16,13 +16,11 @@
     } while (0)
 #define OK(call) CHECK((call) == TORCHFEA_OK)
 
-static torchfea_status set_nodes(torchfea_handle_assembly *p_assembly, const torchfea_handle_tensor *p_nodes,
-                                 void *p_context)
+static torchfea_status set_nodes(torchfea_handle_assembly_definition *p_definition,
+                                 const torchfea_handle_tensor *p_nodes, void *p_context)
 {
-    torchfea_handle_part *part;
     (void)p_context;
-    const torchfea_status status = torchfea_function_Assembly_get_part(p_assembly, "P", &part);
-    return status == TORCHFEA_OK ? torchfea_function_Part_set_parameters(part, p_nodes) : status;
+    return torchfea_function_AssemblyDefinition_set_part_parameters(p_definition, "P", p_nodes);
 }
 
 static torchfea_status rotation(const torchfea_handle_static_sensitivity_state *const *p_states, size_t p_count,
@@ -77,13 +75,12 @@ static torchfea_status squared_jacobian(const torchfea_handle_static_sensitivity
     return TORCHFEA_OK;
 }
 
-static torchfea_status reject_design(torchfea_handle_assembly *p_assembly, const torchfea_handle_tensor *p_nodes,
-                                     void *p_context)
+static torchfea_status reject_design(torchfea_handle_assembly_definition *p_definition,
+                                     const torchfea_handle_tensor *p_nodes, void *p_context)
 {
     (void)p_nodes;
     (void)p_context;
-    torchfea_handle_part *part;
-    return torchfea_function_Assembly_get_part(p_assembly, "unknown_part", &part);
+    return torchfea_function_AssemblyDefinition_set_part_parameters(p_definition, "unknown_part", p_nodes);
 }
 
 static torchfea_handle_tensor *scalar(double p_value)
@@ -349,6 +346,7 @@ static void evaluate(double p_height, const char *p_device, double p_values[2], 
 {
     torchfea_handle_fea_controller *controller = make_controller(p_height, p_device);
     torchfea_handle_assembly *assembly;
+    torchfea_handle_static_implicit_solver *solver;
     if (p_gradients)
     {
         OK(torchfea_function_FEAController_initialize(controller));
@@ -357,24 +355,37 @@ static void evaluate(double p_height, const char *p_device, double p_values[2], 
         torchfea_destroy_FEAController(controller);
         OK(torchfea_function_FEAController_load_model("model.tfea", &p_device, 1, &controller));
     }
+    OK(torchfea_function_FEAController_get_solver(controller, &solver));
+    if (p_gradients)
+    {
+        size_t count;
+        const char *parent;
+        OK(torchfea_function_StaticImplicitSolver_get_step_count(solver, &count));
+        CHECK(count == 2);
+        OK(torchfea_function_StaticImplicitSolver_get_parent(solver, "hold", &parent));
+        CHECK(parent && strcmp(parent, "pressure") == 0);
+    }
     OK(torchfea_function_FEAController_solve(controller, NULL));
-    torchfea_handle_static_implicit_solver *solver;
     torchfea_handle_static_result *result;
     torchfea_result_info info;
-    OK(torchfea_function_FEAController_get_solver(controller, &solver));
     OK(torchfea_function_StaticImplicitSolver_get_result(solver, "pressure", &result));
     OK(torchfea_function_StaticResult_get_info(result, &info));
     CHECK(info.m_converged && info.m_has_gc && info.m_factor == 1.);
     CHECK(strcmp(info.m_name, "pressure") == 0 && strcmp(info.m_execution_device, p_device) == 0);
 
     const torchfea_handle_assembly_definition *definition;
-    const torchfea_handle_static_sensitivity_analyzer *analyzer;
+    torchfea_handle_static_sensitivity_analyzer *analyzer;
     const char *step = "pressure", *load;
     torchfea_handle_tensor *jacobian;
     double jac;
     OK(torchfea_function_FEAController_get_definition(controller, &definition));
     OK(torchfea_function_AssemblyDefinition_get_load_name(definition, 0, &load));
-    OK(torchfea_function_FEAController_get_sensitivity_analyzer(controller, &analyzer));
+    OK(torchfea_create_StaticSensitivityAnalyzer(definition, &analyzer));
+    OK(torchfea_function_StaticSensitivityAnalyzer_add_result(analyzer, result));
+    torchfea_handle_static_result *hold;
+    OK(torchfea_function_StaticImplicitSolver_get_result(solver, "hold", &hold));
+    OK(torchfea_function_StaticSensitivityAnalyzer_add_result(analyzer, hold));
+    torchfea_destroy_StaticResult(hold);
     OK(torchfea_function_StaticSensitivityAnalyzer_get_jacobian(analyzer, step, load, &jacobian));
     OK(torchfea_function_Tensor_copy_to_cpu(jacobian, &jac, 1));
     torchfea_destroy_Tensor(jacobian);
@@ -447,6 +458,7 @@ static void evaluate(double p_height, const char *p_device, double p_values[2], 
         torchfea_destroy_Tensor(accepted);
     }
 
+    torchfea_destroy_StaticSensitivityAnalyzer(analyzer);
     torchfea_destroy_FEAController(controller);
     if (p_gradients)
     {

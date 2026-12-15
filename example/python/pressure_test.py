@@ -6,9 +6,8 @@ import sys
 from pathlib import Path
 
 import torch
-from output import write_displacements
-
 import torchfea as fe
+from output import write_displacements
 
 OUTPUT_STEP = "route_1_0.06kPa"
 
@@ -18,13 +17,15 @@ def reference_rotation(assembly: fe.Assembly, rgc: torch.Tensor) -> torch.Tensor
     return rgc[begin + 4]
 
 
-def set_nodes(assembly: fe.Assembly, nodes: torch.Tensor) -> None:
-    assembly.get_part("final_model").set_parameters(fe.PartParameters(nodes))
+def set_nodes(definition: fe.AssemblyDefinition, nodes: torch.Tensor) -> None:
+    """Connect the original mesh to the design graph before constructing the assembly."""
+    definition.get_part("final_model").parameters = fe.PartParameters(nodes)
 
 
-def objective(states: dict[str, fe.solver.StaticSensitivityState]) -> torch.Tensor:
+def objective(states: dict[str, fe.StaticSensitivityState]) -> torch.Tensor:
     state = states[OUTPUT_STEP]
-    return reference_rotation(state.assembly, state.assembly.gc_to_rgc(state.gc))
+    assembly = state.assembly
+    return reference_rotation(assembly, assembly.gc_to_rgc(state.gc))
 
 
 def write_sensitivity(path: Path, nodes: torch.Tensor, gradient: torch.Tensor) -> None:
@@ -49,28 +50,28 @@ def main(
     fe.enable_logging(logging.DEBUG, output / "pressure_test.log", logging.DEBUG)
 
     part = fe.FeaInp.from_inp(path).to_part("final_model")
-    assembly = fe.AssemblyDefinition()
-    assembly.add_part(part, "final_model")
-    assembly.add_instance(fe.InstanceDefinition("final_model"), "final_model-1")
-    assembly.add_reference_point(
+    definition = fe.AssemblyDefinition()
+    definition.add_part(part, "final_model")
+    definition.add_instance(fe.InstanceDefinition("final_model"), "final_model-1")
+    definition.add_reference_point(
         fe.ReferencePointDefinition(fe.ReferencePointParameters([0, 0, 80])), "RP1"
     )
-    assembly.add_constraint(
+    definition.add_constraint(
         fe.constraints.CoupleDefinition("final_model-1", "surface_0_Head", "RP1"),
         "head",
     )
-    assembly.add_boundary(
+    definition.add_boundary(
         fe.boundarys.BoundaryConditionDefinition("final_model-1", "surface_0_Bottom"),
         "fixed",
     )
-    assembly.add_load(
+    definition.add_load(
         fe.loads.PressureDefinition("final_model-1", "surface_1_All"), "pressure"
     )
 
     options = fe.solver.StaticOptions(
         tolerance=1e-8, worker_devices=["cpu", "cpu", device, device]
     )
-    controller = fe.FEAController(assembly, options)
+    controller = fe.FEAController(definition, options)
     for route in range(1, 5):
         root = f"route_{route}_0.04kPa"
         target = f"route_{route}_0.06kPa"
@@ -92,10 +93,9 @@ def main(
     if not result.converged or gc is None:
         return
 
-    design = controller.assembly.get_part("final_model").nodes
-    gradient = controller.sensitivity_analyzer.get_sensitivity(
-        OUTPUT_STEP, design, set_nodes, objective
-    )
+    design = definition.get_part("final_model").parameters.nodes
+    analyzer = fe.StaticSensitivityAnalyzer(definition, [result])
+    gradient = analyzer.get_sensitivity(OUTPUT_STEP, design, set_nodes, objective)
     write_sensitivity(output / "pressure_sensitivity.csv", design, gradient)
 
     model = controller.assembly

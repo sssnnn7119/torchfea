@@ -2,10 +2,14 @@
 
 #include "component.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <memory>
 #include <span>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -21,7 +25,7 @@ namespace torchfea
     };
 
     /// Derived face-node topology extracted from the part's Abaqus surface selections.
-    struct BaseSurfaceDefinition : ComponentDefinition
+    struct BaseSurfaceDefinition : TaggedDefinition
     {
         using Model = BaseSurface; ///< Model interface created by this definition.
         using Parent = Surface;    ///< Direct model owner.
@@ -33,10 +37,73 @@ namespace torchfea
         /// @param[in] p_elems Zero-based part-local connectivity, one equally sized row per face.
         explicit BaseSurfaceDefinition(std::vector<std::vector<int64_t>> p_elems) : m_elems(std::move(p_elems)) {}
 
+        /// Registers a face type for connectivity grouping and archive loading before model construction.
+        ///
+        /// @tparam D Face definition with a stable name and a fixed number of nodes.
+        /// @param[in] p_order Position in the evaluation order, lowest first.
+        /// @return True on insertion, false for an empty name or a duplicate name, node count or position.
+        template <class D> static bool register_type(const std::size_t p_order)
+        {
+            static_assert(D::m_num_nodes_per_elem > 0);
+            if (D::m_type.empty())
+            {
+                return false;
+            }
+            auto &types = _registry();
+            for (const auto &type : types)
+            {
+                if (type.m_name == D::m_type || type.m_node_count == D::m_num_nodes_per_elem || type.m_order == p_order)
+                {
+                    return false;
+                }
+            }
+            /// @param[in] p_rows Part-local face rows in interpolation order.
+            /// @return Definition owning the extracted connectivity.
+            const auto create = [](std::vector<std::vector<int64_t>> p_rows)
+            { return std::make_shared<D>(std::move(p_rows)); };
+            types.push_back({D::m_type, D::m_num_nodes_per_elem, p_order, create});
+            std::ranges::sort(types, {}, &Type::m_order);
+            return true;
+        }
+
         /// Creates the concrete surface selected by the dynamic type of this definition.
         ///
         /// @return Model selected by this definition in a heterogeneous collection.
         virtual std::shared_ptr<BaseSurface> create_component() const = 0;
+
+        /// Writes the part-local connectivity in face order.
+        /// @param[in,out] p_out Destination archive member.
+        void write_fields(archive::Writer &p_out) const final;
+
+        /// Restores a group of faces with a common interpolation.
+        /// @param[in,out] p_in Archive member positioned at the interpolation name.
+        /// @return Registered face definition, or an empty pointer for an unknown type.
+        static std::shared_ptr<const BaseSurfaceDefinition> deserialize(archive::Reader &p_in);
+
+    private:
+        /// One interpolation shared by the face grouping and archive readers.
+        struct Type
+        {
+            using Factory =
+                std::function<std::shared_ptr<const BaseSurfaceDefinition>(std::vector<std::vector<int64_t>>)>;
+
+            std::string_view m_name;  ///< Persistent interpolation name.
+            std::size_t m_node_count; ///< Number of local nodes per face.
+            std::size_t m_order;      ///< Evaluation order across face types.
+            Factory m_create;         ///< Face group factory.
+
+            /// Reads part-local face rows for this interpolation.
+            /// @param[in,out] p_in Archive member positioned after the interpolation name.
+            /// @return Face definition with validated connectivity.
+            std::shared_ptr<const BaseSurfaceDefinition> read_fields(archive::Reader &p_in) const;
+        };
+        using Registry = std::vector<Type>; ///< Interpolations sorted by evaluation order.
+
+        /// @return Registered face types in evaluation order.
+        static Registry &_registry();
+
+        friend std::vector<std::shared_ptr<const BaseSurfaceDefinition>> create_surface_definitions(
+            std::vector<std::vector<int64_t>> p_faces);
     };
 
     /// Original interpolation and quadrature for one T3, T6, Q4 or Q8 face type.
@@ -46,7 +113,7 @@ namespace torchfea
         torch::Tensor m_weights; ///< Natural integration weights [q], CPU float64.
     };
 
-    /// Base of the original T3, T6, Q4 and Q8 surface interpolation types.
+    /// Common geometry of face interpolation types.
     class BaseSurface : public Component, public std::enable_shared_from_this<BaseSurface>
     {
     public:
@@ -88,16 +155,19 @@ namespace torchfea
         /// @return Immutable definition retained by this model.
         virtual const BaseSurfaceDefinition &get_definition() const override = 0;
 
+        /// @return Local triangle indices in the original mesh export order.
+        virtual std::span<const std::array<int, 3>> get_triangles() const noexcept = 0;
+
         /// Provides this surface type's original shape functions and integration rule.
         ///
         /// @return Shared read-only CPU float64 shape data and natural weights.
         virtual const SurfaceQuadrature &quadrature() const = 0;
 
     protected:
-        /// Transfers all prepared surface fields as one geometry group.
-        /// @param[out] p_copy Destination interpolation group.
+        /// Shallow-copies the surface interpolation data and prepared tensors.
+        /// @param[in,out] p_copy New face group retaining the concrete surface definition.
         /// @param[in] p_device Device of the target part.
-        void _share_geometry(BaseSurface &p_copy, torch::Device p_device) const;
+        void shallow_copy(BaseSurface &p_copy, torch::Device p_device) const;
 
         /// Evaluates the original surface shape values and derivatives at fixed natural integration points.
         ///

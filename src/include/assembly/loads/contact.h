@@ -13,6 +13,14 @@ namespace torchfea
     {
         using Model = Contact; ///< Model accepting these targets.
 
+        static constexpr std::string_view m_type = "Contact"; ///< Stable load and work-condition type.
+
+        /// @return Type name shared by the archive and C API.
+        std::string_view get_type() const noexcept override { return m_type; }
+
+        /// Checks the flat work-condition vector in Jacobian column order.
+        void check_values() const override { this->_check_values(6); }
+
         /// Sets the gap, normal alignment and cutoff laws for a pair of surfaces.
         ///
         /// @param[in] p_penalty_distance_f Distance scale of repulsion.
@@ -51,7 +59,13 @@ namespace torchfea
     /// Distributed contact between two oriented surfaces.
     struct ContactDefinition final : ContactBaseDefinition, std::enable_shared_from_this<ContactDefinition>
     {
-        using Model = Contact; ///< Model created by this definition.
+        using Model = Contact;                ///< Model created by this definition.
+        using Parameters = ContactParameters; ///< Parameters supplied by a work condition.
+
+        static constexpr std::string_view m_type = Parameters::m_type; ///< Stable archive type name.
+
+        /// @return Type name shared by the archive and C API.
+        std::string_view get_type() const noexcept override { return m_type; }
 
         std::string m_instance_name1; ///< First instance.
         std::string m_instance_name2; ///< Second instance.
@@ -83,23 +97,23 @@ namespace torchfea
         /// @return Model retaining this definition or an independent copy.
         std::shared_ptr<BaseLoad> create_component() const override;
 
-        /// Writes the persistent fields of ContactDefinition in archive order.
+        /// Writes the fields of ContactDefinition.
         /// @param[in,out] p_out Destination archive member.
-        void serialize(archive::Writer &p_out) const;
+        void write_fields(archive::Writer &p_out) const override;
 
         /// Restores ContactDefinition from its saved fields.
-        /// @param[in,out] p_in Archive member positioned at this record.
+        /// @param[in,out] p_in Archive member positioned after the type tag.
         /// @return Restored inputs without derived data.
-        static std::shared_ptr<const LoadDefinition> deserialize(archive::Reader &p_in);
+        static std::shared_ptr<const LoadDefinition> read_fields(archive::Reader &p_in);
     };
 
     /// Distributed contact between two oriented surfaces.
     class Contact final : public ContactBase
     {
     public:
-        using Model = Contact;                ///< Concrete model.
-        using Definition = ContactDefinition; ///< Persistent inputs.
-        using Parameters = ContactParameters; ///< Work-condition parameters.
+        using Model = Contact;                     ///< Concrete model.
+        using Definition = ContactDefinition;      ///< Persistent inputs.
+        using Parameters = Definition::Parameters; ///< Work-condition parameters.
 
         /// Shares immutable model inputs and transfers prepared tensors to the selected device.
         /// @param[in] p_device Target calculation device.

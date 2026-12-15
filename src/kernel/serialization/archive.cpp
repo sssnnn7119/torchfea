@@ -1,8 +1,5 @@
 #include "serialization/archive.h"
 
-#include "assembly/work_condition.h"
-#include "serialization/definition.h"
-
 #include <zip.h>
 
 #include <array>
@@ -14,6 +11,12 @@
 namespace torchfea::archive
 {
     static_assert(std::endian::native == std::endian::little);
+
+    Record Writer::begin_record(const std::string_view p_type)
+    {
+        this->text(p_type);
+        return Record(this->m_depth);
+    }
 
     void Writer::integer(const int64_t p_value)
     {
@@ -58,27 +61,24 @@ namespace torchfea::archive
         }
     }
 
-    void LoadParameterType::check(const torch::Tensor &p_values) const
+    void Writer::named_indices(const std::map<std::string, std::vector<int64_t>> &p_items)
     {
-        TORCH_CHECK(p_values.defined() && p_values.scalar_type() == torch::kDouble && p_values.dim() == 1 &&
-                        (p_values.numel() == this->m_count ||
-                         (this->m_optional_length && p_values.numel() == this->m_count + 1)),
-                    "Invalid flat load parameter vector.");
+        this->integer(p_items.size());
+        for (const auto &[name, rows] : p_items)
+        {
+            this->text(name);
+            this->indices(rows);
+        }
     }
 
-    void Writer::condition(const WorkCondition &p_step)
+    void Reader::named_indices(std::map<std::string, std::vector<int64_t>> &p_items)
     {
-        this->text(p_step.m_name);
-        const auto &types = registry();
-        this->named(p_step.m_load_parameters,
-                    [&](const auto &p_parameters)
-                    {
-                        TORCH_CHECK(p_parameters, "Missing load parameters in work condition: ", p_step.m_name);
-                        const auto &tag = types.m_parameter_tags.at(typeid(*p_parameters));
-                        types.m_parameter_types.at(tag).check(p_parameters->m_values);
-                        this->text(tag);
-                        this->tensor(p_parameters->m_values);
-                    });
+        for (auto n = this->count(); n; --n)
+        {
+            const auto name = this->text();
+            TORCH_CHECK(!name.empty(), "Empty archive key.");
+            TORCH_CHECK(p_items.emplace(name, this->indices()).second, "Duplicate archive key: ", name);
+        }
     }
 
     int64_t Reader::integer()
@@ -142,25 +142,6 @@ namespace torchfea::archive
             std::memcpy(value.mutable_data_ptr(), data.data(), bytes);
         }
         return value;
-    }
-
-    WorkCondition Reader::condition()
-    {
-        WorkCondition step{this->text(), {}};
-        const auto &types = registry().m_parameter_types;
-        this->named(step.m_load_parameters,
-                    [&]
-                    {
-                        const auto tag = this->text();
-                        const auto it = types.find(tag);
-                        TORCH_CHECK(it != types.end(), "Unknown load parameter type: ", tag);
-                        auto values = this->tensor();
-                        it->second.check(values);
-                        auto parameters = it->second.m_create();
-                        parameters->m_values = std::move(values);
-                        return parameters;
-                    });
-        return step;
     }
 
     void Reader::finish() const

@@ -15,6 +15,7 @@ class StaticResult:
         self._handle = handle
         info = call("StaticResult_get_info", handle)
         self.name = info.name.decode()
+        self.model_hash = call("StaticResult_get_model_hash", handle)
         self.factor = info.factor
         self.converged = bool(info.converged)
         self.backend = info.backend.decode()
@@ -33,6 +34,15 @@ class StaticResult:
     def work_condition(self) -> WorkCondition:
         return WorkCondition._read(
             call("StaticResult_get_work_condition", self._handle)
+        )
+
+    @property
+    def accepted_condition(self) -> WorkCondition | None:
+        """Return the loads associated with gc, or None for a skipped step."""
+        if not self._has_gc:
+            return None
+        return WorkCondition._read(
+            call("StaticResult_get_accepted_condition", self._handle)
         )
 
     def save(self, path: str | os.PathLike[str]) -> None:

@@ -21,14 +21,29 @@ namespace
         TORCH_CHECK(false, "Accepted an invalid legacy model: ", p_path);
     }
 
+    /// Restores the converted model and its solver from one archive.
+    ///
+    /// @param[in] p_input Legacy NumPy archive.
+    /// @param[in] p_output Model path in the test output directory.
+    /// @return Controller with the original step restored.
+    std::shared_ptr<torchfea::FEAController> convert_and_reload(const std::filesystem::path &p_input,
+                                                                const std::filesystem::path &p_output)
+    {
+        const auto source = torchfea::compat::load_legacy_model(p_input, {torch::kCPU});
+        TORCH_CHECK(!source->has_assembly());
+        source->save_model(p_output);
+        const auto model = torchfea::FEAController::load_model(p_output);
+        TORCH_CHECK(model && model->get_solver().get_step_names() == source->get_solver().get_step_names());
+        return model;
+    }
+
     /// Checks a NumPy fixture with distinct values at every point and a surface spanning two blocks.
     /// @param[in] p_input Python object array in the legacy format.
     /// @param[in] p_output Converted model in the build directory.
     void check_fields(const std::filesystem::path &p_input, const std::filesystem::path &p_output)
     {
         using namespace torchfea;
-        compat::load_legacy_model(p_input)->save_model(p_output);
-        const auto model = FEAController::load_model(p_output);
+        const auto model = convert_and_reload(p_input, p_output);
         const auto &assembly = model->get_definition();
         const auto &part = *assembly.get_parts().at("part");
         const auto &wedge = *part.get_elements().at("wedge");
@@ -53,10 +68,7 @@ namespace
     void check_model(const std::filesystem::path &p_input, const std::filesystem::path &p_output, const bool p_coupled)
     {
         using namespace torchfea;
-        const auto model = compat::load_legacy_model(p_input, {torch::kCPU});
-        TORCH_CHECK(!model->has_assembly());
-        model->save_model(p_output);
-        const auto restored = FEAController::load_model(p_output);
+        const auto restored = convert_and_reload(p_input, p_output);
         const auto &definition = restored->get_definition();
         const auto &part = *definition.get_parts().at("solid");
         const auto &tet = *part.get_elements().at("tet");

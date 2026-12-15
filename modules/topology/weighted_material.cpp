@@ -1,13 +1,14 @@
 #include "weighted_material.h"
 
 #include "part/elements/dimension3/element_3d.h"
-#include "serialization/definition.h"
+#include "serialization/archive.h"
 
 namespace torchfea::topology
 {
     namespace
     {
-        const bool registered = archive::registry().m_materials.add<WeightedMaterialDefinition>("WeightedMaterial");
+        const bool registered = MaterialDefinition::register_type<
+            WeightedMaterialDefinition>(); ///< Registers the WeightedMaterial definition.
 
         /// Broadcasts a physical density or material ratio over the solid's integration points.
         /// @param[in] p_values Full-block scalar, per-element or per-point input.
@@ -30,18 +31,22 @@ namespace torchfea::topology
         }
     } // namespace
 
-    void WeightedMaterialDefinition::serialize(archive::Writer &p_out) const
+    void WeightedMaterialDefinition::write_fields(archive::Writer &p_out) const
     {
         TORCH_CHECK(this->m_material_def, "Missing base material in WeightedMaterial.");
         p_out.tensor(this->m_parameters.m_material_ratio);
-        archive::registry().m_materials.write(p_out, *this->m_material_def);
+        this->m_material_def->serialize(p_out);
     }
 
-    std::shared_ptr<const MaterialDefinition> WeightedMaterialDefinition::deserialize(archive::Reader &p_in)
+    std::shared_ptr<const MaterialDefinition> WeightedMaterialDefinition::read_fields(archive::Reader &p_in)
     {
         WeightedMaterialParameters parameters(p_in.tensor());
-        return std::make_shared<WeightedMaterialDefinition>(archive::registry().m_materials.read(p_in),
-                                                            std::move(parameters));
+        auto material = MaterialDefinition::deserialize(p_in);
+        if (!material)
+        {
+            return {};
+        }
+        return std::make_shared<WeightedMaterialDefinition>(std::move(material), std::move(parameters));
     }
 
     std::shared_ptr<MaterialsBase> WeightedMaterialDefinition::create_component() const
@@ -102,8 +107,7 @@ namespace torchfea::topology
     }
 
     WeightedMaterial::WeightedMaterial(std::shared_ptr<const Definition> p_definition)
-        : m_definition(std::move(p_definition)),
-          m_parameters(std::make_shared<Parameters>(this->m_definition->m_parameters.detached()))
+        : m_definition(std::move(p_definition)), m_parameters(_initial_parameters(this->m_definition->m_parameters))
     {
         TORCH_CHECK(this->m_definition->m_material_def, "Missing base material definition.");
         this->m_material = this->m_definition->m_material_def->create_component();

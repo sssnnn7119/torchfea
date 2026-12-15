@@ -4,13 +4,19 @@
 
 namespace torchfea
 {
-    void LinearElasticDefinition::serialize(archive::Writer &p_out) const
+    namespace
+    {
+        const bool registered =
+            MaterialDefinition::register_type<LinearElasticDefinition>(); ///< Registers the LinearElastic definition.
+    } // namespace
+
+    void LinearElasticDefinition::write_fields(archive::Writer &p_out) const
     {
         p_out.tensor(this->m_parameters.m_E);
         p_out.tensor(this->m_parameters.m_nu);
     }
 
-    std::shared_ptr<const MaterialDefinition> LinearElasticDefinition::deserialize(archive::Reader &p_in)
+    std::shared_ptr<const MaterialDefinition> LinearElasticDefinition::read_fields(archive::Reader &p_in)
     {
         return std::make_shared<LinearElasticDefinition>(LinearElasticParameters{p_in.tensor(), p_in.tensor()});
     }

@@ -17,17 +17,17 @@ load = PressureDefinition("beam", "top")
 step = fe.WorkCondition("bend", {"pressure": fe.loads.PressureParameters(0.04)})
 ```
 
-| 分组     | 常用入口                                   | 具体模块                                      |
-| -------- | ------------------------------------------ | --------------------------------------------- |
-| 装配     | `fe.assembly.InstanceDefinition`           | `torchfea.assembly.instance`                  |
-| 载荷     | `fe.loads.PressureDefinition`              | `torchfea.loads.pressure`                     |
-| 材料     | `fe.materials.LinearElasticDefinition`     | `torchfea.materials.linear_elastic`           |
-| 单元     | `fe.elements.C3D20Definition`              | `torchfea.elements.dimension3.c3d20`          |
-| 约束     | `fe.constraints.CoupleDefinition`          | `torchfea.constraints.couple`                 |
-| 边界条件 | `fe.boundarys.BoundaryConditionDefinition` | `torchfea.boundarys.boundary_condition`       |
-| 静力求解 | `fe.solver.StaticImplicitSolver`           | `torchfea.solver.static.solver`               |
-| 灵敏度   | `fe.solver.StaticSensitivityAnalyzer`      | `torchfea.solver.static.sensitivity_analyzer` |
-| 拓扑建模 | `fe.topology.WeightedMaterialDefinition`   | `torchfea.topology.weighted_material`         |
+| 分组     | 常用入口                                   | 具体模块                                |
+| -------- | ------------------------------------------ | --------------------------------------- |
+| 装配     | `fe.assembly.InstanceDefinition`           | `torchfea.assembly.instance`            |
+| 载荷     | `fe.loads.PressureDefinition`              | `torchfea.loads.pressure`               |
+| 材料     | `fe.materials.LinearElasticDefinition`     | `torchfea.materials.linear_elastic`     |
+| 单元     | `fe.elements.C3D20Definition`              | `torchfea.elements.dimension3.c3d20`    |
+| 约束     | `fe.constraints.CoupleDefinition`          | `torchfea.constraints.couple`           |
+| 边界条件 | `fe.boundarys.BoundaryConditionDefinition` | `torchfea.boundarys.boundary_condition` |
+| 静力求解 | `fe.solver.StaticImplicitSolver`           | `torchfea.solver.static.solver`         |
+| 灵敏度   | `fe.StaticSensitivityAnalyzer`             | `torchfea.sensitivity`                  |
+| 拓扑建模 | `fe.topology.WeightedMaterialDefinition`   | `torchfea.topology.weighted_material`   |
 
 每种组件的定义、参数和本体放在同一个模块。例如 `torchfea.loads.pressure` 提供 `PressureDefinition`、`PressureParameters` 和 `Pressure`。`fe.PressureDefinition` 和 `fe.loads.PressureDefinition` 指向同一个类。零件、曲面和 INP 分别使用 `fe.part`、`fe.surface` 和 `fe.inp`。
 
@@ -54,7 +54,7 @@ python -m pip install --no-build-isolation -e .
 
 ## 从 CAD 创建悬臂梁
 
-[悬臂梁示例](../example/python/cantilever_beam.py) 从 `torchfea_cad.CADHistory` 创建矩形梁，一个建模历史生成一个 `PartDefinition`，零件名称在调用 `assembly.add_part(part, "beam")` 时指定。已将 `torchfea_cad` 放在相邻目录时，可以从 TorchFEA 仓库根目录运行以下命令。
+[悬臂梁示例](../../example/python/cantilever_beam.py) 从 `torchfea_cad.CADHistory` 创建矩形梁，一个建模历史生成一个 `PartDefinition`，零件名称在调用 `assembly.add_part(part, "beam")` 时指定。已将 `torchfea_cad` 放在相邻目录时，可以从 TorchFEA 仓库根目录运行以下命令。
 
 ```sh
 python -m pip install -e ../torchfea_cad
@@ -71,7 +71,7 @@ python example/python/view_result.py build/example/output/cantilever_beam/cantil
 
 ## 转换旧模型
 
-`controller = fe.compat.load_legacy_model("model.npz", devices="cpu")` 读取带 `data` 和 `model_hash` 的旧模型，创建名为 `legacy` 的根工况。调用 `controller.save_model("model.tfea")` 保存新格式。转换范围和材料参数顺序见[兼容模块](../modules/compat/README.md)。
+`controller = fe.compat.load_legacy_model("model.npz", devices="cpu")` 读取带 `data` 和 `model_hash` 的旧模型，创建名为 `legacy` 的根工况。用 `controller.save_model("model.tfea")` 保存模型和工况。转换范围和材料参数顺序见[兼容模块](../../modules/compat/README.md)。
 
 ## 从 INP 导入单个零件
 
@@ -88,7 +88,7 @@ assembly.add_instance(fe.InstanceDefinition("final_model"), "final_model-1")
 
 ## 从 INP 导入整个模型并求解
 
-[完整压力示例](../example/python/pressure_test.py) 还包含日志、节点位移、灵敏度和 CSV 导出。示例启动四个工作线程，默认设备列表为 `["cpu", "cpu", "cuda", "cuda"]`。第三个命令行参数控制后两个线程的设备，传 `cpu` 即可在纯 CPU 环境运行。四条独立路线各自从零载荷加载到 0.04 kPa，再继续到 0.06 kPa。日志记录全部八个任务，示例导出第一条路线的最终结果和转角灵敏度。下面的简化示例只配置一个 CPU 工况。
+[完整压力示例](../../example/python/pressure_test.py) 还包含日志、节点位移、灵敏度和 CSV 导出。示例启动四个工作线程，默认设备列表为 `["cpu", "cpu", "cuda", "cuda"]`。第三个命令行参数控制后两个线程的设备，传 `cpu` 即可在纯 CPU 环境运行。四条独立路线各自从零载荷加载到 0.04 kPa，再继续到 0.06 kPa。日志记录全部八个任务，示例导出第一条路线的最终结果和转角灵敏度。下面的简化示例只配置一个 CPU 工况。
 
 ```python
 import torchfea as fe
@@ -107,7 +107,7 @@ if result.converged and gc is not None:
     start, end = assembly.get_rgc_slice("final_model-1")
     displacement = assembly.gc_to_rgc(gc)[start:end].reshape(-1, 3)
     assembly.prepare()
-    assembly.apply(None, result.work_condition, result.factor)
+    assembly.apply(None, result.accepted_condition)
     force = assembly.assemble_rgc_force(gc)[start:end].reshape(-1, 3)
 ```
 
@@ -180,7 +180,7 @@ gc_ids = instance.get_element_gc_indices(block_name)
 
 实例、参考点、载荷、约束和边界均可用 `get_num_rgc_dofs()` 查询自身占用的区间长度。约束的 `get_input_dofs()`、`get_output_dofs()` 分别返回驱动、从属分量的 RGC 编号。边界的 `get_output_dofs()` 返回固定分量的 RGC 编号。
 
-计算应力、力或势能时，调用 `controller.assembly.prepare()` 在现有组件上准备 CPU 计算数据。此方法无需参数，求解设备由 `StaticOptions.worker_devices` 指定。计算力或势能前，调用 `assembly.apply(parent, result.work_condition, result.factor)` 恢复载荷。根工况的 `parent` 传 `None`，子工况传父工况的 `work_condition`。
+计算应力、力或势能时，先调用 `controller.assembly.prepare()` 准备 CPU 计算数据。计算力或势能前，调用 `assembly.apply(None, result.accepted_condition)` 恢复与位移对应的载荷。提前停止的结果也保存该步实际载荷，跳过的工况返回 `None`。
 
 ## 多根工况的初始 GC
 
@@ -239,7 +239,7 @@ instance = assembly.get_instance("ins")
 part = instance.get_part()
 block = part.get_element("solid")
 result = controller.solver.get_result("second")
-assembly.apply(controller.solver.get_step("first"), result.work_condition, result.factor)
+assembly.apply(None, result.accepted_condition)
 rgc = assembly.gc_to_rgc(result.gc)
 u = instance.get_local_displacement(rgc)
 points = block.get_gaussian_points() @ instance.get_rotation_matrix().T + instance.get_translation()
@@ -269,7 +269,7 @@ external = load.get_force_and_tangent(rgc)
 element_force = block.get_force(u)
 ```
 
-`get_force` 返回 `ForceContribution(indices, values)`。`get_force_and_tangent` 返回 `ForceAndTangent(force, indices, values)`，其中后两项为切线的 COO 索引和系数。将重复索引上的值相加，再用实例贡献减去载荷贡献，即可重建完整坐标下的装配结果。[回归测试](../tests/python/test_contributions.py)演示了力、切线和势能的逐项对照。
+`get_force` 返回 `ForceContribution(indices, values)`。`get_force_and_tangent` 返回 `ForceAndTangent(force, indices, values)`，其中后两项为切线的 COO 索引和系数。将重复索引上的值相加，再用实例贡献减去载荷贡献，即可重建完整坐标下的装配结果。[回归测试](../../tests/python/test_contributions.py)演示了力、切线和势能的逐项对照。
 
 `assembly.is_prepared()` 表示最近一次准备是否成功。`prepare()` 会清除已施加的工况。用 `load.has_parameters()` 确认工况已绑定，用 `load.get_parameter_values()` 读取与 Jacobian 列顺序一致的载荷值。
 
@@ -290,11 +290,11 @@ block.add_material(fe.topology.WeightedMaterialDefinition(matrix, ratio), "matri
 block.add_energy(fe.topology.FSkewPenaltyDefinition(penalty), "void")
 ```
 
-`block.get_energy("void")` 查询定义，`block.delete_energy("void")` 删除定义。单元可以只注册独立能量项。原材料的应力和能量密度只包含材料贡献，单元的总势能、力和刚度还包括独立能量项。求导时，从回调传入的装配副本取得单元块，再设置材料比例和惩罚系数。
+`block.get_energy("void")` 查询定义，`block.delete_energy("void")` 删除定义。单元可以只注册独立能量项。原材料的应力和能量密度只包含材料贡献，单元的总势能、力和刚度还包括独立能量项。求导时，从回调传入的装配定义副本取得单元定义，再设置材料比例和惩罚系数。
 
 ```python
-def apply_design(assembly, rho):
-    solid = assembly.get_part("cube").get_element("body")
+def apply_design(definition, rho):
+    solid = definition.get_part("cube").get_element("body")
     solid.get_material("matrix").parameters = fe.topology.WeightedMaterialParameters(
         1e-4 + (1 - 1e-4) * rho.pow(3)
     )
@@ -303,25 +303,28 @@ def apply_design(assembly, rho):
     )
 ```
 
-求解后，`solid.get_material("matrix").get_material()` 取得被包装的材料本体。先调用 `controller.assembly.prepare()` 准备参考体积权重。`get_volume_fraction(rho)` 使用原始物理密度和选区的参考体积权重。准备后通过 `get_material("matrix").get_material_ratio()`、`get_energy("void").get_penalty_factor()` 和 `get_shape_hessians()` 查询有效权重、惩罚系数和物理坐标下的形函数二阶导数。详见[完整测试](../modules/topology/tests/test_topology_bindings.py)和[拓扑建模文档](TOPOLOGY.md)。
+求解后，`solid.get_material("matrix").get_material()` 取得被包装的材料本体。先调用 `controller.assembly.prepare()` 准备参考体积权重。`get_volume_fraction(rho)` 使用原始物理密度和选区的参考体积权重。准备后通过 `get_material("matrix").get_material_ratio()`、`get_energy("void").get_penalty_factor()` 和 `get_shape_hessians()` 查询有效权重、惩罚系数和物理坐标下的形函数二阶导数。详见[完整测试](../../modules/topology/tests/test_topology_bindings.py)和[拓扑建模文档](TOPOLOGY.md)。
 
 ## 灵敏度
 
-以下代码接续直接建模示例。每次求导时，`apply_design` 接收临时 CPU 装配副本和可求导的设计张量。请从传入的 `assembly` 取得组件，用 `set_parameters()` 重新连接计算图。参数值应与求解时一致。设计值变化时，先更新 `controller.assembly` 的参数并重新求解。
+以下代码接续直接建模示例。`fe.StaticSensitivityAnalyzer` 接收模型定义和结果列表，按 `model_hash` 校验模型身份。相同入口支持从 `.tfea` 和 `.tres` 文件恢复的定义及结果。
 
-`objective` 从各工况状态读取装配、广义坐标和所选载荷的 Jacobian，返回单个标量张量。目标函数中的装配及其子组件只读。两个回调中的装配视图都仅在各自的回调期间有效。通过视图读取 `.definition` 时，Python 按需复制所查询组件的定义。回调对副本的写入只用于本次求导，即使回调或装配准备失败，原模型的参数、缓存和已施加的工况也保持原状。
+`apply_design` 接收 `AssemblyDefinition` 副本和可求导的设计张量。回调写入与求解时一致的参数值。分析器每次调用只构建并准备一份 CPU 装配，通过 `apply()` 依次施加各工况。`objective` 接收各工况的状态，返回标量张量。
+
+每个状态独立保存 `gc` 和指定的 `jacobian`。访问 `state.assembly` 会在共享装配上施加该工况并返回只读视图。先读取本工况的载荷值，再切换到其他工况。重新访问原状态的 `assembly` 可恢复对应载荷。视图仅在目标回调期间有效。
 
 ```python
-design = controller.assembly.get_part("P").nodes
-analyzer = controller.sensitivity_analyzer
+design = controller.definition.get_part("P").parameters.nodes
+analyzer = fe.StaticSensitivityAnalyzer(controller.definition, results)
 
-def apply_design(assembly, nodes):
-    assembly.get_part("P").set_parameters(fe.PartParameters(nodes))
+def apply_design(definition, nodes):
+    definition.get_part("P").parameters = fe.PartParameters(nodes)
 
 def objective(states):
     state = states["second"]
-    start, _ = state.assembly.get_rgc_slice("rp")
-    return state.assembly.gc_to_rgc(state.gc)[start + 4]
+    assembly = state.assembly
+    start, _ = assembly.get_rgc_slice("rp")
+    return assembly.gc_to_rgc(state.gc)[start + 4]
 
 jacobians = analyzer.get_jacobian(["first", "second"], ["load"])
 gradient = analyzer.get_sensitivity("second", design, apply_design, objective)

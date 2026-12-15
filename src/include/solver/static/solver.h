@@ -31,6 +31,15 @@ namespace torchfea
 
         /// Checks the Newton and load-increment controls before solving or exporting a step.
         void validate() const;
+
+        /// Writes Newton controls, increment limits and worker devices.
+        /// @param[in,out] p_out Solver archive member.
+        void serialize(archive::Writer &p_out) const;
+
+        /// Reads the settings stored before the work-condition tree.
+        /// @param[in,out] p_in Solver archive member.
+        /// @return Solver options including the original worker devices.
+        static StaticOptions deserialize(archive::Reader &p_in);
     };
 
     /// Solves the named work-condition tree on the configured assembly devices.
@@ -41,6 +50,17 @@ namespace torchfea
         ///
         /// @param[in] p_options Newton and continuation controls.
         explicit StaticImplicitSolver(StaticOptions p_options = {});
+
+        /// Writes solver settings and each step's parent and complete target load parameters.
+        /// @param[in,out] p_out Solver member of a model archive.
+        void serialize(archive::Writer &p_out) const;
+
+        /// Restores the solver and its ordered work-condition tree.
+        /// @param[in,out] p_in Solver member of a model archive.
+        /// @param[in] p_devices Optional replacement worker devices.
+        /// @return Configured solver, or an empty pointer for an unknown parameter type.
+        static std::unique_ptr<StaticImplicitSolver> deserialize(archive::Reader &p_in,
+                                                                 std::vector<torch::Device> p_devices = {});
 
         /// Reports the backend used by the latest Newton linear solve.
         ///

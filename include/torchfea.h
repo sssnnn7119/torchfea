@@ -106,19 +106,15 @@ typedef struct torchfea_result_info
     int32_t m_has_gc;               ///< Zero for a skipped step with no accepted coordinates.
 } torchfea_result_info;
 
-/// Connects parameters to the design graph at the converged values.
-/// Writes to the temporary copy leave the controller's parameters, caches and applied
-/// work condition unchanged, even if the callback or assembly preparation fails.
-///
-/// @param[in,out] p_assembly Writable CPU assembly copy borrowed for this callback.
+/// Connects the solved parameters to the design graph before model construction.
+/// @param[in,out] p_definition Temporary model definition borrowed for this callback.
 /// @param[in] p_design Differentiable CPU design leaf borrowed for this callback.
 /// @param[in] p_context Caller data, possibly NULL.
 /// @return TORCHFEA_OK to continue, otherwise a failure status.
-typedef torchfea_status (*torchfea_apply_design)(torchfea_handle_assembly *p_assembly,
+typedef torchfea_status (*torchfea_apply_design)(torchfea_handle_assembly_definition *p_definition,
                                                  const torchfea_handle_tensor *p_design, void *p_context);
 
-/// Computes a scalar objective synchronously. Do not re-enter or destroy the
-/// controller. State views are borrowed only during the callback.
+/// Computes a scalar objective synchronously. State views are borrowed only during the callback.
 /// @param[in] p_states States in requested step order.
 /// @param[in] p_count Number of selected steps.
 /// @param[in] p_context Caller data, possibly NULL.
@@ -1838,6 +1834,28 @@ TORCHFEA_API void torchfea_destroy_LoadDefinition(torchfea_handle_load_definitio
 /// @return TORCHFEA_OK on success, otherwise an error status.
 TORCHFEA_API torchfea_status torchfea_create_AssemblyDefinition(torchfea_handle_assembly_definition **p_out_definition);
 
+/// Replaces the definition tree with another tree of immutable children.
+/// @param[in,out] p_definition Editable target definition.
+/// @param[in] p_source Source inputs, including any differentiable tensor fields.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_AssemblyDefinition_assign(
+    torchfea_handle_assembly_definition *p_definition, const torchfea_handle_assembly_definition *p_source);
+
+/// Replaces reference coordinates in a named part definition.
+/// @param[in,out] p_definition Editable assembly definition.
+/// @param[in] p_name Part name.
+/// @param[in] p_nodes Floating reference coordinates [node,3].
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_AssemblyDefinition_set_part_parameters(
+    torchfea_handle_assembly_definition *p_definition, const char *p_name, const torchfea_handle_tensor *p_nodes);
+
+/// Computes the identity of a model from its persistent inputs.
+/// @param[in] p_definition Source definition.
+/// @param[out] p_out_hash Borrowed string valid until the next definition hash query on this thread.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_AssemblyDefinition_get_model_hash(
+    const torchfea_handle_assembly_definition *p_definition, const char **p_out_hash);
+
 /// Counts the registered load targets.
 ///
 /// @param[in] p_definition Live assembly definition, owned or borrowed.
@@ -2103,18 +2121,18 @@ TORCHFEA_API torchfea_status
 torchfea_function_Compat_load_legacy_model(const char *p_path, const char *const *p_devices, size_t p_count,
                                            torchfea_handle_fea_controller **p_out_controller);
 
-/// Restores a saved model and its step tree without running the solver.
+/// Restores the model definition, solver options and complete work-condition tree.
 ///
 /// @param[in] p_path Required UTF-8 file path.
 /// @param[in] p_devices Replacement device names, NULL for zero entries.
 /// @param[in] p_count Number of names. Zero keeps saved devices.
 /// @param[out] p_out_controller Required slot. Owned FEAController on success, NULL on failure.
-/// @return TORCHFEA_OK on success, otherwise an error status.
+/// @return TORCHFEA_OK on success, TORCHFEA_IO_ERROR for an unknown model or load type, or another error status.
 TORCHFEA_API torchfea_status
 torchfea_function_FEAController_load_model(const char *p_path, const char *const *p_devices, size_t p_count,
                                            torchfea_handle_fea_controller **p_out_controller);
 
-/// Saves the model, settings and step tree.
+/// Saves the model definition, solver options, ordered steps, parent links and load parameters in one archive.
 ///
 /// @param[in] p_controller Required FEAController handle.
 /// @param[in] p_path Required UTF-8 file path.
@@ -2145,15 +2163,6 @@ TORCHFEA_API torchfea_status torchfea_function_FEAController_get_definition(
 /// @return TORCHFEA_OK on success, otherwise an error status.
 TORCHFEA_API torchfea_status torchfea_function_FEAController_get_solver(
     torchfea_handle_fea_controller *p_controller, torchfea_handle_static_implicit_solver **p_out_solver);
-
-/// Accesses the native sensitivity analyzer.
-///
-/// @param[in] p_controller Required FEAController handle.
-/// @param[out] p_out_sensitivity_analyzer Required slot. Borrowed until controller destruction, NULL on failure.
-/// @return TORCHFEA_OK on success, otherwise an error status.
-TORCHFEA_API torchfea_status torchfea_function_FEAController_get_sensitivity_analyzer(
-    const torchfea_handle_fea_controller *p_controller,
-    const torchfea_handle_static_sensitivity_analyzer **p_out_sensitivity_analyzer);
 
 /// Accesses the most recently built assembly.
 ///
@@ -2648,6 +2657,20 @@ TORCHFEA_API torchfea_status torchfea_function_StaticResult_save(const torchfea_
 TORCHFEA_API torchfea_status torchfea_function_StaticResult_get_info(const torchfea_handle_static_result *p_result,
                                                                      torchfea_result_info *p_out_info);
 
+/// Retrieves the model identity recorded for this result.
+/// @param[in] p_result Source result.
+/// @param[out] p_out_hash Borrowed string for the lifetime of this result.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status
+torchfea_function_StaticResult_get_model_hash(const torchfea_handle_static_result *p_result, const char **p_out_hash);
+
+/// Provides the actual loads corresponding to the accepted displacement.
+/// @param[in] p_result Executed result with accepted coordinates.
+/// @param[out] p_out_step Owned work condition. Release with torchfea_destroy_WorkCondition.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_StaticResult_get_accepted_condition(
+    const torchfea_handle_static_result *p_result, torchfea_handle_work_condition **p_out_step);
+
 /// Copies the step's target loads for replay on a compatible component.
 ///
 /// @param[in] p_result Required StaticResult handle.
@@ -2710,7 +2733,7 @@ TORCHFEA_API torchfea_status torchfea_function_Element3D_get_definition(
 
 /// Looks up a part in the bound model.
 ///
-/// @param[in] p_assembly Live assembly borrowed from the controller or design callback.
+/// @param[in] p_assembly Live assembly borrowed from the controller.
 /// @param[in] p_name Required nonempty registered name.
 /// @param[out] p_out_part Required slot. Borrowed for the assembly lifetime, NULL on failure.
 /// @return TORCHFEA_OK on success, otherwise an error status.
@@ -2856,7 +2879,7 @@ TORCHFEA_API torchfea_status torchfea_function_Instance_get_nodes(const torchfea
 
 /// Prepares CPU calculation data in place after parameter changes. Component views remain valid.
 ///
-/// @param[in] p_assembly Live assembly borrowed from the controller or design callback.
+/// @param[in] p_assembly Live assembly borrowed from the controller.
 /// @return TORCHFEA_OK on success, otherwise an error status.
 TORCHFEA_API torchfea_status torchfea_function_Assembly_prepare(torchfea_handle_assembly *p_assembly);
 
@@ -2931,7 +2954,6 @@ TORCHFEA_API torchfea_status torchfea_function_Part_get_reference_nodes(const to
                                                                         torchfea_handle_tensor **p_out_tensor);
 
 /// Updates coordinates with the input graph. The source node count is fixed for the assembly.
-/// In a design callback, obtain the part from the supplied assembly copy.
 ///
 /// @param[in,out] p_part Part receiving the coordinates.
 /// @param[in] p_nodes Required original node coordinates [node,3].
@@ -3895,7 +3917,27 @@ TORCHFEA_API void torchfea_destroy_SparseSolver(torchfea_handle_sparse_solver *p
 
 /* Sensitivity analysis */
 
-/// Reads the differentiable component for this state.
+/// Creates a standalone analyzer from a solved model definition.
+/// @param[in] p_definition Model inputs shared with the analyzer.
+/// @param[out] p_out_analyzer Owned analyzer. Release with torchfea_destroy_StaticSensitivityAnalyzer.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status
+torchfea_create_StaticSensitivityAnalyzer(const torchfea_handle_assembly_definition *p_definition,
+                                          torchfea_handle_static_sensitivity_analyzer **p_out_analyzer);
+
+/// Adds an independent equilibrium snapshot to an analyzer.
+/// @param[in,out] p_analyzer Analyzer receiving the result.
+/// @param[in] p_result Solved or loaded result for the same model.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_StaticSensitivityAnalyzer_add_result(
+    torchfea_handle_static_sensitivity_analyzer *p_analyzer, const torchfea_handle_static_result *p_result);
+
+/// Releases the analyzer and its independent results.
+/// @param[in] p_handle Owned analyzer or NULL.
+TORCHFEA_API void torchfea_destroy_StaticSensitivityAnalyzer(torchfea_handle_static_sensitivity_analyzer *p_handle);
+
+/// Applies this state's loads and borrows the shared differentiable assembly.
+/// Selecting another state changes the active loads on the same assembly.
 ///
 /// @param[in] p_state State borrowed only inside the objective callback.
 /// @param[out] p_out_assembly Required slot. Borrowed until callback return, NULL on failure.
@@ -3922,7 +3964,7 @@ TORCHFEA_API torchfea_status torchfea_function_StaticSensitivityState_get_jacobi
 
 /// Computes the selected Jacobian blocks together, sharing preparation across steps.
 ///
-/// @param[in] p_analyzer Analyzer borrowed from a live controller.
+/// @param[in] p_analyzer Standalone analyzer holding the selected results.
 /// @param[in] p_steps Required names of converged steps.
 /// @param[in] p_step_count Number of steps, at least one.
 /// @param[in] p_loads Load names or NULL to include all loads.
@@ -3950,7 +3992,7 @@ TORCHFEA_API void torchfea_destroy_Jacobian(torchfea_handle_jacobian *p_handle);
 
 /// Solves for one load Jacobian [GC,parameter] at a converged step.
 ///
-/// @param[in] p_analyzer Analyzer borrowed from a live controller.
+/// @param[in] p_analyzer Standalone analyzer holding the selected results.
 /// @param[in] p_step Required step name.
 /// @param[in] p_load Required load name.
 /// @param[out] p_out_tensor Required slot. Owned Tensor on success, NULL on failure.
@@ -3961,7 +4003,7 @@ TORCHFEA_API torchfea_status torchfea_function_StaticSensitivityAnalyzer_get_jac
 
 /// Differentiates a multi-step objective through equilibrium.
 ///
-/// @param[in] p_analyzer Analyzer borrowed from a live controller.
+/// @param[in] p_analyzer Standalone analyzer holding the selected results.
 /// @param[in] p_steps Required array of distinct converged step names.
 /// @param[in] p_step_count Number of selected steps.
 /// @param[in] p_design Required design values at equilibrium.
@@ -3977,7 +4019,7 @@ TORCHFEA_API torchfea_status torchfea_function_StaticSensitivityAnalyzer_get_sen
 
 /// Differentiates a multi-step objective through equilibrium and load Jacobians.
 ///
-/// @param[in] p_analyzer Analyzer borrowed from a live controller.
+/// @param[in] p_analyzer Standalone analyzer holding the selected results.
 /// @param[in] p_steps Required array of distinct converged step names.
 /// @param[in] p_step_count Number of selected steps.
 /// @param[in] p_loads Requested load names, NULL for zero entries.

@@ -12,11 +12,13 @@ from pathlib import Path
 
 
 def main():
+    """Check stored load steps, solver outputs and partial results."""
     cli, beam, partial = map(Path, sys.argv[1:])
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
 
         def run(*args, code=0):
+            """Run one command in the isolated output directory."""
             proc = subprocess.run(
                 [cli, *args],
                 cwd=root,
@@ -62,6 +64,7 @@ def main():
         output = root / "my beam"
         assert "iter:" in (output / "my beam.log").read_text()
         report = json.loads((output / "summary.json").read_bytes())
+        assert Path(report["model"]) == model
         assert report["success"] and len(report["steps"]) == 2
         assert report["steps"][1]["parent"] == "preload"
         for step in report["steps"]:
@@ -103,6 +106,7 @@ def main():
             "incomplete",
             "skipped",
             "converged",
+            "incomplete",
         ]
         assert report["steps"][1]["factor"] == 0.25
         assert report["steps"][2]["device"] is None
@@ -112,14 +116,18 @@ def main():
 
         if "TORCHFEA_LIBRARY" in os.environ:
             import torch
-
             import torchfea as fe
 
             controller = fe.load_model(model)
             for expected in controller.solve():
                 actual = fe.StaticResult.load(output / (expected.name + ".tres"))
+                assert actual.model_hash == expected.model_hash
                 torch.testing.assert_close(actual.gc, expected.gc)
-            assert fe.StaticResult.load(incomplete / "skipped.tres").gc is None
+            skipped = fe.StaticResult.load(incomplete / "skipped.tres")
+            assert skipped.gc is None and skipped.accepted_condition is None
+            child = fe.StaticResult.load(incomplete / "child.tres")
+            pressure = child.accepted_condition.load_parameters["p"].pressure.item()
+            assert math.isclose(pressure, 0.001 + 0.06 * child.factor)
             for name in ("../escape", 'a"b', "BEND", "aux", "step-3"):
                 controller.solver.add_step(
                     fe.WorkCondition(name, {"body": fe.BodyForceParameters([0, 0, 0])})

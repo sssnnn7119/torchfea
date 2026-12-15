@@ -29,7 +29,7 @@
 #include "part/elements/materials/neo_hookean_lnj.h"
 #include "part/elements/materials/ogden.h"
 #include "part/elements/materials/yeoh.h"
-#include "serialization/definition.h"
+#include "sensitivity/sensitivity_analyzer.h"
 #include "solver/sparse_solver.h"
 
 #ifdef TORCHFEA_ENABLE_COMPAT
@@ -581,11 +581,12 @@ namespace
                                           void *p_context)
     {
         require(p_apply && p_objective, "Both sensitivity callbacks are required.");
-        const auto apply = [&](torchfea::Assembly &p_assembly, const torch::Tensor &p_leaf)
+        const auto apply = [&](torchfea::AssemblyDefinition &p_definition, const torch::Tensor &p_leaf)
         {
             const torchfea_handle_tensor design{p_leaf};
-            check_callback(p_apply(reinterpret_cast<torchfea_handle_assembly *>(&p_assembly), &design, p_context),
-                           "Design callback failed.");
+            check_callback(
+                p_apply(reinterpret_cast<torchfea_handle_assembly_definition *>(&p_definition), &design, p_context),
+                "Design callback failed.");
         };
         const auto objective = [&](const std::map<std::string, torchfea::StaticSensitivityState> &p_states)
         {
@@ -992,9 +993,7 @@ torchfea_status torchfea_function_ElementEnergyDefinition_get_type(
     const torchfea_handle_element_energy_definition *p_definition, const char **p_out_type)
 {
 #ifdef TORCHFEA_ENABLE_TOPOLOGY
-    return output(
-        p_out_type,
-        [&] { return torchfea::archive::registry().m_energies.get_tag(*required(p_definition).m_value).c_str(); });
+    return output(p_out_type, [&] { return required(p_definition).m_value->get_type().data(); });
 #else
     return topology_disabled(p_out_type);
 #endif
@@ -1379,9 +1378,7 @@ torchfea_status torchfea_create_OgdenDefinition(const torchfea_handle_tensor *p_
 torchfea_status torchfea_function_MaterialDefinition_get_type(const torchfea_handle_material_definition *p_definition,
                                                               const char **p_out_type)
 {
-    return output(
-        p_out_type,
-        [&] { return torchfea::archive::registry().m_materials.get_tag(*required(p_definition).m_value).c_str(); });
+    return output(p_out_type, [&] { return required(p_definition).m_value->get_type().data(); });
 }
 
 torchfea_status torchfea_function_LinearElasticDefinition_get_young(
@@ -1638,9 +1635,7 @@ torchfea_status torchfea_function_ElementDefinition_get_material(const torchfea_
 torchfea_status torchfea_function_ElementDefinition_get_type(const torchfea_handle_element_definition *p_definition,
                                                              const char **p_out_type)
 {
-    return output(
-        p_out_type,
-        [&] { return torchfea::archive::registry().m_elements.get_tag(*required(p_definition).m_value).c_str(); });
+    return output(p_out_type, [&] { return required(p_definition).m_value->get_type().data(); });
 }
 
 void torchfea_destroy_ElementDefinition(torchfea_handle_element_definition *p_handle)
@@ -2096,9 +2091,7 @@ torchfea_status torchfea_create_BoundaryConditionRpDefinition(const char *p_rp_n
 torchfea_status torchfea_function_BoundaryDefinition_get_type(const torchfea_handle_boundary_definition *p_definition,
                                                               const char **p_out_type)
 {
-    return output(
-        p_out_type,
-        [&] { return torchfea::archive::registry().m_boundaries.get_tag(*required(p_definition).m_value).c_str(); });
+    return output(p_out_type, [&] { return required(p_definition).m_value->get_type().data(); });
 }
 
 torchfea_status torchfea_function_BoundaryConditionDefinition_get_instance_name(
@@ -2318,8 +2311,7 @@ torchfea_status torchfea_create_ContactSelfDefinition(const char *p_instance_nam
 torchfea_status torchfea_function_LoadDefinition_get_type(const torchfea_handle_load_definition *p_definition,
                                                           const char **p_out_type)
 {
-    return output(p_out_type, [&]
-                  { return torchfea::archive::registry().m_loads.get_tag(*required(p_definition).m_value).c_str(); });
+    return output(p_out_type, [&] { return required(p_definition).m_value->get_type().data(); });
 }
 
 torchfea_status torchfea_function_PressureDefinition_get_instance_name(
@@ -2550,6 +2542,37 @@ torchfea_status torchfea_function_AssemblyDefinition_get_load_name(
                   {
                       const auto &loads = borrow<const torchfea::AssemblyDefinition>(p_definition).get_loads();
                       return entry_name(loads, p_index);
+                  });
+}
+
+torchfea_status torchfea_function_AssemblyDefinition_assign(torchfea_handle_assembly_definition *p_definition,
+                                                            const torchfea_handle_assembly_definition *p_source)
+{
+    return invoke_api(
+        [&]
+        { borrow<torchfea::AssemblyDefinition>(p_definition) = borrow<const torchfea::AssemblyDefinition>(p_source); });
+}
+
+torchfea_status torchfea_function_AssemblyDefinition_set_part_parameters(
+    torchfea_handle_assembly_definition *p_definition, const char *p_name, const torchfea_handle_tensor *p_nodes)
+{
+    return invoke_api(
+        [&]
+        {
+            borrow<torchfea::AssemblyDefinition>(p_definition)
+                .set_part_parameters(name(p_name), torchfea::PartParameters(required(p_nodes).m_value));
+        });
+}
+
+torchfea_status torchfea_function_AssemblyDefinition_get_model_hash(
+    const torchfea_handle_assembly_definition *p_definition, const char **p_out_hash)
+{
+    return output(p_out_hash,
+                  [&]
+                  {
+                      thread_local std::string hash;
+                      hash = borrow<const torchfea::AssemblyDefinition>(p_definition).get_model_hash();
+                      return hash.c_str();
                   });
 }
 
@@ -2825,12 +2848,15 @@ torchfea_status torchfea_function_FEAController_load_model(const char *p_path, c
                                                            const size_t p_count,
                                                            torchfea_handle_fea_controller **p_out_controller)
 {
-    return output(p_out_controller,
-                  [&]
-                  {
-                      return new torchfea_handle_fea_controller{
-                          torchfea::FEAController::load_model(path(p_path), devices(p_devices, p_count))};
-                  });
+    const auto status = output(p_out_controller,
+                               [&]() -> torchfea_handle_fea_controller *
+                               {
+                                   auto model =
+                                       torchfea::FEAController::load_model(path(p_path), devices(p_devices, p_count));
+                                   return model ? new torchfea_handle_fea_controller{std::move(model)} : nullptr;
+                               });
+    return status == TORCHFEA_OK && !*p_out_controller ? fail(TORCHFEA_IO_ERROR, "Unknown model or load type.")
+                                                       : status;
 }
 
 torchfea_status torchfea_function_FEAController_save_model(const torchfea_handle_fea_controller *p_controller,
@@ -2865,18 +2891,6 @@ torchfea_status torchfea_function_FEAController_get_solver(torchfea_handle_fea_c
                                                            torchfea_handle_static_implicit_solver **p_out_solver)
 {
     return output(p_out_solver, [&] { return &required(p_controller).m_solver; });
-}
-
-torchfea_status torchfea_function_FEAController_get_sensitivity_analyzer(
-    const torchfea_handle_fea_controller *p_controller,
-    const torchfea_handle_static_sensitivity_analyzer **p_out_sensitivity_analyzer)
-{
-    return output(p_out_sensitivity_analyzer,
-                  [&]
-                  {
-                      return reinterpret_cast<const torchfea_handle_static_sensitivity_analyzer *>(
-                          &required(p_controller).m_value->get_sensitivity_analyzer());
-                  });
 }
 
 torchfea_status torchfea_function_FEAController_get_assembly(torchfea_handle_fea_controller *p_controller,
@@ -3271,7 +3285,7 @@ torchfea_status torchfea_function_LoadParameters_get_type(const torchfea_handle_
                   [&]
                   {
                       const auto &parameters = *required(p_parameters).m_value;
-                      return torchfea::archive::registry().m_parameter_tags.at(typeid(parameters)).c_str();
+                      return parameters.get_type().data();
                   });
 }
 
@@ -3384,8 +3398,15 @@ torchfea_status torchfea_function_StaticImplicitSolver_get_parent(
 
 torchfea_status torchfea_function_StaticResult_load(const char *p_path, torchfea_handle_static_result **p_out_result)
 {
-    return output(p_out_result,
-                  [&] { return new torchfea_handle_static_result{torchfea::StaticResult::load(path(p_path))}; });
+    const auto status = output(p_out_result,
+                               [&]() -> torchfea_handle_static_result *
+                               {
+                                   auto result = torchfea::StaticResult::load(path(p_path));
+                                   return result.m_work_condition.m_name.empty()
+                                              ? nullptr
+                                              : new torchfea_handle_static_result{std::move(result)};
+                               });
+    return status == TORCHFEA_OK && !*p_out_result ? fail(TORCHFEA_IO_ERROR, "Unknown result load type.") : status;
 }
 
 torchfea_status torchfea_function_StaticResult_save(const torchfea_handle_static_result *p_result, const char *p_path)
@@ -3406,6 +3427,24 @@ torchfea_status torchfea_function_StaticResult_get_info(const torchfea_handle_st
                                                   result.m_factor,
                                                   result.m_converged,
                                                   result.m_gc.defined()};
+                  });
+}
+
+torchfea_status torchfea_function_StaticResult_get_model_hash(const torchfea_handle_static_result *p_result,
+                                                              const char **p_out_hash)
+{
+    return output(p_out_hash, [&] { return required(p_result).m_value.m_model_hash.c_str(); });
+}
+
+torchfea_status torchfea_function_StaticResult_get_accepted_condition(const torchfea_handle_static_result *p_result,
+                                                                      torchfea_handle_work_condition **p_out_step)
+{
+    return output(p_out_step,
+                  [&]
+                  {
+                      const auto &result = required(p_result).m_value;
+                      require(result.m_gc.defined(), "The step was skipped.");
+                      return new torchfea_handle_work_condition{result.get_accepted_condition()};
                   });
 }
 
@@ -4747,6 +4786,30 @@ void torchfea_destroy_SparseSolver(torchfea_handle_sparse_solver *p_handle)
 
 // Sensitivity analysis
 
+torchfea_status torchfea_create_StaticSensitivityAnalyzer(const torchfea_handle_assembly_definition *p_definition,
+                                                          torchfea_handle_static_sensitivity_analyzer **p_out_analyzer)
+{
+    return output(
+        p_out_analyzer,
+        [&]
+        {
+            return reinterpret_cast<torchfea_handle_static_sensitivity_analyzer *>(
+                new torchfea::StaticSensitivityAnalyzer(borrow<const torchfea::AssemblyDefinition>(p_definition)));
+        });
+}
+
+torchfea_status torchfea_function_StaticSensitivityAnalyzer_add_result(
+    torchfea_handle_static_sensitivity_analyzer *p_analyzer, const torchfea_handle_static_result *p_result)
+{
+    return invoke_api(
+        [&] { borrow<torchfea::StaticSensitivityAnalyzer>(p_analyzer).add_result(required(p_result).m_value); });
+}
+
+void torchfea_destroy_StaticSensitivityAnalyzer(torchfea_handle_static_sensitivity_analyzer *p_handle)
+{
+    delete reinterpret_cast<torchfea::StaticSensitivityAnalyzer *>(p_handle);
+}
+
 torchfea_status torchfea_function_StaticSensitivityState_get_assembly(
     const torchfea_handle_static_sensitivity_state *p_state, const torchfea_handle_assembly **p_out_assembly)
 {
@@ -4754,7 +4817,7 @@ torchfea_status torchfea_function_StaticSensitivityState_get_assembly(
                   [&]
                   {
                       return reinterpret_cast<const torchfea_handle_assembly *>(
-                          borrow<const torchfea::StaticSensitivityState>(p_state).m_assembly.get());
+                          &borrow<const torchfea::StaticSensitivityState>(p_state).get_assembly());
                   });
 }
 

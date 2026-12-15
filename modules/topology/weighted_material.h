@@ -54,6 +54,11 @@ namespace torchfea::topology
     {
         using Model = WeightedMaterial; ///< Working model selected by this definition.
 
+        static constexpr std::string_view m_type = "WeightedMaterial"; ///< Stable archive type name.
+
+        /// @return Type name shared by the archive and C API.
+        std::string_view get_type() const noexcept override { return m_type; }
+
         std::shared_ptr<const MaterialDefinition> m_material_def; ///< Unweighted constitutive law.
         WeightedMaterialParameters m_parameters;                  ///< Initial weights for the full block.
 
@@ -79,14 +84,14 @@ namespace torchfea::topology
         /// @return Working material owning the base law and independent weight parameters.
         std::shared_ptr<MaterialsBase> create_component() const override;
 
-        /// Writes the persistent fields of WeightedMaterialDefinition in archive order.
+        /// Writes the fields of WeightedMaterialDefinition.
         /// @param[in,out] p_out Destination archive member.
-        void serialize(archive::Writer &p_out) const;
+        void write_fields(archive::Writer &p_out) const override;
 
         /// Restores WeightedMaterialDefinition from its saved fields.
-        /// @param[in,out] p_in Archive member positioned at this record.
+        /// @param[in,out] p_in Archive member positioned after the type tag.
         /// @return Restored inputs without derived data.
-        static std::shared_ptr<const MaterialDefinition> deserialize(archive::Reader &p_in);
+        static std::shared_ptr<const MaterialDefinition> read_fields(archive::Reader &p_in);
     };
 
     /// Constitutive law scaled by a differentiable material ratio at each integration point.
@@ -133,6 +138,12 @@ namespace torchfea::topology
 
         /// @return Immutable configuration retained for the model lifetime.
         const Definition &get_definition() const override { return *this->m_definition; }
+
+        /// @return The constitutive inputs used by this calculation.
+        std::shared_ptr<const MaterialDefinition> get_input_definition() const override
+        {
+            return std::make_shared<Definition>(this->m_material->get_input_definition(), this->get_parameters());
+        }
 
         /// @return Copy of working inputs preserving autograd history.
         Parameters get_parameters() const { return this->m_parameters->clone(); }

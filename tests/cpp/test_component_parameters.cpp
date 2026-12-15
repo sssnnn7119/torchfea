@@ -11,6 +11,7 @@
 #include "part/elements/dimension3/c3d8.h"
 #include "part/surface/base_surface.h"
 #include "part/elements/materials/linear_elastic.h"
+#include "serialization/archive.h"
 
 #include <c10/util/Exception.h>
 #include <torch/csrc/autograd/autograd.h>
@@ -25,6 +26,7 @@ namespace
 {
     class PointSpring;
 
+    static_assert(std::is_abstract_v<torchfea::ComponentDefinition>);
     static_assert(std::is_copy_constructible_v<torchfea::PartDefinition>);
     static_assert(std::is_copy_assignable_v<torchfea::PartDefinition>);
     // A moved std::map can allocate a new sentinel on MSVC. Tensor handles still move without copying.
@@ -61,12 +63,30 @@ namespace
     {
         using Model = PointSpring; ///< Model created by this definition.
 
+        static constexpr std::string_view m_type = "PointSpring"; ///< Test-only element type name.
+
         PointSpringParameters m_parameters; ///< Initial spring inputs.
 
         using ElementDefinition::ElementDefinition;
 
         /// @return Model retaining this definition or a copy of a standalone definition.
         std::shared_ptr<torchfea::BaseElement> create_component() const override;
+
+        /// @return Type name for this test definition.
+        std::string_view get_type() const noexcept override { return m_type; }
+
+        /// Writes the spring's attachment node.
+        /// @param[in,out] p_out Destination archive member.
+        void write_fields(torchfea::archive::Writer &p_out) const override { p_out.integer(this->m_elems.at(0).at(0)); }
+
+        /// Restores the local spring attachment into a new block.
+        /// @param[in,out] p_in Archive positioned after the element tag.
+        /// @return True after reading the attachment.
+        bool read_fields(torchfea::archive::Reader &p_in)
+        {
+            this->m_elems = {{p_in.integer()}};
+            return true;
+        }
     };
 
     /// Test-only point spring acting on a single displacement coordinate.
@@ -178,7 +198,17 @@ namespace
         PartDefinition definition{PartParameters(torch::zeros({2, 3}, torch::kDouble))};
         const auto name = definition.add_element(PointSpringDefinition(std::vector<std::vector<int64_t>>{{1}}));
         TORCH_CHECK(name == "PointSpring_0");
-        const auto assembly = test::mesh_assembly(std::move(definition));
+        archive::Writer output;
+        definition.serialize(output);
+        archive::Reader before(output.m_data);
+        TORCH_CHECK(!PartDefinition::deserialize(before));
+        TORCH_CHECK(ElementDefinition::register_type<PointSpringDefinition>());
+        TORCH_CHECK(!ElementDefinition::register_type<PointSpringDefinition>());
+        archive::Reader after(output.m_data);
+        const auto restored = PartDefinition::deserialize(after);
+        TORCH_CHECK(restored);
+        after.finish();
+        const auto assembly = test::mesh_assembly(PartDefinition(*restored));
         auto *const part = &assembly->get_part("part");
         auto &model = dynamic_cast<PointSpring &>(part->get_element(name));
         TORCH_CHECK(model.get_local_rgc_indices().m_indices.at(0) == 3);
@@ -227,10 +257,11 @@ namespace
         definition.set_element(element, "tet");
         const auto &block_def = definition.get_elements().at("tet");
         const auto assembly = test::mesh_assembly(definition);
-        const auto &block = dynamic_cast<const C3D4 &>(assembly->get_part("part").get_element("tet"));
+        const Element3D &block = dynamic_cast<const C3D4 &>(assembly->get_part("part").get_element("tet"));
         TORCH_CHECK(&block.get_definition() == block_def.get());
         assembly->prepare();
         const auto original = std::dynamic_pointer_cast<const C3D4>(block.shallow_copy(torch::kCPU));
+        TORCH_CHECK(original && original->m_weights.is_same(block.m_weights));
         TORCH_CHECK(torch::equal(original->quadrature().m_weights, block.quadrature().m_weights));
 
         // A failed repeat preparation must not publish an incomplete workspace.
@@ -261,11 +292,9 @@ namespace
         const auto model = tree.create_component();
         auto *const part = &model->get_part("mesh");
         const auto &part_element = dynamic_cast<const C3D4 &>(part->get_element("tet"));
-        TORCH_CHECK(part->get_parent().expired());
+        TORCH_CHECK(part->get_parent().lock() == model);
         TORCH_CHECK(part_element.get_parent().lock().get() == part);
         TORCH_CHECK(part_element.get_material().get_parent().lock().get() == &part_element);
-        model->initialize();
-        TORCH_CHECK(part->get_parent().lock() == model);
         auto copied_def = definition;
         TORCH_CHECK(copied_def.get_elements().at("tet") == element);
         TORCH_CHECK(element->get_materials().at("material_0") == material);
@@ -536,8 +565,14 @@ namespace
         definition.add_reference_point(ReferencePointDefinition(ReferencePointParameters(position)), "point");
         definition.add_load(PressureDefinition("instance", "closed"), "pressure");
         auto assembly = definition.create_component();
-        assembly->initialize();
         auto *const pressure = &dynamic_cast<Pressure &>(assembly->get_load("pressure"));
+        const auto &instance = assembly->get_instance("instance");
+        TORCH_CHECK(instance.get_parent().lock() == assembly && instance.get_num_rgc_dofs() == 0);
+        TORCH_CHECK(&instance.get_part() == &assembly->get_part("part"));
+        TORCH_CHECK(pressure->get_parent().lock() == assembly);
+        TORCH_CHECK(pressure->get_surfaces() == instance.get_part().get_surfaces("closed"));
+        assembly->initialize();
+        TORCH_CHECK(instance.get_num_rgc_dofs() == 12);
         const torchfea::WorkCondition initial{
             "initial", {{"pressure", std::make_shared<PressureParameters>(torch::tensor(.7, torch::kDouble))}}};
         const torchfea::WorkCondition doubled{
@@ -564,6 +599,8 @@ namespace
         TORCH_CHECK(&copy.get_reference_point("point") == &local_model.get_reference_point("point"));
         auto &direct = dynamic_cast<Pressure &>(copy.get_load("pressure"));
         TORCH_CHECK(&direct != &local_model.get_load("pressure"));
+        TORCH_CHECK(direct.get_parent().lock() == local);
+        TORCH_CHECK(shared_instance->get_parent().lock() == assembly);
         TORCH_CHECK(torch::allclose(direct.get_potential_energy(coordinates), initial_energy));
         const auto surface = direct.get_surfaces().front();
         copy.apply(nullptr, doubled, 1.);
@@ -607,6 +644,7 @@ namespace
         const std::weak_ptr<const Assembly> source = assembly;
         const auto transferred = assembly->shallow_copy(torch::kMeta);
         TORCH_CHECK(transferred->get_part("part").m_nodes.is_meta());
+        TORCH_CHECK(transferred->get_instance("instance").get_parent().lock() == transferred);
         TORCH_CHECK(transferred->get_instance("instance").get_shared_part().get() == &transferred->get_part("part"));
         TORCH_CHECK(transferred->get_reference_point("point").m_node.is_meta());
         TORCH_CHECK(transferred->get_load("pressure").get_device().is_meta());

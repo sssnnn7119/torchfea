@@ -11,6 +11,7 @@ from . import inp as inp
 from . import loads as loads
 from . import materials as materials
 from . import part as part
+from . import sensitivity as sensitivity
 from . import solver as solver
 from . import surface as surface
 from . import topology as topology
@@ -153,12 +154,12 @@ from .materials import YeohParameters as YeohParameters
 from .part import Part as Part
 from .part import PartDefinition as PartDefinition
 from .part import PartParameters as PartParameters
+from .sensitivity import StaticSensitivityAnalyzer as StaticSensitivityAnalyzer
+from .sensitivity import StaticSensitivityState as StaticSensitivityState
 from .solver import SparseSolver as SparseSolver
 from .solver import StaticImplicitSolver as StaticImplicitSolver
 from .solver import StaticOptions as StaticOptions
 from .solver import StaticResult as StaticResult
-from .solver import StaticSensitivityAnalyzer as StaticSensitivityAnalyzer
-from .solver import StaticSensitivityState as StaticSensitivityState
 from .surface import Surface as Surface
 from .surface import SurfaceDefinition as SurfaceDefinition
 from .surface import SurfaceParameters as SurfaceParameters

@@ -6,13 +6,18 @@
 
 namespace torchfea
 {
-    void BodyForceDefinition::serialize(archive::Writer &p_out) const
+    namespace
+    {
+        const bool registered = LoadDefinition::register_type<BodyForceDefinition>();
+    } // namespace
+
+    void BodyForceDefinition::write_fields(archive::Writer &p_out) const
     {
         p_out.text(this->m_instance_name);
         p_out.text(this->m_element_name);
     }
 
-    std::shared_ptr<const LoadDefinition> BodyForceDefinition::deserialize(archive::Reader &p_in)
+    std::shared_ptr<const LoadDefinition> BodyForceDefinition::read_fields(archive::Reader &p_in)
     {
         const auto instance_name = p_in.text();
         const auto element_name = p_in.text();

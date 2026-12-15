@@ -5,12 +5,17 @@
 
 namespace torchfea
 {
-    void SpringRpPointDefinition::serialize(archive::Writer &p_out) const
+    namespace
+    {
+        const bool registered = LoadDefinition::register_type<SpringRpPointDefinition>();
+    } // namespace
+
+    void SpringRpPointDefinition::write_fields(archive::Writer &p_out) const
     {
         p_out.text(this->m_rp_name);
     }
 
-    std::shared_ptr<const LoadDefinition> SpringRpPointDefinition::deserialize(archive::Reader &p_in)
+    std::shared_ptr<const LoadDefinition> SpringRpPointDefinition::read_fields(archive::Reader &p_in)
     {
         const auto rp_name = p_in.text();
         return std::make_shared<SpringRpPointDefinition>(rp_name);

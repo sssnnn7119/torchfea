@@ -337,6 +337,15 @@ SIGNATURES = {
     ),
     "destroy_LoadDefinition": ("load_definition", ""),
     "create_AssemblyDefinition": ("", "assembly_definition"),
+    "function_AssemblyDefinition_assign": (
+        "assembly_definition assembly_definition",
+        "",
+    ),
+    "function_AssemblyDefinition_set_part_parameters": (
+        "assembly_definition string tensor",
+        "",
+    ),
+    "function_AssemblyDefinition_get_model_hash": ("assembly_definition", "string"),
     "function_AssemblyDefinition_get_load_count": ("assembly_definition", "size_t"),
     "function_AssemblyDefinition_get_load_name": (
         "assembly_definition size_t",
@@ -431,10 +440,6 @@ SIGNATURES = {
     "function_FEAController_set_solver": ("fea_controller options_in", ""),
     "function_FEAController_get_definition": ("fea_controller", "assembly_definition"),
     "function_FEAController_get_solver": ("fea_controller", "static_implicit_solver"),
-    "function_FEAController_get_sensitivity_analyzer": (
-        "fea_controller",
-        "static_sensitivity_analyzer",
-    ),
     "function_FEAController_get_assembly": ("fea_controller", "assembly"),
     "function_FEAController_initialize": ("fea_controller", ""),
     "function_FEAController_solve": ("fea_controller tensor", ""),
@@ -543,6 +548,8 @@ SIGNATURES = {
     "function_StaticResult_load": ("string", "static_result"),
     "function_StaticResult_save": ("static_result string", ""),
     "function_StaticResult_get_info": ("static_result", "result_info"),
+    "function_StaticResult_get_model_hash": ("static_result", "string"),
+    "function_StaticResult_get_accepted_condition": ("static_result", "work_condition"),
     "function_StaticResult_get_work_condition": ("static_result", "work_condition"),
     "function_StaticResult_get_gc": ("static_result", "tensor"),
     "destroy_StaticResult": ("static_result", ""),
@@ -710,6 +717,15 @@ SIGNATURES = {
         "tensor",
     ),
     "destroy_SparseSolver": ("sparse_solver", ""),
+    "create_StaticSensitivityAnalyzer": (
+        "assembly_definition",
+        "static_sensitivity_analyzer",
+    ),
+    "function_StaticSensitivityAnalyzer_add_result": (
+        "static_sensitivity_analyzer static_result",
+        "",
+    ),
+    "destroy_StaticSensitivityAnalyzer": ("static_sensitivity_analyzer", ""),
     "function_StaticSensitivityState_get_assembly": (
         "static_sensitivity_state",
         "assembly",

@@ -1,6 +1,7 @@
 #include "solver/static/solver.h"
 
 #include "logging.h"
+#include "serialization/archive.h"
 #include "solver/sparse_solver.h"
 
 #include <c10/core/DeviceGuard.h>
@@ -12,10 +13,12 @@
 #include <exception>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <mutex>
 #include <set>
 #include <sstream>
 #include <thread>
+#include <utility>
 #include <unordered_set>
 
 namespace torchfea
@@ -105,6 +108,50 @@ namespace torchfea
                     "Invalid static options.");
     }
 
+    void StaticOptions::serialize(archive::Writer &p_out) const
+    {
+        p_out.integer(this->m_maximum_iteration);
+        p_out.real(this->m_tolerance);
+        p_out.real(this->m_initial_increment);
+        p_out.real(this->m_maximum_increment);
+        p_out.real(this->m_minimum_increment);
+        p_out.real(this->m_cutback_factor);
+        p_out.real(this->m_growth_factor);
+        p_out.integer(this->m_maximum_cutbacks);
+        p_out.real(this->m_maximum_step_length);
+        p_out.integer(this->m_worker_devices.size());
+        for (const auto device : this->m_worker_devices)
+        {
+            p_out.text(device.str());
+        }
+    }
+
+    StaticOptions StaticOptions::deserialize(archive::Reader &p_in)
+    {
+        /// @return Nonnegative iteration or cutback limit stored as an archive integer.
+        const auto read_limit = [&]
+        {
+            const auto value = p_in.integer();
+            TORCH_CHECK(value >= 0 && value <= std::numeric_limits<int>::max(), "Invalid static solver limit.");
+            return static_cast<int>(value);
+        };
+        StaticOptions options;
+        options.m_maximum_iteration = read_limit();
+        options.m_tolerance = p_in.real();
+        options.m_initial_increment = p_in.real();
+        options.m_maximum_increment = p_in.real();
+        options.m_minimum_increment = p_in.real();
+        options.m_cutback_factor = p_in.real();
+        options.m_growth_factor = p_in.real();
+        options.m_maximum_cutbacks = read_limit();
+        options.m_maximum_step_length = p_in.real();
+        for (auto n = p_in.count(); n; --n)
+        {
+            options.m_worker_devices.emplace_back(p_in.text());
+        }
+        return options;
+    }
+
     StaticImplicitSolver::StaticImplicitSolver(StaticOptions p_options) : m_options(std::move(p_options))
     {
         if (this->m_options.m_worker_devices.empty())
@@ -112,6 +159,40 @@ namespace torchfea
             this->m_options.m_worker_devices.emplace_back(torch::kCPU);
         }
         this->m_options.validate();
+    }
+
+    void StaticImplicitSolver::serialize(archive::Writer &p_out) const
+    {
+        this->m_options.serialize(p_out);
+        p_out.integer(this->m_steps.size());
+        for (const auto &[condition, parent] : this->m_steps)
+        {
+            condition.serialize(p_out);
+            p_out.text(parent ? this->get_step_name(*parent) : std::string_view{});
+        }
+    }
+
+    std::unique_ptr<StaticImplicitSolver> StaticImplicitSolver::deserialize(archive::Reader &p_in,
+                                                                            std::vector<torch::Device> p_devices)
+    {
+        auto options = StaticOptions::deserialize(p_in);
+        if (!p_devices.empty())
+        {
+            options.m_worker_devices = std::move(p_devices);
+        }
+
+        auto solver = std::make_unique<StaticImplicitSolver>(std::move(options));
+        for (auto count = p_in.count(); count; --count)
+        {
+            auto step = WorkCondition::deserialize(p_in);
+            if (step.m_name.empty())
+            {
+                return {};
+            }
+            const auto parent = p_in.text();
+            solver->add_step(std::move(step), parent.empty() ? std::nullopt : std::optional(parent));
+        }
+        return solver;
     }
 
     std::string StaticImplicitSolver::get_linear_solver_backend() const
@@ -167,6 +248,9 @@ namespace torchfea
     std::vector<StaticResult> StaticImplicitSolver::solve(
         const std::unordered_map<torch::Device, std::shared_ptr<Assembly>> &p_models, const InitialGC &p_gc0)
     {
+        // All workers use the same model. Capture its identity before applying the first load.
+        const auto model_hash = p_models.at(torch::kCPU)->get_model_hash();
+
         // Worker order and multiplicity come from the configuration, including repeated devices.
         std::vector<std::shared_ptr<Assembly>> worker_models;
         worker_models.reserve(this->m_options.m_worker_devices.size());
@@ -407,21 +491,20 @@ namespace torchfea
                                                     std::setprecision(6), stats[i].m_busy, " pool_s=", elapsed));
             }
         }
-        // Keep the equilibrium used for derivatives independent of the caller's writable tensors.
+        // Keep the solver's snapshots independent of the caller's writable tensors.
         auto snapshots = results;
         for (size_t i = 0; i < count; ++i)
         {
             const auto &step = this->m_steps[i].m_condition;
             auto &result = results[i];
             auto &snapshot = snapshots[i];
-            // Even skipped steps retain their target inputs.
-            result.m_work_condition.m_name = step.m_name;
-            snapshot.m_work_condition.m_name = step.m_name;
-            for (const auto &[name, parameters] : step.m_load_parameters)
+            // Even skipped steps retain their model and target inputs.
+            result.m_model_hash = snapshot.m_model_hash = model_hash;
+            result.m_work_condition = step.detached_copy();
+            snapshot.m_work_condition = step.detached_copy();
+            if (!result.m_converged && result.m_gc.defined())
             {
-                TORCH_CHECK(parameters, "Missing load parameters for ", name);
-                result.m_work_condition.m_load_parameters.emplace(name, parameters->detached_copy());
-                snapshot.m_work_condition.m_load_parameters.emplace(name, parameters->detached_copy());
+                snapshot.m_accepted_condition = result.m_accepted_condition.detached_copy();
             }
             if (result.m_gc.defined())
             {
@@ -498,6 +581,7 @@ namespace torchfea
             {
                 // Only a stopped step needs the previous load for the final residual.
                 p_assembly.apply(parent, step, accepted_factor);
+                result.m_accepted_condition = p_assembly.get_work_condition();
                 log_message(LogLevel::warning, message(p_label, "Static solve stopped at load factor ", accepted_factor,
                                                        " after ", cutback_count, " cutbacks"));
                 break;

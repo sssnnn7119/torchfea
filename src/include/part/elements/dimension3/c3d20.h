@@ -32,6 +32,11 @@ namespace torchfea
     {
         using Model = C3D20; ///< Model created by this definition.
 
+        static constexpr std::string_view m_type = "C3D20"; ///< Stable archive type name.
+
+        /// @return Type name shared by the archive and C API.
+        std::string_view get_type() const noexcept override { return m_type; }
+
         C3D20Parameters m_parameters; ///< Initial C3D20 inputs.
 
         using Element3DDefinition::Element3DDefinition;

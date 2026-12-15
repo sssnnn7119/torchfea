@@ -5,7 +5,6 @@ import unittest
 from pathlib import Path
 
 import torch
-
 import torchfea as fe
 
 
@@ -48,8 +47,8 @@ def cube(rho):
     return controller
 
 
-def apply_design(assembly, rho):
-    block = assembly.get_part("cube").get_element("body")
+def apply_design(definition, rho):
+    block = definition.get_part("cube").get_element("body")
     ratio, penalty = parameters(rho)
     block.get_material("matrix").parameters = ratio
     block.get_energy("void").parameters = penalty
@@ -67,6 +66,7 @@ class TopologyTest(unittest.TestCase):
             path = Path(temp) / "topology.tfea"
             controller.save_model(path)
             restored = fe.load_model(path)
+            self.assertEqual(restored.solver.get_step_names(), ["press"])
         block = restored.definition.parts["cube"].elements["body"]
         self.assertEqual(block.material_element_indices["matrix"].tolist(), [0])
         self.assertIsInstance(block.material.material, fe.LinearElasticDefinition)
@@ -121,6 +121,7 @@ class TopologyTest(unittest.TestCase):
             path = Path(temp) / "energy.tfea"
             controller.save_model(path)
             restored = fe.load_model(path)
+            self.assertEqual(restored.solver.get_step_names(), ["press"])
         body = restored.initialize().get_part("cube").get_element("body")
         restored.assembly.prepare()
         prepared_model = body.energies[name]
@@ -140,8 +141,10 @@ class TopologyTest(unittest.TestCase):
 
     def test_adjoint(self):
         controller = cube(self.rho)
-        self.assertTrue(controller.solve()[0].converged)
-        gradient = controller.sensitivity_analyzer.get_sensitivity(
+        results = controller.solve()
+        self.assertTrue(results[0].converged)
+        analyzer = fe.StaticSensitivityAnalyzer(controller.definition, results)
+        gradient = analyzer.get_sensitivity(
             "press",
             self.rho,
             apply_design,

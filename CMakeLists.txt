@@ -12,13 +12,15 @@ add_subdirectory(thirdparty EXCLUDE_FROM_ALL)
 add_library(
     torchfea_kernel STATIC
     src/kernel/logging.cpp
+    src/kernel/component.cpp
     src/kernel/controller.cpp
+    src/kernel/assembly/work_condition.cpp
     src/kernel/serialization/archive.cpp
-    src/kernel/serialization/definition.cpp
     src/kernel/solver/static/result.cpp
     src/kernel/energy_provider.cpp
     src/kernel/part/part.cpp
     src/kernel/part/surface/surface.cpp
+    src/kernel/part/elements/materials/base.cpp
     src/kernel/part/elements/materials/linear_elastic.cpp
     src/kernel/part/elements/materials/neo_hookean.cpp
     src/kernel/part/elements/materials/invariant_hyperelastic.cpp
@@ -38,6 +40,7 @@ add_library(
     src/kernel/inp/text.cpp
     src/kernel/part/elements/base.cpp
     src/kernel/part/elements/dimension3/element_3d.cpp
+    src/kernel/part/elements/dimension3/element_energy.cpp
     src/kernel/part/elements/dimension3/c3d4.cpp
     src/kernel/part/elements/dimension3/c3d6.cpp
     src/kernel/part/elements/dimension3/c3d8.cpp
@@ -51,6 +54,7 @@ add_library(
     src/kernel/part/surface/q4.cpp
     src/kernel/part/surface/q8.cpp
     src/kernel/assembly/reference_point.cpp
+    src/kernel/assembly/constraints/base.cpp
     src/kernel/assembly/constraints/couple.cpp
     src/kernel/utils/rotation.cpp
     src/kernel/assembly/assembly.cpp
@@ -72,10 +76,10 @@ add_library(
     thirdparty/ckdtree/query_pairs.cxx
     thirdparty/ckdtree/sparse_distances.cxx
     src/kernel/assembly/loads/pressure.cpp
+    src/kernel/assembly/boundarys/base.cpp
     src/kernel/assembly/boundarys/boundary_condition_rp.cpp
     src/kernel/assembly/boundarys/boundary_condition.cpp
     src/kernel/solver/sparse_solver.cpp
-    src/kernel/solver/static/sensitivity_analyzer.cpp
     src/kernel/solver/static/solver.cpp)
 target_precompile_headers(torchfea_kernel PRIVATE <torch/types.h>)
 set_source_files_properties(src/kernel/logging.cpp thirdparty/ckdtree/build.cxx thirdparty/ckdtree/query_pairs.cxx
@@ -91,6 +95,11 @@ target_link_libraries(
     PUBLIC torch Threads::Threads
     PRIVATE zip torchfea_zlib ${CMAKE_DL_LIBS})
 set_target_properties(torchfea_kernel PROPERTIES POSITION_INDEPENDENT_CODE ON)
+# Link every kernel object into final binaries so each component's static registration runs.
+# Intermediate static libraries forward these objects to their consumers.
+target_sources(
+    torchfea_kernel INTERFACE
+    "$<$<IN_LIST:$<TARGET_PROPERTY:TYPE>,EXECUTABLE;SHARED_LIBRARY;MODULE_LIBRARY>:$<TARGET_OBJECTS:torchfea_kernel>>")
 if(MSVC)
     target_compile_options(torchfea_kernel PRIVATE /utf-8 /bigobj)
     # MSBuild parallelizes projects. Ninja already schedules individual source
@@ -100,12 +109,14 @@ if(MSVC)
     endif()
 endif()
 
+add_subdirectory(modules/sensitivity)
+
 option(TORCHFEA_BUILD_CAPI "Build the public C99 shared library" ON)
 if(TORCHFEA_BUILD_CAPI)
     include(GNUInstallDirs)
     add_library(torchfea_capi SHARED src/torchfea.cpp)
     add_library(TorchFEA::capi ALIAS torchfea_capi)
-    target_link_libraries(torchfea_capi PRIVATE torchfea_kernel)
+    target_link_libraries(torchfea_capi PRIVATE torchfea_sensitivity)
     target_include_directories(torchfea_capi PUBLIC "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
                                                     "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
     target_compile_definitions(torchfea_capi PRIVATE TORCHFEA_BUILDING_CAPI)
@@ -159,6 +170,9 @@ if(TORCHFEA_BUILD_EXAMPLES)
     foreach(example IN ITEMS pressure_test contact_test self_contact_test element_test surface_test)
         add_executable(${example} example/kernel/${example}.cpp)
         target_link_libraries(${example} PRIVATE torchfea_example_output)
+        if(example STREQUAL "pressure_test")
+            target_link_libraries(pressure_test PRIVATE torchfea_sensitivity)
+        endif()
         if(TORCHFEA_BUILD_CAPI)
             add_executable(${example}_c example/c/${example}.c)
             set_target_properties(
@@ -214,6 +228,9 @@ if(BUILD_TESTING)
               loads)
         add_executable(test_${test_name} tests/cpp/test_${test_name}.cpp)
         target_link_libraries(test_${test_name} PRIVATE torchfea_kernel)
+        if(test_name MATCHES "^(static_kernel|inp|loads)$")
+            target_link_libraries(test_${test_name} PRIVATE torchfea_sensitivity)
+        endif()
         if(test_name STREQUAL "inp")
             add_test(NAME ${test_name} COMMAND test_${test_name} "${CMAKE_CURRENT_BINARY_DIR}/tests/inp"
                                                "${CMAKE_CURRENT_SOURCE_DIR}/example/models/pressure_c3d4.inp")
@@ -255,12 +272,4 @@ endif()
 option(TORCHFEA_ENABLE_TOPOLOGY "Enable pointwise material weighting and void stabilization" ON)
 if(TORCHFEA_ENABLE_TOPOLOGY)
     add_subdirectory(modules/topology)
-    if(TARGET torchfea_capi)
-        target_sources(torchfea_capi PRIVATE $<TARGET_OBJECTS:torchfea_topology_objects>)
-        target_compile_definitions(torchfea_capi PRIVATE TORCHFEA_ENABLE_TOPOLOGY)
-        target_include_directories(torchfea_capi PRIVATE "${PROJECT_SOURCE_DIR}/modules")
-    endif()
-    if(TARGET torchfea_cli)
-        target_sources(torchfea_cli PRIVATE $<TARGET_OBJECTS:torchfea_topology_objects>)
-    endif()
 endif()

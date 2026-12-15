@@ -5,30 +5,52 @@
 
 #include <functional>
 #include <map>
-#include <string>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace torchfea
 {
-    class FEAController;
-
     /// One converged work condition exposed to the objective during differentiation.
     struct StaticSensitivityState
     {
-        std::shared_ptr<Assembly> m_assembly;            ///< Shared CPU geometry with independent target loads.
         torch::Tensor m_gc;                              ///< Reduced equilibrium displacement on CPU.
         std::map<std::string, torch::Tensor> m_jacobian; ///< [GC, flattened parameter] by load name.
+
+        /// Borrows the analysis assembly and the solved step for the objective callback.
+        /// @param[in,out] p_assembly One prepared CPU assembly for the entire analysis.
+        /// @param[in] p_result Equilibrium supplying the displacement and target loads.
+        StaticSensitivityState(Assembly &p_assembly, const StaticResult &p_result)
+            : m_gc(p_result.m_gc.detach().clone()), m_assembly(p_assembly), m_work_condition(p_result.m_work_condition)
+        {
+        }
+
+        /// Applies this state's loads to the shared assembly.
+        /// @return Borrowed assembly whose active loads change when another state is selected.
+        const Assembly &get_assembly() const
+        {
+            this->m_assembly.apply(nullptr, this->m_work_condition, 1.);
+            return this->m_assembly;
+        }
+
+    private:
+        Assembly &m_assembly;                  ///< Assembly shared by all states in the callback.
+        const WorkCondition &m_work_condition; ///< Solved loads borrowed from the analyzer.
     };
 
     /// Static load Jacobians and adjoint derivatives at selected converged work conditions.
     class StaticSensitivityAnalyzer final
     {
     public:
-        /// Borrows the controller to access its latest converged states. The controller must outlive the analyzer.
-        ///
-        /// @param[in] p_controller Owner supplying the current solved assembly and solver.
-        explicit StaticSensitivityAnalyzer(const FEAController &p_controller) : m_controller(p_controller) {}
+        /// Retains a definition tree and the equilibria to analyze, including results loaded from disk.
+        /// @param[in] p_definition Model inputs at the solved design.
+        /// @param[in] p_results Step snapshots, indexed by work-condition name.
+        explicit StaticSensitivityAnalyzer(AssemblyDefinition p_definition,
+                                           const std::vector<StaticResult> &p_results = {});
+
+        /// Adds one result and verifies its model identity.
+        /// @param[in] p_result Result of a distinct work condition on this model.
+        void add_result(const StaticResult &p_result);
 
         /// Solves the linearized equilibrium equations for displacement derivatives with respect to load
         /// parameters.
@@ -43,12 +65,12 @@ namespace torchfea
         ///
         /// @param[in] p_steps Unique converged work-condition names.
         /// @param[in] p_design Floating design tensor at the solved point.
-        /// @param[in] p_apply_design Binds the solved parameter values and design graph on a temporary CPU assembly.
+        /// @param[in] p_apply_design Binds the solved parameter values and design graph on a local definition.
         /// @param[in] p_objective Scalar objective depending on at least one selected displacement GC.
         /// @return Detached CPU derivative with the shape and dtype of p_design.
         torch::Tensor get_sensitivity(
             const std::vector<std::string> &p_steps, const torch::Tensor &p_design,
-            const std::function<void(Assembly &, const torch::Tensor &)> &p_apply_design,
+            const std::function<void(AssemblyDefinition &, const torch::Tensor &)> &p_apply_design,
             const std::function<torch::Tensor(const std::map<std::string, StaticSensitivityState> &)> &p_objective)
             const;
 
@@ -57,23 +79,34 @@ namespace torchfea
         /// @param[in] p_steps Unique converged work-condition names.
         /// @param[in] p_loads Load Jacobians to expose to the objective, empty for displacement only.
         /// @param[in] p_design Floating design tensor at the solved point.
-        /// @param[in] p_apply_design Binds the solved parameter values and design graph on a temporary CPU assembly.
+        /// @param[in] p_apply_design Binds the solved parameter values and design graph on a local definition.
         /// @param[in] p_objective Scalar objective evaluated once over all selected states.
         /// @return Detached CPU derivative including direct, equilibrium and Jacobian contributions.
         torch::Tensor get_jacobian_sensitivity(
             const std::vector<std::string> &p_steps, const std::vector<std::string> &p_loads,
-            const torch::Tensor &p_design, const std::function<void(Assembly &, const torch::Tensor &)> &p_apply_design,
+            const torch::Tensor &p_design,
+            const std::function<void(AssemblyDefinition &, const torch::Tensor &)> &p_apply_design,
             const std::function<torch::Tensor(const std::map<std::string, StaticSensitivityState> &)> &p_objective)
             const;
 
     private:
-        const FEAController &m_controller; ///< Resolves the latest solver and assembly on each call.
+        AssemblyDefinition m_definition;               ///< Source tree with immutable children shared across analyses.
+        std::string m_model_hash;                      ///< Model identity shared by all selected equilibria.
+        std::map<std::string, StaticResult> m_results; ///< Owned CPU results by work condition.
+
+        /// Rebuilds a CPU model from the solved definition, optionally reconnecting the design graph.
+        /// @param[in] p_design Differentiable design values for the selected equilibria.
+        /// @param[in] p_apply_design Replaces definition inputs before constructing components.
+        /// @return Numbered and prepared assembly ready for work-condition assignment.
+        std::shared_ptr<Assembly> _build_assembly(
+            const torch::Tensor &p_design = {},
+            const std::function<void(AssemblyDefinition &, const torch::Tensor &)> &p_apply_design = {}) const;
 
         /// Checks that the selected results belong to this assembly, converged and contain the requested loads.
         ///
         /// @param[in] p_steps Requested work conditions.
         /// @param[in] p_loads Requested load names.
-        /// @return Validated steps in request order, borrowed from the current solver.
+        /// @return Validated steps in request order, borrowed from this analyzer.
         std::vector<std::reference_wrapper<const StaticResult>> _get_results(
             const std::vector<std::string> &p_steps, const std::vector<std::string> &p_loads) const;
     };

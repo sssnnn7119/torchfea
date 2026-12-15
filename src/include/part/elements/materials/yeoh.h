@@ -73,6 +73,11 @@ namespace torchfea
     {
         using Model = Yeoh; ///< Model created by this definition.
 
+        static constexpr std::string_view m_type = "Yeoh"; ///< Stable archive type name.
+
+        /// @return Type name shared by the archive and C API.
+        std::string_view get_type() const noexcept override { return m_type; }
+
         YeohParameters m_parameters; ///< Initial material constants.
 
         /// Sets the initial constants for a compressible Yeoh material.
@@ -85,14 +90,14 @@ namespace torchfea
         /// @return Model retaining this definition or a copy of a standalone definition.
         std::shared_ptr<MaterialsBase> create_component() const override;
 
-        /// Writes the persistent fields of YeohDefinition in archive order.
+        /// Writes the fields of YeohDefinition.
         /// @param[in,out] p_out Destination archive member.
-        void serialize(archive::Writer &p_out) const;
+        void write_fields(archive::Writer &p_out) const override;
 
         /// Restores YeohDefinition from its saved fields.
-        /// @param[in,out] p_in Archive member positioned at this record.
+        /// @param[in,out] p_in Archive member positioned after the type tag.
         /// @return Restored inputs without derived data.
-        static std::shared_ptr<const MaterialDefinition> deserialize(archive::Reader &p_in);
+        static std::shared_ptr<const MaterialDefinition> read_fields(archive::Reader &p_in);
     };
 
     /// Model inputs for the Yeoh constitutive law.
@@ -130,6 +135,12 @@ namespace torchfea
         /// @return Borrowed persistent inputs retained by the model.
         const Definition &get_definition() const override { return *this->m_definition; }
 
+        /// @return The constitutive inputs used by this calculation.
+        std::shared_ptr<const MaterialDefinition> get_input_definition() const override
+        {
+            return std::make_shared<Definition>(this->get_parameters());
+        }
+
         /// Copies the current working inputs so changes to the returned tensors do not alter the model.
         ///
         /// @return Independent working inputs retaining autograd history.
@@ -151,12 +162,11 @@ namespace torchfea
         /// Creates an empty destination for shallow_copy().
         Yeoh() = default;
 
-        /// Retains the definition and initializes the hyperelastic constants from detached parameter copies.
+        /// Retains the definition and initializes the hyperelastic constants for the active gradient mode.
         ///
         /// @param[in] p_definition Immutable inputs retained by the factory.
         explicit Yeoh(std::shared_ptr<const YeohDefinition> p_definition)
-            : m_definition(std::move(p_definition)),
-              m_parameters(std::make_shared<Parameters>(this->m_definition->m_parameters.detached()))
+            : m_definition(std::move(p_definition)), m_parameters(_initial_parameters(this->m_definition->m_parameters))
         {
         }
 

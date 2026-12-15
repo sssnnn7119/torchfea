@@ -61,7 +61,7 @@ namespace torchfea
 
         using Parent = Assembly; ///< Direct model owner.
 
-        ReferencePointParameters m_parameters; ///< Initial parameters detached into the model.
+        ReferencePointParameters m_parameters; ///< Initial inputs copied during model construction.
 
         /// Records the initial position of a reference point independently of any loads or constraints.
         ///
@@ -77,7 +77,7 @@ namespace torchfea
 
         /// Writes the persistent fields of ReferencePointDefinition in archive order.
         /// @param[in,out] p_out Destination archive member.
-        void serialize(archive::Writer &p_out) const;
+        void serialize(archive::Writer &p_out) const override;
 
         /// Restores ReferencePointDefinition from its saved fields.
         /// @param[in,out] p_in Archive member positioned at this record.
@@ -134,12 +134,11 @@ namespace torchfea
         /// Creates an empty destination for shallow_copy().
         ReferencePoint() = default;
 
-        /// Retains the definition and initializes the reference point position from detached parameter copies.
+        /// Retains the definition and initializes the reference point position for the active gradient mode.
         ///
         /// @param[in] p_definition Immutable inputs retained by the factory.
         explicit ReferencePoint(std::shared_ptr<const ReferencePointDefinition> p_definition)
-            : m_definition(std::move(p_definition)),
-              m_parameters(std::make_shared<Parameters>(this->m_definition->m_parameters.detached()))
+            : m_definition(std::move(p_definition)), m_parameters(_initial_parameters(this->m_definition->m_parameters))
         {
         }
 

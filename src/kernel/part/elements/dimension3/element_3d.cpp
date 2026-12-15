@@ -3,7 +3,7 @@
 #include "assembly/assembly.h"
 #include "part/elements/materials/base.h"
 #include "part/part.h"
-#include "serialization/definition.h"
+#include "serialization/archive.h"
 
 #include <c10/util/ArrayRef.h>
 
@@ -18,21 +18,59 @@
 
 namespace torchfea
 {
-    void Element3DDefinition::serialize(archive::Writer &p_out) const
+    namespace
     {
-        p_out.integer(this->m_elems.size());
-        for (const auto &row : this->m_elems)
+        /// Encodes the source mesh and its named constitutive contributions in a single field order.
+        /// @param[in,out] p_out Destination record.
+        /// @param[in] p_block Original block before order promotion.
+        /// @param[in] p_solid Optional working block supplying edited coefficients.
+        void write_solid(archive::Writer &p_out, const Element3DDefinition &p_block, const Element3D *p_solid)
         {
-            p_out.indices(row);
+            p_out.integer(p_block.m_elems.size());
+            for (const auto &row : p_block.m_elems)
+            {
+                p_out.indices(row);
+            }
+            p_out.named(p_block.get_materials(),
+                        [&](const auto &name, const auto &material)
+                        {
+                            if (p_solid)
+                            {
+                                p_solid->get_material(name).get_input_definition()->serialize(p_out);
+                            }
+                            else
+                            {
+                                material.serialize(p_out);
+                            }
+                        });
+            p_out.named_indices(p_block.get_material_element_indices());
+            p_out.named(p_block.get_energies(),
+                        [&](const auto &name, const auto &energy)
+                        {
+                            if (p_solid)
+                            {
+                                p_solid->get_energy(name).get_input_definition()->serialize(p_out);
+                            }
+                            else
+                            {
+                                energy.serialize(p_out);
+                            }
+                        });
         }
-        const auto &types = archive::registry();
-        p_out.named(this->get_materials(),
-                    [&](const auto &p_material) { types.m_materials.write(p_out, *p_material); });
-        p_out.named(this->get_material_element_indices(), [&](const auto &p_rows) { p_out.indices(p_rows); });
-        p_out.named(this->m_energies_def, [&](const auto &p_energy) { types.m_energies.write(p_out, *p_energy); });
     }
 
-    void Element3DDefinition::deserialize(archive::Reader &p_in)
+    void Element3DDefinition::write_fields(archive::Writer &p_out) const
+    {
+        write_solid(p_out, *this, nullptr);
+    }
+
+    void Element3D::write_inputs(archive::Writer &p_out, const ElementDefinition &p_source) const
+    {
+        const auto record = p_out.begin_record(p_source.get_type());
+        write_solid(p_out, static_cast<const Element3DDefinition &>(p_source), this);
+    }
+
+    bool Element3DDefinition::read_fields(archive::Reader &p_in)
     {
         TORCH_CHECK(this->m_elems.empty() && this->get_materials().empty() && this->m_energies_def.empty(),
                     "A solid archive requires an empty block.");
@@ -40,11 +78,13 @@ namespace torchfea
         {
             this->m_elems.emplace_back(p_in.indices());
         }
-        const auto &types = archive::registry();
         std::map<std::string, std::shared_ptr<const MaterialDefinition>> materials;
         std::map<std::string, std::vector<int64_t>> regions;
-        p_in.named(materials, [&] { return types.m_materials.read(p_in); });
-        p_in.named(regions, [&] { return p_in.indices(); });
+        if (!p_in.named(materials))
+        {
+            return false;
+        }
+        p_in.named_indices(regions);
         for (auto &[key, material] : materials)
         {
             auto region = regions.extract(key);
@@ -58,11 +98,12 @@ namespace torchfea
             }
         }
         TORCH_CHECK(regions.empty(), "Unknown material in archived selection.");
-        p_in.named(this->m_energies_def, [&] { return types.m_energies.read(p_in); });
+        return p_in.named(this->m_energies_def);
     }
 
-    void Element3D::_share_geometry(Element3D &p_copy, const torch::Device p_device) const
+    void Element3D::shallow_copy(Element3D &p_copy, const torch::Device p_device) const
     {
+        p_copy.m_device = p_device;
         p_copy.m_local_rgc_indices = this->m_local_rgc_indices;
         for (const auto &[name, material] : this->m_materials)
         {

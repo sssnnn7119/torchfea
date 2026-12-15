@@ -5,13 +5,18 @@
 
 namespace torchfea
 {
-    void SingleDoFJointDefinition::serialize(archive::Writer &p_out) const
+    namespace
+    {
+        const bool registered = LoadDefinition::register_type<SingleDoFJointDefinition>();
+    } // namespace
+
+    void SingleDoFJointDefinition::write_fields(archive::Writer &p_out) const
     {
         p_out.text(this->m_rp_name1);
         p_out.text(this->m_rp_name2);
     }
 
-    std::shared_ptr<const LoadDefinition> SingleDoFJointDefinition::deserialize(archive::Reader &p_in)
+    std::shared_ptr<const LoadDefinition> SingleDoFJointDefinition::read_fields(archive::Reader &p_in)
     {
         const auto rp_name1 = p_in.text();
         const auto rp_name2 = p_in.text();

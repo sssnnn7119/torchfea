@@ -7,6 +7,8 @@ namespace torchfea::cli
     Arguments parse_arguments(const std::vector<std::filesystem::path> &p_args)
     {
         Arguments args;
+        /// @param[in] p_token Native command-line token.
+        /// @return True for an option beginning with a dash.
         const auto is_option = [](const std::filesystem::path &p_token)
         { return !p_token.empty() && p_token.native().front() == '-'; };
 #ifdef TORCHFEA_ENABLE_COMPAT
@@ -26,6 +28,7 @@ namespace torchfea::cli
         for (size_t i = 0; i < p_args.size(); ++i)
         {
             const auto &token = p_args[i];
+            /// @return Next argument consumed as the current option's value.
             const auto value = [&]() -> const std::filesystem::path &
             {
                 if (i + 1 == p_args.size() || is_option(p_args[i + 1]) || p_args[i + 1].empty())

@@ -4,7 +4,12 @@
 
 namespace torchfea
 {
-    void YeohDefinition::serialize(archive::Writer &p_out) const
+    namespace
+    {
+        const bool registered = MaterialDefinition::register_type<YeohDefinition>(); ///< Registers the Yeoh definition.
+    } // namespace
+
+    void YeohDefinition::write_fields(archive::Writer &p_out) const
     {
         p_out.tensor(this->m_parameters.m_c1);
         p_out.tensor(this->m_parameters.m_c2);
@@ -12,7 +17,7 @@ namespace torchfea
         p_out.tensor(this->m_parameters.m_kappa);
     }
 
-    std::shared_ptr<const MaterialDefinition> YeohDefinition::deserialize(archive::Reader &p_in)
+    std::shared_ptr<const MaterialDefinition> YeohDefinition::read_fields(archive::Reader &p_in)
     {
         return std::make_shared<YeohDefinition>(
             YeohParameters{p_in.tensor(), p_in.tensor(), p_in.tensor(), p_in.tensor()});

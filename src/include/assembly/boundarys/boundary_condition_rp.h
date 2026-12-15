@@ -34,6 +34,11 @@ namespace torchfea
     {
         using Model = BoundaryConditionRp; ///< Model created by this definition.
 
+        static constexpr std::string_view m_type = "BoundaryConditionRp"; ///< Stable archive type name.
+
+        /// @return Type name shared by the archive and C API.
+        std::string_view get_type() const noexcept override { return m_type; }
+
         std::string m_rp_name;                      ///< Registered reference point.
         std::vector<int64_t> m_components;          ///< Selected local components.
         BoundaryConditionRpParameters m_parameters; ///< Initial component inputs.
@@ -52,14 +57,14 @@ namespace torchfea
         /// @return Model retaining this definition or a copy of a standalone definition.
         std::shared_ptr<BaseBoundary> create_component() const override;
 
-        /// Writes the persistent fields of BoundaryConditionRpDefinition in archive order.
+        /// Writes the fields of BoundaryConditionRpDefinition.
         /// @param[in,out] p_out Destination archive member.
-        void serialize(archive::Writer &p_out) const;
+        void write_fields(archive::Writer &p_out) const override;
 
         /// Restores BoundaryConditionRpDefinition from its saved fields.
-        /// @param[in,out] p_in Archive member positioned at this record.
+        /// @param[in,out] p_in Archive member positioned after the type tag.
         /// @return Restored inputs without derived data.
-        static std::shared_ptr<const BoundaryDefinition> deserialize(archive::Reader &p_in);
+        static std::shared_ptr<const BoundaryDefinition> read_fields(archive::Reader &p_in);
     };
 
     /// Reference-point boundary inputs preparing independent prescribed-coordinate calculations.

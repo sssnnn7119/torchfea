@@ -5,12 +5,17 @@
 
 namespace torchfea
 {
-    void ConcentrateForceDefinition::serialize(archive::Writer &p_out) const
+    namespace
+    {
+        const bool registered = LoadDefinition::register_type<ConcentrateForceDefinition>();
+    } // namespace
+
+    void ConcentrateForceDefinition::write_fields(archive::Writer &p_out) const
     {
         p_out.text(this->m_rp_name);
     }
 
-    std::shared_ptr<const LoadDefinition> ConcentrateForceDefinition::deserialize(archive::Reader &p_in)
+    std::shared_ptr<const LoadDefinition> ConcentrateForceDefinition::read_fields(archive::Reader &p_in)
     {
         const auto rp_name = p_in.text();
         return std::make_shared<ConcentrateForceDefinition>(rp_name);

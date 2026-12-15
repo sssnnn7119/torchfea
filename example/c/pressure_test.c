@@ -5,21 +5,15 @@
 #include <stdlib.h>
 
 /// Connects the design coordinates to the part in the sensitivity model.
-/// @param[in,out] p_assembly Model for the current design graph.
+/// @param[in,out] p_definition Temporary definition for the current design graph.
 /// @param[in] p_nodes Original nodal coordinates.
 /// @param[in] p_context Unused.
 /// @return Status of the part lookup or update.
-static torchfea_status set_nodes(torchfea_handle_assembly *p_assembly, const torchfea_handle_tensor *p_nodes,
-                                 void *p_context)
+static torchfea_status set_nodes(torchfea_handle_assembly_definition *p_definition,
+                                 const torchfea_handle_tensor *p_nodes, void *p_context)
 {
     (void)p_context;
-    torchfea_handle_part *part;
-    const torchfea_status status = torchfea_function_Assembly_get_part(p_assembly, "final_model", &part);
-    if (status != TORCHFEA_OK)
-    {
-        return status;
-    }
-    return torchfea_function_Part_set_parameters(part, p_nodes);
+    return torchfea_function_AssemblyDefinition_set_part_parameters(p_definition, "final_model", p_nodes);
 }
 
 /// Reads RP1's rotation about Y from a full displacement field.
@@ -175,12 +169,16 @@ int main(int argc, char **argv)
     /* Differentiate Ry with respect to every original node coordinate. */
     torchfea_handle_part *part;
     torchfea_handle_tensor *nodes, *gradient;
-    const torchfea_handle_static_sensitivity_analyzer *analyzer;
+    torchfea_handle_static_sensitivity_analyzer *analyzer;
     run(torchfea_function_Assembly_get_part(assembly, "final_model", &part));
     torchfea_function_Part_get_nodes(part, &nodes);
-    torchfea_function_FEAController_get_sensitivity_analyzer(controller, &analyzer);
+    const torchfea_handle_assembly_definition *definition;
+    run(torchfea_function_FEAController_get_definition(controller, &definition));
+    run(torchfea_create_StaticSensitivityAnalyzer(definition, &analyzer));
+    run(torchfea_function_StaticSensitivityAnalyzer_add_result(analyzer, result));
     run(torchfea_function_StaticSensitivityAnalyzer_get_sensitivity(analyzer, &step, 1, nodes, set_nodes, objective,
                                                                     NULL, &gradient));
+    torchfea_destroy_StaticSensitivityAnalyzer(analyzer);
     write_sensitivity(output, "final_model", nodes, gradient);
 
     /* Reconstruct the full displacement field and read the physical rotation. */

@@ -1,7 +1,6 @@
 #pragma once
 
 #include "assembly/assembly.h"
-#include "solver/static/sensitivity_analyzer.h"
 #include "solver/static/solver.h"
 
 #include <filesystem>
@@ -70,16 +69,16 @@ namespace torchfea
         /// @param[in] p_solver Required solver whose ownership is transferred with std::move.
         void set_solver(std::unique_ptr<StaticImplicitSolver> p_solver);
 
-        /// Saves the persistent definition, solver options and ordered work-condition tree.
+        /// Saves the assembly definition and the solver with its complete work-condition tree.
         ///
         /// @param[in] p_path Destination model archive.
         void save_model(const std::filesystem::path &p_path) const;
 
-        /// Restores a model without building local_assembly tensors or solving.
+        /// Restores the assembly definition, solver settings and all target load parameters.
         ///
         /// @param[in] p_path Source model archive.
         /// @param[in] p_devices Optional replacement workers, for example CPU on a host without CUDA.
-        /// @return Controller ready for editing or solving.
+        /// @return Controller ready to solve, or an empty pointer for an unrecognized record.
         static std::shared_ptr<FEAController> load_model(const std::filesystem::path &p_path,
                                                          std::vector<torch::Device> p_devices = {});
 
@@ -94,18 +93,12 @@ namespace torchfea
         /// @return Accepted states in registration order, including partial and skipped steps.
         std::vector<StaticResult> solve(const InitialGC &p_gc0 = {});
 
-        /// Provides the controller-owned entry point for load Jacobians and design sensitivities.
-        ///
-        /// @return Borrowed analyzer, valid for the lifetime of this controller.
-        const StaticSensitivityAnalyzer &get_sensitivity_analyzer() const noexcept
-        {
-            return this->m_sensitivity_analyzer;
-        }
-
     private:
         AssemblyDefinition m_assembly_def;              ///< Persistent inputs for each new analysis.
         std::shared_ptr<Assembly> m_assembly;           ///< Current model, replaced on explicit initialization.
         std::unique_ptr<StaticImplicitSolver> m_solver; ///< Solver destroyed before its model.
-        StaticSensitivityAnalyzer m_sensitivity_analyzer{*this}; ///< Static postprocessing of the latest solve.
+
+        /// @return True when every step supplies one matching parameter record for each defined load.
+        bool _has_complete_loads() const;
     };
 } // namespace torchfea

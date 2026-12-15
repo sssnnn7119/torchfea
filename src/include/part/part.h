@@ -173,7 +173,12 @@ namespace torchfea
 
         /// Writes the persistent fields of PartDefinition in archive order.
         /// @param[in,out] p_out Destination archive member.
-        void serialize(archive::Writer &p_out) const;
+        void serialize(archive::Writer &p_out) const override;
+
+        /// Writes the same topology using the coordinates and block inputs of a working mesh.
+        /// @param[in,out] p_out Destination for the model identity.
+        /// @param[in] p_part Working mesh in this assembly.
+        void write_inputs(archive::Writer &p_out, const Part &p_part) const;
 
         /// Restores PartDefinition from its saved fields.
         /// @param[in,out] p_in Archive member positioned at this record.

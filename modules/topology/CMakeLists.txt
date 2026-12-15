@@ -1,23 +1,12 @@
-add_library(torchfea_topology_objects OBJECT weighted_material.cpp fskew_penalty.cpp)
-set_target_properties(
-    torchfea_topology_objects
-    PROPERTIES POSITION_INDEPENDENT_CODE ON
-               CXX_VISIBILITY_PRESET hidden
-               VISIBILITY_INLINES_HIDDEN YES)
-target_link_libraries(torchfea_topology_objects PRIVATE torchfea_kernel)
-if(MSVC)
-    target_compile_options(torchfea_topology_objects PRIVATE /utf-8 /bigobj)
-endif()
+target_sources(torchfea_kernel PRIVATE weighted_material.cpp fskew_penalty.cpp)
+target_compile_definitions(torchfea_kernel PUBLIC TORCHFEA_ENABLE_TOPOLOGY)
+target_include_directories(torchfea_kernel PUBLIC "${PROJECT_SOURCE_DIR}/modules")
 
-add_library(torchfea_topology STATIC $<TARGET_OBJECTS:torchfea_topology_objects>)
-# Link the registration units even when the executable only reads a model.
-target_sources(torchfea_topology INTERFACE $<TARGET_OBJECTS:torchfea_topology_objects>)
-target_include_directories(torchfea_topology PUBLIC "${PROJECT_SOURCE_DIR}/modules")
-target_link_libraries(torchfea_topology PUBLIC torchfea_kernel)
+add_library(torchfea_topology ALIAS torchfea_kernel)
 
 if(TORCHFEA_BUILD_EXAMPLES)
     add_executable(topology_test example/topology_test.cpp)
-    target_link_libraries(topology_test PRIVATE torchfea_topology)
+    target_link_libraries(topology_test PRIVATE torchfea_topology torchfea_sensitivity)
 endif()
 
 if(BUILD_TESTING)
@@ -28,6 +17,7 @@ if(BUILD_TESTING)
         add_test(NAME ${test_name} COMMAND test_${test_name})
         set_tests_properties(${test_name} PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1")
     endforeach()
+    target_link_libraries(test_topology_sensitivity PRIVATE torchfea_sensitivity)
     if(TARGET torchfea_capi)
         add_executable(test_topology_capi tests/test_topology_capi.c)
         set_target_properties(

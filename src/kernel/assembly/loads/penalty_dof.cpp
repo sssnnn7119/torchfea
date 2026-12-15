@@ -5,14 +5,19 @@
 
 namespace torchfea
 {
-    void PenaltyDofDefinition::serialize(archive::Writer &p_out) const
+    namespace
+    {
+        const bool registered = LoadDefinition::register_type<PenaltyDofDefinition>();
+    } // namespace
+
+    void PenaltyDofDefinition::write_fields(archive::Writer &p_out) const
     {
         p_out.text(this->m_obj_name);
         p_out.integer(this->m_local_dof);
         p_out.text(this->m_obj_type);
     }
 
-    std::shared_ptr<const LoadDefinition> PenaltyDofDefinition::deserialize(archive::Reader &p_in)
+    std::shared_ptr<const LoadDefinition> PenaltyDofDefinition::read_fields(archive::Reader &p_in)
     {
         const auto obj_name = p_in.text();
         const auto local_dof = p_in.integer();

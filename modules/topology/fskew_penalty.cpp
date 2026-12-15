@@ -1,21 +1,22 @@
 #include "fskew_penalty.h"
 
 #include "part/elements/dimension3/element_3d.h"
-#include "serialization/definition.h"
+#include "serialization/archive.h"
 
 namespace torchfea::topology
 {
     namespace
     {
-        const bool registered = archive::registry().m_energies.add<FSkewPenaltyDefinition>("FSkewPenalty");
+        const bool registered = ElementEnergyDefinition::register_type<
+            FSkewPenaltyDefinition>(); ///< Registers the FSkewPenalty definition.
     } // namespace
 
-    void FSkewPenaltyDefinition::serialize(archive::Writer &p_out) const
+    void FSkewPenaltyDefinition::write_fields(archive::Writer &p_out) const
     {
         p_out.tensor(this->m_parameters.m_penalty_factor);
     }
 
-    std::shared_ptr<const ElementEnergyDefinition> FSkewPenaltyDefinition::deserialize(archive::Reader &p_in)
+    std::shared_ptr<const ElementEnergyDefinition> FSkewPenaltyDefinition::read_fields(archive::Reader &p_in)
     {
         return std::make_shared<FSkewPenaltyDefinition>(FSkewPenaltyParameters(p_in.tensor()));
     }
@@ -85,8 +86,7 @@ namespace torchfea::topology
     }
 
     FSkewPenalty::FSkewPenalty(std::shared_ptr<const Definition> p_definition)
-        : m_definition(std::move(p_definition)),
-          m_parameters(std::make_shared<Parameters>(this->m_definition->m_parameters.detached()))
+        : m_definition(std::move(p_definition)), m_parameters(_initial_parameters(this->m_definition->m_parameters))
     {
     }
 } // namespace torchfea::topology

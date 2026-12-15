@@ -13,6 +13,14 @@ namespace torchfea
     {
         using Model = SpringRpRp; ///< Model accepting these targets.
 
+        static constexpr std::string_view m_type = "SpringRpRp"; ///< Stable load and work-condition type.
+
+        /// @return Type name shared by the archive and C API.
+        std::string_view get_type() const noexcept override { return m_type; }
+
+        /// Checks the flat work-condition vector in Jacobian column order.
+        void check_values() const override { this->_check_values(1, true); }
+
         /// Sets the axial stiffness and optional unloaded distance between the moving endpoints.
         ///
         /// @param[in] p_k Scalar stiffness.
@@ -49,7 +57,13 @@ namespace torchfea
     /// Axial spring between two reference points.
     struct SpringRpRpDefinition final : LoadDefinition, std::enable_shared_from_this<SpringRpRpDefinition>
     {
-        using Model = SpringRpRp; ///< Model created by this definition.
+        using Model = SpringRpRp;                ///< Model created by this definition.
+        using Parameters = SpringRpRpParameters; ///< Parameters supplied by a work condition.
+
+        static constexpr std::string_view m_type = Parameters::m_type; ///< Stable archive type name.
+
+        /// @return Type name shared by the archive and C API.
+        std::string_view get_type() const noexcept override { return m_type; }
 
         std::string m_rp_name1; ///< First reference point.
         std::string m_rp_name2; ///< Second reference point.
@@ -69,23 +83,23 @@ namespace torchfea
         /// @return Model retaining this definition or an independent copy.
         std::shared_ptr<BaseLoad> create_component() const override;
 
-        /// Writes the persistent fields of SpringRpRpDefinition in archive order.
+        /// Writes the fields of SpringRpRpDefinition.
         /// @param[in,out] p_out Destination archive member.
-        void serialize(archive::Writer &p_out) const;
+        void write_fields(archive::Writer &p_out) const override;
 
         /// Restores SpringRpRpDefinition from its saved fields.
-        /// @param[in,out] p_in Archive member positioned at this record.
+        /// @param[in,out] p_in Archive member positioned after the type tag.
         /// @return Restored inputs without derived data.
-        static std::shared_ptr<const LoadDefinition> deserialize(archive::Reader &p_in);
+        static std::shared_ptr<const LoadDefinition> read_fields(archive::Reader &p_in);
     };
 
     /// Axial spring between two reference points.
     class SpringRpRp final : public BaseLoad
     {
     public:
-        using Model = SpringRpRp;                ///< Concrete model.
-        using Definition = SpringRpRpDefinition; ///< Persistent inputs.
-        using Parameters = SpringRpRpParameters; ///< Work-condition parameters.
+        using Model = SpringRpRp;                  ///< Concrete model.
+        using Definition = SpringRpRpDefinition;   ///< Persistent inputs.
+        using Parameters = Definition::Parameters; ///< Work-condition parameters.
 
         /// Shares immutable model inputs and transfers prepared tensors to the selected device.
         /// @param[in] p_device Target calculation device.

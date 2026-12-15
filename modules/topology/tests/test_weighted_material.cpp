@@ -4,12 +4,13 @@
 #include "part/elements/dimension3/c3d8.h"
 #include "part/elements/materials/linear_elastic.h"
 #include "part/elements/materials/ogden.h"
-#include "serialization/definition.h"
+#include "serialization/archive.h"
 #include "topology/weighted_material.h"
 
 #include <torch/csrc/autograd/autograd.h>
 
 #include <limits>
+#include <memory>
 
 namespace
 {
@@ -71,6 +72,38 @@ namespace
         return dynamic_cast<C3D8 &>(p_assembly.get_part("part").get_element("block"));
     }
 
+    /// Checks the 64-record nesting limit and reuses the writer after a rejected outer layer.
+    void check_nested_archive()
+    {
+        std::shared_ptr<const MaterialDefinition> law =
+            std::make_shared<LinearElasticDefinition>(LinearElasticParameters(scalar(12.), scalar(.25)));
+        const WeightedMaterialParameters weights(scalar(.5));
+        for (int depth = 1; depth < 64; ++depth)
+        {
+            law = std::make_shared<WeightedMaterialDefinition>(law, weights);
+        }
+
+        const WeightedMaterialDefinition excessive(law, weights);
+        archive::Writer output;
+        reject([&] { excessive.serialize(output); }, "Excessive archive nesting");
+        output.m_data.clear();
+        law->serialize(output);
+        archive::Reader input(output.m_data);
+        const auto restored = MaterialDefinition::deserialize(input);
+        input.finish();
+        archive::Writer copy;
+        restored->serialize(copy);
+        TORCH_CHECK(copy.m_data == output.m_data);
+
+        // Prefix one extra layer to exercise the reader's depth check independently.
+        archive::Writer malformed;
+        malformed.text("WeightedMaterial");
+        malformed.tensor(weights.m_material_ratio);
+        malformed.m_data += output.m_data;
+        archive::Reader nested(malformed.m_data);
+        reject([&] { MaterialDefinition::deserialize(nested); }, "Excessive archive nesting");
+    }
+
     /// Checks model binding, regional weights and read-only caches across nested custom materials.
     void check_nested_material()
     {
@@ -125,6 +158,7 @@ namespace
 int main()
 {
     check_hyperelastic();
+    check_nested_archive();
     check_nested_material();
     const auto ones = torch::ones({3, 8}, torch::kDouble);
     const auto design = ones.clone();
@@ -202,21 +236,26 @@ int main()
     AssemblyDefinition def;
     def.add_part(mesh(design), "part");
     def.add_instance(InstanceDefinition("part"), "instance");
-    auto data = archive::write_definition(def);
-    const auto restored = archive::read_definition(data);
-    const auto &block = *restored.get_parts().at("part")->get_elements().at("block");
+    archive::Writer output;
+    def.serialize(output);
+    archive::Reader input(output.m_data);
+    const auto restored = AssemblyDefinition::deserialize(input);
+    input.finish();
+    TORCH_CHECK(restored);
+    const auto &block = *restored->get_parts().at("part")->get_elements().at("block");
     const auto &matrix = dynamic_cast<const WeightedMaterialDefinition &>(*block.get_materials().at("matrix"));
     const auto &law = dynamic_cast<const LinearElasticDefinition &>(*matrix.m_material_def);
     TORCH_CHECK(torch::equal(law.m_parameters.m_E, scalar(12.)));
     TORCH_CHECK(torch::equal(law.m_parameters.m_nu, scalar(.25)));
     TORCH_CHECK(torch::equal(matrix.m_parameters.m_material_ratio, design));
     TORCH_CHECK(!matrix.m_parameters.m_material_ratio.requires_grad());
-    const auto model = restored.create_component();
+    const auto model = restored->create_component();
     model->initialize();
     model->prepare();
     const auto &weight = dynamic_cast<const WeightedMaterial &>(solid(*model).get_material("matrix"));
     TORCH_CHECK(torch::equal(weight.get_material_ratio(), design.index_select(0, rows)));
-    data.at(data.find("WeightedMaterial")) = 'X';
-    reject([&] { archive::read_definition(data); }, "Unknown archive type: XeightedMaterial");
+    output.m_data.at(output.m_data.find("WeightedMaterial")) = 'X';
+    archive::Reader unknown(output.m_data);
+    TORCH_CHECK(!AssemblyDefinition::deserialize(unknown));
     reject([&] { inp::FeaInp::from_controller(FEAController(def)); }, "Unsupported material in INP export");
 }

@@ -16,7 +16,9 @@ CMake 使用 `cmake-format --line-width 120 --tab-size 4 --enable-markup=false`�
 
 按[本体与 Runtime 合并方案](ARCHITECTURE.md#本体与-runtime-合并)，具体组件保留 `Definition`、`Parameters` 和本体。设备 Tensor 与使用它们的计算方法同属一个组件。子组件表沿用 `m_elements`、`m_loads` 等领域名称。调用计算方法时，直接读取当前对象的成员。
 
-跨设备和线程的浅拷贝显式调用 `shallow_copy(p_device)`。只读数据按指针或值共享，同设备计算 Tensor 共享只读存储，跨设备计算 Tensor 使用 `.to(p_device)`。可写缓冲区由当前线程独立分配。参数的公开读写仍用 `clone()` 保留计算图和副本隔离。
+同一功能在不同组件和继承层级中使用相同的方法名。组件浅拷贝统一使用 `shallow_copy`。公开接口 `shallow_copy(p_device)` 返回副本，基类可通过受保护的重载 `shallow_copy(p_copy, p_device)` 填充公共字段。
+
+只读数据按指针或值共享，同设备计算 Tensor 共享只读存储，跨设备计算 Tensor 使用 `.to(p_device)`。可写缓冲区由当前线程独立分配。参数的公开读写仍用 `clone()` 保留计算图和副本隔离。
 
 ### 组件的组织
 
@@ -26,7 +28,7 @@ CMake 使用 `cmake-format --line-width 120 --tab-size 4 --enable-markup=false`�
 
 组件使用 `m_definition` 保存只读定义，使用 `m_parameters` 保存当前输入。定义中的拓扑、名称和离散选择使用 STL 类型。连续量集中在具名 Parameters 结构体，数据成员均为 `torch::Tensor`。没有连续输入时从 `EmptyParameters` 派生具体参数类型。
 
-参数构造、赋值和查询保持副本隔离。构造本体时从定义提取分离计算图的初始值。调用 `set_parameters()` 后，下次准备采用新值。修改节点数量或拓扑时重新创建装配。
+参数构造、赋值和查询保持副本隔离。构造本体时，`Component::_initial_parameters()` 按当前梯度模式读取定义中的初值。控制器初始化与数值求解使用 `detached()` 分离计算图，灵敏度分析的可微阶段使用 `clone()` 保留设计变量的计算图。调用 `set_parameters()` 后，下次准备采用新值。修改节点数量或拓扑时重新创建装配。
 
 载荷目标使用 `m_instance_name`、`m_node_set_name`、`m_surface_name`、`m_rp_name` 等具名字段。曲面用单元块名、块内行号和 Abaqus 局部面号定义，内核编号从零开始。
 
@@ -34,15 +36,21 @@ CMake 使用 `cmake-format --line-width 120 --tab-size 4 --enable-markup=false`�
 
 载荷定义描述作用对象及离散配置，本体保存几何与装配索引。`WorkCondition::m_load_parameters` 按名称持有载荷参数。每个 `LoadParameters` 用一维 `m_values` 按 Jacobian 列顺序存储各字段，具体类型提供 `get_pressure()`、`set_pressure()` 等具名接口。标量占一列，查询返回保留计算图的独立副本。`Assembly::apply()` 在当前线程的装配中保存插值工况，`BaseLoad::m_parameters` 通过弱引用关联对应记录。
 
-定义的存档标签和 C API 的 `get_type` 查询共用 `archive::Registry` 中的类型名。新增材料、单元、边界、载荷或附加能量时，在对应类型表中登记名称。
+`ComponentDefinition::serialize()` 声明持久化协议。父定义通过 `p_child->serialize(p_out)` 写入子定义，通过 `Definition::deserialize(p_in)` 恢复子定义。归档工具负责基础字段、具名集合与 ZIP 容器。
 
-载荷参数由 `archive::Writer::condition()` 和 `archive::Reader::condition()` 统一读写。新增载荷时，通过 `Registry::add_load<T>()` 登记类型标签、必需分量数和可选原长。参数子类只负责字段的排列和访问。
+多态定义继承 `TaggedDefinition`。各具体定义用 `static constexpr std::string_view m_type` 声明类型名，`get_type()` 向存档和 C API 提供该名称。`TaggedDefinition::serialize()` 统一写入类型名，再由 `write_fields()` 写入字段。各定义基类分别维护 `_registry()`，`deserialize()` 按类型名分派给 `read_fields()`。具体类型在自己的 `.cpp` 匿名命名空间内调用所属定义基类的 `register_type<D>()`，`D` 为具体定义。面单元同时传入分组顺序。
+
+`.tfea` 以 `definition` 和 `solver` 分别保存装配定义与求解器工况树。`StaticOptions` 自行读写选项，`WorkCondition` 读写工况名与载荷参数表，`LoadParameters` 读写类型名和一维双精度向量。`LoadDefinition::register_type<D>()` 登记定义字段读取函数和 `D::Parameters` 的构造函数。新增载荷时，参数类声明 `m_type`，载荷定义复用该名称，`check_values()` 校验参数排列。
+
+模型和结果的 `model_hash` 均按装配定义的字段顺序计算 64 位 FNV-1a 哈希。模型存档使用持久定义，求解结果使用实际参与计算的参数。灵敏度模块从模型定义与结果独立构造。设计回调更新定义副本并保留求解时的数值，分析器重建 CPU 装配和工况。
+
+自定义材料和附加能量通过 `get_input_definition()` 返回带有当前参数的定义。单元的 `write_inputs()` 默认写入源定义。具有可调参数的单元按源定义的字段顺序写入当前输入，连接表沿用升阶前的编号。
 
 同一设备上的已准备组件由工作线程只读共享。每个工作线程独立持有载荷、当前工况和 RGC 工作区。模型编号在 `initialize()` 中确定，各设备共用相同的编号。多设备求解从准备好的 CPU 装配迁移张量。
 
 ## 第一版的适用范围
 
-第一版直接移植已有 Python 静力内核时，原名和调用关系优先。形参使用 `p_`，数据成员使用 `m_`，当前对象的非静态成员使用 `this->`。下表的通用大小写与语义命名规则用于新增标识符。头文件的声明分组和 `private` 数据成员在前的规则同样适用于移植代码。辅助函数归属规则用于新增辅助函数，已有 Python 方法保留在原类中。C API 的调用方式见 [C 接口](CAPI.md)。详见[第一版迁移要求](CPP_MIGRATION_REQUIREMENTS.md)。
+第一版直接移植已有 Python 静力内核时，原名和调用关系优先。形参使用 `p_`，数据成员使用 `m_`，当前对象的非静态成员使用 `this->`。下表的通用大小写与语义命名规则用于新增标识符。头文件的声明分组和 `private` 数据成员在前的规则同样适用于移植代码。辅助函数归属规则用于新增辅助函数，已有 Python 方法保留在原类中。C API 的调用方式见 [C 接口](CAPI.md)。
 
 已确认的类型更名同样遵循下表，具体映射见迁移要求；存档类型标识保留 Python 原名。`FEAController`、`SingleDoFJoint`、`SparseLU` 明确保留现有缩写拼写。`Element3D` 和 `C3D4` 等类型中的维度或单元型号也保留专业记法。
 
@@ -61,7 +69,7 @@ CMake 使用 `cmake-format --line-width 120 --tab-size 4 --enable-markup=false`�
 | C API 业务函数                     | 使用 `torchfea_function_类名_方法名`，类名逐字沿用实际 C++ 内核类名，方法名使用 `snake_case` | `FEAController::solve()` 对应 `torchfea_function_FEAController_solve`     |
 | C API 创建函数                     | 使用 `torchfea_create_类名`，类名沿用内核大驼峰拼写                                          | `torchfea_create_FEAController`、`torchfea_create_PressureParameters`     |
 | C API 销毁函数                     | 使用 `torchfea_destroy_类名`，类名对应返回句柄的所有权类型                                   | `torchfea_destroy_FEAController`、`torchfea_destroy_LoadParameters`       |
-| C 类型                             | `torchfea_` 加类型名，类型名写成 `snake_case`                                                | `torchfea_status`、`torchfea_registry`                                    |
+| C 类型                             | `torchfea_` 加类型名，类型名写成 `snake_case`                                                | `torchfea_status`、`torchfea_result_info`                                 |
 | C 不透明句柄                       | `torchfea_handle_` 加对应类名的 `snake_case` 拼写                                            | `torchfea_handle_fea_controller`、`torchfea_handle_pressure`              |
 | C 选项类型及默认值函数             | 结构体按 C 类型命名，获取默认值按业务函数命名                                                | `torchfea_static_options`、`torchfea_function_StaticOptions_get_defaults` |
 | 宏、C 枚举常量                     | `TORCHFEA_` 加大写下划线名称                                                                 | `TORCHFEA_API`、`TORCHFEA_OK`                                             |
@@ -112,7 +120,7 @@ CMake 使用 `cmake-format --line-width 120 --tab-size 4 --enable-markup=false`�
 
 -   **能用 `const` 就用 `const`。** 初始化后只读的局部变量声明为 `const` 或 `const auto`。形参只读借用时使用 `const T &` 或 `const T *`。只读的按值形参可在函数定义中加 `const`。只读成员函数声明为 `const`。在保留类原有赋值和移动语义的前提下，构造后固定的数据成员也声明为 `const`。
 -   组件协议由领域基类显式声明。所有模型组件直接或间接继承 `Component`。实例、参考点、载荷、约束和边界通过 `AssemblyMember` 持有装配引用和全局 RGC 区间。提供势能、力和切线的组件另行继承 `EnergyProvider`。
--   自定义材料实现 `prepare()` 和 `shallow_copy(device)`，在材料本体上计算能量、应力和切线。
+-   自定义材料实现 `prepare()` 和 `shallow_copy(device)`，在材料本体上计算能量、应力和切线。材料和附加能量实现 `get_input_definition()`，用当前参数生成参与结果哈希的定义。
 -   组合材料覆写 `bind_parent(p_parent)` 时，先调用 `MaterialsBase::bind_parent(p_parent)`，再对每个子材料调用 `_bind_child(*child)`。所属单元和分区在本体初始化时确定。`prepare()` 计算 CPU 缓存，`shallow_copy(device)` 共享或迁移已准备的数据。
 -   **能在编译期确定的量和选择，就在编译期确定。** 固定维数、索引表和其他常量表达式使用 `constexpr`，类共享常量使用 `static constexpr`。适合常量求值的纯函数声明为 `constexpr`，需要编译期结果时用 `constexpr` 接收。模板中由类型或模板实参决定的分支使用 `if constexpr`，编译期可验证的约束使用 `static_assert`。
 -   单元类型固定的节点数、面数、面节点表、形函数系数和积分表使用 `constexpr` 基础类型及 STL 数组。固定次数的积分表生成循环、积分点处的形函数值及自然坐标导数在编译期求值，并以 `constexpr` 表保存。Tensor 计算入口负责复制预计算表；本体在 `prepare()` 中计算依赖节点坐标的雅可比、物理坐标梯度及积分权重，并将它们连同计算图写入缓存。

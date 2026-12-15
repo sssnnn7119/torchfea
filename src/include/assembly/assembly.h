@@ -12,6 +12,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -65,6 +66,18 @@ namespace torchfea
         {
             return _add(this->m_parts_def, std::move(p_definition), std::move(p_name));
         }
+
+        /// Replaces the named part's coordinates while retaining its topology.
+        /// @param[in] p_name Existing part name.
+        /// @param[in] p_parameters Reference nodes for the new design.
+        void set_part_parameters(const std::string &p_name, PartParameters p_parameters);
+
+        /// @param[in] p_data Serialized assembly definition in archive field order.
+        /// @return The FNV-1a identity of the definition as 16 lowercase hexadecimal digits.
+        static std::string model_hash(std::string_view p_data);
+
+        /// @return Stable identity of the serialized model, independent of the solver and work conditions.
+        std::string get_model_hash() const;
 
         /// Adds an instance to this definition.
         /// @param[in] p_definition Concrete definition to store.
@@ -211,19 +224,19 @@ namespace torchfea
         /// @return Whether the named load existed.
         bool delete_load(const std::string &p_name) { return this->m_loads_def.erase(p_name) != 0; }
 
-        /// Creates the assembly and all its child models. Call initialize() before prepare().
+        /// Creates the assembly and binds its children, instance parts and load surfaces.
         ///
         /// @return An unnumbered model retaining the definition or a copy of a standalone definition.
         std::shared_ptr<Assembly> create_component() const;
 
         /// Writes the persistent fields of AssemblyDefinition in archive order.
         /// @param[in,out] p_out Destination archive member.
-        void serialize(archive::Writer &p_out) const;
+        void serialize(archive::Writer &p_out) const override;
 
         /// Restores AssemblyDefinition from its saved fields.
         /// @param[in,out] p_in Archive member positioned at this record.
-        /// @return Restored inputs without derived data.
-        static AssemblyDefinition deserialize(archive::Reader &p_in);
+        /// @return Editable definition, or an empty pointer for an unknown child type.
+        static std::shared_ptr<AssemblyDefinition> deserialize(archive::Reader &p_in);
 
     private:
         std::map<std::string, std::shared_ptr<const PartDefinition>> m_parts_def; ///< Reference mesh definitions.
@@ -264,6 +277,9 @@ namespace torchfea
         ///
         /// @return Borrowed persistent inputs retained by the model.
         const Definition &get_definition() const override { return *this->m_definition; }
+
+        /// @return Identity of the model inputs used in this calculation.
+        std::string get_model_hash() const;
 
         /// Returns the empty parameter record used by this assembly topology.
         ///
@@ -365,7 +381,7 @@ namespace torchfea
         /// @throws std::out_of_range If the name is unknown.
         const BaseBoundary &get_boundary(const std::string &p_name) const { return *this->m_boundaries.at(p_name); }
 
-        /// Binds child models and numbers the CPU assembly without building numerical caches.
+        /// Assigns coordinate ranges, orders constraints and applies the boundary mask.
         void initialize();
 
         /// @return Full coordinate count before boundary and constraint elimination.
@@ -395,6 +411,9 @@ namespace torchfea
         /// @param[in] p_target Target work condition.
         /// @param[in] p_alpha Progress from start to target.
         void apply(const WorkCondition *p_start, const WorkCondition &p_target, double p_alpha);
+
+        /// @return Independent CPU snapshot of the currently applied load parameters.
+        WorkCondition get_work_condition() const { return this->m_work_condition.detached_copy(); }
 
         /// Isolates selected load parameters for Jacobian calculations on this CPU assembly.
         /// @param[in] p_names Load names in Jacobian column order.
@@ -484,16 +503,8 @@ namespace torchfea
         /// Creates an empty destination for shallow_copy().
         Assembly() = default;
 
-        /// Prepares a local CPU assembly using the existing model and its coordinate layout.
-        /// @param[in] p_design Differentiable CPU leaf, omitted for numerical geometry.
-        /// @param[in] p_apply_design Binds the design graph through the local assembly's parameter setters.
-        /// @return Independent CPU assembly for a solve or sensitivity analysis.
-        std::shared_ptr<Assembly> _prepare_analysis(
-            const torch::Tensor &p_design = {},
-            const std::function<void(Assembly &, const torch::Tensor &)> &p_apply_design = {}) const;
-
-        /// Binds references after the local component graph has been populated.
-        void _bind_components();
+        /// Binds direct children once shared ownership exists, resolving instances before loads.
+        void _bind_children();
 
         /// Reconstructs full coordinates in this worker's buffer and isolates live autograd graphs.
         ///
@@ -513,9 +524,6 @@ namespace torchfea
         /// @param[in] p_tangent Include the tangent in the reduction.
         /// @return Reduced residual and optional tangent in GC order.
         System _assemble_gc(const torch::Tensor &p_gc, bool p_tangent) const;
-
-        friend class FEAController;
-        friend class StaticSensitivityAnalyzer;
 
         /// Constructs the named CPU models from the borrowed definition tree.
         ///

@@ -4,14 +4,19 @@
 
 namespace torchfea
 {
-    void GentDefinition::serialize(archive::Writer &p_out) const
+    namespace
+    {
+        const bool registered = MaterialDefinition::register_type<GentDefinition>(); ///< Registers the Gent definition.
+    } // namespace
+
+    void GentDefinition::write_fields(archive::Writer &p_out) const
     {
         p_out.tensor(this->m_parameters.m_mu);
         p_out.tensor(this->m_parameters.m_Jm);
         p_out.tensor(this->m_parameters.m_kappa);
     }
 
-    std::shared_ptr<const MaterialDefinition> GentDefinition::deserialize(archive::Reader &p_in)
+    std::shared_ptr<const MaterialDefinition> GentDefinition::read_fields(archive::Reader &p_in)
     {
         return std::make_shared<GentDefinition>(GentParameters{p_in.tensor(), p_in.tensor(), p_in.tensor()});
     }

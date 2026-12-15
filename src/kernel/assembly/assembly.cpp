@@ -1,6 +1,6 @@
 #include "assembly/assembly.h"
 
-#include "serialization/definition.h"
+#include "serialization/archive.h"
 
 #include <algorithm>
 #include <limits>
@@ -8,29 +8,95 @@
 
 namespace torchfea
 {
-    void AssemblyDefinition::serialize(archive::Writer &p_out) const
+    std::string AssemblyDefinition::model_hash(const std::string_view p_data)
     {
-        const auto &types = archive::registry();
-        p_out.named(this->m_parts_def, [&](const auto &p_part) { p_part->serialize(p_out); });
-        p_out.named(this->m_instances_def, [&](const auto &p_instance) { p_instance->serialize(p_out); });
-        p_out.named(this->m_reference_points_def, [&](const auto &p_point) { p_point->serialize(p_out); });
-        p_out.named(this->m_loads_def, [&](const auto &p_load) { types.m_loads.write(p_out, *p_load); });
-        p_out.named(this->m_constraints_def,
-                    [&](const auto &p_constraint) { types.m_constraints.write(p_out, *p_constraint); });
-        p_out.named(this->m_boundaries_def,
-                    [&](const auto &p_boundary) { types.m_boundaries.write(p_out, *p_boundary); });
+        uint64_t hash = 14695981039346656037ULL;
+        for (const unsigned char byte : p_data)
+        {
+            hash = (hash ^ byte) * 1099511628211ULL;
+        }
+        std::string text(16, '0');
+        for (auto digit = text.rbegin(); digit != text.rend(); ++digit)
+        {
+            *digit = "0123456789abcdef"[hash & 15];
+            hash >>= 4;
+        }
+        return text;
     }
 
-    AssemblyDefinition AssemblyDefinition::deserialize(archive::Reader &p_in)
+    std::string AssemblyDefinition::get_model_hash() const
     {
-        const auto &types = archive::registry();
-        AssemblyDefinition definition;
-        p_in.named(definition.m_parts_def, [&] { return PartDefinition::deserialize(p_in); });
-        p_in.named(definition.m_instances_def, [&] { return InstanceDefinition::deserialize(p_in); });
-        p_in.named(definition.m_reference_points_def, [&] { return ReferencePointDefinition::deserialize(p_in); });
-        p_in.named(definition.m_loads_def, [&] { return types.m_loads.read(p_in); });
-        p_in.named(definition.m_constraints_def, [&] { return types.m_constraints.read(p_in); });
-        p_in.named(definition.m_boundaries_def, [&] { return types.m_boundaries.read(p_in); });
+        archive::Writer definition;
+        this->serialize(definition);
+        return model_hash(definition.m_data);
+    }
+
+    namespace
+    {
+        /// Writes definitions in canonical order, optionally substituting the inputs of a solved model.
+        /// @param[in,out] p_out Destination archive member.
+        /// @param[in] p_definition Persistent assembly topology.
+        /// @param[in] p_model Optional working assembly supplying current parameters.
+        void write_assembly(archive::Writer &p_out, const AssemblyDefinition &p_definition, const Assembly *p_model)
+        {
+            if (p_model)
+            {
+                p_out.named(p_definition.get_parts(), [&](const auto &name, const auto &part)
+                            { part.write_inputs(p_out, p_model->get_part(name)); });
+                p_out.named(p_definition.get_instances(),
+                            [&](const auto &name, const auto &instance)
+                            {
+                                InstanceDefinition(instance.m_part_name, p_model->get_instance(name).get_parameters())
+                                    .serialize(p_out);
+                            });
+                p_out.named(
+                    p_definition.get_reference_points(),
+                    [&](const auto &name, const auto &)
+                    {
+                        ReferencePointDefinition(p_model->get_reference_point(name).get_parameters()).serialize(p_out);
+                    });
+            }
+            else
+            {
+                p_out.named(p_definition.get_parts());
+                p_out.named(p_definition.get_instances());
+                p_out.named(p_definition.get_reference_points());
+            }
+            p_out.named(p_definition.get_loads());
+            p_out.named(p_definition.get_constraints());
+            p_out.named(p_definition.get_boundaries());
+        }
+    }
+
+    std::string Assembly::get_model_hash() const
+    {
+        archive::Writer inputs;
+        write_assembly(inputs, this->get_definition(), this);
+        return AssemblyDefinition::model_hash(inputs.m_data);
+    }
+
+    void AssemblyDefinition::set_part_parameters(const std::string &p_name, PartParameters p_parameters)
+    {
+        auto &part = this->m_parts_def.at(p_name);
+        auto edited = std::make_shared<PartDefinition>(*part);
+        edited->m_parameters = std::move(p_parameters);
+        part = std::move(edited);
+    }
+
+    void AssemblyDefinition::serialize(archive::Writer &p_out) const
+    {
+        write_assembly(p_out, *this, nullptr);
+    }
+
+    std::shared_ptr<AssemblyDefinition> AssemblyDefinition::deserialize(archive::Reader &p_in)
+    {
+        auto definition = std::make_shared<AssemblyDefinition>();
+        if (!p_in.named(definition->m_parts_def) || !p_in.named(definition->m_instances_def) ||
+            !p_in.named(definition->m_reference_points_def) || !p_in.named(definition->m_loads_def) ||
+            !p_in.named(definition->m_constraints_def) || !p_in.named(definition->m_boundaries_def))
+        {
+            return {};
+        }
         return definition;
     }
 
@@ -41,7 +107,9 @@ namespace torchfea
         {
             definition = std::make_shared<AssemblyDefinition>(*this);
         }
-        return std::shared_ptr<Assembly>(new Assembly(std::move(definition)));
+        auto assembly = std::shared_ptr<Assembly>(new Assembly(std::move(definition)));
+        assembly->_bind_children();
+        return assembly;
     }
 
     void Assembly::apply(const WorkCondition *p_start, const WorkCondition &p_target, const double p_alpha)
@@ -216,8 +284,6 @@ namespace torchfea
 
     void Assembly::initialize()
     {
-        this->_bind_components();
-
         int64_t offset = 0;
         /// @param[in,out] p_components Models receiving consecutive full-coordinate ranges.
         const auto assign_ranges = [&offset](const auto &p_components)
@@ -370,10 +436,6 @@ namespace torchfea
         }
         for (const auto &[name, instance_def] : this->m_definition->get_instances())
         {
-            if (!this->m_parts.contains(instance_def->m_part_name))
-            {
-                throw std::out_of_range("Unknown part for instance " + name + ": " + instance_def->m_part_name);
-            }
             this->m_instances.emplace(name, instance_def->create_component());
         }
         for (const auto &[name, reference_point_def] : this->m_definition->get_reference_points())
@@ -438,10 +500,10 @@ namespace torchfea
             copy->m_inverse = this->m_inverse.to(device);
             copy->m_rgc = torch::zeros_like(this->m_rgc, this->m_rgc.options().device(device));
         }
-        /// Transfers the prepared fields of each component to a new device-local model.
+        /// Shallow-copies one family of named components to the target device.
         /// @param[in] p_source Named models of one family.
         /// @param[out] p_target Matching models in the destination assembly.
-        const auto copy_models = [device](const auto &p_source, auto &p_target)
+        const auto shallow_copy_models = [device](const auto &p_source, auto &p_target)
         {
             for (const auto &[name, model] : p_source)
             {
@@ -449,7 +511,7 @@ namespace torchfea
             }
         };
         // Each worker owns its loads even when the rest of the model is shared.
-        copy_models(this->m_loads, copy->m_loads);
+        shallow_copy_models(this->m_loads, copy->m_loads);
         if (p_share_components && prepared && device == this->m_device)
         {
             copy->m_parts = this->m_parts;
@@ -465,12 +527,12 @@ namespace torchfea
         }
         else
         {
-            copy_models(this->m_parts, copy->m_parts);
-            copy_models(this->m_instances, copy->m_instances);
-            copy_models(this->m_reference_points, copy->m_reference_points);
-            copy_models(this->m_constraints, copy->m_constraints);
-            copy_models(this->m_boundaries, copy->m_boundaries);
-            copy->_bind_components();
+            shallow_copy_models(this->m_parts, copy->m_parts);
+            shallow_copy_models(this->m_instances, copy->m_instances);
+            shallow_copy_models(this->m_reference_points, copy->m_reference_points);
+            shallow_copy_models(this->m_constraints, copy->m_constraints);
+            shallow_copy_models(this->m_boundaries, copy->m_boundaries);
+            copy->_bind_children();
             for (const auto &name : this->m_layout->m_constraint_order)
             {
                 copy->m_ordered_constraints.push_back(copy->m_constraints.at(name));
@@ -496,22 +558,7 @@ namespace torchfea
         return copy;
     }
 
-    std::shared_ptr<Assembly> Assembly::_prepare_analysis(
-        const torch::Tensor &p_design,
-        const std::function<void(Assembly &, const torch::Tensor &)> &p_apply_design) const
-    {
-        const at::AutoGradMode grad(static_cast<bool>(p_apply_design));
-        // Keep parameter writes local even when the source assembly is already prepared.
-        auto assembly = this->shallow_copy(torch::kCPU, false);
-        if (p_apply_design)
-        {
-            p_apply_design(*assembly, p_design);
-        }
-        assembly->prepare();
-        return assembly;
-    }
-
-    void Assembly::_bind_components()
+    void Assembly::_bind_children()
     {
         const std::weak_ptr<const Assembly> owner = this->weak_from_this();
         for (const auto &[name, part] : this->m_parts)
@@ -520,9 +567,15 @@ namespace torchfea
         }
         for (const auto &[name, instance] : this->m_instances)
         {
+            const auto &part_name = instance->get_definition().m_part_name;
+            const auto part = this->m_parts.find(part_name);
+            if (part == this->m_parts.end())
+            {
+                throw std::out_of_range("Unknown part for instance " + name + ": " + part_name);
+            }
             instance->bind_parent(owner);
             instance->m_layout = this->m_layout;
-            instance->m_part = this->m_parts.at(instance->get_definition().m_part_name);
+            instance->m_part = part->second;
         }
         for (const auto &[name, reference_point] : this->m_reference_points)
         {

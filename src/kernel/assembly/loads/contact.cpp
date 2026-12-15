@@ -5,7 +5,12 @@
 
 namespace torchfea
 {
-    void ContactDefinition::serialize(archive::Writer &p_out) const
+    namespace
+    {
+        const bool registered = LoadDefinition::register_type<ContactDefinition>();
+    } // namespace
+
+    void ContactDefinition::write_fields(archive::Writer &p_out) const
     {
         p_out.text(this->m_instance_name1);
         p_out.text(this->m_instance_name2);
@@ -15,7 +20,7 @@ namespace torchfea
         p_out.integer(this->m_pair_batch_size);
     }
 
-    std::shared_ptr<const LoadDefinition> ContactDefinition::deserialize(archive::Reader &p_in)
+    std::shared_ptr<const LoadDefinition> ContactDefinition::read_fields(archive::Reader &p_in)
     {
         const auto instance_name1 = p_in.text();
         const auto instance_name2 = p_in.text();

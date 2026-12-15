@@ -6,12 +6,14 @@
 #include "controller.h"
 #include "part/elements/dimension3/c3d4.h"
 #include "part/elements/materials/linear_elastic.h"
+#include "serialization/archive.h"
 
 #include <c10/util/Exception.h>
 #include <torch/csrc/autograd/autograd.h>
 
 #include <cstdint>
 #include <limits>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -26,6 +28,13 @@ namespace
         uint64_t m_count = 1;
 
         std::shared_ptr<BaseConstraint> create_component() const override;
+
+        /// @return Type name for this test definition.
+        std::string_view get_type() const noexcept override { return "Driver"; }
+
+        /// Writes the number of extra driver coordinates.
+        /// @param[in,out] p_out Destination archive member.
+        void write_fields(archive::Writer &p_out) const override { p_out.integer(this->m_count); }
     };
 
     class Driver final : public BaseConstraint
@@ -93,6 +102,14 @@ namespace
         }
 
     private:
+        /// Verifies that each driver is bound once, including independent assembly copies.
+        /// @param[in] p_parent Assembly owning this driver.
+        void bind_parent(std::weak_ptr<const Assembly> p_parent) override
+        {
+            TORCH_CHECK(this->get_parent().expired());
+            AssemblyMember::bind_parent(std::move(p_parent));
+        }
+
         /// Resolves the driver and output on the CPU model.
         void build_dofs() override
         {
@@ -116,6 +133,12 @@ namespace
     struct MissingConstraintDefinition final : ConstraintDefinition
     {
         std::shared_ptr<BaseConstraint> create_component() const override { return nullptr; }
+
+        /// @return Type name for this test definition.
+        std::string_view get_type() const noexcept override { return "MissingConstraint"; }
+
+        /// The registered tag fully describes this fieldless test definition.
+        void write_fields(archive::Writer &) const override {}
     };
 
     void check_extra_dofs()

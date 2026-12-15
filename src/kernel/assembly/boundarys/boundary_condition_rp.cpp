@@ -5,13 +5,19 @@
 
 namespace torchfea
 {
-    void BoundaryConditionRpDefinition::serialize(archive::Writer &p_out) const
+    namespace
+    {
+        const bool registered = BoundaryDefinition::register_type<
+            BoundaryConditionRpDefinition>(); ///< Registers the BoundaryConditionRp definition.
+    } // namespace
+
+    void BoundaryConditionRpDefinition::write_fields(archive::Writer &p_out) const
     {
         p_out.text(this->m_rp_name);
         p_out.indices(this->m_components);
     }
 
-    std::shared_ptr<const BoundaryDefinition> BoundaryConditionRpDefinition::deserialize(archive::Reader &p_in)
+    std::shared_ptr<const BoundaryDefinition> BoundaryConditionRpDefinition::read_fields(archive::Reader &p_in)
     {
         const auto rp_name = p_in.text();
         const auto components = p_in.indices();

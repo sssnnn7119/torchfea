@@ -10,13 +10,18 @@
 
 namespace torchfea
 {
-    void PressureDefinition::serialize(archive::Writer &p_out) const
+    namespace
+    {
+        const bool registered = LoadDefinition::register_type<PressureDefinition>();
+    } // namespace
+
+    void PressureDefinition::write_fields(archive::Writer &p_out) const
     {
         p_out.text(this->m_instance_name);
         p_out.text(this->m_surface_name);
     }
 
-    std::shared_ptr<const LoadDefinition> PressureDefinition::deserialize(archive::Reader &p_in)
+    std::shared_ptr<const LoadDefinition> PressureDefinition::read_fields(archive::Reader &p_in)
     {
         const auto instance_name = p_in.text();
         const auto surface_name = p_in.text();

@@ -8,6 +8,9 @@ namespace torchfea
 {
     namespace
     {
+        const bool registered =
+            ElementDefinition::register_type<C3D15Definition>(); ///< Registers the C3D15 definition.
+
         /// Midside nodes follow the directed edges of each triangular face.
         constexpr std::array<std::array<int64_t, 6>, 2> triangular_faces{{{0, 2, 1, 8, 7, 6}, {3, 4, 5, 9, 10, 11}}};
 
@@ -80,9 +83,8 @@ namespace torchfea
     std::shared_ptr<BaseElement> C3D15::shallow_copy(torch::Device p_device) const
     {
         auto copy = std::shared_ptr<C3D15>(new C3D15());
-        copy->m_device = p_device;
         copy->m_definition = this->m_definition;
-        this->_share_geometry(*copy, p_device);
+        this->Element3D::shallow_copy(*copy, p_device);
         return copy;
     }
 } // namespace torchfea

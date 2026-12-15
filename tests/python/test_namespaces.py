@@ -3,11 +3,10 @@
 import importlib
 import unittest
 
+import torchfea as fe
 from torchfea.elements.dimension3.c3d20 import C3D20Definition
 from torchfea.loads.pressure import PressureDefinition
 from torchfea.materials.linear_elastic import LinearElasticParameters
-
-import torchfea as fe
 from torchfea.solver.static import StaticResult
 
 
@@ -17,6 +16,9 @@ class NamespaceTest(unittest.TestCase):
         self.assertIs(LinearElasticParameters, fe.materials.LinearElasticParameters)
         self.assertIs(C3D20Definition, fe.elements.C3D20Definition)
         self.assertIs(StaticResult, fe.solver.StaticResult)
+        self.assertIs(
+            fe.sensitivity.StaticSensitivityAnalyzer, fe.StaticSensitivityAnalyzer
+        )
         self.assertIs(fe.elements.dimension3.C3D20, fe.C3D20)
 
     def test_model_families(self):

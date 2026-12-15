@@ -1,6 +1,5 @@
-#include "solver/static/sensitivity_analyzer.h"
+#include "sensitivity_analyzer.h"
 
-#include "controller.h"
 #include "solver/sparse_solver.h"
 
 #include <torch/csrc/autograd/autograd.h>
@@ -55,19 +54,18 @@ namespace torchfea
         }
 
         /// Computes the displacement Jacobian for the selected loads in one linear solve.
-        /// @param[in] p_result Equilibrium state for this step.
+        /// @param[in,out] p_assembly Shared assembly with this step's loads already applied.
+        /// @param[in] p_gc Equilibrium displacement for this step.
         /// @param[in] p_load_names Load names in the requested column order.
-        /// @param[in,out] p_K_solver Existing stiffness factors, or an empty slot for a standalone query.
+        /// @param[in,out] p_K_solver Stiffness factors for this equilibrium.
         /// @return Detached CPU blocks indexed by load name.
-        std::map<std::string, torch::Tensor> compute_jacobian(const StaticSensitivityState &p_result,
+        std::map<std::string, torch::Tensor> compute_jacobian(Assembly &p_assembly, const torch::Tensor &p_gc,
                                                               const std::vector<std::string> &p_load_names,
-                                                              std::unique_ptr<SparseSolver> &p_K_solver)
+                                                              SparseSolver &p_K_solver)
         {
-            // Get the current load parameters in flattened column order.
-            const auto local = p_result.m_assembly->shallow_copy(torch::kCPU);
-            const auto total_params_list = local->enable_load_gradients(p_load_names);
-            const auto &GC = p_result.m_gc;
-            const auto R = local->assemble_gc_force(GC);
+            // The next apply() replaces these gradient leaves with the next step's parameters.
+            const auto total_params_list = p_assembly.enable_load_gradients(p_load_names);
+            const auto R = p_assembly.assemble_gc_force(p_gc);
             std::vector<torch::Tensor> Rdp_cols;
             for (const auto &parameters : total_params_list)
             {
@@ -77,14 +75,8 @@ namespace torchfea
                     Rdp_cols.push_back(jvp(R, parameters, i));
                 }
             }
-            const auto Rdp = Rdp_cols.empty() ? GC.new_zeros({GC.numel(), 0}) : torch::stack(Rdp_cols, 1);
-
-            // Factorize the system if needed, then solve K * jacobian = -Rdp.
-            if (!p_K_solver)
-            {
-                p_K_solver = factorize_stiffness_matrix(*p_result.m_assembly, GC);
-            }
-            const auto jacobian = -p_K_solver->solve(Rdp).detach();
+            const auto Rdp = Rdp_cols.empty() ? p_gc.new_zeros({p_gc.numel(), 0}) : torch::stack(Rdp_cols, 1);
+            const auto jacobian = -p_K_solver.solve(Rdp).detach();
 
             // Split the columns by load name.
             std::map<std::string, torch::Tensor> jacobian_output;
@@ -99,11 +91,52 @@ namespace torchfea
         }
     } // namespace
 
+    StaticSensitivityAnalyzer::StaticSensitivityAnalyzer(AssemblyDefinition p_definition,
+                                                         const std::vector<StaticResult> &p_results)
+        : m_definition(std::move(p_definition)), m_model_hash(this->m_definition.get_model_hash())
+    {
+        for (const auto &result : p_results)
+        {
+            this->add_result(result);
+        }
+    }
+
+    void StaticSensitivityAnalyzer::add_result(const StaticResult &p_result)
+    {
+        const auto &name = p_result.m_work_condition.m_name;
+        TORCH_CHECK(p_result.m_model_hash == this->m_model_hash, "Result model hash mismatch for ", name);
+        auto result = p_result;
+        if (result.m_gc.defined())
+        {
+            result.m_gc = result.m_gc.detach().cpu().clone();
+        }
+        result.m_work_condition = p_result.m_work_condition.detached_copy();
+        TORCH_CHECK(this->m_results.emplace(name, std::move(result)).second, "Duplicate work condition: ", name);
+    }
+
+    std::shared_ptr<Assembly> StaticSensitivityAnalyzer::_build_assembly(
+        const torch::Tensor &p_design,
+        const std::function<void(AssemblyDefinition &, const torch::Tensor &)> &p_apply_design) const
+    {
+        const at::AutoGradMode grad(static_cast<bool>(p_apply_design));
+        auto definition = this->m_definition;
+        if (p_apply_design)
+        {
+            p_apply_design(definition, p_design);
+            TORCH_CHECK(definition.get_model_hash() == this->m_model_hash,
+                        "Design model hash mismatch. Supply the parameter values used at equilibrium.");
+        }
+        auto assembly = definition.create_component();
+        assembly->initialize();
+        assembly->prepare();
+        return assembly;
+    }
+
     std::map<std::string, std::map<std::string, torch::Tensor>> StaticSensitivityAnalyzer::get_jacobian(
         const std::vector<std::string> &p_steps, const std::vector<std::string> &p_loads) const
     {
         const auto steps = this->_get_results(p_steps, p_loads);
-        const auto geometry = this->m_controller.get_assembly()._prepare_analysis();
+        const auto assembly = this->_build_assembly();
         const at::AutoGradMode enable_grad(true);
         std::map<std::string, std::map<std::string, torch::Tensor>> result;
         // All solved steps of this assembly have the same load names.
@@ -121,9 +154,9 @@ namespace torchfea
             auto &blocks = result[step.m_work_condition.m_name];
             if (!load_names.empty())
             {
-                geometry->apply(nullptr, step.m_work_condition, 1.);
-                std::unique_ptr<SparseSolver> K_solver;
-                blocks = compute_jacobian({geometry, step.m_gc, {}}, load_names, K_solver);
+                assembly->apply(nullptr, step.m_work_condition, 1.);
+                const auto K_solver = factorize_stiffness_matrix(*assembly, step.m_gc);
+                blocks = compute_jacobian(*assembly, step.m_gc, load_names, *K_solver);
             }
         }
         return result;
@@ -131,36 +164,26 @@ namespace torchfea
 
     torch::Tensor StaticSensitivityAnalyzer::get_sensitivity(
         const std::vector<std::string> &p_steps, const torch::Tensor &p_design,
-        const std::function<void(Assembly &, const torch::Tensor &)> &p_apply_design,
+        const std::function<void(AssemblyDefinition &, const torch::Tensor &)> &p_apply_design,
         const std::function<torch::Tensor(const std::map<std::string, StaticSensitivityState> &)> &p_objective) const
     {
         const auto steps = this->_get_results(p_steps, {});
         TORCH_CHECK(p_design.defined() && p_design.is_floating_point(), "Expected floating design variables.");
-        std::vector<std::unique_ptr<SparseSolver>> K_solvers;
-        K_solvers.reserve(steps.size());
-        {
-            // Release numerical geometry before constructing the differentiable CPU assembly.
-            const auto geometry = this->m_controller.get_assembly()._prepare_analysis();
-            for (const StaticResult &step : steps)
-            {
-                // Factorizations own their data, so the sequential steps can reuse one numerical assembly.
-                geometry->apply(nullptr, step.m_work_condition, 1.);
-                K_solvers.push_back(factorize_stiffness_matrix(*geometry, step.m_gc));
-            }
-        }
-
-        // Bind each objective state to its own differentiable GC and load state.
         const at::AutoGradMode enable_grad(true);
         const auto design_vars_grad = p_design.detach().cpu().clone().requires_grad_(true);
-        const auto geometry = this->m_controller.get_assembly()._prepare_analysis(design_vars_grad, p_apply_design);
+        const auto assembly = this->_build_assembly(design_vars_grad, p_apply_design);
+
+        // Keep only the numerical factors and displacement leaf for each equilibrium.
         std::map<std::string, StaticSensitivityState> fe_results;
+        std::vector<std::unique_ptr<SparseSolver>> K_solvers;
+        K_solvers.reserve(steps.size());
         std::vector<torch::Tensor> inputs{design_vars_grad};
         for (const StaticResult &step : steps)
         {
-            auto &state = fe_results[step.m_work_condition.m_name];
-            state.m_assembly = geometry->shallow_copy(torch::kCPU);
-            state.m_assembly->apply(nullptr, step.m_work_condition, 1.);
-            state.m_gc = step.m_gc.detach().clone().requires_grad_(true);
+            auto &state = fe_results.try_emplace(step.m_work_condition.m_name, *assembly, step).first->second;
+            assembly->apply(nullptr, step.m_work_condition, 1.);
+            K_solvers.push_back(factorize_stiffness_matrix(*assembly, step.m_gc));
+            state.m_gc.requires_grad_(true);
             inputs.push_back(state.m_gc);
         }
 
@@ -188,7 +211,7 @@ namespace torchfea
             const auto W_tensor = K_solver->solve(-GC_grad.grad());
 
             // Backward pass 2: total sensitivity from W^T * R.
-            const auto R = fe_result.m_assembly->assemble_gc_force(GC_grad);
+            const auto R = fe_result.get_assembly().assemble_gc_force(GC_grad);
             const auto work = W_tensor.dot(R);
             if (work.requires_grad())
             {
@@ -202,14 +225,14 @@ namespace torchfea
 
     torch::Tensor StaticSensitivityAnalyzer::get_jacobian_sensitivity(
         const std::vector<std::string> &p_steps, const std::vector<std::string> &p_loads, const torch::Tensor &p_design,
-        const std::function<void(Assembly &, const torch::Tensor &)> &p_apply_design,
+        const std::function<void(AssemblyDefinition &, const torch::Tensor &)> &p_apply_design,
         const std::function<torch::Tensor(const std::map<std::string, StaticSensitivityState> &)> &p_objective) const
     {
         const auto steps = this->_get_results(p_steps, p_loads);
         TORCH_CHECK(p_design.defined() && p_design.is_floating_point(), "Expected floating design variables.");
         const at::AutoGradMode enable_grad(true);
         const auto design_vars_grad = p_design.detach().cpu().clone().requires_grad_(true);
-        const auto geometry = this->m_controller.get_assembly()._prepare_analysis(design_vars_grad, p_apply_design);
+        const auto assembly = this->_build_assembly(design_vars_grad, p_apply_design);
 
         // Set gradient tracking for each step's GC and Jacobians.
         std::map<std::string, StaticSensitivityState> fe_results;
@@ -218,16 +241,14 @@ namespace torchfea
         std::vector<torch::Tensor> inputs{design_vars_grad};
         for (const StaticResult &step : steps)
         {
-            auto &fe_result = fe_results[step.m_work_condition.m_name];
-            fe_result.m_assembly = geometry->shallow_copy(torch::kCPU);
-            fe_result.m_assembly->apply(nullptr, step.m_work_condition, 1.);
-            fe_result.m_gc = step.m_gc.detach().clone();
+            auto &fe_result = fe_results.try_emplace(step.m_work_condition.m_name, *assembly, step).first->second;
+            assembly->apply(nullptr, step.m_work_condition, 1.);
 
             // Reuse each step's stiffness factors in its adjoint solve.
-            auto &K_solver = K_solvers.emplace_back(factorize_stiffness_matrix(*fe_result.m_assembly, fe_result.m_gc));
+            auto &K_solver = K_solvers.emplace_back(factorize_stiffness_matrix(*assembly, fe_result.m_gc));
             if (!p_loads.empty())
             {
-                fe_result.m_jacobian = compute_jacobian(fe_result, p_loads, K_solver);
+                fe_result.m_jacobian = compute_jacobian(*assembly, fe_result.m_gc, p_loads, *K_solver);
             }
 
             // Prepare the autograd graph.
@@ -252,18 +273,17 @@ namespace torchfea
         }
         for (std::size_t idx = 0; idx < steps.size(); ++idx)
         {
-            // Each step has its own load state for assembling R, dR/dp and dK/dp.
+            // Restore the step before assembling the residual, then bind fresh parameter leaves.
             const auto &fe_result = fe_results.at(p_steps[idx]);
             const auto K_solver = std::move(K_solvers[idx]);
             const auto &GC = fe_result.m_gc;
 
-            const auto R_grad = fe_result.m_assembly->assemble_gc_force(GC);
+            const auto R_grad = fe_result.get_assembly().assemble_gc_force(GC);
             const auto Ldx = GC.grad().defined() ? GC.grad() : torch::zeros_like(GC);
             const auto W0_tensor = -K_solver->solve(Ldx);
 
             // Keep each Jacobian and its gradient in load-local column order.
-            const auto local = fe_result.m_assembly->shallow_copy(torch::kCPU);
-            const auto load_parameters = local->enable_load_gradients(p_loads);
+            const auto load_parameters = assembly->enable_load_gradients(p_loads);
             auto obj_part_y = GC.new_zeros({1});
             auto wKdp = torch::zeros_like(GC);
             for (size_t i = 0; i < p_loads.size(); ++i)
@@ -288,7 +308,7 @@ namespace torchfea
                     // The load already references this leaf. No in-place parameter update is needed.
                     const auto load_now = parameters[idx_now];
                     const auto GC_now = GC + jacobian.select(1, idx_now) * (load_now - load_now.detach());
-                    const auto system = local->assemble_gc_system(GC_now);
+                    const auto system = assembly->assemble_gc_system(GC_now);
                     const auto Kdp_values = jvp(system.m_values, parameters, idx_now);
                     const auto Kdp = torch::sparse_coo_tensor(system.m_indices, Kdp_values, {GC.numel(), GC.numel()},
                                                               Kdp_values.options().layout(torch::kSparse));
@@ -320,9 +340,7 @@ namespace torchfea
     std::vector<std::reference_wrapper<const StaticResult>> StaticSensitivityAnalyzer::_get_results(
         const std::vector<std::string> &p_steps, const std::vector<std::string> &p_loads) const
     {
-        const auto &solver = this->m_controller.get_solver();
         TORCH_CHECK(!p_steps.empty(), "Select at least one work condition.");
-        TORCH_CHECK(!solver.get_results().empty(), "Solve the current assembly before analysis.");
         TORCH_CHECK(std::set<std::string>(p_loads.begin(), p_loads.end()).size() == p_loads.size(),
                     "Duplicate load name.");
         std::set<std::string> selected;
@@ -331,7 +349,9 @@ namespace torchfea
         for (const auto &name : p_steps)
         {
             TORCH_CHECK(selected.insert(name).second, "Duplicate work condition: ", name);
-            const auto &step = solver.get_result(name);
+            const auto found = this->m_results.find(name);
+            TORCH_CHECK(found != this->m_results.end(), "Unknown work condition: ", name);
+            const auto &step = found->second;
             TORCH_CHECK(step.m_converged && step.m_gc.defined(), "Unconverged work condition: ", name);
             for (const auto &load : p_loads)
             {

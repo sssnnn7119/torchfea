@@ -73,11 +73,12 @@ namespace torchfea
 
         /// Writes connectivity, named materials, material regions and independent energies.
         /// @param[in,out] p_out Destination archive member.
-        void serialize(archive::Writer &p_out) const;
+        void write_fields(archive::Writer &p_out) const override;
 
         /// Restores the common solid fields into a newly created empty block.
         /// @param[in,out] p_in Archive member positioned after the solid type tag.
-        void deserialize(archive::Reader &p_in);
+        /// @return True when every material and energy type is known.
+        bool read_fields(archive::Reader &p_in);
 
     private:
         std::map<std::string, std::shared_ptr<const ElementEnergyDefinition>> m_energies_def; ///< Block energies.
@@ -92,6 +93,8 @@ namespace torchfea
         using Model = Element3D;                ///< Heterogeneous model interface.
         using Definition = Element3DDefinition; ///< Family topology.
         using Parameters = Element3DParameters; ///< Family inputs.
+
+        using BaseElement::shallow_copy;
 
         std::map<std::string, torch::Tensor> m_material_element_indices; ///< Row selection by region.
         torch::Tensor m_jacobian;                                        ///< Reference maps [element,q,3,3].
@@ -110,6 +113,11 @@ namespace torchfea
         ///
         /// @return Connectivity and material selection of this solid block.
         const Element3DDefinition &get_definition() const override = 0;
+
+        /// Writes original connectivity with the current material and energy parameters.
+        /// @param[in,out] p_out Destination for the model identity.
+        /// @param[in] p_source Definition before order promotion.
+        void write_inputs(archive::Writer &p_out, const ElementDefinition &p_source) const override;
 
         /// Selects a working law for parameter edits.
         /// @param[in] p_name Name, optional only for a single law.
@@ -233,10 +241,10 @@ namespace torchfea
         /// @param[in] p_node_count Fixed interpolation width of the concrete solid.
         Element3D(const Element3DDefinition &p_definition, int64_t p_node_count);
 
-        /// Copies block inputs and transfers the prepared integration data.
-        /// @param[out] p_copy Destination block.
+        /// Shallow-copies the solid block, including its materials, energy terms and prepared tensors.
+        /// @param[in,out] p_copy New block retaining the concrete element definition.
         /// @param[in] p_device Selected calculation device.
-        void _share_geometry(Element3D &p_copy, torch::Device p_device) const;
+        void shallow_copy(Element3D &p_copy, torch::Device p_device) const;
 
         /// Evaluates shape functions and their natural derivatives at each fixed integration point.
         ///

@@ -13,6 +13,14 @@ namespace torchfea
     {
         using Model = Moment; ///< Model accepting these targets.
 
+        static constexpr std::string_view m_type = "Moment"; ///< Stable load and work-condition type.
+
+        /// @return Type name shared by the archive and C API.
+        std::string_view get_type() const noexcept override { return m_type; }
+
+        /// Checks the flat work-condition vector in Jacobian column order.
+        void check_values() const override { this->_check_values(3); }
+
         /// Copies the three applied moment components for one work condition.
         ///
         /// @param[in] p_moment Generalized moment [3].
@@ -39,7 +47,13 @@ namespace torchfea
     /// Moment conjugate to a reference point rotation vector.
     struct MomentDefinition final : LoadDefinition, std::enable_shared_from_this<MomentDefinition>
     {
-        using Model = Moment; ///< Model created by this definition.
+        using Model = Moment;                ///< Model created by this definition.
+        using Parameters = MomentParameters; ///< Parameters supplied by a work condition.
+
+        static constexpr std::string_view m_type = Parameters::m_type; ///< Stable archive type name.
+
+        /// @return Type name shared by the archive and C API.
+        std::string_view get_type() const noexcept override { return m_type; }
 
         std::string m_rp_name; ///< Reference point name.
 
@@ -53,23 +67,23 @@ namespace torchfea
         /// @return Model retaining this definition or an independent copy.
         std::shared_ptr<BaseLoad> create_component() const override;
 
-        /// Writes the persistent fields of MomentDefinition in archive order.
+        /// Writes the fields of MomentDefinition.
         /// @param[in,out] p_out Destination archive member.
-        void serialize(archive::Writer &p_out) const;
+        void write_fields(archive::Writer &p_out) const override;
 
         /// Restores MomentDefinition from its saved fields.
-        /// @param[in,out] p_in Archive member positioned at this record.
+        /// @param[in,out] p_in Archive member positioned after the type tag.
         /// @return Restored inputs without derived data.
-        static std::shared_ptr<const LoadDefinition> deserialize(archive::Reader &p_in);
+        static std::shared_ptr<const LoadDefinition> read_fields(archive::Reader &p_in);
     };
 
     /// Moment conjugate to a reference point rotation vector.
     class Moment final : public BaseLoad
     {
     public:
-        using Model = Moment;                ///< Concrete model.
-        using Definition = MomentDefinition; ///< Persistent inputs.
-        using Parameters = MomentParameters; ///< Work-condition parameters.
+        using Model = Moment;                      ///< Concrete model.
+        using Definition = MomentDefinition;       ///< Persistent inputs.
+        using Parameters = Definition::Parameters; ///< Work-condition parameters.
 
         /// Shares immutable model inputs and transfers prepared tensors to the selected device.
         /// @param[in] p_device Target calculation device.

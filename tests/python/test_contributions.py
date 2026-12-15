@@ -3,9 +3,8 @@
 import unittest
 
 import torch
-from test_bindings import apply_design, model
-
 import torchfea as fe
+from test_bindings import apply_design, model
 
 
 class Contributions(unittest.TestCase):
@@ -70,15 +69,16 @@ class Contributions(unittest.TestCase):
             controller.solver.get_step("pressure").set_load_parameters(
                 "moment", fe.MomentParameters([0.0, 0.001, 0.0])
             )
-            self.assertTrue(controller.solve()[0].converged)
-            return controller
+            results = controller.solve()
+            self.assertTrue(results[0].converged)
+            analyzer = fe.StaticSensitivityAnalyzer(controller.definition, results)
+            return analyzer, controller.definition.get_part("P").parameters.nodes
 
         def objective(blocks):
             return blocks["moment"][0, 1] + 2 * blocks["load"][0, 0]
 
-        controller = solve(1.0)
-        design = controller.assembly.get_part("P").nodes
-        gradient = controller.sensitivity_analyzer.get_jacobian_sensitivity(
+        analyzer, design = solve(1.0)
+        gradient = analyzer.get_jacobian_sensitivity(
             "pressure",
             ["moment", "load"],
             design,
@@ -87,9 +87,7 @@ class Contributions(unittest.TestCase):
         )
         h = 1e-4
         plus, minus = (
-            objective(
-                solve(height).sensitivity_analyzer.get_jacobian("pressure")["pressure"]
-            )
+            objective(solve(height)[0].get_jacobian("pressure")["pressure"])
             for height in (1 + h, 1 - h)
         )
         torch.testing.assert_close(
@@ -121,7 +119,7 @@ class Contributions(unittest.TestCase):
         original = first.gc
         first.gc.zero_()
         torch.testing.assert_close(first.gc, original)
-        analyzer = controller.sensitivity_analyzer
+        analyzer = fe.StaticSensitivityAnalyzer(controller.definition, [first, second])
         blocks = analyzer.get_jacobian(["second", "pressure"], ["extra", "load"])
         self.assertEqual(list(blocks), ["second", "pressure"])
         for step, columns in blocks.items():

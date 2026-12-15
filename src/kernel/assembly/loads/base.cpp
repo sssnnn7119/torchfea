@@ -1,10 +1,60 @@
 #include "assembly/loads/base.h"
 
+#include "serialization/archive.h"
+
 #include <algorithm>
 #include <vector>
 
 namespace torchfea
 {
+    std::map<std::string, LoadDefinition::Registration> &LoadDefinition::_registry()
+    {
+        static std::map<std::string, Registration> registry;
+        return registry;
+    }
+
+    std::shared_ptr<const LoadDefinition> LoadDefinition::deserialize(archive::Reader &p_in)
+    {
+        const auto record = p_in.begin_record();
+        const auto &registry = LoadDefinition::_registry();
+        const auto entry = registry.find(p_in.text());
+        if (entry == registry.end())
+        {
+            return {};
+        }
+        return entry->second.m_read_fields(p_in);
+    }
+
+    void LoadParameters::serialize(archive::Writer &p_out) const
+    {
+        this->check_values();
+        const auto record = p_out.begin_record(this->get_type());
+        p_out.tensor(this->m_values);
+    }
+
+    std::shared_ptr<const LoadParameters> LoadParameters::deserialize(archive::Reader &p_in)
+    {
+        const auto record = p_in.begin_record();
+        const auto &registry = LoadDefinition::_registry();
+        const auto entry = registry.find(p_in.text());
+        if (entry == registry.end())
+        {
+            return {};
+        }
+        auto parameters = entry->second.m_create_parameters();
+        parameters->m_values = p_in.tensor();
+        parameters->check_values();
+        return parameters;
+    }
+
+    void LoadParameters::_check_values(const int64_t p_count, const bool p_optional_length) const
+    {
+        TORCH_CHECK(
+            this->m_values.defined() && this->m_values.scalar_type() == torch::kDouble && this->m_values.dim() == 1 &&
+                (this->m_values.numel() == p_count || (p_optional_length && this->m_values.numel() == p_count + 1)),
+            "Invalid flat load parameter vector.");
+    }
+
     void LoadParameters::_pack(std::initializer_list<std::pair<torch::Tensor, int64_t>> p_fields,
                                const bool p_optional_last)
     {

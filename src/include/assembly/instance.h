@@ -75,7 +75,7 @@ namespace torchfea
         using Parent = Assembly; ///< Direct model owner.
 
         std::string m_part_name;         ///< Registered part name.
-        InstanceParameters m_parameters; ///< Initial parameters detached into the model.
+        InstanceParameters m_parameters; ///< Initial inputs copied during model construction.
 
         /// Names the part to place and records its initial translation and rotation.
         ///
@@ -86,14 +86,14 @@ namespace torchfea
         {
         }
 
-        /// Creates a placement from its definition. The assembly resolves the named part during initialization.
+        /// Creates a placement. The assembly binds its named part when creating the model.
         ///
         /// @return Model retaining this definition or a copy of a standalone definition.
         std::shared_ptr<Instance> create_component() const;
 
         /// Writes the persistent fields of InstanceDefinition in archive order.
         /// @param[in,out] p_out Destination archive member.
-        void serialize(archive::Writer &p_out) const;
+        void serialize(archive::Writer &p_out) const override;
 
         /// Restores InstanceDefinition from its saved fields.
         /// @param[in,out] p_in Archive member positioned at this record.
@@ -226,7 +226,7 @@ namespace torchfea
         /// Creates an empty destination for shallow_copy().
         Instance() = default;
 
-        /// Copies the initial placement. Assembly resolves the part name during initialization.
+        /// Copies the initial placement before the assembly binds the part and coordinate layout.
         ///
         /// @param[in] p_definition Registered part name and initial placement.
         explicit Instance(std::shared_ptr<const InstanceDefinition> p_definition);

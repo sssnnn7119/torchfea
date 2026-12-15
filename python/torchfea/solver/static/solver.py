@@ -151,9 +151,8 @@ class StaticImplicitSolver:
         gc0 accepts one float64 vector or a dictionary keyed only by root name.
         Missing roots start at zero. Children inherit their parent solution.
         """
+        assembly._require_writable()
         controller = assembly._handle.owner
-        if controller is None:
-            raise ValueError("A design callback cannot run a solver")
         with assembly._analysis():
             self._results.clear()
             call("FEAController_set_solver", controller, self.options._native())

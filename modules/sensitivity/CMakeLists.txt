@@ -1,0 +1,7 @@
+add_library(torchfea_sensitivity STATIC sensitivity_analyzer.cpp)
+target_include_directories(torchfea_sensitivity PUBLIC "${PROJECT_SOURCE_DIR}/modules")
+target_link_libraries(torchfea_sensitivity PUBLIC torchfea_kernel)
+set_target_properties(torchfea_sensitivity PROPERTIES POSITION_INDEPENDENT_CODE ON)
+if(MSVC)
+    target_compile_options(torchfea_sensitivity PRIVATE /utf-8 /bigobj)
+endif()

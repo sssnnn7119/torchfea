@@ -18,6 +18,14 @@ namespace torchfea
     {
         using Model = Pressure; ///< Model accepting these inputs.
 
+        static constexpr std::string_view m_type = "Pressure"; ///< Stable load and work-condition type.
+
+        /// @return Type name shared by the archive and C API.
+        std::string_view get_type() const noexcept override { return m_type; }
+
+        /// Checks the flat work-condition vector in Jacobian column order.
+        void check_values() const override { this->_check_values(1); }
+
         /// Copies the optional pressure magnitude into isolated storage.
         ///
         /// @param[in] p_pressure Scalar pressure tensor.
@@ -44,7 +52,13 @@ namespace torchfea
     /// Selects an oriented surface of an instance.
     struct PressureDefinition final : LoadDefinition, std::enable_shared_from_this<PressureDefinition>
     {
-        using Model = Pressure; ///< Model created by this definition.
+        using Model = Pressure;                ///< Model created by this definition.
+        using Parameters = PressureParameters; ///< Parameters supplied by a work condition.
+
+        static constexpr std::string_view m_type = Parameters::m_type; ///< Stable archive type name.
+
+        /// @return Type name shared by the archive and C API.
+        std::string_view get_type() const noexcept override { return m_type; }
 
         std::string m_instance_name; ///< Target instance.
         std::string m_surface_name;  ///< Face set on its part.
@@ -63,23 +77,23 @@ namespace torchfea
         /// @return Model retaining this definition or a copy of a standalone definition.
         std::shared_ptr<BaseLoad> create_component() const override;
 
-        /// Writes the persistent fields of PressureDefinition in archive order.
+        /// Writes the fields of PressureDefinition.
         /// @param[in,out] p_out Destination archive member.
-        void serialize(archive::Writer &p_out) const;
+        void write_fields(archive::Writer &p_out) const override;
 
         /// Restores PressureDefinition from its saved fields.
-        /// @param[in,out] p_in Archive member positioned at this record.
+        /// @param[in,out] p_in Archive member positioned after the type tag.
         /// @return Restored inputs without derived data.
-        static std::shared_ptr<const LoadDefinition> deserialize(archive::Reader &p_in);
+        static std::shared_ptr<const LoadDefinition> read_fields(archive::Reader &p_in);
     };
 
     /// Pressure applied to an oriented instance surface during assembly.
     class Pressure final : public BaseLoad
     {
     public:
-        using Model = Pressure;                ///< Concrete model.
-        using Definition = PressureDefinition; ///< Persistent inputs.
-        using Parameters = PressureParameters; ///< Work-condition parameters.
+        using Model = Pressure;                    ///< Concrete model.
+        using Definition = PressureDefinition;     ///< Persistent inputs.
+        using Parameters = Definition::Parameters; ///< Work-condition parameters.
 
         /// Shares immutable model inputs and transfers prepared tensors to the selected device.
         /// @param[in] p_device Target calculation device.

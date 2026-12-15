@@ -5,9 +5,8 @@ import logging
 import sys
 from pathlib import Path
 
-from output import save_result
-
 import torchfea as fe
+from output import save_result
 
 
 def solve_element(models: Path, output: Path, device: str, element: str) -> list[float]:

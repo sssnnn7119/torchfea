@@ -20,12 +20,16 @@ namespace torchfea::cli
 {
     namespace
     {
+        /// @param[in] p_path Native input or output path.
+        /// @return UTF-8 text for diagnostics and JSON.
         std::string utf8(const std::filesystem::path &p_path)
         {
             const auto text = p_path.u8string();
             return {text.begin(), text.end()};
         }
 
+        /// @param[in] p_text UTF-8 field value.
+        /// @return Quoted and escaped JSON string.
         std::string json(const std::string &p_text)
         {
             std::ostringstream stream;
@@ -49,7 +53,8 @@ namespace torchfea::cli
             return stream.str();
         }
 
-        // Keep portable step names and disambiguate them even on case-insensitive filesystems.
+        /// @param[in] p_names Step names in solver order.
+        /// @return Portable file stems unique even on case-insensitive filesystems.
         std::vector<std::string> file_stems(const std::vector<std::string> &p_names)
         {
             const std::string allowed = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-";
@@ -87,6 +92,8 @@ namespace torchfea::cli
             return stems;
         }
 
+        /// Prints stored mesh sizes, solver settings and the stored step tree.
+        /// @param[in] p_controller Model loaded for inspection.
         void print_info(const FEAController &p_controller)
         {
             const auto &model = p_controller.get_definition();
@@ -113,7 +120,7 @@ namespace torchfea::cli
                     std::cout << '\n';
                 }
             }
-            std::cout << "\nWork conditions\n";
+            std::cout << "\nWork conditions: " << solver.get_step_count() << '\n';
             for (const auto &name : solver.get_step_names())
             {
                 std::cout << "  " << name;
@@ -132,11 +139,12 @@ namespace torchfea::cli
             std::cout << '\n';
         }
 
+        /// Checks the mesh and each stored work condition on CPU.
+        /// @param[in,out] p_controller Model receiving prepared geometry and trial loads.
         void check_model(FEAController &p_controller)
         {
             const auto &solver = p_controller.get_solver();
             auto &assembly = p_controller.initialize();
-            // Validate geometry and work conditions on CPU.
             const torch::NoGradGuard numeric_phase;
             assembly.prepare();
             for (const auto &name : solver.get_step_names())
@@ -145,9 +153,23 @@ namespace torchfea::cli
                 assembly.apply(parent ? &solver.get_step(*parent) : nullptr, solver.get_step(name), 1.);
             }
             std::cout << "Checked cpu  RGC=" << assembly.get_num_rgc_dofs() << "  GC=" << assembly.get_num_gc_dofs()
-                      << '\n';
+                      << "  Work conditions: " << solver.get_step_count() << '\n';
         }
 
+        /// Checks that a destination is free of files, directories and symlinks.
+        /// @param[in] p_path Destination for a new archive, summary or grid.
+        /// @throws std::runtime_error If the path already exists.
+        void check_output_file(const std::filesystem::path &p_path)
+        {
+            if (std::filesystem::symlink_status(p_path).type() != std::filesystem::file_type::not_found)
+            {
+                throw std::runtime_error("Output exists: " + utf8(p_path));
+            }
+        }
+
+        /// Prepares the log and checks all output paths before solving.
+        /// @param[in] p_args Model path and output options.
+        /// @param[in] p_stems Unique filenames for the requested steps.
         void prepare_output(const Arguments &p_args, const std::vector<std::string> &p_stems)
         {
             namespace fs = std::filesystem;
@@ -158,29 +180,28 @@ namespace torchfea::cli
             }
             if (fs::exists(p_args.m_log) && fs::equivalent(p_args.m_input, p_args.m_log))
             {
-                throw std::runtime_error("The log must not overwrite the input model.");
+                throw std::runtime_error("Choose a log path separate from the model.");
             }
-            // Reject existing results, including dangling symlinks, before starting the solve.
-            const auto check = [&](const fs::path &p_path)
-            {
-                if (fs::symlink_status(p_path).type() != fs::file_type::not_found)
-                {
-                    throw std::runtime_error("Output exists: " + utf8(p_path) + ". Choose another --output directory.");
-                }
-            };
             const auto level = p_args.m_quiet ? LogLevel::error : p_args.m_verbose ? LogLevel::debug : LogLevel::info;
             enable_logging(level, p_args.m_log, LogLevel::debug);
-            check(p_args.m_output / "summary.json");
+            check_output_file(p_args.m_output / "summary.json");
             for (const auto &stem : p_stems)
             {
-                check(p_args.m_output / (stem + ".tres"));
+                check_output_file(p_args.m_output / (stem + ".tres"));
                 if (p_args.m_vtu)
                 {
-                    check(p_args.m_output / (stem + ".vtu"));
+                    check_output_file(p_args.m_output / (stem + ".vtu"));
                 }
             }
         }
 
+        /// Saves one result per step and records the model path in the summary.
+        /// @param[in] p_args Input and output paths and export options.
+        /// @param[in,out] p_controller Solved model prepared on CPU for optional grid export.
+        /// @param[in] p_results Results in step order.
+        /// @param[in] p_stems Unique filenames in the same order.
+        /// @param[in] p_seconds Elapsed solver time in seconds.
+        /// @return Zero for complete equilibrium or three for a partial solve.
         int save_results(const Arguments &p_args, FEAController &p_controller,
                          const std::vector<StaticResult> &p_results, const std::vector<std::string> &p_stems,
                          const double p_seconds)
@@ -246,10 +267,7 @@ namespace torchfea::cli
             const auto model = compat::load_legacy_model(p_args.m_input);
             try
             {
-                if (std::filesystem::symlink_status(p_args.m_output).type() != std::filesystem::file_type::not_found)
-                {
-                    throw std::runtime_error("Output exists: " + utf8(p_args.m_output));
-                }
+                check_output_file(p_args.m_output);
                 model->save_model(p_args.m_output);
                 std::cout << "Converted " << utf8(p_args.m_input) << " to " << utf8(p_args.m_output) << '\n';
                 return 0;
@@ -267,6 +285,11 @@ namespace torchfea::cli
             devices.emplace_back(device);
         }
         const auto controller = FEAController::load_model(p_args.m_input, devices);
+        if (!controller)
+        {
+            std::cerr << "torchfea: Unknown model type in " << utf8(p_args.m_input) << '\n';
+            return 2;
+        }
         if (p_args.m_info)
         {
             print_info(*controller);

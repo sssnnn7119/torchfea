@@ -4,6 +4,12 @@
 
 namespace torchfea
 {
+    namespace
+    {
+        const bool registered =
+            BaseSurfaceDefinition::register_type<T3Definition>(0); ///< Registers the T3 interpolation.
+    } // namespace
+
     std::shared_ptr<BaseSurface> T3Definition::create_component() const
     {
         auto definition = this->weak_from_this().lock();
@@ -37,9 +43,8 @@ namespace torchfea
     std::shared_ptr<BaseSurface> T3::shallow_copy(torch::Device p_device) const
     {
         auto copy = std::shared_ptr<T3>(new T3());
-        copy->m_device = p_device;
         copy->m_definition = this->m_definition;
-        this->_share_geometry(*copy, p_device);
+        this->BaseSurface::shallow_copy(*copy, p_device);
         return copy;
     }
 } // namespace torchfea

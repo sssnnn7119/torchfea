@@ -20,7 +20,7 @@ assembly.add_part(part, "final_model");
 assembly.add_instance(torchfea::InstanceDefinition("final_model"), "final_model-1");
 ```
 
-`to_part` 精确匹配 `*Part` 名称，返回独立的 `torchfea::PartDefinition`。零件保留节点、单元、材料分区、节点集和零件内的单元面。材料从文档的 `*Material` 记录解析。装配级集合、实例变换、载荷和边界由调用方另行定义。找不到名称时抛出 `std::out_of_range`。完整示例见 [C++ 压力算例](../example/kernel/pressure_test.cpp)。
+`to_part` 精确匹配 `*Part` 名称，返回独立的 `torchfea::PartDefinition`。零件保留节点、单元、材料分区、节点集和零件内的单元面。材料从文档的 `*Material` 记录解析。装配级集合、实例变换、载荷和边界由调用方另行定义。找不到名称时抛出 `std::out_of_range`。完整示例见 [C++ 压力算例](../../example/kernel/pressure_test.cpp)。
 
 ## 导入整个模型与求解
 
@@ -38,7 +38,7 @@ const auto result = controller->solve().front();
 
 `to_controller()` 在 AssemblyDefinition 中按名称登记只读 PartDefinition 指针，并按 INP 的 Assembly 创建实例、参考点、耦合、边界和载荷定义。实例通过名称解析到对应的 Part 本体，同一 Part 的实例共享参考几何。坐标和导入材料常数使用 CPU float64，求解时将准备好的张量迁移到工作线程指定的设备。
 
-Controller 自带默认 Solver。调用方可直接通过 `get_solver().add_step()` 配置工况及各载荷参数。INP 中的 Solver 设置、步骤顺序、载荷幅值与幅值历程保留在文档中；模型转换提取各步骤中的载荷几何定义。当前曲线和工况值由调用方通过原生接口设置。完整流程见 [C3D4 算例](../example/kernel/pressure_test.cpp)。
+Controller 自带默认 Solver。调用方可直接通过 `get_solver().add_step()` 配置工况及各载荷参数。INP 中的 Solver 设置、步骤顺序、载荷幅值与幅值历程保留在文档中；模型转换提取各步骤中的载荷几何定义。当前曲线和工况值由调用方通过原生接口设置。完整流程见 [C3D4 算例](../../example/kernel/pressure_test.cpp)。
 
 `to_controller(false)` 仅导入 Part 注册表，便于调用方自行建立 Assembly。对于只包含 Part 的网格文件，默认调用为每个 Part 创建单位放置实例；对于显式 Assembly，使用文件中的实例和变换。
 
@@ -79,7 +79,7 @@ Controller 自带默认 Solver。调用方可直接通过 `get_solver().add_step
 
 表中超弹性模型均使用 [\*HYPERELASTIC](https://docs.software.vt.edu/abaqusv2026/English/SIMACAEKEYRefMap/simakey-r-hyperelastic.htm)。内置可压缩模型取 D1 或 D = 2/κ，其余体积系数为零。默认 ArrudaBoyce 的体积能为 `κ (J−1)² / 2`，五阶多项式保留这个形式。直接导入 Abaqus 八链模型会启用 `abaqus_volume`，按其[能量定义](https://docs.software.vt.edu/abaqusv2026/English/SIMACAEMATRefMap/simamat-c-hyperelastic.htm)使用 `κ ((J²−1)/2 − ln J) / 2`。`.tfea` 一并保存该选项。
 
-两种 USER 模型通过材料名前缀 `TF_NeoHookeanLnJ_` 和 `TF_Gent_` 识别。TorchFEA 自身可直接读写这两种材料。在 Abaqus/Standard 中运行时，请将 [UHYPER 子程序](../example/abaqus/torchfea_uhyper.for) 放到作业目录，执行 `abaqus job=model user=torchfea_uhyper.for`。其他用户自定义材料无法自动推断本构关系。
+两种 USER 模型通过材料名前缀 `TF_NeoHookeanLnJ_` 和 `TF_Gent_` 识别。TorchFEA 自身可直接读写这两种材料。在 Abaqus/Standard 中运行时，请将 [UHYPER 子程序](../../example/abaqus/torchfea_uhyper.for) 放到作业目录，执行 `abaqus job=model user=torchfea_uhyper.for`。其他用户自定义材料无法自动推断本构关系。
 
 ## 导出与原文写回
 
@@ -116,4 +116,4 @@ job.to_inp("build/interactions.inp");
 
 `to_controller()` 可读回上述装配级连接和显式接触对的定义。它把导出时生成的固定端、偏置锚点还原到对应载荷中，不额外创建用户参考点。同一自由度上的 `SPRING1` 和 `*Cload` 视作一个罚载荷，无法从合力分离原来的独立外力。其他直接作用在实体节点上的 `*Cload` 仍不支持。
 
-读回后需要按导入的载荷名称重新配置 `WorkCondition`，包括弹簧刚度与固定端位置、关节连接点与自由方向、接触参数等。要保留完整工况和原始罚模型，请使用 TorchFEA 原生存档。混合模型与纯参考点两步求解见 [载荷测试](../tests/cpp/test_loads.cpp)。
+读回后需要按导入的载荷名称重新配置 `WorkCondition`，包括弹簧刚度与固定端位置、关节连接点与自由方向、接触参数等。要保留完整工况和原始罚模型，请使用 TorchFEA 原生存档。混合模型与纯参考点两步求解见 [载荷测试](../../tests/cpp/test_loads.cpp)。

@@ -1,7 +1,7 @@
 #include "part/surface/surface.h"
 
-#include "part/surface/surfaces.h"
 #include "part/part.h"
+#include "part/surface/surfaces.h"
 #include "serialization/archive.h"
 
 namespace torchfea
@@ -34,51 +34,6 @@ namespace torchfea
             TORCH_CHECK(p_definition.m_groups.empty() || !faces.empty(), "A surface requires at least one face.");
             return faces;
         }
-
-        /// Preserves the winding and triangle ordering of the original surface interpolation.
-        /// @param[in] p_faces Uniform T3, T6, Q4 or Q8 connectivity.
-        /// @param[in,out] p_indices Flattened part-local triangle rows.
-        void triangulate(const std::vector<std::vector<int64_t>> &p_faces, std::vector<int64_t> &p_indices)
-        {
-            if (p_faces.empty())
-            {
-                return;
-            }
-            static constexpr std::array<int, 3> t3[]{{0, 1, 2}};
-            static constexpr std::array<int, 3> q4[]{{0, 1, 2}, {0, 2, 3}};
-            static constexpr std::array<int, 3> t6[]{{0, 3, 5}, {1, 4, 3}, {2, 5, 4}, {3, 4, 5}};
-            static constexpr std::array<int, 3> q8[]{{0, 4, 7}, {1, 5, 4}, {2, 6, 5}, {3, 7, 6}, {7, 4, 5}, {7, 5, 6}};
-            std::span<const std::array<int, 3>> triangles;
-            switch (p_faces.front().size())
-            {
-            case 3:
-                triangles = t3;
-                break;
-            case 4:
-                triangles = q4;
-                break;
-            case 6:
-                triangles = t6;
-                break;
-            case 8:
-                triangles = q8;
-                break;
-            default:
-                TORCH_CHECK(false, "Unsupported surface interpolation.");
-            }
-            p_indices.reserve(p_indices.size() + p_faces.size() * triangles.size() * 3);
-            for (const auto &triangle : triangles)
-            {
-                for (const auto &face : p_faces)
-                {
-                    for (const auto index : triangle)
-                    {
-                        p_indices.push_back(face[index]);
-                    }
-                }
-            }
-        }
-
     } // namespace
 
     void SurfaceDefinition::serialize(archive::Writer &p_out) const
@@ -140,9 +95,21 @@ namespace torchfea
     torch::Tensor Surface::get_triangle_mesh() const
     {
         std::vector<int64_t> indices;
-        for (const auto &face : this->m_faces)
+        for (const auto &group : this->m_faces)
         {
-            triangulate(face->get_definition().m_elems, indices);
+            const auto &faces = group->get_definition().m_elems;
+            const auto triangles = group->get_triangles();
+            indices.reserve(indices.size() + faces.size() * triangles.size() * 3);
+            for (const auto &triangle : triangles)
+            {
+                for (const auto &face : faces)
+                {
+                    for (const auto index : triangle)
+                    {
+                        indices.push_back(face[index]);
+                    }
+                }
+            }
         }
         return torch::tensor(indices, torch::kLong).view({-1, 3}).to(this->m_device);
     }

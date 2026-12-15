@@ -1,6 +1,6 @@
 # 拓扑建模模组
 
-[C++ 算例](../modules/topology/example/topology_test.cpp) · [逐点权重](../modules/topology/weighted_material.h) · [空单元惩罚](../modules/topology/fskew_penalty.h)
+[C++ 算例](../../modules/topology/example/topology_test.cpp) · [逐点权重](../../modules/topology/weighted_material.h) · [空单元惩罚](../../modules/topology/fskew_penalty.h)
 
 `WeightedMaterial` 包装一种材料，按高斯点缩放它的能量密度、应力与切线。`FSkewPenalty` 是独立的单元能量，在低密度区域抑制位移梯度的剧烈变化。两者可以分别使用，也可以由同一组设计变量驱动。
 
@@ -14,7 +14,7 @@ build/native/modules/topology/topology_test
 
 Visual Studio 多配置构建使用 `build/native/modules/topology/Release/topology_test.exe`。示例在一个 C3D8 的八个高斯点设置不同密度，求得体积分数 0.65，位移范数约 0.036165，并输出该范数对八个密度的梯度。
 
-**使用范围**　可使用 C++、C API 和 Python 建模。含加权材料或独立能量项的模型支持保存为 `.tfea` 并交给命令行求解器。INP 导出会拒绝这两种定义，避免丢失计算项。线性 C3D4 的形函数二阶导数恒为零，FSkew 对它没有作用。可在 Part 定义上设置 `m_order = 2` 升阶为 C3D10。
+**使用范围**　可使用 C++、C API 和 Python 建模。含加权材料或独立能量项的模型和求解器工况树一起保存为 `.tfea`，可直接交给命令行求解器。INP 导出会拒绝这两种定义，避免丢失计算项。线性 C3D4 的形函数二阶导数恒为零，FSkew 对它没有作用。可在 Part 定义上设置 `m_order = 2` 升阶为 C3D10。
 
 ## 1. 从一个单元块看使用方式
 
@@ -40,21 +40,23 @@ block.add_energy(FSkewPenaltyDefinition(FSkewPenaltyParameters(gamma)), "void");
 
 ## 2. 文件与编译边界
 
-仓库内 C++ 程序链接 `torchfea_topology`。默认开启模组，命令行求解器和 C API 共享库都链接模组目标文件。Python 通过同一个动态库调用拓扑接口。配置 `-DTORCHFEA_ENABLE_TOPOLOGY=OFF` 可独立编译内核，此时读取包含拓扑定义的文件会报告未注册的类型名，C API 中保留的拓扑入口会返回未启用模组的错误。
+[拓扑模组](../../modules/topology/CMakeLists.txt) 默认开启。`TORCHFEA_ENABLE_TOPOLOGY=ON` 将 `weighted_material.cpp` 和 `fskew_penalty.cpp` 直接编入 `torchfea_kernel`。仓库内 C++ 程序可通过别名 `torchfea_topology` 链接内核。命令行程序和 C API 共享库都链接该内核，Python 通过共享库调用拓扑接口。
+
+使用 `-DTORCHFEA_ENABLE_TOPOLOGY=OFF` 可独立构建基础内核。此配置下，读取含拓扑定义的模型时，`FEAController::load_model()` 返回空指针，命令行返回 `2`，C API 返回 `TORCHFEA_IO_ERROR`。直接调用拓扑专用 C 接口时返回 `TORCHFEA_RUNTIME_ERROR`。
 
 ### 保存和恢复
 
 调用 `controller.save_model("model.tfea")` 保存[定义树](ARCHITECTURE.md#定义树的读写)。`WeightedMaterialDefinition` 保存最终的 `m_material_ratio` 和被包装材料的完整定义。材料分区由单元块保存，比例张量仍按整个单元块的行顺序存储。`FSkewPenaltyDefinition` 保存 `m_penalty_factor`，同一块上的多个能量项各自保留名称。
 
-读取后可以直接求解。若要保存优化中的某一步，请先将该步的比例和惩罚系数写入定义。仅通过本体的 `set_parameters()` 施加的临时值、外部插值函数及其计算图不会写入文件。
+两个实现文件分别调用 `MaterialDefinition::register_type<WeightedMaterialDefinition>()` 和 `ElementEnergyDefinition::register_type<FSkewPenaltyDefinition>()`。读取时，[`MaterialDefinition::deserialize()`](../../src/kernel/part/elements/materials/base.cpp) 根据类型名 `WeightedMaterial` 恢复材料比例和基础材料，[`ElementEnergyDefinition::deserialize()`](../../src/kernel/part/elements/dimension3/element_energy.cpp) 根据 `FSkewPenalty` 恢复惩罚系数。模型读回后可直接求解。保存某一步优化结果时，先将该步的比例和惩罚系数写回定义。外部插值和计算图由优化程序重建。
 
-| 位置                                                                         | 职责                                                 |
-| ---------------------------------------------------------------------------- | ---------------------------------------------------- |
-| [weighted_material.cpp](../modules/topology/weighted_material.cpp)           | 构建原材料，选择分区，按点缩放本构响应，计算体积分数 |
-| [fskew_penalty.cpp](../modules/topology/fskew_penalty.cpp)                   | 计算惩罚能、局部内力和一致切线                       |
-| [element_energy.h](../src/include/part/elements/dimension3/element_energy.h) | 独立单元能量的公共协议                               |
-| [element_3d.cpp](../src/kernel/part/elements/dimension3/element_3d.cpp)      | 参考构型形函数二阶导数、单元能量汇总和装配           |
-| [materials/base.h](../src/include/part/elements/materials/base.h)            | 通过 `_bind_child` 将所属单元与分区名传给子材料      |
+| 位置                                                                            | 职责                                                 |
+| ------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| [weighted_material.cpp](../../modules/topology/weighted_material.cpp)           | 构建原材料，选择分区，按点缩放本构响应，计算体积分数 |
+| [fskew_penalty.cpp](../../modules/topology/fskew_penalty.cpp)                   | 计算惩罚能、局部内力和一致切线                       |
+| [element_energy.h](../../src/include/part/elements/dimension3/element_energy.h) | 独立单元能量的公共协议                               |
+| [element_3d.cpp](../../src/kernel/part/elements/dimension3/element_3d.cpp)      | 参考构型形函数二阶导数、单元能量汇总和装配           |
+| [materials/base.h](../../src/include/part/elements/materials/base.h)            | 通过 `_bind_child` 将所属单元与分区名传给子材料      |
 
 ## 3. 类结构与所有权
 
@@ -120,7 +122,7 @@ Element3D
 
 ### 6.1 内核提供参考构型的 Hessian
 
-[现有 `make_shape`](../src/include/part/elements/dimension3/element_3d.h) 从单项式指数、各节点系数及自然积分坐标生成值和一阶导数。新增 `make_shape_hessians` 复用同一份指数表，逐项计算自然二阶导数，同轴系数为 $n_i(n_i-1)$，异轴为 $n_i n_j$。零系数项直接跳过，保留混合偏导。
+[现有 `make_shape`](../../src/include/part/elements/dimension3/element_3d.h) 从单项式指数、各节点系数及自然积分坐标生成值和一阶导数。新增 `make_shape_hessians` 复用同一份指数表，逐项计算自然二阶导数，同轴系数为 $n_i(n_i-1)$，异轴为 $n_i n_j$。零系数项直接跳过，保留混合偏导。
 
 `SolidQuadrature` 增加 `m_natural_hessians`，存放每种积分规则共用的只读数据 `[Q,A,3,3]`。`make_shape_hessians` 在编译期求出六个独立分量并对称填充，`make_rule` 将结果保存在共享 CPU 积分表，`get_shape_hessians()` 按需转换到计算设备。
 
@@ -186,34 +188,22 @@ $$
 
 ## 8. 灵敏度与多工况
 
-[StaticSensitivityAnalyzer](../src/kernel/solver/static/sensitivity_analyzer.cpp) 在临时 CPU 装配副本上调用 `apply_design`，再调用 `prepare()` 重新计算几何、材料和惩罚项。各工况共享这份计算图。求解与求导使用相同的设计点、映射和插值参数。
+[StaticSensitivityAnalyzer](../../modules/sensitivity/sensitivity_analyzer.cpp) 将装配定义副本交给 `apply_design`，再从更新后的定义创建 CPU 装配、初始化和准备计算数据。每个工况共享几何、材料与惩罚项的计算图。求解与求导使用相同设计点和插值参数。
 
-下面沿用第 1 节的模型。`x` 是逐点设计变量，`gamma_max` 是给定的惩罚上限，`objective` 是依赖至少一个工况位移的标量目标。示例先显式调用 `apply_design(assembly, x)` 更新常驻装配。求导时，分析器用同一个函数更新副本，因此函数每次都从 `p_assembly` 查找单元块。
+[单元块算例](../../modules/topology/example/topology_test.cpp) 用 `apply_design(AssemblyDefinition &, const torch::Tensor &)` 从密度计算权重与惩罚系数。回调在新块中登记 `WeightedMaterialDefinition` 和 `FSkewPenaltyDefinition`，再通过 `set_part()` 将保留节点集和曲面定义的零件写入模型。已有模型可沿用同一映射。
 
 ```cpp
-const auto apply_design = [gamma_max, material_ratio](Assembly &p_assembly, const torch::Tensor &p_x)
-{
-    auto &block = dynamic_cast<Element3D &>(p_assembly.get_part("gripper").get_element("body"));
-    const auto rho = torch::sigmoid(p_x);
-    block.get_material("matrix").set_parameters(WeightedMaterialParameters(material_ratio(rho)));
-
-    const auto t = torch::clamp((-3. - p_x) / 3., 0., 1.);
-    const auto penalty = gamma_max * t.pow(3) * (6. * t.square() - 15. * t + 10.);
-    block.get_energy("void").set_parameters(FSkewPenaltyParameters(penalty));
-};
-
+apply_design(controller.get_definition(), x);
 auto &assembly = controller.initialize();
-apply_design(assembly, x);
 const auto results = controller.solve();
-
-// Check convergence and the target load factor for all selected steps first.
-const auto gradient = controller.get_sensitivity_analyzer().get_sensitivity(
+const StaticSensitivityAnalyzer analyzer(controller.get_definition(), results);
+const auto gradient = analyzer.get_sensitivity(
     {"grip_left", "grip_right"}, x, apply_design, objective);
 ```
 
 -   `controller.solve()` 在数值阶段关闭梯度。求解返回后，工作线程与临时装配持有的计算数据随之释放。若要在常驻装配上查询体积分数，先调用 `assembly.prepare()` 准备参考体积权重。
 -   若目标还依赖载荷 Jacobian，沿用 `get_jacobian_sensitivity`，确保附加切线也连接到设计变量。初始 GC 按根工况指定，子工况延续父解。所有工况共用同一份材料分布和惩罚设置。
--   只求体积分数梯度时，在启用自动微分的上下文中执行 `controller.initialize()`、`apply_design(assembly, x)` 和 `assembly.prepare()`。随后调用 `material.get_volume_fraction(rho)`，直接通过 LibTorch 对设计张量求导。
+-   只求体积分数梯度时，在启用自动微分的上下文中执行 `apply_design(controller.get_definition(), x)`、`controller.initialize()` 和 `assembly.prepare()`。随后调用 `material.get_volume_fraction(rho)`，直接通过 LibTorch 对设计张量求导。
 
 ## 9. 回归测试
 
@@ -222,15 +212,15 @@ cmake --build build/native --config Release --parallel 4
 ctest --test-dir build/native -C Release --output-on-failure -R '^(solid_elements|solid_hessian|weighted_material|fskew|topology_sensitivity|topology_capi|topology_python|topology_cli)$'
 ```
 
-| 序号 | 测试范围                                                                                                                 | 通过条件                                                                                                                                                                                    |
-| ---- | ------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1    | 单元能量协议和编译边界                                                                                                   | 模组开关 ON/OFF、C API 开关 ON/OFF 均能构建。关闭模组运行原有测试，开启后普通模型结果一致。检查共享库仍只导出原有公共接口                                                                   |
-| 2    | [`test_weighted_material.cpp`](../modules/topology/tests/test_weighted_material.cpp)                                     | 线弹性和 Ogden 超弹性、单一高斯点扰动、单位权重、常数半权重、外部非线性映射与物理体积分数、重叠及非连续分区。检查能量、应力、内力和切线，未选择的材料保持原值。校验非法输入、升阶和导出保护 |
-| 3    | `test_solid_elements.cpp` 与 `test_solid_hessian.cpp`                                                                    | 六种单元检查 $H_a=H_a^T$、$\sum_a H_a=0$、$\sum_a X_{ai}H_a=0$。用物理坐标中心差分验证畸变 C3D8 和曲边 C3D10，模组关闭时也运行                                                              |
-| 4    | [`test_fskew.cpp`](../modules/topology/tests/test_fskew.cpp)                                                             | 无材料时可叠加多个能量项。C3D4 贡献为零。对非仿射位移验证 C3D10 等单元有非零贡献。仿射位移惩罚为零。对照能量的一、二阶自动微分及方向差分，检查切线对称、重复节点归并和实例旋转              |
-| 5    | [`test_topology_sensitivity.cpp`](../modules/topology/tests/test_topology_sensitivity.cpp) 与 `topology_test.cpp`        | 材料、惩罚分别和联合启用，比较收敛结果的伴随梯度与重新求解的中心差分。覆盖多根工况、同一 Part 多实例、重复重建、CPU 和可用的 CUDA 设备                                                      |
-| 6    | `topology_sensitivity` 与 `topology_cli`                                                                                 | 同时保存逐点权重、原材料和空单元惩罚，比较恢复前后两个工况的广义坐标，再用独立命令行程序读取模型并求解                                                                                      |
-| 7    | [C API](../modules/topology/tests/test_topology_capi.c) 和 [Python](../modules/topology/tests/test_topology_bindings.py) | 验证子定义及借用视图的生命周期、独立能量、从 C3D8 升阶至 C3D20 的拓扑模型存档和设计梯度                                                                                                     |
+| 序号 | 测试范围                                                                                                                       | 通过条件                                                                                                                                                                                    |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1    | 单元能量协议和编译边界                                                                                                         | 模组开关 ON/OFF、C API 开关 ON/OFF 均能构建。关闭模组运行原有测试，开启后普通模型结果一致。检查共享库仍只导出原有公共接口                                                                   |
+| 2    | [`test_weighted_material.cpp`](../../modules/topology/tests/test_weighted_material.cpp)                                        | 线弹性和 Ogden 超弹性、单一高斯点扰动、单位权重、常数半权重、外部非线性映射与物理体积分数、重叠及非连续分区。检查能量、应力、内力和切线，未选择的材料保持原值。校验非法输入、升阶和导出保护 |
+| 3    | `test_solid_elements.cpp` 与 `test_solid_hessian.cpp`                                                                          | 六种单元检查 $H_a=H_a^T$、$\sum_a H_a=0$、$\sum_a X_{ai}H_a=0$。用物理坐标中心差分验证畸变 C3D8 和曲边 C3D10，模组关闭时也运行                                                              |
+| 4    | [`test_fskew.cpp`](../../modules/topology/tests/test_fskew.cpp)                                                                | 无材料时可叠加多个能量项。C3D4 贡献为零。对非仿射位移验证 C3D10 等单元有非零贡献。仿射位移惩罚为零。对照能量的一、二阶自动微分及方向差分，检查切线对称、重复节点归并和实例旋转              |
+| 5    | [`test_topology_sensitivity.cpp`](../../modules/topology/tests/test_topology_sensitivity.cpp) 与 `topology_test.cpp`           | 材料、惩罚分别和联合启用，比较收敛结果的伴随梯度与重新求解的中心差分。覆盖多根工况、同一 Part 多实例、重复重建、CPU 和可用的 CUDA 设备                                                      |
+| 6    | `topology_sensitivity` 与 `topology_cli`                                                                                       | 同时保存逐点权重、原材料和空单元惩罚，比较恢复前后两个工况的广义坐标，再用独立命令行程序读取模型并求解                                                                                      |
+| 7    | [C API](../../modules/topology/tests/test_topology_capi.c) 和 [Python](../../modules/topology/tests/test_topology_bindings.py) | 验证子定义及借用视图的生命周期、独立能量、从 C3D8 升阶至 C3D20 的拓扑模型存档和设计梯度                                                                                                     |
 
 对端到端梯度，选取内部设计点与单位方向 $d$，比较 $\nabla J\cdot d$ 和 $[J(x+hd)-J(x-hd)]/(2h)$。两侧各自重建并收敛至相同目标载荷，扫描多个步长，避免把求解误差、接触状态切换或裁剪拐点误判为导数错误。
 

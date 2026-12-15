@@ -2,8 +2,11 @@
 
 #include "component.h"
 
+#include <functional>
+#include <map>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace torchfea
@@ -17,7 +20,7 @@ namespace torchfea
     };
 
     /// Shared constitutive definition used to instantiate an element-owned material.
-    struct MaterialDefinition : ComponentDefinition
+    struct MaterialDefinition : TaggedDefinition
     {
         using Model = MaterialsBase; ///< Model interface created by this definition.
         using Parent = BaseElement;  ///< Direct model owner.
@@ -26,6 +29,26 @@ namespace torchfea
         ///
         /// @return Model selected by this definition in a heterogeneous collection.
         virtual std::shared_ptr<MaterialsBase> create_component() const = 0;
+
+        /// Registers one concrete material definition before model archives are read.
+        /// @tparam D Concrete definition providing a stable type name and field reader.
+        /// @return True for a new type name. Existing readers remain unchanged.
+        template <class D> static bool register_type()
+        {
+            return !D::m_type.empty() && _registry().emplace(D::m_type, D::read_fields).second;
+        }
+
+        /// Reads the type name and the corresponding definition fields.
+        /// @param[in,out] p_in Archive member positioned at the type name.
+        /// @return Concrete definition, or an empty pointer for an unknown type.
+        static std::shared_ptr<const MaterialDefinition> deserialize(archive::Reader &p_in);
+
+    private:
+        using Registry = std::map<std::string, std::function<std::shared_ptr<const MaterialDefinition>(
+                                                   archive::Reader &)>>; ///< Registered material readers.
+
+        /// @return Readers owned by the material family.
+        static Registry &_registry();
     };
 
     /// Constitutive law and prepared coefficients for an element block.
@@ -40,6 +63,9 @@ namespace torchfea
         /// @param[in] p_device Target device.
         /// @return Concrete component for the selected device.
         virtual std::shared_ptr<MaterialsBase> shallow_copy(torch::Device p_device) const = 0;
+
+        /// @return Definition containing the active CPU inputs for model identification.
+        virtual std::shared_ptr<const MaterialDefinition> get_input_definition() const = 0;
 
         /// Sets the inputs used by the next preparation.
         ///

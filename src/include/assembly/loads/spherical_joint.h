@@ -13,6 +13,14 @@ namespace torchfea
     {
         using Model = SphericalJoint; ///< Model accepting these targets.
 
+        static constexpr std::string_view m_type = "SphericalJoint"; ///< Stable load and work-condition type.
+
+        /// @return Type name shared by the archive and C API.
+        std::string_view get_type() const noexcept override { return m_type; }
+
+        /// Checks the flat work-condition vector in Jacobian column order.
+        void check_values() const override { this->_check_values(4); }
+
         /// Sets the point and stiffness used to penalize relative translation.
         ///
         /// @param[in] p_k Scalar stiffness.
@@ -38,7 +46,13 @@ namespace torchfea
     struct SphericalJointDefinition final : PenaltyJointDefinition,
                                             std::enable_shared_from_this<SphericalJointDefinition>
     {
-        using Model = SphericalJoint; ///< Model created by this definition.
+        using Model = SphericalJoint;                ///< Model created by this definition.
+        using Parameters = SphericalJointParameters; ///< Parameters supplied by a work condition.
+
+        static constexpr std::string_view m_type = Parameters::m_type; ///< Stable archive type name.
+
+        /// @return Type name shared by the archive and C API.
+        std::string_view get_type() const noexcept override { return m_type; }
 
         /// Links two reference points at a common center while allowing relative rotation.
         ///
@@ -55,14 +69,14 @@ namespace torchfea
         /// @return Model retaining this definition or an independent copy.
         std::shared_ptr<BaseLoad> create_component() const override;
 
-        /// Writes the persistent fields of SphericalJointDefinition in archive order.
+        /// Writes the fields of SphericalJointDefinition.
         /// @param[in,out] p_out Destination archive member.
-        void serialize(archive::Writer &p_out) const;
+        void write_fields(archive::Writer &p_out) const override;
 
         /// Restores SphericalJointDefinition from its saved fields.
-        /// @param[in,out] p_in Archive member positioned at this record.
+        /// @param[in,out] p_in Archive member positioned after the type tag.
         /// @return Restored inputs without derived data.
-        static std::shared_ptr<const LoadDefinition> deserialize(archive::Reader &p_in);
+        static std::shared_ptr<const LoadDefinition> read_fields(archive::Reader &p_in);
     };
 
     /// Spherical joint with free relative rotation.
@@ -71,7 +85,7 @@ namespace torchfea
     public:
         using Model = SphericalJoint;                ///< Concrete model.
         using Definition = SphericalJointDefinition; ///< Persistent inputs.
-        using Parameters = SphericalJointParameters; ///< Work-condition parameters.
+        using Parameters = Definition::Parameters;   ///< Work-condition parameters.
 
         /// Shares immutable model inputs and transfers prepared tensors to the selected device.
         /// @param[in] p_device Target calculation device.

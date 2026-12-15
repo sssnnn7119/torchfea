@@ -2,7 +2,11 @@
 
 #include "energy_provider.h"
 
+#include <functional>
+#include <map>
 #include <memory>
+#include <string>
+#include <string_view>
 
 namespace torchfea
 {
@@ -15,7 +19,7 @@ namespace torchfea
     };
 
     /// Describes a kinematic relation and creates its model.
-    struct ConstraintDefinition : ComponentDefinition
+    struct ConstraintDefinition : TaggedDefinition
     {
         using Model = BaseConstraint; ///< Model interface created by this definition.
         using Parent = Assembly;      ///< Direct model owner.
@@ -24,6 +28,26 @@ namespace torchfea
         ///
         /// @return Model selected by this definition in a heterogeneous collection.
         virtual std::shared_ptr<BaseConstraint> create_component() const = 0;
+
+        /// Registers one concrete constraint definition before model archives are read.
+        /// @tparam D Concrete definition providing a stable type name and field reader.
+        /// @return True for a new type name. Existing readers remain unchanged.
+        template <class D> static bool register_type()
+        {
+            return !D::m_type.empty() && _registry().emplace(D::m_type, D::read_fields).second;
+        }
+
+        /// Reads the type name and the corresponding definition fields.
+        /// @param[in,out] p_in Archive member positioned at the type name.
+        /// @return Concrete definition, or an empty pointer for an unknown type.
+        static std::shared_ptr<const ConstraintDefinition> deserialize(archive::Reader &p_in);
+
+    private:
+        using Registry = std::map<std::string, std::function<std::shared_ptr<const ConstraintDefinition>(
+                                                   archive::Reader &)>>; ///< Registered constraint readers.
+
+        /// @return Readers owned by the constraint family.
+        static Registry &_registry();
     };
 
     /// Constraint inputs preparing independent kinematic calculations.

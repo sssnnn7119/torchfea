@@ -15,7 +15,6 @@ from .solver import (
     StaticImplicitSolver,
     StaticOptions,
     StaticResult,
-    StaticSensitivityAnalyzer,
 )
 from .solver.static.solver import _devices
 
@@ -36,10 +35,6 @@ class FEAController:
     def assembly(self) -> Assembly:
         return self.get_assembly()
 
-    @property
-    def sensitivity_analyzer(self) -> StaticSensitivityAnalyzer:
-        return StaticSensitivityAnalyzer(self)
-
     def get_assembly(self) -> Assembly:
         if self._assembly is None:
             raise RuntimeError("Initialize or solve the assembly first")
@@ -56,9 +51,6 @@ class FEAController:
 
     def set_solver(self, solver: StaticImplicitSolver) -> None:
         self.solver = solver
-
-    def get_sensitivity_analyzer(self) -> StaticSensitivityAnalyzer:
-        return self.sensitivity_analyzer
 
     def _native(self):
         handle = call(
@@ -103,12 +95,14 @@ class FEAController:
         return self.solver.solve(assembly, gc0)
 
     def save_model(self, path: str | os.PathLike[str]) -> None:
+        """Save the model, solver settings and complete work-condition tree."""
         call("FEAController_save_model", self._native(), path)
 
     @classmethod
     def load_model(
         cls, path: str | os.PathLike[str], devices: Sequence[Device] | Device = ()
     ) -> FEAController:
+        """Restore the model, solver settings and complete work-condition tree."""
         requested = _devices(devices)
         return cls._read(
             call("FEAController_load_model", path, requested, len(requested))

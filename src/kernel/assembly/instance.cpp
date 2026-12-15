@@ -227,8 +227,7 @@ namespace torchfea
     }
 
     Instance::Instance(std::shared_ptr<const InstanceDefinition> p_definition)
-        : m_definition(std::move(p_definition)),
-          m_parameters(std::make_shared<Parameters>(this->m_definition->m_parameters.detached()))
+        : m_definition(std::move(p_definition)), m_parameters(_initial_parameters(this->m_definition->m_parameters))
     {
     }
 
@@ -237,7 +236,6 @@ namespace torchfea
         auto copy = std::shared_ptr<Instance>(new Instance());
         copy->m_device = p_device;
         copy->m_rgc_slice = this->m_rgc_slice;
-        copy->m_layout = this->m_layout;
         copy->m_definition = this->m_definition;
         copy->m_parameters = this->m_parameters;
 

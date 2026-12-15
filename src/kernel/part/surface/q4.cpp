@@ -5,6 +5,12 @@
 
 namespace torchfea
 {
+    namespace
+    {
+        const bool registered =
+            BaseSurfaceDefinition::register_type<Q4Definition>(2); ///< Registers the Q4 interpolation.
+    } // namespace
+
     std::shared_ptr<BaseSurface> Q4Definition::create_component() const
     {
         auto definition = this->weak_from_this().lock();
@@ -44,9 +50,8 @@ namespace torchfea
     std::shared_ptr<BaseSurface> Q4::shallow_copy(torch::Device p_device) const
     {
         auto copy = std::shared_ptr<Q4>(new Q4());
-        copy->m_device = p_device;
         copy->m_definition = this->m_definition;
-        this->_share_geometry(*copy, p_device);
+        this->BaseSurface::shallow_copy(*copy, p_device);
         return copy;
     }
 } // namespace torchfea

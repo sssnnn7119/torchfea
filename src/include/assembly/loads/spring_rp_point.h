@@ -13,6 +13,14 @@ namespace torchfea
     {
         using Model = SpringRpPoint; ///< Model accepting these targets.
 
+        static constexpr std::string_view m_type = "SpringRpPoint"; ///< Stable load and work-condition type.
+
+        /// @return Type name shared by the archive and C API.
+        std::string_view get_type() const noexcept override { return m_type; }
+
+        /// Checks the flat work-condition vector in Jacobian column order.
+        void check_values() const override { this->_check_values(4, true); }
+
         /// Pairs the spring stiffness with its fixed anchor and optional rest length.
         ///
         /// @param[in] p_k Scalar stiffness.
@@ -57,7 +65,13 @@ namespace torchfea
     /// Axial spring from a reference point to a fixed position.
     struct SpringRpPointDefinition final : LoadDefinition, std::enable_shared_from_this<SpringRpPointDefinition>
     {
-        using Model = SpringRpPoint; ///< Model created by this definition.
+        using Model = SpringRpPoint;                ///< Model created by this definition.
+        using Parameters = SpringRpPointParameters; ///< Parameters supplied by a work condition.
+
+        static constexpr std::string_view m_type = Parameters::m_type; ///< Stable archive type name.
+
+        /// @return Type name shared by the archive and C API.
+        std::string_view get_type() const noexcept override { return m_type; }
 
         std::string m_rp_name; ///< Reference point name.
 
@@ -71,14 +85,14 @@ namespace torchfea
         /// @return Model retaining this definition or an independent copy.
         std::shared_ptr<BaseLoad> create_component() const override;
 
-        /// Writes the persistent fields of SpringRpPointDefinition in archive order.
+        /// Writes the fields of SpringRpPointDefinition.
         /// @param[in,out] p_out Destination archive member.
-        void serialize(archive::Writer &p_out) const;
+        void write_fields(archive::Writer &p_out) const override;
 
         /// Restores SpringRpPointDefinition from its saved fields.
-        /// @param[in,out] p_in Archive member positioned at this record.
+        /// @param[in,out] p_in Archive member positioned after the type tag.
         /// @return Restored inputs without derived data.
-        static std::shared_ptr<const LoadDefinition> deserialize(archive::Reader &p_in);
+        static std::shared_ptr<const LoadDefinition> read_fields(archive::Reader &p_in);
     };
 
     /// Axial spring from a reference point to a fixed position.
@@ -87,7 +101,7 @@ namespace torchfea
     public:
         using Model = SpringRpPoint;                ///< Concrete model.
         using Definition = SpringRpPointDefinition; ///< Persistent inputs.
-        using Parameters = SpringRpPointParameters; ///< Work-condition parameters.
+        using Parameters = Definition::Parameters;  ///< Work-condition parameters.
 
         /// Shares immutable model inputs and transfers prepared tensors to the selected device.
         /// @param[in] p_device Target calculation device.

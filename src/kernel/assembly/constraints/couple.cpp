@@ -6,14 +6,20 @@
 
 namespace torchfea
 {
-    void CoupleDefinition::serialize(archive::Writer &p_out) const
+    namespace
+    {
+        const bool registered =
+            ConstraintDefinition::register_type<CoupleDefinition>(); ///< Registers the Couple definition.
+    } // namespace
+
+    void CoupleDefinition::write_fields(archive::Writer &p_out) const
     {
         p_out.text(this->m_instance_name);
         p_out.text(this->m_node_set_name);
         p_out.text(this->m_rp_name);
     }
 
-    std::shared_ptr<const ConstraintDefinition> CoupleDefinition::deserialize(archive::Reader &p_in)
+    std::shared_ptr<const ConstraintDefinition> CoupleDefinition::read_fields(archive::Reader &p_in)
     {
         const auto instance_name = p_in.text();
         const auto node_set_name = p_in.text();

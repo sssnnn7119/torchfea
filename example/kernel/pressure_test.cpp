@@ -1,6 +1,7 @@
 #include "assembly/constraints/couple.h"
 #include "assembly/loads/pressure.h"
 #include "controller.h"
+#include "sensitivity/sensitivity_analyzer.h"
 #include "inp/inp.h"
 #include "logging.h"
 #include "output.h"
@@ -84,19 +85,21 @@ int main(const int p_argc, char **p_argv)
             return p_rgc.select(0, begin + 4);
         };
         std::cout << "Computing rotation sensitivity to all node coordinates..." << std::endl;
-        auto &part = controller.get_assembly().get_part("final_model");
-        const auto design = part.get_parameters().m_nodes;
-        /// @param[in,out] p_assembly Independent assembly used for the design graph.
+        const auto &definition = controller.get_definition();
+        const auto &design = definition.get_parts().at("final_model")->m_parameters.m_nodes;
+        /// @param[in,out] p_definition Independent inputs for the design graph.
         /// @param[in] p_nodes Coordinates of the source mesh before interpolation.
-        const auto set_nodes = [](Assembly &p_assembly, const torch::Tensor &p_nodes)
-        { p_assembly.get_part("final_model").set_parameters(PartParameters(p_nodes)); };
-        const auto gradient = controller.get_sensitivity_analyzer().get_sensitivity(
-            {output_step}, design, set_nodes,
-            [&](const auto &p_states)
-            {
-                const auto &state = p_states.at(output_step);
-                return reference_rotation(*state.m_assembly, state.m_assembly->gc_to_rgc(state.m_gc));
-            });
+        const auto set_nodes = [](AssemblyDefinition &p_definition, const torch::Tensor &p_nodes)
+        { p_definition.set_part_parameters("final_model", PartParameters(p_nodes)); };
+        const StaticSensitivityAnalyzer analyzer(definition, {result});
+        const auto gradient =
+            analyzer.get_sensitivity({output_step}, design, set_nodes,
+                                     [&](const auto &p_states)
+                                     {
+                                         const auto &state = p_states.at(output_step);
+                                         const auto &assembly = state.get_assembly();
+                                         return reference_rotation(assembly, assembly.gc_to_rgc(state.m_gc));
+                                     });
         example::write_sensitivity(output / "pressure_sensitivity.csv", "final_model", design, gradient);
 
         const auto &model = controller.get_assembly();

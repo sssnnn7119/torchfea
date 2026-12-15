@@ -8,6 +8,8 @@ namespace torchfea
 {
     namespace
     {
+        const bool registered = ElementDefinition::register_type<C3D4Definition>(); ///< Registers the C3D4 definition.
+
         /// Original local node rows for faces with 3 nodes.
         constexpr std::array<std::array<int64_t, 3>, 4> face_nodes{{{0, 2, 1}, {0, 1, 3}, {1, 2, 3}, {0, 3, 2}}};
     } // namespace
@@ -50,9 +52,8 @@ namespace torchfea
     std::shared_ptr<BaseElement> C3D4::shallow_copy(torch::Device p_device) const
     {
         auto copy = std::shared_ptr<C3D4>(new C3D4());
-        copy->m_device = p_device;
         copy->m_definition = this->m_definition;
-        this->_share_geometry(*copy, p_device);
+        this->Element3D::shallow_copy(*copy, p_device);
         return copy;
     }
 } // namespace torchfea

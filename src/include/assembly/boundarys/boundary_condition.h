@@ -34,6 +34,11 @@ namespace torchfea
     {
         using Model = BoundaryCondition; ///< Model created by this definition.
 
+        static constexpr std::string_view m_type = "BoundaryCondition"; ///< Stable archive type name.
+
+        /// @return Type name shared by the archive and C API.
+        std::string_view get_type() const noexcept override { return m_type; }
+
         std::string m_instance_name;              ///< Target instance.
         std::string m_node_set_name;              ///< Target node set.
         std::vector<int64_t> m_components;        ///< Zero-based Cartesian component numbers.
@@ -56,14 +61,14 @@ namespace torchfea
         /// @return Model retaining this definition or a copy of a standalone definition.
         std::shared_ptr<BaseBoundary> create_component() const override;
 
-        /// Writes the persistent fields of BoundaryConditionDefinition in archive order.
+        /// Writes the fields of BoundaryConditionDefinition.
         /// @param[in,out] p_out Destination archive member.
-        void serialize(archive::Writer &p_out) const;
+        void write_fields(archive::Writer &p_out) const override;
 
         /// Restores BoundaryConditionDefinition from its saved fields.
-        /// @param[in,out] p_in Archive member positioned at this record.
+        /// @param[in,out] p_in Archive member positioned after the type tag.
         /// @return Restored inputs without derived data.
-        static std::shared_ptr<const BoundaryDefinition> deserialize(archive::Reader &p_in);
+        static std::shared_ptr<const BoundaryDefinition> read_fields(archive::Reader &p_in);
     };
 
     /// Node-set boundary inputs preparing independent prescribed-coordinate calculations.

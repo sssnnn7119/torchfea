@@ -54,6 +54,10 @@ class AssemblyDefinition(ComponentDefinition):
     boundaries: dict[str, BoundaryDefinition] = field(default_factory=dict)
     parameters: AssemblyParameters = field(default_factory=AssemblyParameters)
 
+    def get_model_hash(self) -> str:
+        """Identify this model by its definition, independently of the solver and loads' target values."""
+        return call("AssemblyDefinition_get_model_hash", self._native())
+
     def add_part(self, part: PartDefinition, name: str | None = None) -> str:
         return _add(self.parts, part, name, PartDefinition)
 

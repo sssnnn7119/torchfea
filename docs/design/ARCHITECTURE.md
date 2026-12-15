@@ -18,7 +18,7 @@
 
 ### 浅拷贝语义
 
-`Assembly::shallow_copy(torch::Device p_device, bool p_share_components = true) const` 返回独立的 `std::shared_ptr<Assembly>`。保留普通拷贝构造和赋值的禁用声明。调用点显式选择目标设备，源对象保持原状。默认共享同设备已准备好的只读子组件。求解和灵敏度分析从常驻模型开始时传入 `false`，为本次计算创建独立子组件，再调用 `prepare()`。
+`Assembly::shallow_copy(torch::Device p_device, bool p_share_components = true) const` 返回独立的 `std::shared_ptr<Assembly>`。调用点显式选择目标设备。默认共享同设备已准备好的只读子组件。数值求解从常驻装配创建独立组件。灵敏度分析每次从定义构建一份 CPU 装配，通过 `apply()` 依次切换工况。
 
 | 数据                                                      | 同设备           | 跨设备                             |
 | --------------------------------------------------------- | ---------------- | ---------------------------------- |
@@ -43,7 +43,7 @@
 
 ### 灵敏度与验证
 
-灵敏度分析在 CPU 上将带计算图的参数代入相同的组件计算流程，重新计算依赖参数的几何和材料量。同一设计下的多个工况共享这部分计算图，各自绑定载荷。普通求解中关闭梯度得到的派生 Tensor 仅用于数值计算。
+灵敏度分析在 CPU 上将带计算图的参数代入相同的组件计算流程，重新计算依赖参数的几何和材料量。同一设计下的多个工况共享这部分计算图，依次施加载荷。普通求解中关闭梯度得到的派生 Tensor 仅用于数值计算。
 
 迁移时用同一模型核对三组结果。首先比较初始化后、求解中和求解后的 GC 到 RGC 映射，包括链式耦合。然后让同设备两条线程分别施加不同压力，验证共享的几何存储、独立的工作区和串并行结果。最后比较 CPU 与可用加速设备的解，并用有限差分核对 CPU 设计梯度。自定义材料和附加能量组件遵循同一套浅拷贝规则。
 
@@ -65,7 +65,8 @@ flowchart LR
     S --> W
     S --> R[StaticResult]
     R --> G[StaticSensitivityAnalyzer]
-    C --> G
+    D[AssemblyDefinition] --> G
+    C --> D
 ```
 
 ## 2. 模型如何表达
@@ -82,7 +83,7 @@ flowchart LR
 
 ### 2.2 Part、单元与材料
 
-[`Part`](../src/include/part/part.h) 的拓扑与几何分别保存在：
+[`Part`](../../src/include/part/part.h) 的拓扑与几何分别保存在：
 
 | 数据                                            | 内容                                                                          |
 | ----------------------------------------------- | ----------------------------------------------------------------------------- |
@@ -102,7 +103,7 @@ Part 在解析曲面前对所有待升阶单元的无向边去重，按较小端
 
 `Part::get_nodes()` 和 `get_parameters().m_nodes` 返回原始节点。`Part::get_reference_nodes()` 按当前端点坐标生成中点，返回与位移编号对应的完整参考坐标。梯度通过均值运算回传到原始节点。
 
-只检查网格或材料时，可以在 AssemblyDefinition 中注册一个未放置的 Part，沿用相同的构建流程。Controller 创建 Assembly 后立即调用 `assembly.initialize()`，由 Assembly 为各直属组件绑定父节点。共享定义沿用原节点，栈上的定义由本体保存一份副本。Part 在构造时解析命名曲面并创建面单元，非法面号或无匹配单元的选择在此时报告。本体保活自己的定义，根节点的父指针为空。
+只检查网格或材料时，可以在 AssemblyDefinition 中注册一个未放置的 Part，沿用相同的构建流程。`AssemblyDefinition::create_component()` 在装配取得共享所有权后调用 `_bind_children()`，为直属组件绑定父节点。控制器随后调用 `assembly.initialize()` 完成编号。共享定义沿用原节点，栈上的定义由本体保存一份副本。Part 在构造时解析命名曲面并创建面单元，非法面号或无匹配单元的选择在此时报告。本体保活自己的定义，根节点的父指针为空。
 
 每个内置实体单元在自己的头文件中声明具体定义，例如 `C3D4Definition`。自定义三维实体单元继承 `Element3D`，通过 `quadrature()` 提供形函数的自然坐标导数和积分权重，支持体力的单元还需提供形函数值，通过 `get_surface_nodes()` 提供面节点顺序。自定义积分规则可以保存在具体单元的定义中。点弹簧等其他类型的单元可直接继承 `BaseElement`。
 
@@ -168,7 +169,7 @@ Assembly 按名称提供 `get_part`、`get_instance`、`get_reference_point`、`
 
 ### 载荷与相互作用
 
-通过 `AssemblyDefinition::add_load` 注册作用对象。每个 `WorkCondition::m_load_parameters` 按同名键提供参数。下表按构造函数顺序列出字段，参数张量依次展平后就是载荷 Jacobian 的列顺序。完整用例见 [test_loads.cpp](../tests/cpp/test_loads.cpp)。
+通过 `AssemblyDefinition::add_load` 注册作用对象。每个 `WorkCondition::m_load_parameters` 按同名键提供参数。下表按构造函数顺序列出字段，参数张量依次展平后就是载荷 Jacobian 的列顺序。完整用例见 [test_loads.cpp](../../tests/cpp/test_loads.cpp)。
 
 | 本体               | Definition 输入                                                          | Parameters 输入                                                    |
 | ------------------ | ------------------------------------------------------------------------ | ------------------------------------------------------------------ |
@@ -203,7 +204,7 @@ step.m_load_parameters["pull"] = pull;
 
 ### 3.1 构建和更新
 
-`initialize()` 绑定父子关系和实例引用，计算自由度、约束执行顺序及固定掩码。网格拓扑和节点数在初始化时确定。变更拓扑时重新构造装配。
+`create_component()` 建立组件树，确定网格拓扑和节点数。`Part` 绑定单元和曲面，`Assembly` 绑定直属组件并解析实例与载荷的引用。`Assembly::initialize()` 计算自由度、约束执行顺序及固定掩码。变更拓扑时重新构造装配。
 
 `prepare()` 先准备 Part、实例和参考点，再准备载荷、约束和边界。求解器使用的每份装配都有独立 RGC 缓冲区。求解结束时释放局部装配，保留模型输入和编号。
 
@@ -212,7 +213,7 @@ step.m_load_parameters["pull"] = pull;
 `Assembly::initialize()` 在 CPU 本体上完成编号。初始化结束后，`assembly.get_num_rgc_dofs()` 返回完整自由度总数，`assembly.get_num_gc_dofs()` 返回消元后的独立自由度总数。
 
 1. Assembly 按实例、参考点、载荷、约束、边界的顺序分配完整坐标，同组按 `std::map` 键顺序遍历。实例按升阶后的节点数分配三个平移分量，参考点具有三个平移和三个转动分量。其他组件可通过重写 `_get_required_rgc_dofs()` 声明附加坐标。
-2. 实例、参考点、载荷、约束和边界继承 [AssemblyMember](../src/include/component.h)，通过 `m_rgc_slice` 保存半开区间 `[start, end)`。用 `get_rgc_slice()` 和 `get_num_rgc_dofs()` 查询分配区间和长度。一个组件可以使用其他组件的自由度，例如边界自身占用零个坐标，`get_output_dofs()` 返回它固定的坐标。
+2. 实例、参考点、载荷、约束和边界继承 [AssemblyMember](../../src/include/component.h)，通过 `m_rgc_slice` 保存半开区间 `[start, end)`。用 `get_rgc_slice()` 和 `get_num_rgc_dofs()` 查询分配区间和长度。一个组件可以使用其他组件的自由度，例如边界自身占用零个坐标，`get_output_dofs()` 返回它固定的坐标。
 3. Assembly 依次调用实例和载荷的 `set_required_DoFs(mask)`。约束按依赖逆序关闭从属坐标并激活驱动坐标，边界最后关闭固定坐标。按 RGC 顺序提取保留索引作为 GC 编号，并建立反向映射。
 
 实体单元本体通过 `get_local_rgc_indices()` 返回 `ElementDofs` 的只读引用。`m_indices` 按单元连接顺序展平保存 Part 局部编号，`m_shape` 记录 `[单元, 节点, 分量]`。相邻单元共享节点的编号。同一 Part 的每个实例用自身的起始位置将局部编号映射到装配 RGC。实例的 `get_element_rgc_indices(name)` 和 `get_element_gc_indices(name)` 分别返回完整编号和独立编号的副本。固定、从属和未激活分量的直接 GC 编号为 `-1`。C API 和 Python 通过 `BaseElement::index_tensor()` 将单元编号转换为原形状的 CPU int64 Tensor。
@@ -245,7 +246,7 @@ step.m_load_parameters["pull"] = pull;
 
 ## 4. 从组件计算到全局组装
 
-[`EnergyProvider`](../src/include/energy_provider.h) 独立定义实例、单元和载荷的计算接口。单元继承 `Component` 和 `EnergyProvider`，实例和载荷继承 `AssemblyMember` 和 `EnergyProvider`。给定完整位移，返回势能、局部力贡献，或同一状态下的力与一致切线。
+[`EnergyProvider`](../../src/include/energy_provider.h) 独立定义实例、单元和载荷的计算接口。单元继承 `Component` 和 `EnergyProvider`，实例和载荷继承 `AssemblyMember` 和 `EnergyProvider`。给定完整位移，返回势能、局部力贡献，或同一状态下的力与一致切线。
 
 实例在各积分点计算变形梯度，调用材料本构，再积分得到内力和切线。载荷计算外力及其随位移变化的切线。Assembly 汇总各组件贡献，采用以下符号约定。
 
@@ -278,7 +279,7 @@ Newton 迭代只复用索引和映射。每次求值重新计算各项贡献，�
 
 常驻装配上的 `set_parameters()` 立即更新工作输入，下一次求解使用这些值。修改 Definition 后显式调用 `initialize()`，重新取得 Assembly 和 Part 的引用。保存模型时仍写入 Definition。
 
-[`StaticImplicitSolver`](../src/include/solver/static/solver.h) 通过 `add_step()` 注册步骤。不传父工况时，每个步骤都是独立的根，从零载荷和本次求解的初始 GC 出发。显式指定已注册的父工况后，该步骤使用父工况的载荷和收敛位移作为起点。
+[`StaticImplicitSolver`](../../src/include/solver/static/solver.h) 通过 `add_step()` 注册步骤。不传父工况时，每个步骤都是独立的根，从零载荷和本次求解的初始 GC 出发。显式指定已注册的父工况后，该步骤使用父工况的载荷和收敛位移作为起点。
 
 求解器按注册顺序保存 `Step`。每个 `Step` 包含一个 `WorkCondition` 和可选的父工况索引。`WorkCondition` 持有全部载荷的绝对目标参数。`assembly.apply(parent, target, alpha)` 调用各载荷的插值算法，`alpha` 表示从父工况到目标工况的进度。全部载荷就绪后，`Assembly::m_work_condition` 接收当前设备的插值参数，各 `BaseLoad::m_parameters` 弱引用其中的同名记录。切换工况只替换当前线程的记录。灵敏度分析在独立 CPU 工况中为选定载荷建立可求导的参数副本。
 
@@ -291,7 +292,7 @@ Newton 迭代只复用索引和映射。每次求值重新计算各项贡献，�
 
 结果按步骤注册顺序返回。`solver.get_step(name)` 查询输入工况，`solver.get_result(name)` 查询最近一次求解的具名结果，`solver.get_results()` 查询整棵工况树的结果。求解前结果列表为空。
 
-`StaticResult::m_work_condition` 保存目标工况的独立快照。灵敏度分析使用该快照和收敛 GC。提前停止时，`m_gc` 保留最后接受的广义坐标，`m_factor` 表示从父工况到目标工况的加载进度。被跳过的后代仍有目标工况，`m_gc.defined()` 为假。没有自由度的已求解工况则有长度为零的 GC 张量。
+`StaticResult::m_work_condition` 保存目标工况。`get_accepted_condition()` 返回与 `m_gc` 对应的载荷，收敛时复用目标，提前停止时取 `m_accepted_condition` 中的实际载荷。`m_factor` 表示从父工况到目标工况的加载进度。跳过的后代保留目标，`m_gc.defined()` 为假。零自由度的已求解工况则有长度为零的 GC 张量。
 
 ### 模型和结果存档
 
@@ -303,24 +304,25 @@ results.front().save("root.tres");
 const auto root = torchfea::StaticResult::load("root.tres");
 ```
 
--   模型文件保存 `AssemblyDefinition` 树、定义中的初始参数、求解选项、工况注册顺序和父子关系。升阶 Part 保存原始节点、连接表和 `m_order`，中间节点在构造计算数据时重新生成。仅通过本体 `set_parameters()` 修改的临时值不会写回定义。
--   读取模型后，调用 `initialize()` 准备装配，或直接调用 `solve()` 求解。省略设备列表时沿用文件中的配置。示例中显式指定 CPU，可以读取在 CUDA 上保存的模型。
--   每个结果文件保存一份 `StaticResult`，可单独读取。重建部分加载的状态时，对相同模型的装配调用 `assembly.apply(parent, result.m_work_condition, result.m_factor)`，其中 `parent` 指向父工况的目标快照，根工况传 `nullptr`。直接使用 CPU 上的 `result.m_gc` 即可组装力或重建全位移。
--   两类文件均为带类型和版本标识的 ZIP。张量保留形状和数据类型，读回时使用独立的 CPU 存储。存档不包含计算图、计算缓存、矩阵分解或源码。
--   读取结果不会自动关联求解器或校验模型身份。在确认自由度布局一致后，可将 `root.m_gc` 传给 `model->solve()` 作为根工况初值。灵敏度分析依赖当前求解器和本体的求解记录。
+-   `.tfea` 的 `definition` 成员保存 `AssemblyDefinition` 树和定义中的初始参数。`solver` 成员保存求解设置、工况顺序、父子关系和各工况的全部载荷参数。升阶 Part 保存原始节点、连接表和 `m_order`，中间节点按原始节点和边的端点索引重建。本体 `set_parameters()` 的修改作用于工作模型，持久化时将参数写回定义。
+-   `load_model()` 恢复完整工况树，调用 `solve()` 即可求解。省略设备列表时沿用文件中的配置。示例中指定 CPU，可读取在 CUDA 上保存的模型。
+-   每份结果保存一步的 `StaticResult`。对相同模型调用 `assembly.prepare()`，再执行 `assembly.apply(nullptr, result.get_accepted_condition(), 1.)`，可直接重放已接受的载荷。随后用 `result.m_gc` 组装力或重建完整位移。
+-   两类文件均为带类型和版本标识的 ZIP。张量保留形状和数据类型，读回时使用独立的 CPU 存储。计算图、计算缓存和矩阵分解在分析时重建。
+-   调用方可用 `model->solve({{root.m_work_condition.m_name, root.m_gc}})` 热启动根工况，也可将模型定义和存档的收敛结果直接交给分析器求导。
 
 #### 定义树的读写
 
-`.tfea` 包含 `format`、`definition`、`solver` 和 `work_conditions` 四个成员。模型文件使用 `TorchFEA.Model.4`。`.tres` 包含 `format`、`work_condition`、`gc` 和 `status`，使用 `TorchFEA.StaticResult.2`。读取时校验文件类型和格式版本。
+`.tfea` 使用 `TorchFEA.Model.7`，包含 `format`、`model_hash`、`definition` 和 `solver`。`.tres` 使用 `TorchFEA.StaticResult.3`，包含 `format`、`model_hash`、`work_condition`、`gc` 和 `status`。`model_hash` 是装配定义字节的 64 位 FNV-1a 哈希，编码为 16 位小写十六进制数。工况、求解设置和执行状态独立于模型身份。
 
--   [AssemblyDefinition](../src/kernel/assembly/assembly.cpp) 从根节点开始，按名称读写各类子定义。每个 Definition 的 `serialize` 和 `deserialize` 负责自身字段及子节点。六种三维实体单元复用 [Element3DDefinition](../src/kernel/part/elements/dimension3/element_3d.cpp) 的连接表、材料、分区和能量项布局。
--   同一集合允许多个具体类型时，[注册表](../src/include/serialization/definition.h) 用稳定的类型标签选择读写方法。内置类型在 [Registry 构造函数](../src/kernel/serialization/definition.cpp) 注册。可选模组在自己的源文件注册，内核无需引用模组头文件。遇到未注册的类型会停止读写并报告类型。
--   `LoadDefinition` 保存载荷的作用对象。`Registry::add_load<T>()` 为定义和工况参数登记同一个类型标签，例如 `Pressure`。
--   模型和结果共用[工况读写逻辑](../src/kernel/serialization/archive.cpp)。每个工况保存工况名和载荷数量，随后按名称写入每个载荷的名称、类型标签及一维 `m_values`。读取时按标签创建具体参数对象，校验向量长度后直接恢复 `m_values`。弹簧省略原长时，存档保持省略状态，施加工况时再根据参考几何计算。
+-   [`FEAController`](../../src/kernel/controller.cpp) 调用 [`AssemblyDefinition::serialize()` 和 `deserialize()`](../../src/kernel/assembly/assembly.cpp) 读写定义树。父定义按名称组织子定义。[`StaticImplicitSolver`](../../src/kernel/solver/static/solver.cpp) 调用 `StaticOptions` 读写求解配置，按注册顺序保存工况和父工况名。
+-   模型存档按持久定义计算哈希。求解器通过 `Assembly::get_model_hash()` 按同一字段顺序记录实际工作参数。零件和单元的 `write_inputs()` 保留原始拓扑，材料与附加能量的 `get_input_definition()` 提供当前参数。
+-   单元、面单元、材料、附加能量、载荷、约束和边界的定义基类各自维护[类型注册表](../guide/io.md#扩展类型注册)。`TaggedDefinition::serialize()` 写入 `get_type()` 提供的名称，再调用 `write_fields()`。各族 `deserialize()` 按名称选择已注册的字段读取函数。六种三维实体单元共用 [`Element3DDefinition`](../../src/kernel/part/elements/dimension3/element_3d.cpp) 的字段布局。
+-   [`PressureDefinition`](../../src/include/assembly/loads/pressure.h) 保存实例和曲面名，与 `PressureParameters` 共用类型名 `Pressure`。求解器和单步结果共用 [`WorkCondition`](../../src/kernel/assembly/work_condition.cpp) 的读写方法。工况持有名称和载荷参数表。`LoadParameters` 读写类型名及一维 `m_values`，并调用 `check_values()` 校验。弹簧省略原长时，装配根据参考几何计算原长。
+-   定义类型匹配失败时，子定义、装配定义和模型的读取函数逐级返回空指针。载荷参数类型匹配失败时，模型读取返回空指针，结果读取返回空的 `StaticResult`。命令行读取此类模型时返回 `2`，C 接口读取此类模型或结果时返回 `TORCHFEA_IO_ERROR`。
 
 ### 静力迭代与回退
 
-[`StaticImplicitSolver`](../src/kernel/solver/static/solver.cpp) 的单工况流程以 Python 提交 `1bd4599` 中的 `solver/static/solver.py` 为基准。每次尝试载荷增量时，`_solve_iteration` 都从上一次接受的位移开始，清零 Newton 方向、线搜索步长和两个独立的计数器。
+[`StaticImplicitSolver`](../../src/kernel/solver/static/solver.cpp) 的单工况流程以 Python 提交 `1bd4599` 中的 `solver/static/solver.py` 为基准。每次尝试载荷增量时，`_solve_iteration` 都从上一次接受的位移开始，清零 Newton 方向、线搜索步长和两个独立的计数器。
 
 `_solve_linear_equation` 按刚度对角项的绝对值开方做对称缩放，零缩放系数替换为 1。前一次线搜索的 `alpha < 0.1` 时，连续小步计数加一，否则清零。按表中顺序选择第一条满足的规则。
 
@@ -352,9 +354,9 @@ const auto root = torchfea::StaticResult::load("root.tres");
 
 ## 6. 设计变量与伴随灵敏度
 
-组件参数结构体中的 Tensor 字段 `p` 是连续模型输入和灵敏度求导的统一入口。几何、材料和放置通过 `set_parameters()` 保存输入，再按依赖关系刷新装配；工况中的载荷输入经插值后由工作线程的当前工况持有。数值求值使用装配副本，参数复制和缓存构建保留自动微分关系，Newton 迭代在关闭梯度记录的环境中计算平衡位移。
+[灵敏度模块](../../modules/sensitivity/CMakeLists.txt) 链接有限元内核。`StaticSensitivityAnalyzer` 独立持有 `AssemblyDefinition` 和按工况名索引的 `StaticResult`。这些数据可来自同一次求解，也可来自模型与结果文件。加入结果时核对模型哈希。
 
-静力平衡收敛后，通过 `controller.get_sensitivity_analyzer()` 获取 [StaticSensitivityAnalyzer](../src/include/solver/static/sensitivity_analyzer.h)。所有入口均要求给出至少一个已收敛的工况名。不同分支可同时选取。分析器为所有选中工况临时准备共享的 CPU 几何，载荷 Jacobian、刚度分解和伴随方程均在 CPU 上计算。普通灵敏度在刚度分解后释放数值几何，再构建可微 CPU 装配。分析前后均可手动构建后处理装配。重新初始化或替换求解器后，需要重新求解。
+[分析器](../../modules/sensitivity/sensitivity_analyzer.h) 每次调用选取一个或多个收敛工况，构建并准备一份 CPU 装配。各工况复用同一组组件和 RGC 工作区。载荷 Jacobian、刚度分解和伴随方程均在 CPU 上计算。
 
 | 方法                                                                      | 返回值                                                                                            |
 | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
@@ -362,20 +364,20 @@ const auto root = torchfea::StaticResult::load("root.tres");
 | `get_sensitivity(steps, design, apply_design, objective)`                 | 联合标量目标对设计张量的总导数                                                                    |
 | `get_jacobian_sensitivity(steps, loads, design, apply_design, objective)` | 联合目标允许依赖指定载荷的 Jacobian。载荷列表为空时仅计算普通灵敏度                               |
 
-每次求导时，分析器将设计张量复制为可求导的 CPU 叶子，在临时 CPU 装配副本上调用一次 `apply_design(assembly, design)`。回调从传入的装配取得组件，通过 `set_parameters()` 将几何、材料或姿态参数连接到设计变量。随后分析器调用副本的 `prepare()`，重建依赖这些参数的计算图。
+计算设计灵敏度时，分析器创建可求导的 CPU 叶张量，调用一次 `apply_design(definition, design)`。回调将带计算图的坐标、材料或姿态写入定义副本。
 
-回调通过 `set_parameters()` 写入与求解时一致的参数值，以便复用平衡解。浅拷贝沿用自由度编号，已准备的 Tensor 缓存按只读方式共享。设计值变化时，先更新常驻装配并重新求解。回调写入只作用于副本，即使回调或 `prepare()` 失败，常驻装配的参数、缓存和已施加的工况也保持原状。
+回调后的定义哈希须与平衡点相同。分析器依次调用 `create_component()`、`initialize()` 和 `prepare()`，再通过 `apply(nullptr, result.m_work_condition, 1.)` 恢复目标载荷。设计点改变时，先用新定义求解，再以新结果构造分析器。
 
-目标回调只执行一次。每个 `StaticSensitivityState` 提供本工况的 `m_assembly`、`m_gc` 和 `m_jacobian`。各工况共享 CPU 几何，分别从结果的 `WorkCondition` 恢复载荷，并使用独立的位移缓冲区。`enable_load_gradients(names)` 为指定载荷绑定独立的可微参数，保留原求解结果。分析结束后返回脱离计算图的 CPU 张量。
+目标回调执行一次。每个 `StaticSensitivityState` 独立保存 `m_gc` 和 `m_jacobian`，引用本次分析的装配和对应的 `WorkCondition`。`get_assembly()` 在共享装配上施加该工况并返回只读引用。先读取当前工况的载荷值，再访问下一个状态的装配。`enable_load_gradients(names)` 为指定载荷绑定独立的可微参数，保留原求解结果。分析结束后返回脱离计算图的 CPU 张量。
 
 以下示例以原始节点坐标为设计变量，联合两个工况的位移和压力响应。工况名、Part 名和载荷名按实际模型填写。
 
 ```cpp
-const auto &analyzer = controller.get_sensitivity_analyzer();
-const auto nodes = controller.get_assembly().get_part("mesh").get_parameters().m_nodes;
-const auto apply_design = [](Assembly &p_model, const torch::Tensor &p_nodes)
+const StaticSensitivityAnalyzer analyzer(controller.get_definition(), results);
+const auto nodes = controller.get_definition().get_parts().at("mesh")->m_parameters.m_nodes;
+const auto apply_design = [](AssemblyDefinition &p_definition, const torch::Tensor &p_nodes)
 {
-    p_model.get_part("mesh").set_parameters(PartParameters(p_nodes));
+    p_definition.set_part_parameters("mesh", PartParameters(p_nodes));
 };
 const auto jacobians = analyzer.get_jacobian({"open", "close"}, {"pressure"});
 const auto gradient = analyzer.get_jacobian_sensitivity(
@@ -390,13 +392,13 @@ const auto gradient = analyzer.get_jacobian_sensitivity(
 
 ### 伴随计算
 
-[静力灵敏度实现](../src/kernel/solver/static/sensitivity_analyzer.cpp) 沿用旧版 Python 的伴随求解流程。以下记约化残差为 R，广义坐标为 GC，设计变量为 x，载荷参数为 p，切线为 K = ∂R/∂GC。内置静力单元与保守载荷沿用对称切线假设。
+[静力灵敏度实现](../../modules/sensitivity/sensitivity_analyzer.cpp) 沿用旧版 Python 的伴随求解流程。以下记约化残差为 R，广义坐标为 GC，设计变量为 x，载荷参数为 p，切线为 K = ∂R/∂GC。内置静力单元与保守载荷沿用对称切线假设。
 
-**载荷 Jacobian** 先施加目标工况，再按给定载荷顺序和各个载荷的参数顺序逐列计算残差的 Jacobian 向量积，得到 Rdp。随后复用或建立刚度分解，求解 `K * jacobian = -Rdp`，最后按载荷名切分各列。分析器为每个选中的载荷复制当前工况的参数，将副本的 `m_values` 设为可求导的叶子张量。对应的载荷通过弱引用读取这份副本，逐列求导时直接选取其中的分量。
+**载荷 Jacobian** 先施加目标工况并分解刚度 K。分析器为每个选中的载荷复制当前工况的参数，将副本的 `m_values` 设为可求导的叶子张量。对应的载荷通过弱引用读取这份副本。分析器按给定载荷顺序和各个载荷的参数顺序逐列计算残差的 Jacobian 向量积，得到 Rdp，复用刚度分解求解 `K * jacobian = -Rdp`，最后按载荷名切分各列。
 
-**普通灵敏度** 先在各工况的数值平衡点施加载荷、分解 K。再调用 `apply_design` 绑定可求导的设计变量，构建可微装配，为每个工况的 GC 开启梯度。目标函数的第一次反传得到直接设计梯度与位移偏导 LdU。普通目标应依赖至少一个所选工况的 GC。逐工况求解 `K * W = -LdU`，对 `Wᵀ R` 进行第二次反传，将隐式响应累加到设计梯度。
+**普通灵敏度** 先调用 `apply_design` 绑定设计变量并构建可微装配。分析器逐工况施加载荷，在 `NoGradGuard` 下分解平衡点刚度 K，为每个工况的 GC 开启梯度。目标函数的第一次反传得到直接设计梯度与位移偏导 LdU。普通目标应依赖至少一个所选工况的 GC。分析器逐工况求解 `K * W = -LdU`，调用 `apply()` 恢复对应载荷，组装残差 R，再对 `Wᵀ R` 反传，将隐式响应累加到设计梯度。
 
-**Jacobian 灵敏度** 先施加设计变量并构建可微装配，再为各工况施加载荷、分解 K 并计算 Jacobian。将每一步的 GC 和 Jacobian 设置为独立叶子，联合目标只反传一次，得到 Ldx 和 Ldy。按请求中的载荷顺序遍历各自的 Jacobian 列。每列的残差和切线来自同一次装配。
+**Jacobian 灵敏度** 先施加设计变量并构建可微装配，再逐工况施加载荷、分解 K 并计算 Jacobian。将每一步的 GC 和 Jacobian 设置为独立叶子，联合目标只反传一次，得到 Ldx 和 Ldy。分析器逐工况恢复载荷，按请求中的载荷顺序遍历各自的 Jacobian 列。每列的残差和切线来自同一次装配。
 
 ```text
 W0 = -solve(K, Ldx)
@@ -423,8 +425,9 @@ obj_total = obj_part_x + obj_part_y
 | `part/elements/dimension3/`                                       | 三维实体单元及积分规则                                  |
 | `part/elements/materials/`                                        | 本构接口与具体材料                                      |
 | `assembly/loads/`、`assembly/constraints/`、`assembly/boundarys/` | 载荷、运动学约束与边界条件                              |
-| `src/include/solver/`、`src/kernel/solver/`                       | 稀疏线性求解、静力求解与静力灵敏度分析                  |
-| `src/include/serialization/`、`src/kernel/serialization/`         | 模型定义、载荷参数和静力结果的存档读写                  |
+| `src/include/solver/`、`src/kernel/solver/`                       | 稀疏线性求解与静力求解                                  |
+| [`modules/sensitivity/`](../../modules/sensitivity/)              | 独立的静力灵敏度分析                                    |
+| `src/include/serialization/`、`src/kernel/serialization/`         | ZIP 存档、基本字段、具名集合和工况读写                  |
 | `example/kernel/`                                                 | 直接调用内核的完整算例                                  |
 | `tests/cpp/`                                                      | 单元积分、耦合、组装、工况分支与灵敏度验证              |
 

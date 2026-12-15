@@ -4,14 +4,20 @@
 
 namespace torchfea
 {
-    void MooneyRivlinDefinition::serialize(archive::Writer &p_out) const
+    namespace
+    {
+        const bool registered =
+            MaterialDefinition::register_type<MooneyRivlinDefinition>(); ///< Registers the MooneyRivlin definition.
+    } // namespace
+
+    void MooneyRivlinDefinition::write_fields(archive::Writer &p_out) const
     {
         p_out.tensor(this->m_parameters.m_c10);
         p_out.tensor(this->m_parameters.m_c01);
         p_out.tensor(this->m_parameters.m_kappa);
     }
 
-    std::shared_ptr<const MaterialDefinition> MooneyRivlinDefinition::deserialize(archive::Reader &p_in)
+    std::shared_ptr<const MaterialDefinition> MooneyRivlinDefinition::read_fields(archive::Reader &p_in)
     {
         return std::make_shared<MooneyRivlinDefinition>(
             MooneyRivlinParameters{p_in.tensor(), p_in.tensor(), p_in.tensor()});

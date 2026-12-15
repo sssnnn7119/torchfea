@@ -2,6 +2,7 @@
 #include "assembly/constraints/couple.h"
 #include "assembly/loads/pressure.h"
 #include "controller.h"
+#include "sensitivity/sensitivity_analyzer.h"
 #include "inp/inp.h"
 #include "inp/mesh.h"
 #include "inp/parse.h"
@@ -116,11 +117,13 @@ namespace
         TORCH_CHECK(part.m_order == p_order && part.m_parameters.m_nodes.equal(design));
         TORCH_CHECK(part.get_elements().contains("C3D4") && part.get_node_sets() == part_def->get_node_sets());
         TORCH_CHECK(part.get_surfaces().size() == part_def->get_surfaces().size());
-        const auto repeated = loaded->solve();
-        TORCH_CHECK(repeated.size() == results.size());
-        for (size_t i = 0; i < repeated.size(); ++i)
+        // Restore each equilibrium from disk before initializing the loaded controller.
+        StaticSensitivityAnalyzer analyzer(loaded->get_definition());
+        for (const auto &result : results)
         {
-            TORCH_CHECK(repeated[i].m_converged && torch::allclose(repeated[i].m_gc, results[i].m_gc, 1e-8, 1e-10));
+            const auto path = p_directory / (result.m_work_condition.m_name + ".tres");
+            result.save(path);
+            analyzer.add_result(StaticResult::load(path));
         }
 
         // The quadratic solve can take a final damped Newton step on the hold increment.
@@ -147,28 +150,34 @@ namespace
         /// @return Scalar reference-point y rotation in radians.
         const auto rotation = [](const torchfea::Assembly &p_assembly, const torch::Tensor &p_gc)
         { return p_assembly.gc_to_rgc(p_gc)[p_assembly.get_rgc_slice("rp").first + 4]; };
-        /// @param[in,out] p_assembly Local assembly receiving the design graph at unchanged coordinates.
+        /// @param[in,out] p_definition Independent definition receiving the solved coordinates and their graph.
         /// @param[in] p_nodes Original corner coordinates before midside interpolation.
-        const auto set_nodes = [](torchfea::Assembly &p_assembly, const torch::Tensor &p_nodes)
-        { p_assembly.get_part("P").set_parameters(PartParameters(p_nodes)); };
+        const auto set_nodes = [](AssemblyDefinition &p_definition, const torch::Tensor &p_nodes)
+        { p_definition.set_part_parameters("P", PartParameters(p_nodes)); };
         TORCH_CHECK(!results.front().m_gc.requires_grad() && !design.requires_grad());
-        const auto gradient =
-            controller->get_sensitivity_analyzer().get_sensitivity({"pressure"}, design, set_nodes,
-                                                                   [&](const auto &p_states)
-                                                                   {
-                                                                       const auto &state = p_states.at("pressure");
-                                                                       return rotation(*state.m_assembly, state.m_gc);
-                                                                   });
+        const auto gradient = analyzer.get_sensitivity({"pressure"}, design, set_nodes,
+                                                       [&](const auto &p_states)
+                                                       {
+                                                           const auto &state = p_states.at("pressure");
+                                                           return rotation(state.get_assembly(), state.m_gc);
+                                                       });
         const auto original_nodes = controller->get_assembly().get_part("P").get_nodes();
         TORCH_CHECK(!gradient.requires_grad() && !original_nodes.requires_grad());
         TORCH_CHECK(torch::equal(original_nodes, design));
         TORCH_CHECK(gradient.sizes() == design.sizes() && gradient.isfinite().all().item<bool>());
         TORCH_CHECK(gradient.abs().max().item<double>() > 1e-5);
         const auto load = controller->get_definition().get_loads().begin()->first;
-        const auto &analyzer = controller->get_sensitivity_analyzer();
         const auto jacobian_gradient =
             analyzer.get_jacobian_sensitivity({"hold"}, {load}, design, set_nodes, [&](const auto &p_states)
                                               { return p_states.at("hold").m_jacobian.at(load).square().sum(); });
+        TORCH_CHECK(!loaded->has_assembly() && loaded->get_solver().get_results().empty());
+        const auto repeated = loaded->solve();
+        TORCH_CHECK(repeated.size() == results.size());
+        for (size_t i = 0; i < repeated.size(); ++i)
+        {
+            TORCH_CHECK(repeated[i].m_converged && torch::allclose(repeated[i].m_gc, results[i].m_gc, 1e-8, 1e-10));
+        }
+
         TORCH_CHECK(jacobian_gradient.sizes() == design.sizes());
         controller->get_assembly().prepare();
         TORCH_CHECK(controller->get_assembly().get_part("P").m_nodes.size(0) == (p_order == 1 ? 4 : 10));
@@ -182,13 +191,12 @@ namespace
         /// @return Reference rotation and squared load Jacobian norm after a fresh solve.
         const auto evaluate = [&](const double p_delta)
         {
-            auto edited = std::make_shared<PartDefinition>(*part_def);
-            edited->m_parameters = PartParameters(design.detach() + p_delta * direction);
-            controller->get_definition().set_part(std::move(edited), "P");
+            set_nodes(controller->get_definition(), design.detach() + p_delta * direction);
             controller->initialize();
             const auto states = controller->solve();
             TORCH_CHECK(states.front().m_converged);
-            const auto jacobian = analyzer.get_jacobian({"hold"}, {load}).at("hold").at(load);
+            const StaticSensitivityAnalyzer perturbed(controller->get_definition(), states);
+            const auto jacobian = perturbed.get_jacobian({"hold"}, {load}).at("hold").at(load);
             TORCH_CHECK(jacobian.size(0) == states[1].m_gc.numel() && jacobian.size(1) == 1);
             controller->get_assembly().prepare();
             return std::pair{rotation(controller->get_assembly(), states.front().m_gc).item<double>(),

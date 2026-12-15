@@ -1,7 +1,7 @@
 #include "assembly_fixture.h"
 #include "controller.h"
 #include "inp/inp.h"
-#include "serialization/definition.h"
+#include "serialization/archive.h"
 #include "part/elements/materials/linear_elastic.h"
 #include "topology/fskew_penalty.h"
 #include "topology/weighted_material.h"
@@ -53,7 +53,13 @@ namespace
         const auto single = solid.get_force_and_tangent(u);
         TORCH_CHECK(torch::allclose(single.m_force.m_values, .25 * combined.m_force.m_values));
         TORCH_CHECK(torch::allclose(single.m_values, .25 * combined.m_values));
-        const auto restored = archive::read_definition(archive::write_definition(def)).create_component();
+        archive::Writer output;
+        def.serialize(output);
+        archive::Reader input(output.m_data);
+        const auto definition = AssemblyDefinition::deserialize(input);
+        input.finish();
+        TORCH_CHECK(definition);
+        const auto restored = definition->create_component();
         restored->initialize();
         restored->prepare();
         const auto &block_model = dynamic_cast<const Element3D &>(restored->get_part("part").get_element("block"));

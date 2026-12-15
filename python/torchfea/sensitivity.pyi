@@ -2,36 +2,35 @@ from collections.abc import Callable, Sequence
 
 import torch
 
-from ...assembly import Assembly
-from ...controller import FEAController
+from .assembly import Assembly, AssemblyDefinition
+from .solver.static import StaticResult
 
 class StaticSensitivityState:
     """One CPU equilibrium, valid only during the objective callback."""
 
-    assembly: Assembly
+    @property
+    def assembly(self) -> Assembly:
+        """Select this state's loads on the assembly shared by all callback states."""
+        ...
+
     gc: torch.Tensor
     jacobian: dict[str, torch.Tensor]
-    def __init__(
-        self,
-        assembly: Assembly,
-        gc: torch.Tensor,
-        jacobian: dict[str, torch.Tensor],
-    ) -> None: ...
 
-type ApplyDesign = Callable[[Assembly, torch.Tensor], None]
+type ApplyDesign = Callable[[AssemblyDefinition, torch.Tensor], None]
 
 type ObjectiveFunction = Callable[[dict[str, StaticSensitivityState]], torch.Tensor]
 
 class StaticSensitivityAnalyzer:
-    """Adjoint analysis on the controller's latest converged steps.
+    """Rebuild CPU assemblies from a definition and independent equilibrium results.
 
-    In apply_design, set parameters on the supplied CPU assembly copy using
-    the values from the solve. The objective receives read-only assembly views.
-    Each view expires when its callback returns. Writes to the copy leave the
-    controller's parameters, caches and applied work condition unchanged even
-    if a callback or assembly preparation fails.
+    The design callback edits a temporary definition at the solved parameter
+    values. Reading state.assembly selects that state's loads on one read-only
+    assembly view. The view expires when the objective returns.
     """
-    def __init__(self, controller: FEAController) -> None: ...
+
+    def __init__(
+        self, definition: AssemblyDefinition, results: Sequence[StaticResult]
+    ) -> None: ...
     def get_jacobian(
         self, steps: Sequence[str] | str, loads: Sequence[str] | str = ()
     ) -> dict[str, dict[str, torch.Tensor]]: ...

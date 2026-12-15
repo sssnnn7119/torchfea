@@ -1,8 +1,11 @@
-#include "part/part.h"
 #include "part/surface/base_surface.h"
+
+#include "part/part.h"
+#include "serialization/archive.h"
 
 #include <c10/util/ArrayRef.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -11,8 +14,44 @@
 
 namespace torchfea
 {
-    void BaseSurface::_share_geometry(BaseSurface &p_copy, const torch::Device p_device) const
+    void BaseSurfaceDefinition::write_fields(archive::Writer &p_out) const
     {
+        p_out.integer(this->m_elems.size());
+        for (const auto &face : this->m_elems)
+        {
+            p_out.indices(face);
+        }
+    }
+
+    std::shared_ptr<const BaseSurfaceDefinition> BaseSurfaceDefinition::deserialize(archive::Reader &p_in)
+    {
+        const auto record = p_in.begin_record();
+        const auto name = p_in.text();
+        const auto &types = BaseSurfaceDefinition::_registry();
+        const auto type = std::ranges::find(types, name, &BaseSurfaceDefinition::Type::m_name);
+        return type == types.end() ? nullptr : type->read_fields(p_in);
+    }
+
+    std::shared_ptr<const BaseSurfaceDefinition> BaseSurfaceDefinition::Type::read_fields(archive::Reader &p_in) const
+    {
+        std::vector<std::vector<int64_t>> faces;
+        for (auto count = p_in.count(); count; --count)
+        {
+            const auto &face = faces.emplace_back(p_in.indices());
+            TORCH_CHECK(face.size() == this->m_node_count, "Invalid face width for ", this->m_name);
+        }
+        return this->m_create(std::move(faces));
+    }
+
+    BaseSurfaceDefinition::Registry &BaseSurfaceDefinition::_registry()
+    {
+        static Registry types;
+        return types;
+    }
+
+    void BaseSurface::shallow_copy(BaseSurface &p_copy, const torch::Device p_device) const
+    {
+        p_copy.m_device = p_device;
         if (!this->m_connectivity.defined())
         {
             return;

@@ -4,12 +4,11 @@ import sys
 from pathlib import Path
 
 import torch
-
 import torchfea as fe
 
 
 def main(output: Path) -> None:
-    """Check both legacy file layouts, the new archive and the imported work condition."""
+    """Check both legacy layouts and solve from the converted model archive."""
     fixtures = Path(__file__).parent
     output.mkdir(parents=True, exist_ok=True)
     model = fe.compat.load_legacy_model(fixtures / "capi-model.npz")
@@ -22,7 +21,9 @@ def main(output: Path) -> None:
 
     path = output / "pressure.tfea"
     model.save_model(path)
-    (result,) = fe.load_model(path).solve()
+    restored = fe.load_model(path)
+    assert restored.solver.get_step_names() == ["legacy"]
+    (result,) = restored.solve()
     assert result.converged and torch.isfinite(result.gc).all()
     coupled = fe.compat.load_legacy_model(
         fixtures / "hash-model.npz", devices=("cpu", torch.device("cpu"))

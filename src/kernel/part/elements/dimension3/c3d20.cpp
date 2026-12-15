@@ -9,6 +9,9 @@ namespace torchfea
 {
     namespace
     {
+        const bool registered =
+            ElementDefinition::register_type<C3D20Definition>(); ///< Registers the C3D20 definition.
+
         /// Fixed tensor-product integration data for the quadratic hexahedron.
         struct TensorProductQuadrature
         {
@@ -138,9 +141,8 @@ namespace torchfea
     std::shared_ptr<BaseElement> C3D20::shallow_copy(torch::Device p_device) const
     {
         auto copy = std::shared_ptr<C3D20>(new C3D20());
-        copy->m_device = p_device;
         copy->m_definition = this->m_definition;
-        this->_share_geometry(*copy, p_device);
+        this->Element3D::shallow_copy(*copy, p_device);
         return copy;
     }
 } // namespace torchfea

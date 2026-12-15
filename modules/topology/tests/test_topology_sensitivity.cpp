@@ -1,5 +1,6 @@
 #include "assembly/loads/pressure.h"
 #include "controller.h"
+#include "sensitivity/sensitivity_analyzer.h"
 #include "part/elements/dimension3/c3d8.h"
 #include "part/elements/materials/linear_elastic.h"
 #include "topology/fskew_penalty.h"
@@ -30,27 +31,36 @@ namespace
                                           {1., 1., 1.},
                                           {0., 1., 1.}},
                                          torch::kDouble);
-        C3D8Definition block({{0, 1, 2, 3, 4, 5, 6, 7}});
-        const LinearElasticDefinition law(LinearElasticParameters(scalar(10.), scalar(.3)));
         const auto field = torch::linspace(.42, .84, 8, torch::kDouble).reshape({1, 8});
-        if (p_weight)
+        const LinearElasticDefinition law(LinearElasticParameters(scalar(10.), scalar(.3)));
+
+        /// Applies the design-dependent inputs to one definition for either solving or differentiation.
+        /// @param[in,out] p_definition Target definition.
+        /// @param[in] p_design Integration-point density values.
+        const auto apply = [&](AssemblyDefinition &p_definition, const torch::Tensor &p_design)
         {
-            block.add_material(WeightedMaterialDefinition(law, WeightedMaterialParameters(field)), "law");
-        }
-        else
-        {
-            block.add_material(law, "law");
-        }
-        if (p_stabilize)
-        {
-            block.add_energy(FSkewPenaltyDefinition(FSkewPenaltyParameters(.2 * (1. - field).square())), "void");
-        }
-        PartDefinition part{PartParameters(nodes)};
-        part.add_element(std::move(block), "block");
-        part.add_node_set({0, 1, 2, 3}, "base");
-        part.add_surface(SurfaceDefinition({{"block", {0}, 1}}), "top");
+            C3D8Definition block({{0, 1, 2, 3, 4, 5, 6, 7}});
+            if (p_weight)
+            {
+                const auto ratio = .01 + .99 * p_design / (1. + 2. * (1. - p_design));
+                block.add_material(WeightedMaterialDefinition(law, WeightedMaterialParameters(ratio)), "law");
+            }
+            else
+            {
+                block.add_material(law, "law");
+            }
+            if (p_stabilize)
+            {
+                block.add_energy(FSkewPenaltyDefinition(FSkewPenaltyParameters(.2 * (1. - p_design).square())), "void");
+            }
+            auto part = std::make_shared<PartDefinition>(PartParameters(nodes));
+            part->add_element(std::move(block), "block");
+            part->add_node_set({0, 1, 2, 3}, "base");
+            part->add_surface(SurfaceDefinition({{"block", {0}, 1}}), "top");
+            p_definition.set_part(std::move(part), "part");
+        };
         AssemblyDefinition definition;
-        definition.add_part(std::move(part), "part");
+        apply(definition, field);
         for (const std::string name : {"left", "right"})
         {
             const auto shift = torch::tensor({name == "left" ? 0. : 2., 0., 0.}, torch::kDouble);
@@ -75,6 +85,7 @@ namespace
         {
             controller.save_model("topology.tfea");
             const auto restored = FEAController::load_model("topology.tfea");
+            TORCH_CHECK(restored && restored->get_solver().get_step_names() == solver.get_step_names());
             const auto expected = controller.solve();
             const auto actual = restored->solve();
             TORCH_CHECK(expected.size() == 2 && actual.size() == expected.size());
@@ -84,33 +95,24 @@ namespace
                 TORCH_CHECK(torch::allclose(expected[i].m_gc, actual[i].m_gc, 1.e-10, 1.e-12));
             }
         }
-        const auto apply = [&](Assembly &p_assembly, const torch::Tensor &p_design)
-        {
-            auto &solid = dynamic_cast<C3D8 &>(p_assembly.get_part("part").get_element("block"));
-            if (p_weight)
-            {
-                // Apply a nonlinear design map outside the material and differentiate through it.
-                const auto ratio = .01 + .99 * p_design / (1. + 2. * (1. - p_design));
-                solid.get_material("law").set_parameters(WeightedMaterialParameters(ratio));
-            }
-            if (p_stabilize)
-            {
-                solid.get_energy("void").set_parameters(FSkewPenaltyParameters(.2 * (1. - p_design).square()));
-            }
-        };
+        /// @param[in] p_design Perturbed integration-point densities.
+        /// @return Sum of squared displacements from the current design's equilibria.
         const auto solve = [&](const torch::Tensor &p_design)
         {
-            auto &assembly = controller.initialize();
-            apply(assembly, p_design);
+            apply(controller.get_definition(), p_design);
+            controller.initialize();
             const auto steps = controller.solve();
             TORCH_CHECK(steps[0].m_converged && steps[1].m_converged);
             return steps[0].m_gc.square().sum() + steps[1].m_gc.square().sum();
         };
 
+        /// @return Analyzer bound to the most recently solved model and its equilibria.
+        const auto analyze = [&]
+        { return StaticSensitivityAnalyzer(controller.get_definition(), solver.get_results()); };
         const auto &x = field;
         const auto direction = torch::linspace(.2, 1., 8, x.options()).reshape_as(x);
         solve(x);
-        const auto &analyzer = controller.get_sensitivity_analyzer();
+        const auto analyzer = analyze();
         const auto grad = analyzer.get_sensitivity(
             {"a", "b"}, x, apply, [](const auto &p_states)
             { return p_states.at("a").m_gc.square().sum() + p_states.at("b").m_gc.square().sum(); });
@@ -130,7 +132,7 @@ namespace
             torch::Tensor jacobian_plus;
             if (jacobian_derivative.defined())
             {
-                jacobian_plus = analyzer.get_jacobian({"a"}, {"left"}).at("a").at("left").square().sum();
+                jacobian_plus = analyze().get_jacobian({"a"}, {"left"}).at("a").at("left").square().sum();
             }
             const auto minus = solve(x - h * direction);
             const auto difference = (plus - minus) / (2. * h);
@@ -139,7 +141,7 @@ namespace
             TORCH_CHECK(torch::allclose(derivative, difference, 2.e-5, 1.e-10));
             if (jacobian_derivative.defined())
             {
-                const auto jacobian_minus = analyzer.get_jacobian({"a"}, {"left"}).at("a").at("left").square().sum();
+                const auto jacobian_minus = analyze().get_jacobian({"a"}, {"left"}).at("a").at("left").square().sum();
                 const auto diff = (jacobian_plus - jacobian_minus) / (2. * h);
                 TORCH_CHECK(torch::allclose(jacobian_derivative, diff, 2.e-5, 1.e-9), jacobian_derivative, diff);
             }

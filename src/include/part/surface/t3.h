@@ -2,7 +2,10 @@
 
 #include "part/surface/base_surface.h"
 
+#include <array>
 #include <cstdint>
+#include <span>
+#include <string_view>
 #include <typeinfo>
 
 namespace torchfea
@@ -30,9 +33,15 @@ namespace torchfea
     {
         using Model = T3; ///< Model created by this definition.
 
-        T3Parameters m_parameters; ///< Initial T3 inputs.
+        static constexpr std::string_view m_type = "T3"; ///< Stable archive type name.
+        T3Parameters m_parameters;                       ///< Initial T3 inputs.
+
+        static constexpr int64_t m_num_nodes_per_elem = 3; ///< Fixed nodes per surface element.
 
         using BaseSurfaceDefinition::BaseSurfaceDefinition;
+
+        /// @return Registered interpolation name.
+        std::string_view get_type() const noexcept override { return m_type; }
 
         /// Creates the T3 face group model from the definition.
         ///
@@ -53,13 +62,21 @@ namespace torchfea
         /// @return Local component with independent writable state.
         std::shared_ptr<BaseSurface> shallow_copy(torch::Device p_device) const override;
 
-        static constexpr int64_t m_num_nodes_per_elem = 3; ///< Fixed nodes per surface element.
-        static constexpr int64_t m_num_gaussian = 1;       ///< Fixed natural integration points.
+        static constexpr int64_t m_num_nodes_per_elem =
+            Definition::m_num_nodes_per_elem;        ///< Fixed nodes per surface element.
+        static constexpr int64_t m_num_gaussian = 1; ///< Fixed natural integration points.
 
         /// Reads the face connectivity in part-local node order.
         ///
         /// @return Borrowed persistent inputs retained by the model.
         const Definition &get_definition() const override { return *this->m_definition; }
+
+        /// @return Local triangles in the original T3 winding and export order.
+        std::span<const std::array<int, 3>> get_triangles() const noexcept override
+        {
+            static constexpr std::array<int, 3> triangles[]{{0, 1, 2}};
+            return triangles;
+        }
 
         /// Returns the empty parameter record used by this T3 face group.
         ///

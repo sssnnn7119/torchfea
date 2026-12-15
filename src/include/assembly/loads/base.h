@@ -2,8 +2,12 @@
 
 #include "energy_provider.h"
 
+#include <functional>
 #include <initializer_list>
+#include <map>
 #include <memory>
+#include <string>
+#include <string_view>
 #include <utility>
 
 namespace torchfea
@@ -39,10 +43,30 @@ namespace torchfea
         /// Transfers the flat storage into this record.
         LoadParameters &operator=(LoadParameters &&) noexcept = default;
 
+        /// Writes the shared load type name and validated work-condition vector.
+        /// @param[in,out] p_out Destination archive member.
+        void serialize(archive::Writer &p_out) const;
+
+        /// Reads the load type and its flat work-condition values.
+        /// @param[in,out] p_in Archive member positioned at the load type name.
+        /// @return Validated parameter record, or an empty pointer for an unknown type.
+        static std::shared_ptr<const LoadParameters> deserialize(archive::Reader &p_in);
+
+        /// @return Type name shared by the archive and C API.
+        virtual std::string_view get_type() const noexcept = 0;
+
+        /// Checks the flat work-condition vector against the concrete load layout.
+        virtual void check_values() const = 0;
+
         /// @return Independent CPU parameters without a computation graph for result snapshots.
         virtual std::shared_ptr<const LoadParameters> detached_copy() const = 0;
 
     protected:
+        /// Checks the dtype, rank and length of the parameter vector.
+        /// @param[in] p_count Number of required entries.
+        /// @param[in] p_optional_length Whether a spring may append its unloaded length.
+        void _check_values(int64_t p_count, bool p_optional_length = false) const;
+
         /// Packs the supplied fields in Jacobian order into independent CPU storage.
         /// @param[in] p_fields Input tensors paired with their expected number of entries.
         /// @param[in] p_optional_last Whether the final scalar may be omitted.
@@ -63,7 +87,7 @@ namespace torchfea
     };
 
     /// Persistent target definition and factory for one load type.
-    struct LoadDefinition : ComponentDefinition
+    struct LoadDefinition : TaggedDefinition
     {
         using Model = BaseLoad;  ///< Model interface created by this definition.
         using Parent = Assembly; ///< Direct model owner.
@@ -72,6 +96,36 @@ namespace torchfea
         ///
         /// @return Model selected by this definition in a heterogeneous collection.
         virtual std::shared_ptr<BaseLoad> create_component() const = 0;
+
+        /// Registers a load's definition reader and work-condition parameter factory before archive use.
+        /// @tparam D Concrete definition specifying its work-condition parameter type.
+        /// @return True when the load type name is nonempty and newly registered.
+        template <class D> static bool register_type()
+        {
+            const std::string_view type = D::m_type;
+            /// @return A parameter record ready to receive the archived values.
+            const auto create_parameters = [] { return std::make_shared<typename D::Parameters>(); };
+            return !type.empty() && _registry().emplace(type, Registration{D::read_fields, create_parameters}).second;
+        }
+
+        /// Reads the type name and the corresponding definition fields.
+        /// @param[in,out] p_in Archive member positioned at the type name.
+        /// @return Concrete definition, or an empty pointer for an unknown type.
+        static std::shared_ptr<const LoadDefinition> deserialize(archive::Reader &p_in);
+
+    private:
+        /// Archive operations selected by one stable load type name.
+        struct Registration
+        {
+            std::function<std::shared_ptr<const LoadDefinition>(archive::Reader &)>
+                m_read_fields;                                                    ///< Definition fields.
+            std::function<std::shared_ptr<LoadParameters>()> m_create_parameters; ///< Work-condition inputs.
+        };
+
+        /// @return Registered definition readers and parameter factories keyed by load type.
+        static std::map<std::string, Registration> &_registry();
+
+        friend struct LoadParameters;
     };
 
     /// Geometry and response of a load whose values belong to the work condition.

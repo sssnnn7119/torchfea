@@ -1,24 +1,24 @@
 # 命令行求解器的构建与运行依赖
 
-[使用指南](README.zh-CN.md) · [English guide](README.md) · [文档索引](../README.md)
+[使用指南](README.zh-CN.md) · [English guide](README.md) · [说明书目录](../../README.md)
 
 ## 构建目标
 
-`torchfea_cli` 默认开启，直接链接 `torchfea_kernel`。程序不依赖 TorchFEA 的 C API、Python 绑定或任何示例目标。仅编译其他产品时可设置 `-DTORCHFEA_BUILD_CLI=OFF`。
+`torchfea_cli` 默认开启，直接链接 `torchfea_kernel`。命令行程序支持独立构建。仅编译其他产品时可设置 `-DTORCHFEA_BUILD_CLI=OFF`。
 
-默认构建还会链接 `torchfea_compat`，在同一可执行文件中提供 `--convert` [旧模型转换功能](../../modules/compat/README.md)。设置 `-DTORCHFEA_ENABLE_COMPAT=OFF` 可关闭该功能。
+默认构建还会链接 `torchfea_compat`，在同一可执行文件中提供 `--convert` [旧模型转换功能](../../../modules/compat/README.md)，将模型和工况写入同一个 `.tfea` 文件。设置 `-DTORCHFEA_ENABLE_COMPAT=OFF` 可关闭该功能。
 
-文件名格式为 `torchfea-<项目版本>-<平台>-<架构>-torch<LibTorch版本>`。项目版本取自 `pyproject.toml`，LibTorch 版本取自本次构建选择的 SDK 或 PyTorch。以下示例使用 TorchFEA 2.0.0、x86-64 和 LibTorch 2.9.1，请按实际构建结果替换文件名。
+文件名格式为 `torchfea-<项目版本>-<平台>-<架构>-torch<LibTorch版本>`。项目版本取自 `pyproject.toml`，LibTorch 版本取自本次构建选择的 SDK 或 PyTorch。以下示例使用 TorchFEA 2.0.1、x86-64 和 LibTorch 2.9.1，请按实际构建结果替换文件名。
 
-在仓库根目录执行以下命令。工具链要求和 LibTorch 查找规则见[源码构建](../../README.zh-CN.md#从源码构建)。建议用 Release 构建，激活对应 PyTorch 的环境，或者使用 `-DCMAKE_PREFIX_PATH=/path/to/libtorch` 指定独立 SDK。
+在仓库根目录执行以下命令。工具链要求和 LibTorch 查找规则见[源码构建](../../../README.zh-CN.md#从源码构建)。建议用 Release 构建，激活对应 PyTorch 的环境，或者使用 `-DCMAKE_PREFIX_PATH=/path/to/libtorch` 指定独立 SDK。
 
 ```sh
 cmake -S . -B build/cli -DCMAKE_BUILD_TYPE=Release -DTORCHFEA_BUILD_CAPI=OFF -DTORCHFEA_BUILD_PYTHON=OFF -DTORCHFEA_BUILD_EXAMPLES=OFF -DBUILD_TESTING=OFF
 cmake --build build/cli --config Release --target torchfea_cli --parallel 4
-build/cli/bin/torchfea-2.0.0-linux-x86_64-torch2.9.1 example/models/beam.tfea -o build/beam-results --export vtu
+build/cli/bin/torchfea-2.0.1-linux-x86_64-torch2.9.1 example/models/beam.tfea -o build/example/beam --export vtu
 ```
 
-Visual Studio 多配置构建下对应 `build\cli\bin\Release\torchfea-2.0.0-windows-x86_64-torch2.9.1.exe`。若在 Windows 构建目录运行，需要将 LibTorch 的 DLL 目录加入 `PATH`。使用 CUDA 版 LibTorch 编译时可以在运行命令中指定 CUDA 工作线程。
+Visual Studio 多配置构建下对应 `build\cli\bin\Release\torchfea-2.0.1-windows-x86_64-torch2.9.1.exe`。若在 Windows 构建目录运行，需要将 LibTorch 的 DLL 目录加入 `PATH`。使用 CUDA 版 LibTorch 编译时可以在运行命令中指定 CUDA 工作线程。
 
 ```sh
 cmake --install build/cli --config Release --component cli --prefix build/install
@@ -58,9 +58,9 @@ $env:PATH = "$torchLib;$env:PATH"
 ctest --test-dir build/native -C Release -R "^cli" --output-on-failure
 ```
 
-`cli_version` 检查程序是否可启动。CMake 找到 Python 解释器时，`cli` 使用 [check_solver.py](../../tests/cli/check_solver.py) 检查命令、JSON、VTU、部分加载、跳过的子工况和错误退出码，CTest 自动准备 `archive` 测试模型。启用 Python 绑定时还会读回 `.tres`，与直接求解的 GC 对照。
+`cli_version` 验证程序启动和版本输出。CMake 找到 Python 解释器时，`cli` 使用 [check_solver.py](../../../tests/cli/check_solver.py) 检查单文件模型加载、工况求解、JSON、VTU、部分加载、跳过的子工况和错误退出码。CTest 通过 `archive` 测试生成 `model.tfea`。启用 Python 绑定时还会读回 `.tres`，与直接求解的 GC 对照。
 
-[beam.tfea](../../example/models/beam.tfea) 是一个自带的两步算例。使用已安装的 TorchFEA Python 包可以通过 [create_beam.py](../../example/python/create_beam.py) 重新生成。
+仓库中的 [beam.tfea](../../../example/models/beam.tfea) 包含梁模型和两步加载工况。安装 TorchFEA Python 包后，运行 [create_beam.py](../../../example/python/create_beam.py) 可生成 `build/beam.tfea`。
 
 ```sh
 python example/python/create_beam.py build/beam.tfea

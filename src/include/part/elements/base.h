@@ -6,8 +6,12 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
+#include <map>
 #include <memory>
 #include <span>
+#include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -20,7 +24,7 @@ namespace torchfea
     };
 
     /// Dimension-independent element topology and its assigned material.
-    struct ElementDefinition : ComponentDefinition
+    struct ElementDefinition : TaggedDefinition
     {
         using Model = BaseElement; ///< Model interface created by this definition.
         using Parent = Part;       ///< Direct model owner.
@@ -74,7 +78,33 @@ namespace torchfea
         /// @return Model selected by this definition in a heterogeneous collection.
         virtual std::shared_ptr<BaseElement> create_component() const = 0;
 
+        /// Registers one concrete element definition before model archives are read.
+        /// @tparam D Concrete definition providing a stable type name and field reader.
+        /// @return True for a new type name. Existing readers remain unchanged.
+        template <class D> static bool register_type()
+        {
+            /// @param[in,out] p_in Archive member positioned at the element fields.
+            /// @return Concrete block with its child definitions restored.
+            const auto read_fields = [](archive::Reader &p_in) -> std::shared_ptr<const ElementDefinition>
+            {
+                auto block = std::make_shared<D>(std::vector<std::vector<int64_t>>{});
+                return block->read_fields(p_in) ? block : nullptr;
+            };
+            return !D::m_type.empty() && _registry().emplace(D::m_type, read_fields).second;
+        }
+
+        /// Reads the type name and the corresponding definition fields.
+        /// @param[in,out] p_in Archive member positioned at the type name.
+        /// @return Concrete definition, or an empty pointer for an unknown type.
+        static std::shared_ptr<const ElementDefinition> deserialize(archive::Reader &p_in);
+
     private:
+        using Registry = std::map<std::string, std::function<std::shared_ptr<const ElementDefinition>(
+                                                   archive::Reader &)>>; ///< Registered element readers.
+
+        /// @return Readers owned by the element family.
+        static Registry &_registry();
+
         std::map<std::string, std::shared_ptr<const MaterialDefinition>> m_materials_def; ///< Named constitutive laws.
         std::map<std::string, std::vector<int64_t>>
             m_material_element_indices; ///< Optional sorted local rows for each restricted material.
@@ -101,6 +131,14 @@ namespace torchfea
         /// @param[in] p_device Target device.
         /// @return Concrete component for the selected device.
         virtual std::shared_ptr<BaseElement> shallow_copy(torch::Device p_device) const = 0;
+
+        /// Writes original connectivity with the block's current model inputs.
+        /// @param[in,out] p_out Destination for the model identity.
+        /// @param[in] p_source Original block before any interpolation-order promotion.
+        virtual void write_inputs(archive::Writer &p_out, const ElementDefinition &p_source) const
+        {
+            p_source.serialize(p_out);
+        }
 
         /// Materializes the model's numbering for CPU evaluation or a tensor query.
         /// @param[in] p_dofs Local, full or reduced element numbering.

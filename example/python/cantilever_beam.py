@@ -4,10 +4,9 @@ import logging
 import sys
 from pathlib import Path
 
+import torchfea as fe
 from output import save_result
 from torchfea_cad import CADHistory
-
-import torchfea as fe
 
 
 def main(

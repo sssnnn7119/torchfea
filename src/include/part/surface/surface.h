@@ -43,7 +43,7 @@ namespace torchfea
 
         /// Writes the persistent fields of SurfaceDefinition in archive order.
         /// @param[in,out] p_out Destination archive member.
-        void serialize(archive::Writer &p_out) const;
+        void serialize(archive::Writer &p_out) const override;
 
         /// Restores SurfaceDefinition from its saved fields.
         /// @param[in,out] p_in Archive member positioned at this record.

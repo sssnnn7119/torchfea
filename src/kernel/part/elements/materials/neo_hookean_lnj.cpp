@@ -4,13 +4,19 @@
 
 namespace torchfea
 {
-    void NeoHookeanLnJDefinition::serialize(archive::Writer &p_out) const
+    namespace
+    {
+        const bool registered =
+            MaterialDefinition::register_type<NeoHookeanLnJDefinition>(); ///< Registers the NeoHookeanLnJ definition.
+    } // namespace
+
+    void NeoHookeanLnJDefinition::write_fields(archive::Writer &p_out) const
     {
         p_out.tensor(this->m_parameters.m_mu);
         p_out.tensor(this->m_parameters.m_kappa);
     }
 
-    std::shared_ptr<const MaterialDefinition> NeoHookeanLnJDefinition::deserialize(archive::Reader &p_in)
+    std::shared_ptr<const MaterialDefinition> NeoHookeanLnJDefinition::read_fields(archive::Reader &p_in)
     {
         return std::make_shared<NeoHookeanLnJDefinition>(NeoHookeanLnJParameters{p_in.tensor(), p_in.tensor()});
     }

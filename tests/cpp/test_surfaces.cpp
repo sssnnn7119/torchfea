@@ -1,5 +1,5 @@
-#include "assembly_fixture.h"
 #include "assembly/loads/pressure.h"
+#include "assembly_fixture.h"
 #include "controller.h"
 #include "part/elements/dimension3/c3d10.h"
 #include "part/elements/dimension3/c3d15.h"
@@ -7,12 +7,13 @@
 #include "part/elements/dimension3/c3d4.h"
 #include "part/elements/dimension3/c3d6.h"
 #include "part/elements/dimension3/c3d8.h"
+#include "part/elements/materials/linear_elastic.h"
 #include "part/surface/q4.h"
 #include "part/surface/q8.h"
 #include "part/surface/surfaces.h"
 #include "part/surface/t3.h"
 #include "part/surface/t6.h"
-#include "part/elements/materials/linear_elastic.h"
+#include "serialization/archive.h"
 
 #include <torch/csrc/autograd/autograd.h>
 
@@ -23,6 +24,7 @@
 #include <memory>
 #include <numeric>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -41,6 +43,30 @@ namespace
     /// Analytically known shape values and g/h derivatives in point-major order.
     constexpr auto polynomial_shape = std::to_array<double>({2., 3., -5., 67., 85., 83., -4., 3., -19.});
     static_assert(SurfaceShapeProbe::make_shape<1>(polynomial_coefficients, polynomial_points) == polynomial_shape);
+
+    /// Checks registration order across face types and input order within a group.
+    void check_surface_registration()
+    {
+        using namespace torchfea;
+        TORCH_CHECK(!BaseSurfaceDefinition::register_type<T3Definition>(0));
+        TORCH_CHECK(!BaseSurfaceDefinition::register_type<Q8Definition>(4));
+        const auto groups = create_surface_definitions(
+            {{0, 1, 2, 3}, {2, 1, 0}, {0, 1, 2, 3, 4, 5, 6, 7}, {0, 1, 2, 3, 4, 5}, {0, 1, 2}});
+        constexpr std::array<std::string_view, 4> names{"T3", "T6", "Q4", "Q8"};
+        TORCH_CHECK(groups.size() == names.size());
+        for (std::size_t index = 0; index < names.size(); ++index)
+        {
+            TORCH_CHECK(groups[index]->get_type() == names[index]);
+        }
+        const std::vector<std::vector<int64_t>> triangles{{2, 1, 0}, {0, 1, 2}};
+        TORCH_CHECK(groups.front()->m_elems == triangles);
+
+        archive::Writer output;
+        output.text("UnknownFace");
+        archive::Reader input(output.m_data);
+        TORCH_CHECK(BaseSurfaceDefinition::deserialize(input) == nullptr);
+        input.finish();
+    }
 
     /// Verifies surface references and pressure integration against the original solid-face ordering.
     ///
@@ -143,9 +169,15 @@ namespace
         for (const auto &surface : pressure->get_surfaces())
         {
             const auto count = surface->m_shape.size(2);
-            const auto definitions = create_surface_definitions(surface->get_definition().m_elems);
-            TORCH_CHECK(definitions.size() == 1);
-            const auto source = definitions.front()->create_component();
+            const auto &group = surface->get_definition();
+            archive::Writer output;
+            group.serialize(output);
+            TORCH_CHECK(archive::Reader(output.m_data).text() == group.get_type());
+            archive::Reader input(output.m_data);
+            const auto restored = BaseSurfaceDefinition::deserialize(input);
+            input.finish();
+            TORCH_CHECK(restored && restored->get_type() == group.get_type() && restored->m_elems == group.m_elems);
+            const auto source = restored->create_component();
             TORCH_CHECK(source);
             TORCH_CHECK(
                 (count == 3 && dynamic_cast<const T3 *>(source.get()) && dynamic_cast<const T3 *>(surface.get())) ||
@@ -356,6 +388,7 @@ namespace
 int main()
 {
     using namespace torchfea;
+    check_surface_registration();
     check_part_surface_sharing();
     const auto tet = torch::tensor({{0., 0., 0.}, {1., 0., 0.}, {0., 1., 0.}, {0., 0., 1.}}, torch::kDouble);
     const auto wedge = torch::tensor(

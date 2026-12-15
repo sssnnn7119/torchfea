@@ -50,6 +50,11 @@ namespace torchfea::topology
     {
         using Model = FSkewPenalty; ///< Working model selected by this definition.
 
+        static constexpr std::string_view m_type = "FSkewPenalty"; ///< Stable archive type name.
+
+        /// @return Type name shared by the archive and C API.
+        std::string_view get_type() const noexcept override { return m_type; }
+
         FSkewPenaltyParameters m_parameters; ///< Initial working inputs.
 
         /// @param[in] p_parameters Initial pointwise stabilization coefficients.
@@ -58,14 +63,14 @@ namespace torchfea::topology
         /// @return Working model initialized from a detached copy of the inputs.
         std::shared_ptr<ElementEnergy> create_component() const override;
 
-        /// Writes the persistent fields of FSkewPenaltyDefinition in archive order.
+        /// Writes the fields of FSkewPenaltyDefinition.
         /// @param[in,out] p_out Destination archive member.
-        void serialize(archive::Writer &p_out) const;
+        void write_fields(archive::Writer &p_out) const override;
 
         /// Restores FSkewPenaltyDefinition from its saved fields.
-        /// @param[in,out] p_in Archive member positioned at this record.
+        /// @param[in,out] p_in Archive member positioned after the type tag.
         /// @return Restored inputs without derived data.
-        static std::shared_ptr<const ElementEnergyDefinition> deserialize(archive::Reader &p_in);
+        static std::shared_ptr<const ElementEnergyDefinition> read_fields(archive::Reader &p_in);
     };
 
     /// Stabilization energy computed from physical shape Hessians.
@@ -97,6 +102,12 @@ namespace torchfea::topology
 
         /// @return Immutable configuration retained for the model lifetime.
         const Definition &get_definition() const override { return *this->m_definition; }
+
+        /// @return The constitutive inputs used by this calculation.
+        std::shared_ptr<const ElementEnergyDefinition> get_input_definition() const override
+        {
+            return std::make_shared<Definition>(this->get_parameters());
+        }
 
         /// @return Copy of working inputs preserving autograd history.
         Parameters get_parameters() const { return this->m_parameters->clone(); }
