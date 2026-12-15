@@ -14,14 +14,13 @@
 
 ## 模型与结果
 
-[`archive::save` 与 `archive::load`](../../src/include/serialization/archive.h) 以 ZIP 成员组织数据。`format` 标识文件类型和版本，`model_hash` 由装配定义的序列化内容计算。
+| 接口                                                                                                                           | 读写对象                        |
+| ------------------------------------------------------------------------------------------------------------------------------ | ------------------------------- |
+| [`FEAController::save_model`](../../src/include/controller.h#L75) 和 [`load_model`](../../src/include/controller.h#L82)        | 装配定义、求解器选项与工况树    |
+| [`StaticResult::save`](../../src/include/solver/static/result.h#L23) 和 [`load`](../../src/include/solver/static/result.h#L29) | 单工况的平衡位移及载荷参数      |
+| [`archive::save`](../../src/include/serialization/archive.h#L196) 和 [`load`](../../src/include/serialization/archive.h#L204)  | 名称与字节序列构成的 ZIP 成员表 |
 
-| 文件                                                          | `format`                  | 其他成员                                                                                  |
-| ------------------------------------------------------------- | ------------------------- | ----------------------------------------------------------------------------------------- |
-| [模型 `.tfea`](../../src/kernel/controller.cpp)               | `TorchFEA.Model.4`        | `definition` 保存装配定义，`solver` 保存求解选项、工况顺序、父子关系及每步的全部载荷参数  |
-| [单步结果 `.tres`](../../src/kernel/solver/static/result.cpp) | `TorchFEA.StaticResult.2` | `work_condition` 保存收敛工况，`gc` 保存独立位移向量，`status` 保存线性求解后端和执行设备 |
-
-控制器发起求解后，求解器按注册顺序保留各步状态。只有收敛工况写入结果文件。读取 `.tres` 时，`StaticResult::load` 将 `m_converged` 设为 `true`。C 接口分别由 [`controller.cpp`](../../src/api/controller.cpp) 和 [`solver.cpp`](../../src/api/solver.cpp) 提供模型与结果的读写入口。
+使用示例见[模型与结果配对](../guide/io.md#模型与结果配对)，字段及格式版本见[存档结构](../design/archive.md#存档结构)。
 
 ## 类型与成员
 
@@ -92,6 +91,16 @@
 
 ### cli::Arguments
 
-[C++ 声明](../../applications/torchfea/arguments.h#L10)
+[C++ 声明](../../applications/torchfea/arguments.h#L12) · [命令行选项](../guide/cli.md#命令行选项)
 
--   值成员　`m_input`、`m_output`、`m_log`、`m_devices`、`m_convert`、`m_info`、`m_check`、`m_vtu`、`m_verbose`、`m_quiet`、`m_help`、`m_version`
+[`parse_arguments()`](../../applications/torchfea/arguments.h#L38) 将命令行参数转换为本次调用的设置，[`run()`](../../applications/torchfea/application.cpp) 按设置执行转换、检查或求解。
+
+| 成员                             | 含义                                   |
+| -------------------------------- | -------------------------------------- |
+| `m_input`、`m_output`、`m_log`   | 输入文件、输出目录或转换目标、日志文件 |
+| `m_devices`                      | 按工作线程顺序排列的设备列表           |
+| `m_steps`                        | 请求的目标工况集合，空集表示完整工况树 |
+| `m_initial_guesses`              | 根工况名到初值文件路径的映射           |
+| `m_convert`、`m_info`、`m_check` | 转换、信息查询与模型检查               |
+| `m_vtu`、`m_verbose`、`m_quiet`  | 网格导出和控制台日志选项               |
+| `m_help`、`m_version`            | 帮助及版本查询                         |

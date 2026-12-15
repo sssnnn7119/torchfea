@@ -4,43 +4,22 @@
 
 一次 `controller.solve()` 执行整棵工况树。每个工况指定一组绝对载荷，求解器从起点逐步向目标加载，收敛后返回平衡位移 `gc`。未收敛和跳过的工况只报告状态，后处理和灵敏度分析使用 `converged=True` 的结果。
 
-## 预压、加载与卸载
+## 分支工况与并行求解
 
-本算例复用[整体流程](workflow.md)中的装配定义 `assembly`，包含零件、实例、参考点、约束、边界条件和压力载荷 `pressure`。新建的控制器独立管理工况树和工作线程配置。
+先运行[完整算例的前 3 节](workflow.md#3-工况注册与静力求解)，生成 `build/example/manual/tetra.tfea`。该文件包含 `preload → bend → release` 三个工况。下面在新进程中读取模型，指定两个 CPU 工作线程，向 `preload` 增加压力为 0.002 的子工况 `partial`。
 
 ```python
 import torchfea as fe
 
-options = fe.StaticOptions(tolerance=1e-8, worker_devices=("cpu", "cpu"))
-controller = fe.FEAController(assembly, options)
+controller = fe.load_model("build/example/manual/tetra.tfea", devices=["cpu", "cpu"])
 solver = controller.solver
-for name, pressure, parent in (
-    ("preload", 0.005, None),
-    ("bend", 0.01, "preload"),
-    ("release", 0.0, "bend"),
-):
-    target = fe.WorkCondition(name, {"pressure": fe.PressureParameters(pressure)})
-    solver.add_step(target, parent=parent)
-
-results = controller.solve()
-for result in results:
-    print(result.name, result.converged, result.backend)
-
-bend = solver.get_result("bend")
-if bend.converged:
-    rgc = controller.assembly.gc_to_rgc(bend.gc)
-    begin, _ = controller.assembly.get_rgc_slice("RP1")
-    print(rgc[begin + 4].item())
-```
-
-`bend` 以 `preload` 的平衡位移为初值，压力由 0.005 增至 0.01。`release` 以 `bend` 的平衡位移为初值，压力降至零。父子依赖关系决定三个工况顺序执行。以下示例在 `preload` 下增加一个子工况并重新求解。
-
-```python
 solver.add_step(
     fe.WorkCondition("partial", {"pressure": fe.PressureParameters(0.002)}),
     parent="preload",
 )
 results = controller.solve()
+for result in results:
+    print(result.name, result.converged, result.backend)
 ```
 
 ```mermaid
@@ -50,7 +29,7 @@ flowchart LR
     A --> D["partial · 0.002"]
 ```
 
-`preload` 收敛后，`bend` 和 `partial` 都可调度。`release` 只等 `bend` 完成。本次 `solve()` 重新计算全部已注册工况。
+`preload` 收敛后，`bend` 和 `partial` 都可调度。`bend` 收敛后，`release` 进入就绪队列。`solve()` 返回的结果始终按工况注册顺序排列。单独求解某条加载路径见[命令行工况选择](cli.md#工况选择与初始位移)。
 
 ## 对象与调用入口
 
@@ -95,13 +74,15 @@ const auto results = controller.solve();
 
 C++ 的 `get_step()` 和 `get_step_name()` 借用内部存储，追加工况后应重新取得引用。`get_result()`、`get_results()` 借用最近一次分析的快照，重新初始化、重新求解或替换求解器后需重新查询。希望保留上轮数值时，可保留 `controller.solve()` 返回的独立结果。
 
-### 根工况初值与续算
+### 根工况初值与子工况继承
 
 令 `n = assembly.get_num_gc_dofs()`，此处 `assembly` 指初始化后的装配。初始解是按当前 GC 顺序排列的有限 `float64` 稠密向量 `[n]`。每个根可以单独指定，省略的根从零位移开始。子工况始终继承父工况的收敛解。初始位移仅提供 Newton 起点，载荷路径仍由工况定义。
 
 -   Python 调用 `controller.solver.set_initial_guess({"preload": previous.gc})` 为根工况 `preload` 指定初值。参数为根工况名称到初值张量的字典。调用 `controller.solver.set_initial_guess({})` 清空配置。
 -   C++ 调用 `controller.get_solver().set_initial_guess({{"preload", previous.m_gc}})`。参数类型 `torchfea::InitialGC` 是 `std::map<std::string, torch::Tensor>`。调用 `controller.get_solver().set_initial_guess({})` 可清空配置。
--   C 接口通过 [`torchfea_function_StaticImplicitSolver_set_initial_guess`](../design/CAPI.md#从-inp-配置求解) 按成对的名称和张量句柄数组设置初值，`count = 0` 时清空配置。
+-   C 接口通过 [`torchfea_function_StaticImplicitSolver_set_initial_guess`](c-api.md#工况与初值) 按成对的名称和张量句柄数组设置初值，`count = 0` 时清空配置。
+
+命令行通过[工况选择与初始位移](cli.md#工况选择与初始位移)指定目标分支及初值文件。
 
 求解器保存初值张量的独立 CPU 数值副本。每次设置整体替换原有配置，后续每次 `controller.solve()` 均复用当前配置。初值仅保存在求解器内存中，`.tfea` 存档和模型哈希均不包含初值。热启动时，源结果与当前装配的 GC 维度和编号顺序应一致。
 

@@ -1,6 +1,6 @@
 # 材料本构、附加能量与拓扑优化
 
-[说明书目录](../README.md) · [整体流程](workflow.md) · [零件与单元](part.md) · [求解](solver.md) · [灵敏度](sensitivity.md) · [类与方法](../reference/materials.md)
+[说明书目录](../README.md) · [整体流程](workflow.md) · [零件与单元](part.md) · [求解](solver.md) · [灵敏度](sensitivity.md) · [类与方法](../reference/materials.md) · [拓扑优化模块设计](../design/topology.md)
 
 一个实体单元块可包含多种材料和多个附加能量项。**材料**根据积分点的变形梯度计算应变能密度、第一 Piola–Kirchhoff 应力和本构切线。**附加能量项**根据单元节点位移计算积分后的能量、节点力和切线刚度矩阵。`Element3D` 分别累加各项的能量、力和切线刚度贡献。
 
@@ -14,7 +14,7 @@
 
 ## 继承关系与持有关系
 
-下图是 C++ 本体的继承关系。Python 直接暴露具体材料和 `MaterialsBase`。
+下图展示 C++ 组件的继承关系。Python 提供各具体材料和公共基类 `MaterialsBase`。
 
 ```mermaid
 classDiagram
@@ -33,10 +33,7 @@ classDiagram
     ElementEnergy <|-- FSkewPenalty
 ```
 
--   **定义**　材料定义继承 `MaterialDefinition`，附加项定义继承 `ElementEnergyDefinition`。二者都继承 `TaggedDefinition`。`serialize()` 写入类型名，具体定义的 `write_fields()` 保存参数。读取时，定义基类的 `deserialize()` 按标签调用对应的 `read_fields()`。`WeightedMaterialDefinition` 另持有被包装材料的完整定义。
--   **参数**。材料的 `XxxParameters` 继承 `MaterialParameters`，附加项参数继承 `ElementEnergyParameters`，共同基类是 `ComponentParameters`。字段均为张量。`clone()` 保存计算图并独立分配 CPU 存储，`detached()` 用于从定义提取初始值。
--   **本体**。每个 `Element3D` 按名称持有 `shared_ptr<MaterialsBase>` 和 `shared_ptr<ElementEnergy>`。材料通过弱引用回查 `BaseElement`，附加项通过弱引用回查 `Element3D`。每个材料本体从所属单元块的只读定义快照取得参数。多个块可以使用相同的源材料定义，各自保留本块的计算缓存。
--   **组合材料**。`WeightedMaterial` 持有基础材料本体。`get_material()` 借用该本体。内核中的 `bind_parent()` 与 `_bind_child()` 把所属单元及分区名传给基础材料，因此它与外层材料作用于同一组单元行。
+单元块按名称持有材料和附加能量。每种材料的定义、参数与本体分别继承 `MaterialDefinition`、`MaterialParameters` 和 `MaterialsBase`。附加能量对应 `ElementEnergyDefinition`、`ElementEnergyParameters` 和 `ElementEnergy`。材料和能量项通过弱引用访问所属单元。多个块可以使用同一份源材料定义，各自持有计算缓存。
 
 ## 单元块的材料登记与查询
 
@@ -57,14 +54,14 @@ assert block_def.material_element_indices["patch"].tolist() == [1]
 | ------------------------------------------------------------------------------ | ------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
 | [ElementDefinition](../../src/include/part/elements/base.h)                    | `add_material(definition, name, element_indices)`                   | 返回登记名称。省略行号表示整个块。显式行号会排序并去重。构造块时直接传入的材料默认名为 `material_0` |
 | 同上                                                                           | `get_materials()`、`get_material_element_indices()`                 | C++ 返回材料定义表与受限材料的行号表。Python 对应 `materials` 和 `material_element_indices`         |
-| [Python 单元定义](../../python/torchfea/elements/base.py)                      | `get_material(name)`、`set_materials(...)`、`delete_material(name)` | 按名读取、增改或删除。传入完整字典会替换材料表并清空原分区。删除时省略名称会清空所有材料及分区      |
+| [Python 单元定义](../../python/torchfea/elements/base.py)                      | `get_material(name)`、`set_materials(...)`、`delete_material(name)` | 按名称读取、增改或删除。传入完整字典会替换材料表并清空原分区。删除时省略名称会清空所有材料及分区    |
 | [Element3DDefinition](../../src/include/part/elements/dimension3/element_3d.h) | `add_energy`、`get_energy`、`get_energies`、`delete_energy`         | 管理独立的附加能量定义表。Python 用 `energies` 读全表                                               |
 | `Element3D`                                                                    | `get_material(name)`、`get_energy(name)`                            | 取得工作本体。只有一种材料时可省略材料名。Python 也可通过 `block.materials`、`block.energies` 枚举  |
 | 具体材料或能量项                                                               | `get_definition()`、`get_parameters()`                              | 分别读取只读定义与独立参数副本。Python 在源定义的 `parameters` 上更新参数                           |
 
-**覆盖与叠加**。登记了材料的块要求每行至少被一种材料覆盖。多个分区重叠时，同一行的能量密度、应力与切线分别相加。互斥分区各自指定独立的行号集合。附加能量对整块各计算一次。也可以只登记附加能量，此时材料能量密度和应力查询返回零。
+**覆盖与叠加**　登记了材料的块要求每行至少被一种材料覆盖。多个分区重叠时，同一行的能量密度、应力与切线分别相加。互斥分区各自指定独立的行号集合。附加能量对整块各计算一次。也可以只登记附加能量，此时材料能量密度和应力查询返回零。
 
-**准备与更新**。修改分区、增删材料和调整材料系数都在定义上完成。随后调用 `controller.initialize()` 创建新组件。直接查询本构响应前调用 `assembly.prepare()`，准备材料系数、积分几何和附加项。C++ 的 `shallow_copy(device)` 共享只读定义，按设备共享或迁移张量，组合材料递归处理基础材料。
+**准备与更新**　修改分区、增删材料和调整材料系数都在定义上完成。随后调用 `controller.initialize()` 创建新组件。直接查询本构响应前调用 `assembly.prepare()`，准备材料系数、积分几何和附加项。各组件持有的定义快照与可编辑源定义的关系见[控制器与数据所有权](controller.md)。
 
 ## 本构接口与参数形状
 
@@ -105,11 +102,13 @@ expected = torch.cat([P[:1], P[1:] + extra])
 torch.testing.assert_close(block.get_first_piola_stress(u), expected)
 ```
 
+核对整体平衡时，可将 `block.get_force(u)` 的单元内力与实例及载荷的贡献逐级比较。实例和载荷的 `get_force_and_tangent(rgc)` 接收完整广义位移，归并重复的 COO 索引后，用实例贡献减去载荷贡献得到完整广义坐标下的残差与切线。见[装配与约束](assembly.md)和[力、切线与能量对照测试](../../tests/python/test_contributions.py)。
+
 ## 八种内置材料
 
 参数列按 Python 构造顺序书写。例如构造 Neo-Hookean 材料定义时使用 `fe.NeoHookeanDefinition(fe.NeoHookeanParameters(mu, kappa))`。C++ 参数字段带 `m_` 前缀，例如 `m_mu`。准备后 C++ 使用 `get_mu()` 读取计算系数，Python 使用 `material.mu`。下表中其他字段也按同名规则访问，大小写与源码一致。
 
-记 `J = det(F)`，`C = FᵀF`，`C̄ = J^(-2/3) C`。令 `x` 为 `C̄` 第一不变量减 3，`y` 为第二不变量减 3。超弹性材料的能量由等体积项与体积项相加。默认体积项为 `κ(J−1)²/2`，表中注明另外两种形式。涉及分数幂和对数的计算要求 `J > 0`。
+记 `J = det(F)`，`C = FᵀF`，`C̄ = J^(-2/3) C`。令 `x` 为 `C̄` 第一不变量减 3，`y` 为第二不变量减 3。超弹性材料的能量由等体积项与体积项相加。默认体积项为 `κ(J−1)²/2`，其他体积项在表中注明。涉及分数幂和对数的计算要求 `J > 0`。
 
 | 本体                                                                          | 参数                | 计算内容与选择依据                                                                                                                 |
 | ----------------------------------------------------------------------------- | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
@@ -122,7 +121,7 @@ torch.testing.assert_close(block.get_first_piola_stress(u), expected)
 | [ArrudaBoyce](../../src/kernel/part/elements/materials/arruda_boyce.cpp)      | `mu, N, kappa`      | 八链模型，按修正第一不变量展开至五次，`N` 为链段数。定义参数 `abaqus_volume=True` 时体积项为 `κ[(J²−1)/2−ln J]/2`                  |
 | [Ogden](../../src/kernel/part/elements/materials/ogden.cpp)                   | `mu, alpha, kappa`  | 对各项的等体积主伸长幂求和，每项系数为 `2μ/α²`。`mu`、`alpha` 均为标量或一维同项数序列，项数至少为一，各指数满足 `α ≠ 0`           |
 
-[InvariantHyperelastic](../../src/include/part/elements/materials/invariant_hyperelastic.h) 统一计算修正不变量、体积项及其对 `F` 的导数。派生类通过 `_derivatives(I1, I2)` 返回 `Derivatives`，包含等体积能量、第一不变量的一阶导数和按需计算的二阶导数，以及第二不变量的常数导数。`Volume` 枚举在 `quadratic`、`logarithmic` 和 `abaqus_arruda` 之间选择，`get_kappa()` 从该基类读取体积模量。
+修正不变量模型的公共本构接口见 [`InvariantHyperelastic`](../reference/materials.md#invarianthyperelastic)。上述材料均支持 [`.tfea` 存档](io.md)。Abaqus 关键字及材料常数的换算见 [INP 材料与单元](inp.md#材料与单元)。其中 `fe.ArrudaBoyceDefinition(parameters, abaqus_volume=True)` 选用 Abaqus 的体积项。默认 `abaqus_volume=False` 选用二次体积项。
 
 ## 附加能量项
 
@@ -135,27 +134,31 @@ torch.testing.assert_close(block.get_first_piola_stress(u), expected)
 
 ## 拓扑优化组件
 
-构建选项 `TORCHFEA_ENABLE_TOPOLOGY` 默认开启。C++ 内核应用链接 [torchfea_topology](../../modules/topology/CMakeLists.txt)，类型位于 `torchfea::topology`。Python 可直接使用 `torchfea.WeightedMaterial` 和 `torchfea.FSkewPenalty`。设计变量、滤波、投影与惩罚插值由调用方确定，内核接收最终字段。
+[拓扑模块](../../modules/topology/CMakeLists.txt)由 `TORCHFEA_ENABLE_TOPOLOGY` 控制，默认开启。Python 从 `torchfea.topology` 或 `torchfea` 导入组件。C++ 应用链接 `torchfea_topology`，使用 `torchfea::topology` 命名空间。滤波、投影、SIMP 或 RAMP 插值由调用方完成。
+
+| 物理量         | 参数或查询                                   | 取值与作用范围                                      |
+| -------------- | -------------------------------------------- | --------------------------------------------------- |
+| 相对密度 `ρ`   | `material.get_volume_fraction(rho)`          | `[0,1]`，按该材料覆盖区域的参考体积权重积分         |
+| 材料比例 `α`   | `WeightedMaterialParameters(material_ratio)` | `[0,1]`，缩放所包装材料的应变能密度、应力与本构切线 |
+| 稳定化系数 `γ` | `FSkewPenaltyParameters(penalty_factor)`     | 非负，量纲为应力乘长度平方，通过附加能量作用于整块  |
+
+三种字段均使用有限浮点标量、`[E,1]` 或 `[E,Q]` 张量，分别表示整块常数、每单元常数和逐积分点取值。输入均按全块行序排列，即使材料只覆盖部分单元。升阶时按[工作单元的积分规则](part.md#实体单元)确定 `Q`。每单元常数可直接广播，空间变化场按升阶后的 `block.get_gaussian_points()` 重新采样。
 
 ### WeightedMaterial
 
-[WeightedMaterial](../../modules/topology/weighted_material.cpp) 把基础材料返回的能量密度、第一 Piola 应力和一致切线分别乘以材料比例。给定物理密度 `ρ`，可以由调用方选用 `r = r_min + (1−r_min)ρ³`，再将 `r` 写入 `WeightedMaterialParameters(material_ratio)`。
+准备后，`get_material_ratio()` 返回分区内的有效比例 `[R,Q]`。`get_parameters().material_ratio` 返回原始全块输入。`get_material()` 读取基础材料本体。修改基础材料时，在源定义上更新 `block_def.get_material("matrix").material.parameters`，再重新初始化。
 
--   `prepare()` 先准备基础材料，再把比例展开至整个块的积分点，随后按分区提取。输入是 `[0,1]` 内的浮点标量、`[E,1]` 或 `[E,Q]`。分区至少包含一个积分点。
--   `get_parameters().material_ratio` 在 Python 中读取原始全块输入。`get_material_ratio()` 或 `material_ratio` 读取准备后的有效比例 `[R,Q]`。`get_material()` 可继续读取或修改基础材料参数。
--   `get_volume_fraction(density)` 接收与比例相同形状约定的全块物理密度，返回本分区的 `sum(ρ w) / sum(w)`，其中 `w` 是参考体积权重。若使用了惩罚插值，体积分数仍传入插值前的物理密度。
+体积分数为 $\sum_{e,q}\rho_{eq}w_{eq}/\sum_{e,q}w_{eq}$，求和范围为材料分区，$w$ 是参考体积权重。采用惩罚插值时，`get_volume_fraction()` 仍传入插值前的物理密度。多个材料分区重叠时，分别计算各区体积分数。
 
 ### FSkewPenalty
 
-[FSkewPenalty](../../modules/topology/fskew_penalty.cpp) 用位移二阶导数组合约束低密度区的局部变形。`FSkewPenaltyParameters(penalty_factor)` 接收浮点标量、`[E,1]` 或 `[E,Q]`，系数取有限值且满足 `γ ≥ 0`。系数作用于整块，可将指定区域以外的值设为零。
+`FSkewPenalty` 根据位移二阶导数计算稳定化能量。准备后，`get_penalty_factor()` 返回全块系数 `[E,Q]`。局部稳定化可将区域外的系数设为零。一次四面体 C3D4 的形函数二阶导数恒为零。四面体网格需要使用此项时，将零件升阶为 C3D10。零密度区域仍可能出现刚度奇异，可在材料插值中设定刚度下限。
 
-`prepare()` 缓存物理坐标下形函数的 Hessian 及系数与积分权重的乘积。`get_penalty_factor()` 或 Python 的 `penalty_factor` 返回展开后的 `[E,Q]`。设 `G[k,i,j]` 是第 `k` 个位移分量对 `Xᵢ` 和 `Xⱼ` 的二阶导数。该项把 `G[k,i,j] − G[i,k,j]` 的平方和乘以系数和体积权重，再对所有积分点求和。`get_force_and_tangent()` 返回这个标量能量的一阶和二阶导数。
+若沿用 MorphOpt 的平滑插值，令原始场为 $s$，先计算 $t=\mathrm{clamp}((-3-s)/3,0,1)$，再传入 $\gamma=\gamma_{\max}(6t^5-15t^4+10t^3)$。形函数二阶导数、惩罚能和一致切线的推导见[拓扑优化模块设计](../design/topology.md)。
 
-一次四面体 C3D4 的形函数二阶导数为零，此项在该单元上恒为零。若需在四面体上使用此项，可以将零件升阶为 C3D10，并按升阶后的积分点数提供字段。
+### 密度场与设计灵敏度
 
-### 密度场与材料比例、稳定化系数
-
-下面用一个 C3D8 单元演示材料比例、稳定化和体积分数的区别。例子选用三次幂、最小比例 `1e-4` 和系数 `0.2`。用一个节点的试位移检查稳定化能量，体积分数仍等于物理密度。
+以下模型将一个 C3D8 单元升阶为 C3D20，在 27 个积分点上分别指定密度。基体使用三次幂插值，最小材料比例为 `1e-4`。稳定化系数随密度降低而增大。
 
 ```python
 import torch
@@ -168,7 +171,7 @@ def fields(rho):
     return fe.WeightedMaterialParameters(ratio), fe.FSkewPenaltyParameters(penalty)
 
 
-rho = torch.tensor([[0.6]], dtype=torch.float64)
+rho = torch.linspace(0.4, 0.9, 27, dtype=torch.float64).reshape(1, 27)
 ratio, penalty = fields(rho)
 base = fe.LinearElasticDefinition(fe.LinearElasticParameters(10.0, 0.3))
 block_def = fe.C3D8Definition([list(range(8))])
@@ -178,36 +181,83 @@ nodes = [
     [0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0],
     [0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1],
 ]
-mesh = fe.PartDefinition(fe.PartParameters(nodes))
+mesh = fe.PartDefinition(fe.PartParameters(nodes), order=2)
 mesh.add_element(block_def, "body")
-controller = fe.FEAController()
-controller.definition.add_part(mesh, "cube")
-controller.definition.add_instance(fe.InstanceDefinition("cube"), "i")
-assembly = controller.initialize()
+mesh.add_node_set([0, 1, 2, 3], "base")
+mesh.add_surface(fe.SurfaceDefinition([("body", [0], 1)]), "top")
+model = fe.AssemblyDefinition()
+model.add_part(mesh, "cube")
+model.add_instance(fe.InstanceDefinition("cube"), "i")
+model.add_boundary(fe.BoundaryConditionDefinition("i", "base"))
+model.add_load(fe.PressureDefinition("i", "top"), "pressure")
+controller = fe.FEAController(model)
+controller.solver.add_step(
+    fe.WorkCondition("press", {"pressure": fe.PressureParameters(0.04)})
+)
+results = controller.solve()
+assert results[0].converged
+```
+
+对收敛解分别计算材料积分能与稳定化能。材料查询使用零件局部位移，稳定化项使用按工作单元连接表排列的节点位移。
+
+```python
+assembly = controller.assembly
 assembly.prepare()
 block = assembly.get_part("cube").get_element("body")
 matrix = block.get_material("matrix")
 void = block.get_energy("void")
-torch.testing.assert_close(matrix.get_volume_fraction(rho), rho.squeeze())
-assert matrix.get_material_ratio().shape == (1, 8)
+assert matrix.get_material_ratio().shape == (1, 27)
+assert void.get_penalty_factor().shape == (1, 27)
+assert block.get_shape_hessians().shape == (1, 27, 20, 3, 3)
 
-u = torch.zeros(8, 3, dtype=torch.float64)
-u[6, 0] = 0.01
-u_local = u[block.definition.elems]
-stabilization = void.get_potential_energy(u_local)
+rgc = assembly.gc_to_rgc(results[0].gc)
+u = assembly.get_instance("i").get_local_displacement(rgc).reshape(-1, 3)
+stabilization = void.get_potential_energy(u[block.definition.elems])
 elastic = (block.get_strain_energy_density(u) * block.get_weights()).sum()
-assert stabilization.item() > 0
 torch.testing.assert_close(block.get_potential_energy(u), elastic + stabilization)
 ```
 
-数值求解和[灵敏度分析](sensitivity.md)共用下列映射。求解前调用 `apply_design(controller.definition, rho)` 并重新初始化。求导时分析器在定义副本上执行同一映射，重建计算图。
+在该积分点密度场上，体积分数直接依赖密度，可由 PyTorch 求导。位移范数还依赖平衡解，使用[伴随灵敏度分析](sensitivity.md)。本例的体积分数为 `0.65`，位移范数约为 `0.0616`。两种导数的形状均为 `[1,27]`。
 
 ```python
+x = rho.clone().requires_grad_()
+volume = matrix.get_volume_fraction(x)
+volume_gradient = torch.autograd.grad(volume, x)[0]
+weights = block.get_weights()
+torch.testing.assert_close(volume_gradient, weights / weights.sum())
+
+
 def apply_design(definition, rho):
     block = definition.get_part("cube").get_element("body")
     ratio, penalty = fields(rho)
     block.get_material("matrix").parameters = ratio
     block.get_energy("void").parameters = penalty
+
+
+analyzer = fe.StaticSensitivityAnalyzer(controller.definition, results)
+gradient = analyzer.get_sensitivity(
+    "press", rho, apply_design, lambda states: states["press"].gc.norm()
+)
+assert gradient.shape == rho.shape
 ```
 
-保存模型时，`.tfea` 记录定义树中的比例、基础材料和附加项。每次修改设计后，按新定义重新初始化并求解。INP 导出器遇到这两类扩展时会报错。带边界、压力载荷与灵敏度的完整算例见 [Python 回归测试](../../modules/topology/tests/test_topology_bindings.py)和 [C++ 拓扑算例](../../modules/topology/example/topology_test.cpp)。
+多工况分析时，`get_sensitivity()` 接收工况名称列表，各工况共用同一份密度分布。每次更新密度后，调用 `apply_design(controller.definition, rho)`、`controller.initialize()` 和 `controller.solve()` 计算新的设计点。含拓扑扩展的模型使用 [`.tfea`](io.md) 保存，可直接交给 [CLI](cli.md) 求解。INP 导出器会拒绝含加权材料或附加能量的模型。滤波、投影与材料插值的计算图由优化程序重建。
+
+### C++ 算例
+
+[C++ 拓扑算例](../../modules/topology/example/topology_test.cpp)保留一次 C3D8 单元，在八个积分点分别设置密度。体积分数为 `0.65`，位移范数约为 `0.036165`。在启用示例和拓扑模块的[构建目录](build.md)运行以下命令。
+
+```sh
+cmake --build build/native --config Release --target topology_test --parallel 4
+build/native/modules/topology/topology_test
+```
+
+Visual Studio 的程序路径为 `build/native/modules/topology/Release/topology_test.exe`。在多个材料叠加的块中，仅包装需要加权的材料。例如下列 `matrix` 接收比例 `alpha`，`fiber` 保留完整本构响应，`void` 对整块贡献一次稳定化能量。
+
+```cpp
+using namespace torchfea::topology;
+
+block.add_material(WeightedMaterialDefinition(matrix, WeightedMaterialParameters(alpha)), "matrix");
+block.add_material(fiber, "fiber");
+block.add_energy(FSkewPenaltyDefinition(FSkewPenaltyParameters(gamma)), "void");
+```

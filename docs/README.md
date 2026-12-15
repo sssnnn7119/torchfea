@@ -1,41 +1,39 @@
-# TorchFEA 使用说明书
+# TorchFEA 文档
 
-[中文项目首页](../README.zh-CN.md) · [English](../README.md) · [类与方法索引](reference/README.md) · [设计资料](design/README.md)
+[中文首页](../README.zh-CN.md) · [English](../README.md) · [Build](guide/build.en.md) · [Command-line solver](guide/cli.en.md)
 
-TorchFEA 求解三维实体的静力平衡，计算位移、应力、载荷响应和设计灵敏度。C++ 内核负责有限元计算。C 接口和 Python 包提供编程入口，命令行程序读取模型文件并输出各工况的结果。
+## 安装与运行
 
-[C3D4 单元受压算例](guide/workflow.md)包含预压、加压、卸载、平衡状态恢复和灵敏度分析。模型的 18 个广义位移分量经边界条件和刚性耦合约束后，仅保留参考点绕 Y 轴的转角作为独立自由度。算例给出平衡转角及其对压力和初始节点坐标的导数。
+| 任务                       | 入口                                                                                                                                                          |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 配置环境、编译、测试或部署 | [安装 Python 包](../README.zh-CN.md#安装-python-包) · [源码构建与运行依赖](guide/build.md) · [增量编译与动态库查找](guide/interfaces.md#本地动态库与增量开发) |
+| 使用已有 `.tfea` 模型      | [命令行求解器](guide/cli.md) · [指定工况与初值文件](guide/cli.md#工况选择与初始位移)                                                                          |
+| 从网格开始建模             | [C3D4 受压算例](guide/workflow.md) · [Abaqus INP 导入与导出](guide/inp.md) · [从 CAD 创建悬臂梁](../README.zh-CN.md#从-cad-创建悬臂梁)                        |
+| 在应用程序中调用求解器     | [Python、C++ 与 C 编程接口](guide/interfaces.md) · [C API 与句柄管理](guide/c-api.md)                                                                         |
+| 使用已保存的数据           | [模型与结果回放](guide/io.md) · [旧版 NPZ 模型转换](guide/compat.md)                                                                                          |
 
-[软体执行器两步加压算例](guide/sensitivity.md#两工况转角增量对节点坐标和材料参数的导数)将初始节点坐标和两个材料参数拼接为设计向量，以两个工况下参考点绕 Y 轴的平衡转角之差为目标，计算形状和材料参数灵敏度。
+## 有限元分析
 
-## 整体流程
+[完整算例](guide/workflow.md)从四面体网格和材料定义开始，依次完成装配、自由度分配、预压、加压和卸载，最后求参考点转角的导数并从存档恢复平衡状态。
 
-| 阶段   | 输入和操作                                                                                    | 产物                                               |
-| ------ | --------------------------------------------------------------------------------------------- | -------------------------------------------------- |
-| 建模   | 创建 `PartDefinition` 或从 INP 提取零件。在 `AssemblyDefinition` 中登记实例、约束、边界和载荷 | 可复用的模型定义                                   |
-| 初始化 | `FEAController.initialize()` 建立组件关系并分配自由度                                         | CPU 装配、完整坐标 RGC 与独立坐标 GC 的对应关系    |
-| 工况   | `solver.add_step()` 按名称登记绝对载荷目标和父工况                                            | 指定加载顺序的工况树                               |
-| 求解   | `controller.solve()` 准备设备装配，工作线程按依赖关系领取工况                                 | 各工况的求解状态及收敛工况的独立广义位移和载荷参数 |
-| 后处理 | `gc_to_rgc()` 恢复完整位移。`prepare()` 和 `apply()` 恢复计算所需的几何与工况                 | 节点位移、参考点转角、积分点物理量和力             |
-| 灵敏度 | 将模型定义与收敛结果交给 `StaticSensitivityAnalyzer`，在定义副本上绑定设计变量并重建 CPU 装配 | 载荷 Jacobian 和设计梯度                           |
-| 存档   | `save_model()` 保存装配定义和求解器工况树，`result.save()` 保存单步结果                       | `.tfea` 与 `.tres` 文件                            |
+| 使用指南                             | 计算内容                                                | 类与方法                                                            |
+| ------------------------------------ | ------------------------------------------------------- | ------------------------------------------------------------------- |
+| [控制器与组件](guide/controller.md)  | 定义快照、对象持有、参数更新和重算                      | [控制器与公共协议](reference/core.md)                               |
+| [零件、单元与曲面](guide/part.md)    | 局部编号、二次升阶、选面、积分点与三角网格              | [零件与插值](reference/part.md) · [实体单元](reference/elements.md) |
+| [材料与附加能量](guide/materials.md) | 本构参数、材料分区、密度场与拓扑优化                    | [材料与能量](reference/materials.md)                                |
+| [装配与约束](guide/assembly.md)      | 实例放置、参考点、边界条件、耦合、GC 与 RGC             | [装配与坐标变换](reference/assembly.md)                             |
+| [载荷与工况](guide/loads.md)         | 压力、体力、集中力、力矩、弹簧、关节和接触              | [载荷族](reference/loads.md)                                        |
+| [静力求解](guide/solver.md)          | 工况树、热启动、并行调度、增量回退和收敛诊断            | [求解器与结果](reference/solver.md)                                 |
+| [灵敏度分析](guide/sensitivity.md)   | 载荷 Jacobian、形状与材料参数梯度、多工况目标及差分校验 | [静力灵敏度分析器](reference/solver.md#staticsensitivityanalyzer)   |
 
-## 模块说明
+完整的[类与方法索引](reference/README.md)按名称列出类型、继承关系、成员及源码声明，包含 [INP 记录](reference/inp.md)和[存档与命令行类型](reference/archive.md)。
 
-| 章节                                    | 内容                                                             | 类与方法                                                                           |
-| --------------------------------------- | ---------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| [控制器与公共组件](guide/controller.md) | 定义、参数、本体、继承关系、对象持有和生命周期                   | [控制器与基类](reference/core.md)                                                  |
-| [零件、单元与曲面](guide/part.md)       | 局部编号、二次升阶、选面、形函数、积分和场量                     | [零件与插值](reference/part.md) · [三维单元](reference/elements.md)                |
-| [材料与附加能量](guide/materials.md)    | 八种材料、区域指派、加权材料、体积分数和 FSkew 惩罚              | [材料与拓扑优化](reference/materials.md)                                           |
-| [装配与约束](guide/assembly.md)         | 实例放置、参考点、边界、耦合、GC 与 RGC、整体组装                | [装配与坐标变换](reference/assembly.md)                                            |
-| [工况与载荷](guide/loads.md)            | 参数排列、工况插值、压力、体力、力矩、弹簧、关节与接触           | [载荷族](reference/loads.md)                                                       |
-| [静力求解](guide/solver.md)             | 热启动、设备调度、载荷增量、迭代收敛、线性后端和日志             | [求解器与结果](reference/solver.md)                                                |
-| [灵敏度分析](guide/sensitivity.md)      | 独立分析与离线求导、压力响应、设计导数、多工况目标与中心差分验证 | [分析器](reference/solver.md#staticsensitivityanalyzer)                            |
-| [模型与结果文件](guide/io.md)           | 存档与回放、INP 转换、旧版 NPZ 模型导入                          | [INP 记录](reference/inp.md) · [存档与转换](reference/archive.md)                  |
-| [编程接口与命令行](guide/interfaces.md) | 同一悬臂梁的 C++、C、Python 与 CLI 入口，句柄管理和动态库加载    | [C 头文件](../include/torchfea.h) · [Python 类型](../python/torchfea/__init__.pyi) |
+## 内核设计与开发
 
-## 常用入口
-
--   [安装 Python 包](../README.zh-CN.md#安装-python-包) · [从源码构建](../README.zh-CN.md#从源码构建) · [源码算例](../README.zh-CN.md#示例)
--   [运行已有模型](design/cli/README.zh-CN.md) · [CLI 构建与依赖](design/cli/BUILD.md) · [旧模型转换](../modules/compat/README.md)
--   [原有设计与接口专题](design/README.md) · [架构记录](design/ARCHITECTURE.md) · [编码规范](design/CODING_RULES.md)
+| 专题                                | 内容                                                               |
+| ----------------------------------- | ------------------------------------------------------------------ |
+| [内核架构](design/architecture.md)  | 装配、求解与分析的职责，设备副本与线程共享范围，稀疏组装和扩展接口 |
+| [存档协议](design/archive.md)       | 模型哈希、格式版本、字段编码和多态类型注册                         |
+| [伴随灵敏度](design/sensitivity.md) | 平衡方程、各工况梯度贡献和含载荷 Jacobian 的目标求导               |
+| [拓扑优化模块](design/topology.md)  | 积分点材料缩放、形函数二阶导数和 FSkew 稳定化                      |
+| [编码规范](design/coding-rules.md)  | 文件布局、接口命名、所有权、函数注释与格式化                       |

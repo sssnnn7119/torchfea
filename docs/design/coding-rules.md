@@ -1,5 +1,7 @@
 # TorchFEA C++ 编码规范
 
+[文档目录](../README.md) · [内核架构](architecture.md) · [C 接口](../guide/c-api.md)
+
 本规范适用于 TorchFEA 的 LibTorch 内核、对外 C 接口及其 C++ 适配代码。命名和文件布局沿用 cpgeo 的习惯。下文的路径和签名用于示范新代码的写法。
 
 ## 文件格式
@@ -10,13 +12,9 @@ CMake 使用 `cmake-format --line-width 120 --tab-size 4 --enable-markup=false`�
 
 技术文档的标题应明确计算对象、物理量或操作。正文使用规范的专业术语，区分模型定义、计算条件和结果。描述自由度时明确所属对象、分量及约束关系。
 
-## 本次架构重构
+## 组件设计约定
 
-本次重构仅调整架构本身，包括职责划分、接口、数据组织、对象所有权和生命周期。算法沿用重构前的旧实现，保持原有计算公式、求解策略和数值语义，并通过旧实现算例与数值对照验证等价性。算法优化或替换作为独立任务讨论和实施。具体范围见[新内核架构](ARCHITECTURE.md#重构范围)。
-
-### 合并后的组件
-
-按[本体与 Runtime 合并方案](ARCHITECTURE.md#本体与-runtime-合并)，具体组件保留 `Definition`、`Parameters` 和本体。设备 Tensor 与使用它们的计算方法同属一个组件。子组件表沿用 `m_elements`、`m_loads` 等领域名称。调用计算方法时，直接读取当前对象的成员。
+[内核架构](architecture.md#设计边界)规定重构范围与数值等价要求。设备张量和计算方法归属具体组件，定义、参数和组件分别表达模型输入、连续量和计算行为。
 
 同一功能在不同组件和继承层级中使用相同的方法名。组件浅拷贝统一使用 `shallow_copy`。公开接口 `shallow_copy(p_device)` 返回副本，基类可通过受保护的重载 `shallow_copy(p_copy, p_device)` 填充公共字段。
 
@@ -36,29 +34,13 @@ CMake 使用 `cmake-format --line-width 120 --tab-size 4 --enable-markup=false`�
 
 含 Tensor 的具体 Parameters 在复制构造和复制赋值时都要保留计算图并分配独立存储。移动操作转移张量句柄。可选字段在复制前后保持相同的定义状态。复制工况的共享指针只共享只读记录，写入结果时通过 `detached_copy()` 冻结载荷参数。
 
-载荷定义描述作用对象及离散配置，本体保存几何与装配索引。`WorkCondition::m_load_parameters` 按名称持有载荷参数。每个 `LoadParameters` 用一维 `m_values` 按 Jacobian 列顺序存储各字段，具体类型提供 `get_pressure()`、`set_pressure()` 等具名接口。标量占一列，查询返回保留计算图的独立副本。`Assembly::apply()` 在当前线程的装配中保存插值工况，`BaseLoad::m_parameters` 通过弱引用关联对应记录。
+载荷参数按 Jacobian 列顺序写入一维 `m_values`，以 `get_pressure()`、`set_pressure()` 等具名接口访问。标量占一列。查询返回保留计算图的独立副本。[工况与载荷](../guide/loads.md)列出各载荷的参数排列。
 
-`ComponentDefinition::serialize()` 声明持久化协议。父定义通过 `p_child->serialize(p_out)` 写入子定义，通过 `Definition::deserialize(p_in)` 恢复子定义。归档工具负责基础字段、具名集合与 ZIP 容器。
-
-多态定义继承 `TaggedDefinition`。各具体定义用 `static constexpr std::string_view m_type` 声明类型名，`get_type()` 向存档和 C API 提供该名称。`TaggedDefinition::serialize()` 统一写入类型名，再由 `write_fields()` 写入字段。各定义基类分别维护 `_registry()`，`deserialize()` 按类型名分派给 `read_fields()`。具体类型在自己的 `.cpp` 匿名命名空间内调用所属定义基类的 `register_type<D>()`，`D` 为具体定义。面单元同时传入分组顺序。
-
-`.tfea` 以 `definition` 和 `solver` 分别保存装配定义与求解器工况树。`StaticOptions` 自行读写选项，`WorkCondition` 读写工况名与载荷参数表，`LoadParameters` 读写类型名和一维双精度向量。`LoadDefinition::register_type<D>()` 登记定义字段读取函数和 `D::Parameters` 的构造函数。新增载荷时，参数类声明 `m_type`，载荷定义复用该名称，`check_values()` 校验参数排列。
-
-模型和结果的存档格式分别以最近一次正式发布为基准。格式兼容时沿用正式版编号。格式发生不兼容变更时，整个开发周期共用下一个编号，正式发布后再更新基准。
-
-模型和结果的 `model_hash` 均按装配定义的字段顺序计算 64 位 FNV-1a 哈希。模型存档使用持久定义，求解结果使用实际参与计算的参数。灵敏度模块从模型定义与结果独立构造。设计回调更新定义副本并保留求解时的数值，分析器重建 CPU 装配和工况。
-
-自定义材料和附加能量在定义中实现 `clone()` 和 `serialize()`。结果哈希采用组件创建时的源定义，单元连接表沿用升阶前的编号。
-
-同一设备上的已准备组件由工作线程只读共享。每个工作线程独立持有载荷、当前工况和 RGC 工作区。模型编号在 `initialize()` 中确定，各设备共用相同的编号。多设备求解从准备好的 CPU 装配迁移张量。
-
-## 第一版的适用范围
-
-第一版直接移植已有 Python 静力内核时，原名和调用关系优先。形参使用 `p_`，数据成员使用 `m_`，当前对象的非静态成员使用 `this->`。下表的通用大小写与语义命名规则用于新增标识符。头文件的声明分组和 `private` 数据成员在前的规则同样适用于移植代码。辅助函数归属规则用于新增辅助函数，已有 Python 方法保留在原类中。C API 的调用方式见 [C 接口](CAPI.md)。
-
-已确认的类型更名同样遵循下表，具体映射见迁移要求；存档类型标识保留 Python 原名。`FEAController`、`SingleDoFJoint`、`SparseLU` 明确保留现有缩写拼写。`Element3D` 和 `C3D4` 等类型中的维度或单元型号也保留专业记法。
+父定义通过子定义的 `serialize()` 写入子项，按对应类别的 `deserialize()` 读取。新增多态类型按[类型注册协议](archive.md#扩展类型注册)提供稳定的类型名、复制操作和字段读写函数。存档版本按[正式发布基准](archive.md#存档结构)管理。
 
 ## 命名
+
+移植原 Python 内核时保留已有的调用关系和专业缩写。新增标识符遵循下表。已有类型名 `FEAController`、`SingleDoFJoint`、`SparseLU`、`Element3D` 和 `C3D4` 保留项目惯用写法。存档中的类型名由注册协议确定。
 
 注册具名对象的 `add_*` 接口统一先传实体或数据，再传可选的注册名称。例如 `part.add_node_set({0, 1, 2}, "base")`。省略名称时，在当前集合内自动选择首个未使用的编号，并返回实际名称。引用已有对象的名称属于实体数据，例如曲面组中的单元块名。
 
@@ -90,16 +72,15 @@ CMake 使用 `cmake-format --line-width 120 --tab-size 4 --enable-markup=false`�
 
 ## 文件与依赖
 
-| 路径                                | 职责                                                                            |
-| ----------------------------------- | ------------------------------------------------------------------------------- |
-| `include/torchfea.h`                | 对外发布的 C 头文件，可由 C 和 C++ 调用方独立包含                               |
-| `src/api/`                          | 按领域实现 C 入口，在 `common.h` 中统一处理句柄、参数转换和异常                 |
-| `cpp/include/torchfea/`、`cpp/src/` | 基于公开 C API 的 C++ 包装，使用 `torchfea::cpp` 命名空间，不包含内核私有头文件 |
-| `python/torchfea/`                  | 基于 `ctypes` 的 Python 包装，统一声明 C 函数原型并管理句柄、Tensor 引用和回调  |
-| `src/include/<模块>/`               | 私有 C++ 声明。跨模块共享的数据类型放在 `src/include/types/` 下                 |
-| `src/kernel/<模块>/`                | C++ 实现，按私有头文件的相对路径组织                                            |
-| `tests/c/`                          | 只使用公开头文件和共享库的 C99 测试                                             |
-| `tests/cpp/`                        | C++ 测试文件，命名为 `test_<主题>.cpp`                                          |
+| 路径                  | 职责                                                                           |
+| --------------------- | ------------------------------------------------------------------------------ |
+| `include/torchfea.h`  | 对外发布的 C 头文件，可由 C 和 C++ 调用方独立包含                              |
+| `src/api/`            | 按领域实现 C 入口，在 `common.h` 中统一处理句柄、参数转换和异常                |
+| `python/torchfea/`    | 基于 `ctypes` 的 Python 包装，统一声明 C 函数原型并管理句柄、Tensor 引用和回调 |
+| `src/include/<模块>/` | 私有 C++ 声明。跨模块共享的数据类型放在 `src/include/types/` 下                |
+| `src/kernel/<模块>/`  | C++ 实现，按私有头文件的相对路径组织                                           |
+| `tests/c/`            | 只使用公开头文件和共享库的 C99 测试                                            |
+| `tests/cpp/`          | C++ 测试文件，命名为 `test_<主题>.cpp`                                         |
 
 -   目录按组件归属组织，并在 `src/include/` 与 `src/kernel/` 中保持对应。`part/` 保存 Part、单元、面单元和材料，`assembly/` 保存 Assembly、实例、参考点和装配条件。实体单元放在 `part/elements/dimension3/`，面单元放在 `part/surface/`，本构材料在 `part/elements/materials/`。载荷、约束和边界条件分别使用 `assembly/loads/`、`assembly/constraints/` 和 `assembly/boundarys/`。同一类别的公开基类放在该目录的 `base.h`，每个具体类型使用独立的同名头文件和源文件。
 -   Part 与 Assembly 共用的 `Component` 和 `EnergyProvider` 协议分别位于 `src/include/component.h`、`src/include/energy_provider.h`，对应的非内联实现放在 `src/kernel/`。
@@ -202,7 +183,7 @@ private:
 -   通过不透明句柄表示内核对象。每种拥有所有权的句柄提供一个销毁函数。各具体载荷参数返回相同的 `torchfea_handle_load_parameters` 句柄，由 `torchfea_destroy_LoadParameters` 统一销毁。借用视图由其所属对象管理。可能失败的操作返回 `torchfea_status`，结果通过 `p_out_*` 交付。适配层捕获异常并转换为状态码。
 -   C 接口沿用头文件注释格式。指针形参须说明可空条件、所有权、有效期以及失败时的输出状态。
 
-`example/kernel/` 放直接链接 `torchfea_kernel` 的 C++ 内核示例，`example/c/` 放调用公开 C API 的 C 示例，`example/cpp/` 放 C++ 包装示例，`example/python/` 放 Python ctypes 包装示例。各版本共用 `example/models/` 中的网格。
+`example/kernel/` 放直接链接 `torchfea_kernel` 的 C++ 内核示例，`example/c/` 放调用公开 C API 的 C 示例，`example/python/` 放 Python ctypes 包装示例。各版本共用 `example/models/` 中的网格。
 
 同一算例在不同调用层的示例必须保持相同的模型、载荷、边界、求解设置、灵敏度设计变量与目标函数、命令行参数和输出格式。修改算例时同步更新各版本。
 
