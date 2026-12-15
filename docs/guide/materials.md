@@ -2,14 +2,14 @@
 
 [说明书目录](../README.md) · [整体流程](workflow.md) · [零件与单元](part.md) · [求解](solver.md) · [灵敏度](sensitivity.md) · [类与方法](../reference/materials.md)
 
-一个实体单元块可以同时承载多种材料和多个附加能量项。**材料**在积分点接收变形梯度，给出能量密度、第一 Piola–Kirchhoff 应力和本构切线。**附加能量项**直接接收单元节点位移，给出已经积分的能量、节点力和切线块。两条路径在 `Element3D` 汇合。
+一个实体单元块可包含多种材料和多个附加能量项。**材料**根据积分点的变形梯度计算应变能密度、第一 Piola–Kirchhoff 应力和本构切线。**附加能量项**根据单元节点位移计算积分后的能量、节点力和切线刚度矩阵。`Element3D` 分别累加各项的能量、力和切线刚度贡献。
 
 | 计算内容                       | 调用入口                                                                       |
 | ------------------------------ | ------------------------------------------------------------------------------ |
 | 指定变形下的单一材料响应       | `material.strain_energy_density_C3(F)`、`material.material_Constitutive_C3(F)` |
 | 单元块各积分点的材料应力       | `block.get_first_piola_stress(u)`，自动处理分区与材料叠加                      |
 | 材料与附加项的总能量、力和切线 | `block.get_potential_energy(u)`、`block.get_force_and_tangent(u)`              |
-| 密度对刚度和体积分数的影响     | `WeightedMaterial` 的 `set_parameters()`、`get_volume_fraction(density)`       |
+| 密度对刚度和体积分数的影响     | `WeightedMaterialDefinition.parameters` 与 `get_volume_fraction(density)`      |
 | 低密度区的稳定化贡献           | `block.get_energy(name)` 取得 `FSkewPenalty`，传入按单元整理的位移             |
 
 ## 继承关系与持有关系
@@ -35,7 +35,7 @@ classDiagram
 
 -   **定义**　材料定义继承 `MaterialDefinition`，附加项定义继承 `ElementEnergyDefinition`。二者都继承 `TaggedDefinition`。`serialize()` 写入类型名，具体定义的 `write_fields()` 保存参数。读取时，定义基类的 `deserialize()` 按标签调用对应的 `read_fields()`。`WeightedMaterialDefinition` 另持有被包装材料的完整定义。
 -   **参数**。材料的 `XxxParameters` 继承 `MaterialParameters`，附加项参数继承 `ElementEnergyParameters`，共同基类是 `ComponentParameters`。字段均为张量。`clone()` 保存计算图并独立分配 CPU 存储，`detached()` 用于从定义提取初始值。
--   **本体**。每个 `Element3D` 按名称持有 `shared_ptr<MaterialsBase>` 和 `shared_ptr<ElementEnergy>`。材料通过弱引用回查 `BaseElement`，附加项通过弱引用回查 `Element3D`。各本体保留只读定义与当前工作参数。两个块使用同一个材料定义时，分别创建材料本体，工作参数可以独立设置。
+-   **本体**。每个 `Element3D` 按名称持有 `shared_ptr<MaterialsBase>` 和 `shared_ptr<ElementEnergy>`。材料通过弱引用回查 `BaseElement`，附加项通过弱引用回查 `Element3D`。每个材料本体从所属单元块的只读定义快照取得参数。多个块可以使用相同的源材料定义，各自保留本块的计算缓存。
 -   **组合材料**。`WeightedMaterial` 持有基础材料本体。`get_material()` 借用该本体。内核中的 `bind_parent()` 与 `_bind_child()` 把所属单元及分区名传给基础材料，因此它与外层材料作用于同一组单元行。
 
 ## 单元块的材料登记与查询
@@ -60,12 +60,11 @@ assert block_def.material_element_indices["patch"].tolist() == [1]
 | [Python 单元定义](../../python/torchfea/elements/base.py)                      | `get_material(name)`、`set_materials(...)`、`delete_material(name)` | 按名读取、增改或删除。传入完整字典会替换材料表并清空原分区。删除时省略名称会清空所有材料及分区      |
 | [Element3DDefinition](../../src/include/part/elements/dimension3/element_3d.h) | `add_energy`、`get_energy`、`get_energies`、`delete_energy`         | 管理独立的附加能量定义表。Python 用 `energies` 读全表                                               |
 | `Element3D`                                                                    | `get_material(name)`、`get_energy(name)`                            | 取得工作本体。只有一种材料时可省略材料名。Python 也可通过 `block.materials`、`block.energies` 枚举  |
-| 具体材料或能量项                                                               | `get_definition()`、`get_parameters()`、`set_parameters(record)`    | 分别读取定义、取得工作参数副本、替换工作参数。Python 的 `parameters` 属性支持整条记录读写           |
-| C++ 材料和附加能量                                                             | `get_input_definition()`                                            | 用当前参数构造计算结果哈希所需的定义。加权材料递归处理基础材料                                      |
+| 具体材料或能量项                                                               | `get_definition()`、`get_parameters()`                              | 分别读取只读定义与独立参数副本。Python 在源定义的 `parameters` 上更新参数                           |
 
 **覆盖与叠加**。登记了材料的块要求每行至少被一种材料覆盖。多个分区重叠时，同一行的能量密度、应力与切线分别相加。互斥分区各自指定独立的行号集合。附加能量对整块各计算一次。也可以只登记附加能量，此时材料能量密度和应力查询返回零。
 
-**准备与更新**。重新分区或增删材料时编辑定义并重新初始化。只调整连续参数时，在本体上调用 `set_parameters()`。下一次求解会使用新输入。手动查询本构响应前先调用 `assembly.prepare()`，它会准备材料系数、积分几何和附加项。C++ 的 `shallow_copy(device)` 保留具体类型和工作参数，按设备共享或迁移张量，组合材料还会递归处理基础材料。
+**准备与更新**。修改分区、增删材料和调整材料系数都在定义上完成。随后调用 `controller.initialize()` 创建新组件。直接查询本构响应前调用 `assembly.prepare()`，准备材料系数、积分几何和附加项。C++ 的 `shallow_copy(device)` 共享只读定义，按设备共享或迁移张量，组合材料递归处理基础材料。
 
 ## 本构接口与参数形状
 
@@ -211,4 +210,4 @@ def apply_design(definition, rho):
     block.get_energy("void").parameters = penalty
 ```
 
-保存模型时，`.tfea` 记录定义树中的比例、基础材料和附加项。保存更新后的设计前，先同步相应的定义参数。INP 导出器遇到这两类扩展时会报错。带边界、压力载荷与灵敏度的完整算例见 [Python 回归测试](../../modules/topology/tests/test_topology_bindings.py)和 [C++ 拓扑算例](../../modules/topology/example/topology_test.cpp)。
+保存模型时，`.tfea` 记录定义树中的比例、基础材料和附加项。每次修改设计后，按新定义重新初始化并求解。INP 导出器遇到这两类扩展时会报错。带边界、压力载荷与灵敏度的完整算例见 [Python 回归测试](../../modules/topology/tests/test_topology_bindings.py)和 [C++ 拓扑算例](../../modules/topology/example/topology_test.cpp)。

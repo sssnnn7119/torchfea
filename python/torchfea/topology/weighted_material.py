@@ -54,7 +54,9 @@ class WeightedMaterial(MaterialsBase):
         """Return the editable constitutive law inside this multiplier."""
         child = self._definition.material
         model = _materials[type(child).__name__.removesuffix("Definition")]
-        return model(self._borrow("WeightedMaterial", "material"), child, self, None)
+        return model(
+            call("WeightedMaterial_get_material", self._handle), child, self, None
+        )
 
     def get_volume_fraction(self, density: torch.Tensor) -> torch.Tensor:
         """Integrate physical density over the material's active region."""

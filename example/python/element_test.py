@@ -53,7 +53,8 @@ def main(
         for element in ("C3D10", "C3D15", "C3D20", "C3D4", "C3D6", "C3D8"):
             print(f"Solving {element}")
             values = solve_element(Path(models_dir), output, device, element)
-            writer.writerow([element, *values])
+            if values:
+                writer.writerow([element, *values])
 
 
 if __name__ == "__main__":

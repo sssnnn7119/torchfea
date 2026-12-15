@@ -13,11 +13,7 @@ namespace torchfea
 
     std::shared_ptr<BaseSurface> Q4Definition::create_component() const
     {
-        auto definition = this->weak_from_this().lock();
-        if (!definition)
-        {
-            definition = std::make_shared<Q4Definition>(*this);
-        }
+        auto definition = std::make_shared<Q4Definition>(*this);
         return std::shared_ptr<Q4>(new Q4(std::move(definition)));
     }
 

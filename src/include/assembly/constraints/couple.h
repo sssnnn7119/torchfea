@@ -15,9 +15,9 @@ namespace torchfea
     {
         using Model = Couple; ///< Model accepting these inputs.
 
-        /// Creates an empty record for a working parameter copy.
+        /// Creates an empty record for a parameter copy.
         ///
-        /// @return Independent working parameters.
+        /// @return Independent component parameters.
         CoupleParameters clone() const { return *this; }
 
         /// Creates an empty record for model initialization.
@@ -52,10 +52,11 @@ namespace torchfea
         {
         }
 
-        /// Creates a rigid coupling whose node and reference point indices are resolved during numbering.
-        ///
-        /// @return Model retaining this definition or a copy of a standalone definition.
-        std::shared_ptr<BaseConstraint> create_component() const override;
+        /// @return Independent CoupleDefinition snapshot.
+        std::shared_ptr<const ConstraintDefinition> clone() const override
+        {
+            return std::make_shared<CoupleDefinition>(*this);
+        }
 
         /// Writes the fields of CoupleDefinition.
         /// @param[in,out] p_out Destination archive member.
@@ -65,6 +66,10 @@ namespace torchfea
         /// @param[in,out] p_in Archive member positioned after the type tag.
         /// @return Restored inputs without derived data.
         static std::shared_ptr<const ConstraintDefinition> read_fields(archive::Reader &p_in);
+
+    private:
+        /// @return Model sharing this frozen snapshot.
+        std::shared_ptr<BaseConstraint> _create_component() const override;
     };
 
     /// Rigid-coupling inputs for assembly numbering and kinematic calculations.
@@ -73,7 +78,7 @@ namespace torchfea
     public:
         using Model = Couple;                ///< Concrete model.
         using Definition = CoupleDefinition; ///< Persistent inputs.
-        using Parameters = CoupleParameters; ///< Working inputs.
+        using Parameters = CoupleParameters; ///< Component inputs.
 
         /// Shares immutable model inputs and transfers prepared tensors to the selected device.
         /// @param[in] p_device Target calculation device.
@@ -101,7 +106,7 @@ namespace torchfea
         void modify_R_K(const torch::Tensor &p_rgc, torch::Tensor &p_force, torch::Tensor &p_indices,
                         torch::Tensor &p_values) const override;
 
-        /// Borrows the persistent definition of this rigid coupling without copying working parameters.
+        /// Borrows the persistent definition of this rigid coupling without copying component parameters.
         ///
         /// @return Borrowed persistent inputs retained by the model.
         const Definition &get_definition() const override { return *this->m_definition; }
@@ -110,12 +115,6 @@ namespace torchfea
         ///
         /// @return A separate parameter record with no continuous fields.
         Parameters get_parameters() const { return {}; }
-
-        /// Accepts the empty input record for this rigid coupling without changing its topology.
-        ///
-        /// @param[in] p_parameters Empty parameter record for this component type.
-        /// @throws c10::Error If the record does not match this model's Parameters type.
-        void set_parameters(const ComponentParameters &p_parameters) override;
 
     private:
         torch::Tensor m_offsets; ///< Reference offsets from the master [node,3].

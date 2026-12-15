@@ -25,14 +25,9 @@ namespace torchfea
         return std::make_shared<PenaltyDofDefinition>(obj_name, local_dof, obj_type);
     }
 
-    std::shared_ptr<BaseLoad> PenaltyDofDefinition::create_component() const
+    std::shared_ptr<BaseLoad> PenaltyDofDefinition::_create_component() const
     {
-        auto definition = this->weak_from_this().lock();
-        if (!definition)
-        {
-            definition = std::make_shared<PenaltyDofDefinition>(*this);
-        }
-        return std::shared_ptr<PenaltyDof>(new PenaltyDof(std::move(definition)));
+        return std::shared_ptr<PenaltyDof>(new PenaltyDof(this->shared_from_this()));
     }
 
     int64_t PenaltyDof::_get_index() const

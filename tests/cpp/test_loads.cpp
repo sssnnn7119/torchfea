@@ -436,17 +436,18 @@ namespace
         FEAController source(definition);
         source.get_solver().add_step(step);
         source.save_model(p_dir / "loads.tfea");
-        StaticResult state;
-        state.m_work_condition = step;
-        state.save(p_dir / "loads.tres");
+        archive::Writer condition;
+        step.serialize(condition);
+        archive::Reader reader(condition.m_data);
+        const auto restored = WorkCondition::deserialize(reader);
+        reader.finish();
         const auto loaded = FEAController::load_model(p_dir / "loads.tfea", {p_device});
-        const auto restored = StaticResult::load(p_dir / "loads.tres");
-        TORCH_CHECK(loaded && restored.m_work_condition.m_name == step.m_name);
+        TORCH_CHECK(loaded && restored.m_name == step.m_name);
         const auto &targets = loaded->get_solver().get_step(step.m_name).m_load_parameters;
         for (const auto &[name, parameters] : values)
         {
             const auto &target = targets.at(name);
-            const auto &result = restored.m_work_condition.m_load_parameters.at(name);
+            const auto &result = restored.m_load_parameters.at(name);
             TORCH_CHECK(loaded->get_definition().get_loads().at(name)->get_type() == parameters->get_type());
             TORCH_CHECK(target->get_type() == parameters->get_type() && result->get_type() == parameters->get_type());
             TORCH_CHECK(torch::equal(target->m_values, parameters->m_values));
@@ -484,7 +485,7 @@ namespace
         close(local_model.get_load("spring").get_force(zero).m_values, torch::zeros({6}), "inferred reference length");
         close(local_model.get_load("ground").get_force(zero).m_values, torch::zeros({3}),
               "inferred fixed spring length");
-        local_model.apply(nullptr, restored.m_work_condition, 1.);
+        local_model.apply(nullptr, restored, 1.);
         if (p_order == 1)
         {
             // One unordered pair, opposite normals, unit area factors and 0.5 quadrature weights.
@@ -497,7 +498,7 @@ namespace
             bool rejected = false;
             try
             {
-                auto condition = restored.m_work_condition;
+                auto condition = restored;
                 auto invalid = std::make_shared<ContactParameters>();
                 if (std::string(name) == "contact")
                 {
@@ -513,7 +514,7 @@ namespace
             TORCH_CHECK(rejected && torch::equal(before, contact.get_parameter_values()));
         }
         // A wrong parameter type must fail during interpolation, before any load is updated.
-        auto invalid_step = restored.m_work_condition;
+        auto invalid_step = restored;
         invalid_step.m_load_parameters.at("force") = std::make_shared<MomentParameters>(v);
         const auto force_before = local_model.get_load("force").get_parameter_values();
         bool wrong_type = false;

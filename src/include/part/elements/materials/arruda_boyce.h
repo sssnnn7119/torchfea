@@ -87,10 +87,11 @@ namespace torchfea
         {
         }
 
-        /// Creates the ArrudaBoyce material and initializes its working constants.
-        ///
-        /// @return Model retaining this definition or a copy of a standalone definition.
-        std::shared_ptr<MaterialsBase> create_component() const override;
+        /// @return Independent ArrudaBoyceDefinition snapshot.
+        std::shared_ptr<const MaterialDefinition> clone() const override
+        {
+            return std::make_shared<ArrudaBoyceDefinition>(_copy_parameters(this->m_parameters), this->m_abaqus_volume);
+        }
 
         /// Writes the fields of ArrudaBoyceDefinition.
         /// @param[in,out] p_out Destination archive member.
@@ -100,6 +101,10 @@ namespace torchfea
         /// @param[in,out] p_in Archive member positioned after the type tag.
         /// @return Restored inputs without derived data.
         static std::shared_ptr<const MaterialDefinition> read_fields(archive::Reader &p_in);
+
+    private:
+        /// @return Model sharing this frozen snapshot.
+        std::shared_ptr<MaterialsBase> _create_component() const override;
     };
 
     /// Model inputs for the ArrudaBoyce constitutive law.
@@ -108,7 +113,7 @@ namespace torchfea
     public:
         using Model = ArrudaBoyce;                ///< Concrete model.
         using Definition = ArrudaBoyceDefinition; ///< Persistent inputs.
-        using Parameters = ArrudaBoyceParameters; ///< Working inputs.
+        using Parameters = ArrudaBoyceParameters; ///< Component inputs.
 
         /// @return Independent copy of the prepared shear modulus on the current device.
         torch::Tensor get_mu() const { return this->m_mu.clone(); }
@@ -129,33 +134,20 @@ namespace torchfea
         InvariantHyperelastic::Derivatives _derivatives(const torch::Tensor &p_I1,
                                                         const torch::Tensor &p_I2) const override;
 
-        /// Reads the initial material constants before any working parameter updates.
+        /// Reads the frozen material definition.
         ///
         /// @return Borrowed persistent inputs retained by the model.
         const Definition &get_definition() const override { return *this->m_definition; }
 
-        /// @return The constitutive inputs used by this calculation.
-        std::shared_ptr<const MaterialDefinition> get_input_definition() const override
-        {
-            return std::make_shared<Definition>(this->get_parameters(), this->m_definition->m_abaqus_volume);
-        }
-
-        /// Copies the current working inputs so changes to the returned tensors do not alter the model.
+        /// Copies the frozen parameters into independent CPU storage.
         ///
-        /// @return Independent working inputs retaining autograd history.
-        Parameters get_parameters() const { return this->m_parameters->clone(); }
-
-        /// Copies the supplied parameters for the next preparation.
-        ///
-        /// @param[in] p_parameters Working inputs copied with their autograd history.
-        /// @throws c10::Error If the record does not match this model's Parameters type.
-        void set_parameters(const ComponentParameters &p_parameters) override;
+        /// @return Independent input parameters retaining autograd history.
+        Parameters get_parameters() const { return this->m_definition->m_parameters.clone(); }
 
     private:
         torch::Tensor m_mu;                                        ///< Shear modulus.
         torch::Tensor m_N;                                         ///< Number of chain segments.
         std::shared_ptr<const ArrudaBoyceDefinition> m_definition; ///< Retained topology.
-        std::shared_ptr<const ArrudaBoyceParameters> m_parameters; ///< Independent working inputs.
 
         /// Creates an empty destination for shallow_copy().
         ArrudaBoyce() = default;
@@ -164,7 +156,7 @@ namespace torchfea
         ///
         /// @param[in] p_definition Immutable inputs retained by the factory.
         explicit ArrudaBoyce(std::shared_ptr<const ArrudaBoyceDefinition> p_definition)
-            : m_definition(std::move(p_definition)), m_parameters(_initial_parameters(this->m_definition->m_parameters))
+            : m_definition(std::move(p_definition))
         {
         }
 

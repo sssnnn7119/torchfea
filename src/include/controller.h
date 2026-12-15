@@ -90,7 +90,7 @@ namespace torchfea
         ///
         /// @param[in] p_gc0 Finite float64 vectors [num_gc] keyed by root work-condition name.
         ///     Omitted roots start at zero. Children inherit their parent's accepted solution.
-        /// @return Accepted states in registration order, including partial and skipped steps.
+        /// @return Step statuses in registration order, with equilibrium data only for converged steps.
         std::vector<StaticResult> solve(const InitialGC &p_gc0 = {});
 
     private:

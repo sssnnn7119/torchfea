@@ -19,14 +19,9 @@ namespace torchfea
             {{0, 1, 4, 3, 6, 13, 9, 12}, {1, 2, 5, 4, 7, 14, 10, 13}, {2, 0, 3, 5, 8, 12, 11, 14}}};
     } // namespace
 
-    std::shared_ptr<BaseElement> C3D15Definition::create_component() const
+    std::shared_ptr<BaseElement> C3D15Definition::_create_component() const
     {
-        auto definition = this->weak_from_this().lock();
-        if (!definition)
-        {
-            definition = std::make_shared<C3D15Definition>(*this);
-        }
-        return std::shared_ptr<C3D15>(new C3D15(std::move(definition)));
+        return std::shared_ptr<C3D15>(new C3D15(this->shared_from_this()));
     }
 
     constinit const std::array<std::span<const int64_t>, C3D15::m_num_surfaces> C3D15::m_surface_nodes{

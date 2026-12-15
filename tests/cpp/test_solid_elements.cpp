@@ -97,7 +97,6 @@ namespace
         auto &solid = dynamic_cast<T &>(part->get_element("block"));
         static_assert(std::is_same_v<decltype(solid.get_parameters()), decltype(element_def.m_parameters)>);
         static_assert(std::is_base_of_v<torchfea::EmptyParameters, decltype(element_def.m_parameters)>);
-        solid.set_parameters(solid.get_parameters());
         const auto points_before = solid.get_gaussian_points();
         part->prepare();
         TORCH_CHECK(torch::equal(points_before, solid.get_gaussian_points()));

@@ -3,9 +3,8 @@
 import unittest
 
 import torch
-from test_bindings import model
-
 import torchfea as fe
+from test_bindings import model
 
 
 class AssemblyQueries(unittest.TestCase):
@@ -15,18 +14,19 @@ class AssemblyQueries(unittest.TestCase):
         """Compare selected quadratic nodes and a rotated displacement to tensor expressions."""
         controller = model(order=2)
         controller.definition.add_instance(fe.InstanceDefinition("P"), "first")
-        assembly = controller.initialize()
-        instance = assembly.get_instance("ins")
-        part = instance.get_part()
-        nodes = part.get_nodes().requires_grad_()
-        part.parameters = fe.PartParameters(nodes)
+        part = controller.definition.get_part("P")
+        nodes = part.parameters.nodes.requires_grad_()
         rotation = torch.tensor(
             [0.1, 0.2, -0.3], dtype=torch.float64, requires_grad=True
         )
         translation = torch.tensor(
             [0.5, 1.0, 0.0], dtype=torch.float64, requires_grad=True
         )
-        instance.parameters = fe.InstanceParameters(translation, rotation)
+        controller.definition.get_instance("ins").parameters = fe.InstanceParameters(
+            translation, rotation
+        )
+        assembly = controller.initialize()
+        instance = assembly.get_instance("ins")
         rgc = torch.arange(
             assembly.get_num_rgc_dofs(), dtype=torch.float64
         ).requires_grad_()
@@ -82,9 +82,16 @@ class AssemblyQueries(unittest.TestCase):
         assembly.prepare()
         self.assertIs(load.has_parameters(), False)
         assembly.apply(None, target)
+        mesh = controller.definition.get_part("P")
+        valid_nodes = mesh.parameters.nodes
+        mesh.parameters = fe.PartParameters(torch.zeros_like(valid_nodes))
+        self.assertTrue(assembly.is_prepared())
+        torch.testing.assert_close(
+            assembly.get_instance("ins").get_nodes(), valid_nodes
+        )
+        assembly = controller.initialize()
         part = assembly.get_part("P")
-        valid_nodes = part.get_nodes()
-        part.parameters = fe.PartParameters(torch.zeros_like(valid_nodes))
+        load = assembly.get_load("load")
         with self.assertRaises(RuntimeError):
             assembly.prepare()
         self.assertFalse(assembly.is_prepared())
@@ -98,7 +105,9 @@ class AssemblyQueries(unittest.TestCase):
         ):
             with self.assertRaisesRegex(ValueError, "prepare"):
                 query()
-        part.parameters = fe.PartParameters(valid_nodes)
+        mesh.parameters = fe.PartParameters(valid_nodes)
+        assembly = controller.initialize()
+        block = assembly.get_part("P").get_element("solid")
         points = block.get_gaussian_points()
         assembly.prepare()
         torch.testing.assert_close(points, block.get_gaussian_points())

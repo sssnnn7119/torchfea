@@ -60,11 +60,11 @@ namespace example
                               const std::string &p_point)
     {
         const auto &result = p_controller.get_solver().get_result(p_name);
-        result.save(p_output / (p_name + ".tres"));
         if (!result.m_converged)
         {
-            throw std::runtime_error(p_name + " stopped at load factor " + std::to_string(result.m_factor));
+            throw std::runtime_error(p_name + " did not converge");
         }
+        result.save(p_output / (p_name + ".tres"));
         const auto &assembly = p_controller.get_assembly();
         const auto rgc = assembly.gc_to_rgc(result.m_gc);
         write_displacements(p_output / (p_name + "_displacements.csv"), assembly, rgc, p_instances);

@@ -81,10 +81,11 @@ namespace torchfea
             this->m_obj_type = std::move(p_obj_type);
         }
 
-        /// Creates the coordinate penalty model for this selection. Work conditions supply the load values.
-        ///
-        /// @return Model retaining this definition or an independent copy.
-        std::shared_ptr<BaseLoad> create_component() const override;
+        /// @return Independent PenaltyDofDefinition snapshot.
+        std::shared_ptr<const LoadDefinition> clone() const override
+        {
+            return std::make_shared<PenaltyDofDefinition>(*this);
+        }
 
         /// Writes the fields of PenaltyDofDefinition.
         /// @param[in,out] p_out Destination archive member.
@@ -94,6 +95,10 @@ namespace torchfea
         /// @param[in,out] p_in Archive member positioned after the type tag.
         /// @return Restored inputs without derived data.
         static std::shared_ptr<const LoadDefinition> read_fields(archive::Reader &p_in);
+
+    private:
+        /// @return Model sharing this frozen snapshot.
+        std::shared_ptr<BaseLoad> _create_component() const override;
     };
 
     /// Scalar penalty on one local full coordinate.

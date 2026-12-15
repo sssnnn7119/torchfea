@@ -195,13 +195,13 @@ namespace torchfea::cli
             }
         }
 
-        /// Saves one result per step and records the model path in the summary.
+        /// Saves converged equilibria and reports the status of every step.
         /// @param[in] p_args Input and output paths and export options.
         /// @param[in,out] p_controller Solved model prepared on CPU for optional grid export.
         /// @param[in] p_results Results in step order.
         /// @param[in] p_stems Unique filenames in the same order.
         /// @param[in] p_seconds Elapsed solver time in seconds.
-        /// @return Zero for complete equilibrium or three for a partial solve.
+        /// @return Zero when every step converges, three otherwise.
         int save_results(const Arguments &p_args, FEAController &p_controller,
                          const std::vector<StaticResult> &p_results, const std::vector<std::string> &p_stems,
                          const double p_seconds)
@@ -219,33 +219,40 @@ namespace torchfea::cli
                 const auto &result = p_results[i];
                 const auto &name = result.m_work_condition.m_name;
                 const auto parent = solver.get_parent(name);
+                report << (i ? ",\n" : "\n") << "    {\"name\": " << json(name)
+                       << ", \"parent\": " << (parent ? json(*parent) : "null")
+                       << ", \"converged\": " << result.m_converged;
+                if (!result.m_converged)
+                {
+                    const bool skipped = parent && !solver.get_result(*parent).m_converged;
+                    report << ", \"status\": " << json(skipped ? "skipped" : "not_converged") << "}";
+                    continue;
+                }
                 const auto file = p_stems[i] + ".tres";
                 result.save(p_args.m_output / file);
-                const bool accepted = result.m_gc.defined();
-                const auto status = result.m_converged ? "converged" : accepted ? "incomplete" : "skipped";
-                log_message(LogLevel::info, name + "  " + status + "  " + file);
-                report << (i ? ",\n" : "\n") << "    {\"name\": " << json(name)
-                       << ", \"parent\": " << (parent ? json(*parent) : "null") << ", \"status\": " << json(status)
-                       << ", \"converged\": " << result.m_converged << ", \"factor\": " << result.m_factor
-                       << ", \"device\": " << (accepted ? json(result.m_execution_device.str()) : "null")
+                log_message(LogLevel::info, name + "  converged  " + file);
+                report << ", \"status\": \"converged\", \"device\": " << json(result.m_execution_device.str())
                        << ", \"backend\": " << json(result.m_backend) << ", \"result\": " << json(file);
-                if (p_args.m_vtu && accepted)
+                if (p_args.m_vtu)
                 {
                     report << ", \"vtu\": " << json(p_stems[i] + ".vtu");
                 }
                 report << "}";
             }
-            // Save every native result before optional postprocessing.
+            // Prepare the CPU assembly once, when the first converged step needs postprocessing.
             if (p_args.m_vtu)
             {
-                // Prepare the CPU assembly once for all accepted steps.
                 const torch::NoGradGuard numeric_phase;
-                p_controller.get_assembly().prepare();
+                auto &assembly = p_controller.get_assembly();
                 for (size_t i = 0; i < p_results.size(); ++i)
                 {
-                    if (p_results[i].m_gc.defined())
+                    if (p_results[i].m_converged)
                     {
-                        write_vtu(p_args.m_output / (p_stems[i] + ".vtu"), p_controller.get_assembly(), p_results[i]);
+                        if (!assembly.is_prepared())
+                        {
+                            assembly.prepare();
+                        }
+                        write_vtu(p_args.m_output / (p_stems[i] + ".vtu"), assembly, p_results[i]);
                     }
                 }
             }

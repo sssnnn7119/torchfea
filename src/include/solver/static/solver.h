@@ -1,8 +1,7 @@
 #pragma once
-#include "assembly/assembly.h"
+#include "solver/task_scheduler.h"
 #include "solver/static/result.h"
 
-#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -12,9 +11,6 @@
 
 namespace torchfea
 {
-    /// Initial reduced displacements keyed by root work-condition name. Missing roots start at zero.
-    using InitialGC = std::map<std::string, torch::Tensor>;
-
     /// Newton convergence and adaptive load increments.
     struct StaticOptions
     {
@@ -106,10 +102,10 @@ namespace torchfea
         /// @return Latest results in registration order, empty before the first solve.
         const std::vector<StaticResult> &get_results() const noexcept { return this->m_results; }
 
-        /// Looks up a step in the latest solve, including partial or skipped outcomes.
+        /// Looks up a step in the latest solve, including failed and skipped steps.
         ///
         /// @param[in] p_name Step included in the latest solve.
-        /// @return Last accepted state, including partial or skipped steps.
+        /// @return Equilibrium on convergence, or step status on failure or skip.
         /// @throws c10::Error If the step is unknown or has no result yet.
         const StaticResult &get_result(const std::string &p_name) const;
 
@@ -120,13 +116,6 @@ namespace torchfea
         void add_step(WorkCondition p_step, std::optional<std::string> p_parent = {});
 
     private:
-        /// One registered task in the continuation tree.
-        struct Step
-        {
-            WorkCondition m_condition;      ///< Target loads and unique step name.
-            std::optional<size_t> m_parent; ///< Earlier step index, empty for an independent root.
-        };
-
         /// Newton progress and backend policy local to one work condition.
         struct IterationState
         {
@@ -136,16 +125,19 @@ namespace torchfea
             std::string m_label;               ///< Work condition and device for concurrent progress rows.
         };
 
-        StaticOptions m_options;                 ///< Newton and increment controls.
-        std::vector<Step> m_steps;               ///< Insertion-ordered conditions.
-        std::vector<StaticResult> m_results;     ///< Snapshots from the most recent solve.
-        std::map<std::string, size_t> m_indices; ///< Lookup by unique name.
+        StaticOptions m_options;                  ///< Newton and increment controls.
+        std::vector<TaskScheduler::Step> m_steps; ///< Insertion-ordered conditions.
+        std::vector<StaticResult> m_results;      ///< Snapshots from the most recent solve.
+        std::map<std::string, size_t> m_indices;  ///< Lookup by unique name.
+
+        /// Releases results before a model change or a new solve.
+        void clear_results() { this->m_results.clear(); }
 
         /// Assigns workers in device configuration order, solves the tree and records accepted equilibria.
         ///
         /// @param[in,out] p_models Borrowed device registry. The first worker uses its device's load state and RGC.
         /// @param[in] p_gc0 Optional initial displacements keyed by root work-condition name.
-        /// @return Results in registration order, including partial and skipped steps.
+        /// @return Results in registration order, with displacement tensors only for converged steps.
         std::vector<StaticResult> solve(const std::unordered_map<torch::Device, std::shared_ptr<Assembly>> &p_models,
                                         const InitialGC &p_gc0);
 
@@ -156,7 +148,7 @@ namespace torchfea
         /// @param[in] p_index Registered work condition.
         /// @param[in] p_GC Root guess or accepted parent coordinates. An undefined root guess starts at zero.
         /// @param[in] p_label Task, worker and device prefix for concurrent logs.
-        /// @return Last accepted CPU state, reached load fraction, convergence flag and execution device.
+        /// @return Equilibrium at the target or failure status with diagnostics.
         StaticResult _solve_with_cutback(Assembly &p_assembly, size_t p_index, const torch::Tensor &p_GC,
                                          const std::string &p_label) const;
 

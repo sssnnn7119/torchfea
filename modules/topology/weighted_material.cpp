@@ -49,14 +49,9 @@ namespace torchfea::topology
         return std::make_shared<WeightedMaterialDefinition>(std::move(material), std::move(parameters));
     }
 
-    std::shared_ptr<MaterialsBase> WeightedMaterialDefinition::create_component() const
+    std::shared_ptr<MaterialsBase> WeightedMaterialDefinition::_create_component() const
     {
-        auto definition = this->weak_from_this().lock();
-        if (!definition)
-        {
-            definition = std::make_shared<WeightedMaterialDefinition>(*this);
-        }
-        return std::shared_ptr<WeightedMaterial>(new WeightedMaterial(std::move(definition)));
+        return std::shared_ptr<WeightedMaterial>(new WeightedMaterial(this->shared_from_this()));
     }
 
     torch::Tensor WeightedMaterial::get_material_ratio() const
@@ -82,13 +77,6 @@ namespace torchfea::topology
         return {stress * scale, tangent * scale.unsqueeze(-1).unsqueeze(-1)};
     }
 
-    void WeightedMaterial::set_parameters(const ComponentParameters &p_parameters)
-    {
-        const auto *parameters = dynamic_cast<const Parameters *>(&p_parameters);
-        TORCH_CHECK(parameters, "Expected WeightedMaterialParameters.");
-        this->m_parameters = std::make_shared<Parameters>(*parameters);
-    }
-
     torch::Tensor WeightedMaterial::get_volume_fraction(const torch::Tensor &p_density) const
     {
         const auto solid = std::dynamic_pointer_cast<const Element3D>(this->get_parent().lock());
@@ -107,10 +95,10 @@ namespace torchfea::topology
     }
 
     WeightedMaterial::WeightedMaterial(std::shared_ptr<const Definition> p_definition)
-        : m_definition(std::move(p_definition)), m_parameters(_initial_parameters(this->m_definition->m_parameters))
+        : m_definition(std::move(p_definition))
     {
         TORCH_CHECK(this->m_definition->m_material_def, "Missing base material definition.");
-        this->m_material = this->m_definition->m_material_def->create_component();
+        this->m_material = _create_material(*this->m_definition->m_material_def);
         TORCH_CHECK(this->m_material, "Missing base material.");
     }
 
@@ -119,8 +107,9 @@ namespace torchfea::topology
         this->m_material->prepare();
         const auto solid = std::dynamic_pointer_cast<const Element3D>(this->get_parent().lock());
         TORCH_CHECK(solid, "WeightedMaterial requires a solid block.");
-        this->m_material_ratio = point_values(this->m_parameters->m_material_ratio, solid->get_num_elements(),
-                                              solid->quadrature().m_weights.size(0), this->m_device, "Material ratio");
+        this->m_material_ratio =
+            point_values(this->m_definition->m_parameters.m_material_ratio, solid->get_num_elements(),
+                         solid->quadrature().m_weights.size(0), this->m_device, "Material ratio");
         const auto region = solid->m_material_element_indices.find(this->_get_region_name());
         if (region != solid->m_material_element_indices.end())
         {

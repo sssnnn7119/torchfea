@@ -22,30 +22,30 @@
 
 ### Part
 
-[C++ 声明](../../src/include/part/part.h#L197) · [Python 类型](../../python/torchfea/part.pyi#L51) · 继承 [`Component`](core.md#component)
+[C++ 声明](../../src/include/part/part.h#L199) · [Python 类型](../../python/torchfea/part.pyi#L51) · 继承 [`Component`](core.md#component)
 
 -   张量　`m_nodes`
 -   常量　`m_exterior_name`
--   共享持有　`m_definition` → `PartDefinition`、`m_parameters` → `PartParameters`、`m_midpoint_edges`、`m_node_sets`、`m_elements` → `BaseElement`、`m_surfaces` → `Surface`
+-   共享持有　`m_definition` → `PartDefinition`、`m_midpoint_edges`、`m_node_sets`、`m_elements` → `BaseElement`、`m_surfaces` → `Surface`
 -   弱引用　`m_parent` → `Assembly`
--   [通用方法](README.md#通用方法)　`shallow_copy`、`prepare`、`set_required_DoFs`、`get_definition`、`get_parameters`、`set_parameters`、`get_parent`
+-   [通用方法](README.md#通用方法)　`shallow_copy`、`prepare`、`set_required_DoFs`、`get_definition`、`get_parameters`、`get_parent`
 
 | 方法与访问范围                                                                         | 作用                                         |
 | -------------------------------------------------------------------------------------- | -------------------------------------------- |
-| [`get_surfaces(p_name)`](../../src/include/part/part.h#L215)                           | 读取当前关联的面插值组                       |
-| [`get_node_count()`](../../src/include/part/part.h#L221)                               | 返回当前零件的节点数，包含升阶生成的节点     |
-| [`get_node_set(p_name)`](../../src/include/part/part.h#L228)                           | 读取选定节点集的局部行号，包含升阶加入的节点 |
-| [`set_node_dofs(p_rows, p_mask)`](../../src/include/part/part.h#L241)                  | 标记给定节点的平移分量                       |
-| [`set_surface_dofs(p_name, p_mask)`](../../src/include/part/part.h#L247)               | 将指定面涉及的节点分量写入自由度掩码         |
-| [`get_reference_nodes()`](../../src/include/part/part.h#L268)                          | 返回含升阶节点的参考坐标，保留坐标计算图     |
-| [`get_node_sets()`](../../src/include/part/part.h#L271)                                | 读取当前网格上的具名节点集                   |
-| [`get_element(p_name)`](../../src/include/part/part.h#L291)                            | 按名称取得单元块                             |
-| [`get_surface(p_name)`](../../src/include/part/part.h#L302)                            | 按名称取得曲面                               |
-| [`get_nodes()`](../../src/include/part/part.h#L312)                                    | 读取零件参数中的原始节点坐标副本             |
-| [`get_surface_connectivity(p_name)`](../../src/include/part/part.h#L317)               | 将选面条目展开为零件局部的面节点行           |
-| 私有 · [`_convert_linear_to_quadratic_elements()`](../../src/include/part/part.h#L343) | 生成共用边的中间节点编号并更新二次单元连接表 |
-| 私有 · [`_bind_children()`](../../src/include/part/part.h#L346)                        | 绑定单元和曲面的父零件                       |
-| 私有 · [`bind_parent(p_parent)`](../../src/include/part/part.h#L349)                   | 保存指向父组件的弱引用，并按需连接下级组件   |
+| [`get_surfaces(p_name)`](../../src/include/part/part.h#L217)                           | 读取当前关联的面插值组                       |
+| [`get_node_count()`](../../src/include/part/part.h#L223)                               | 返回当前零件的节点数，包含升阶生成的节点     |
+| [`get_node_set(p_name)`](../../src/include/part/part.h#L231)                           | 读取选定节点集的局部行号，包含升阶加入的节点 |
+| [`set_node_dofs(p_rows, p_mask)`](../../src/include/part/part.h#L244)                  | 标记给定节点的平移分量                       |
+| [`set_surface_dofs(p_name, p_mask)`](../../src/include/part/part.h#L250)               | 将指定面涉及的节点分量写入自由度掩码         |
+| [`get_reference_nodes()`](../../src/include/part/part.h#L265)                          | 返回含升阶节点的参考坐标，保留坐标计算图     |
+| [`get_node_sets()`](../../src/include/part/part.h#L268)                                | 读取当前网格上的具名节点集                   |
+| [`get_element(p_name)`](../../src/include/part/part.h#L288)                            | 按名称取得单元块                             |
+| [`get_surface(p_name)`](../../src/include/part/part.h#L304)                            | 按名称取得曲面                               |
+| [`get_nodes()`](../../src/include/part/part.h#L309)                                    | 读取零件参数中的原始节点坐标副本             |
+| [`get_surface_connectivity(p_name)`](../../src/include/part/part.h#L314)               | 将选面条目展开为零件局部的面节点行           |
+| 私有 · [`_convert_linear_to_quadratic_elements()`](../../src/include/part/part.h#L339) | 生成共用边的中间节点编号并更新二次单元连接表 |
+| 私有 · [`_bind_children()`](../../src/include/part/part.h#L342)                        | 绑定单元和曲面的父零件                       |
+| 私有 · [`bind_parent(p_parent)`](../../src/include/part/part.h#L345)                   | 保存指向父组件的弱引用，并按需连接下级组件   |
 
 ### PartDefinition
 
@@ -54,23 +54,22 @@
 -   构造　[`PartDefinition(p_parameters, p_order)`](../../src/include/part/part.h#L80)
 -   值成员　`m_parameters` → `PartParameters`、`m_order`、`m_node_sets`
 -   共享持有　`m_elements_def` → `ElementDefinition`、`m_surfaces_def` → `SurfaceDefinition`
--   [通用方法](README.md#通用方法)　`create_component`、`serialize`、`deserialize`
+-   [通用方法](README.md#通用方法)　`create_component`、`clone`、`_create_component`、`serialize`、`deserialize`
 
-| 方法                                                                      | 作用                                                 |
-| ------------------------------------------------------------------------- | ---------------------------------------------------- |
-| [`get_node_sets()`](../../src/include/part/part.h#L86)                    | 读取原始网格的节点集                                 |
-| [`add_node_set(p_rows, p_name)`](../../src/include/part/part.h#L92)       | 登记节点集，返回分配的名称                           |
-| [`set_node_set(p_rows, p_name)`](../../src/include/part/part.h#L109)      | 按名称写入或替换节点集                               |
-| [`delete_node_set(p_name)`](../../src/include/part/part.h#L117)           | 按名称移除节点集                                     |
-| [`add_element(p_definition, p_name)`](../../src/include/part/part.h#L123) | 登记单元块，返回分配的名称                           |
-| [`add_surface(p_definition, p_name)`](../../src/include/part/part.h#L132) | 登记曲面，返回分配的名称                             |
-| [`get_elements()`](../../src/include/part/part.h#L138)                    | 读取单元块定义表                                     |
-| [`set_element(p_definition, p_name)`](../../src/include/part/part.h#L143) | 按名称写入或替换单元块                               |
-| [`delete_element(p_name)`](../../src/include/part/part.h#L151)            | 按名称移除单元块                                     |
-| [`get_surfaces()`](../../src/include/part/part.h#L154)                    | 读取曲面定义表                                       |
-| [`set_surface(p_definition, p_name)`](../../src/include/part/part.h#L159) | 按名称写入或替换曲面                                 |
-| [`delete_surface(p_name)`](../../src/include/part/part.h#L167)            | 按名称移除曲面                                       |
-| [`write_inputs(p_out, p_part)`](../../src/include/part/part.h#L181)       | 按原始网格拓扑写入当前节点和单元参数，供计算模型哈希 |
+| 方法                                                                      | 作用                       |
+| ------------------------------------------------------------------------- | -------------------------- |
+| [`get_node_sets()`](../../src/include/part/part.h#L86)                    | 读取原始网格的节点集       |
+| [`add_node_set(p_rows, p_name)`](../../src/include/part/part.h#L92)       | 登记节点集，返回分配的名称 |
+| [`set_node_set(p_rows, p_name)`](../../src/include/part/part.h#L109)      | 按名称写入或替换节点集     |
+| [`delete_node_set(p_name)`](../../src/include/part/part.h#L117)           | 按名称移除节点集           |
+| [`add_element(p_definition, p_name)`](../../src/include/part/part.h#L123) | 登记单元块，返回分配的名称 |
+| [`add_surface(p_definition, p_name)`](../../src/include/part/part.h#L132) | 登记曲面，返回分配的名称   |
+| [`get_elements()`](../../src/include/part/part.h#L138)                    | 读取单元块定义表           |
+| [`set_element(p_definition, p_name)`](../../src/include/part/part.h#L143) | 按名称写入或替换单元块     |
+| [`delete_element(p_name)`](../../src/include/part/part.h#L151)            | 按名称移除单元块           |
+| [`get_surfaces()`](../../src/include/part/part.h#L154)                    | 读取曲面定义表             |
+| [`set_surface(p_definition, p_name)`](../../src/include/part/part.h#L159) | 按名称写入或替换曲面       |
+| [`delete_surface(p_name)`](../../src/include/part/part.h#L167)            | 按名称移除曲面             |
 
 ### PartParameters
 
@@ -97,19 +96,19 @@
 
 ### Surface
 
-[C++ 声明](../../src/include/part/surface/surface.h#L55) · [Python 类型](../../python/torchfea/surface.pyi#L25) · 继承 [`Component`](core.md#component)
+[C++ 声明](../../src/include/part/surface/surface.h#L67) · [Python 类型](../../python/torchfea/surface.pyi#L25) · 继承 [`Component`](core.md#component)
 
 -   共享持有　`m_definition` → `SurfaceDefinition`、`m_faces` → `BaseSurface`
 -   弱引用　`m_parent` → `Part`
--   [通用方法](README.md#通用方法)　`shallow_copy`、`prepare`、`get_definition`、`get_parameters`、`set_parameters`、`get_parent`
+-   [通用方法](README.md#通用方法)　`shallow_copy`、`prepare`、`get_definition`、`get_parameters`、`get_parent`
 
 | 方法与访问范围                                                                  | 作用                                            |
 | ------------------------------------------------------------------------------- | ----------------------------------------------- |
-| [`get_num_faces()`](../../src/include/part/surface/surface.h#L67)               | 返回命名曲面包含的插值组数                      |
-| [`get_face(p_index)`](../../src/include/part/surface/surface.h#L71)             | 按 T3、T6、Q4、Q8 的实际存在顺序取得一个插值组  |
-| [`get_triangle_mesh()`](../../src/include/part/surface/surface.h#L75)           | 将面划分为三角形，返回局部节点索引 [triangle,3] |
-| [`get_connectivity()`](../../src/include/part/surface/surface.h#L93)            | 按定义顺序返回面节点行，包含二次中间节点        |
-| 私有 · [`bind_parent(p_parent)`](../../src/include/part/surface/surface.h#L107) | 保存指向父组件的弱引用，并按需连接下级组件      |
+| [`get_num_faces()`](../../src/include/part/surface/surface.h#L79)               | 返回命名曲面包含的插值组数                      |
+| [`get_face(p_index)`](../../src/include/part/surface/surface.h#L83)             | 按 T3、T6、Q4、Q8 的实际存在顺序取得一个插值组  |
+| [`get_triangle_mesh()`](../../src/include/part/surface/surface.h#L87)           | 将面划分为三角形，返回局部节点索引 [triangle,3] |
+| [`get_connectivity()`](../../src/include/part/surface/surface.h#L99)            | 按定义顺序返回面节点行，包含二次中间节点        |
+| 私有 · [`bind_parent(p_parent)`](../../src/include/part/surface/surface.h#L113) | 保存指向父组件的弱引用，并按需连接下级组件      |
 
 ### SurfaceDefinition
 
@@ -117,7 +116,7 @@
 
 -   构造　[`SurfaceDefinition(p_groups)`](../../src/include/part/surface/surface.h#L37)
 -   值成员　`m_parameters` → `SurfaceParameters`、`m_groups`
--   [通用方法](README.md#通用方法)　`create_component`、`serialize`、`deserialize`
+-   [通用方法](README.md#通用方法)　`create_component`、`clone`、`_create_component`、`serialize`、`deserialize`
 
 ### SurfaceParameters
 
@@ -131,14 +130,14 @@
 
 -   张量　`m_connectivity`、`m_nodes`、`m_shape`、`m_weights`、`m_jacobian`、`m_det_jacobian`、`m_points`、`m_normals`、`m_indices`
 -   弱引用　`m_parent` → `Surface`
--   [通用方法](README.md#通用方法)　`shallow_copy`、`set_parameters`、`prepare`、`get_parent`、`get_definition`、`quadrature`、`get_triangles`
+-   [通用方法](README.md#通用方法)　`shallow_copy`、`prepare`、`get_parent`、`get_definition`、`quadrature`、`get_triangles`
 
 | 方法与访问范围                                                                                               | 作用                                       |
 | ------------------------------------------------------------------------------------------------------------ | ------------------------------------------ |
-| 受保护 · [`shallow_copy(p_copy, p_device)`](../../src/include/part/surface/base_surface.h#L170)              | 向派生类新建的副本写入设备与基类共享数据   |
-| 受保护 · [`make_shape(p_coefficients, p_points)`](../../src/include/part/surface/base_surface.h#L181)        | 在固定自然积分点计算形函数值与自然导数     |
-| 受保护 · [`make_rule(p_shape, p_node_count, p_weights)`](../../src/include/part/surface/base_surface.h#L222) | 将预计算形函数和权重组织成积分规则         |
-| 私有 · [`bind_parent(p_parent)`](../../src/include/part/surface/base_surface.h#L231)                         | 保存指向父组件的弱引用，并按需连接下级组件 |
+| 受保护 · [`shallow_copy(p_copy, p_device)`](../../src/include/part/surface/base_surface.h#L165)              | 向派生类新建的副本写入设备与基类共享数据   |
+| 受保护 · [`make_shape(p_coefficients, p_points)`](../../src/include/part/surface/base_surface.h#L176)        | 在固定自然积分点计算形函数值与自然导数     |
+| 受保护 · [`make_rule(p_shape, p_node_count, p_weights)`](../../src/include/part/surface/base_surface.h#L217) | 将预计算形函数和权重组织成积分规则         |
+| 私有 · [`bind_parent(p_parent)`](../../src/include/part/surface/base_surface.h#L226)                         | 保存指向父组件的弱引用，并按需连接下级组件 |
 
 ### BaseSurfaceDefinition::Type
 
@@ -175,7 +174,7 @@
 
 -   常量　`m_num_nodes_per_elem`、`m_num_gaussian`
 -   共享持有　`m_definition` → `T3Definition`
--   [通用方法](README.md#通用方法)　`shallow_copy`、`get_definition`、`get_parameters`、`set_parameters`、`quadrature`、`get_triangles`
+-   [通用方法](README.md#通用方法)　`shallow_copy`、`get_definition`、`get_parameters`、`quadrature`、`get_triangles`
 
 ### T3Definition
 
@@ -196,7 +195,7 @@
 
 -   常量　`m_num_nodes_per_elem`、`m_num_gaussian`
 -   共享持有　`m_definition` → `T6Definition`
--   [通用方法](README.md#通用方法)　`shallow_copy`、`get_definition`、`get_parameters`、`set_parameters`、`quadrature`、`get_triangles`
+-   [通用方法](README.md#通用方法)　`shallow_copy`、`get_definition`、`get_parameters`、`quadrature`、`get_triangles`
 
 ### T6Definition
 
@@ -217,7 +216,7 @@
 
 -   常量　`m_num_nodes_per_elem`、`m_num_gaussian`
 -   共享持有　`m_definition` → `Q4Definition`
--   [通用方法](README.md#通用方法)　`shallow_copy`、`get_definition`、`get_parameters`、`set_parameters`、`quadrature`、`get_triangles`
+-   [通用方法](README.md#通用方法)　`shallow_copy`、`get_definition`、`get_parameters`、`quadrature`、`get_triangles`
 
 ### Q4Definition
 
@@ -238,7 +237,7 @@
 
 -   常量　`m_num_nodes_per_elem`、`m_num_gaussian`
 -   共享持有　`m_definition` → `Q8Definition`
--   [通用方法](README.md#通用方法)　`shallow_copy`、`get_definition`、`get_parameters`、`set_parameters`、`quadrature`、`get_triangles`
+-   [通用方法](README.md#通用方法)　`shallow_copy`、`get_definition`、`get_parameters`、`quadrature`、`get_triangles`
 
 ### Q8Definition
 

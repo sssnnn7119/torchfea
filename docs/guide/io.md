@@ -5,13 +5,13 @@
 | 任务                   | 文件和入口                                                            | 读取内容                                            |
 | ---------------------- | --------------------------------------------------------------------- | --------------------------------------------------- |
 | 保存模型，选择设备     | `controller.save_model(path)` → `fe.load_model(path, devices=...)`    | `.tfea` 中的装配定义、求解选项和完整工况树          |
-| 检查某一步的平衡解     | `result.save(path)` → `fe.StaticResult.load(path)`                    | `.tres` 中的一个工况目标、已接受的 GC 和求解状态    |
+| 检查某一步的平衡解     | `result.save(path)` → `fe.StaticResult.load(path)`                    | `.tres` 中的目标载荷、平衡位移、后端和设备          |
 | 交换 Abaqus 网格或作业 | `fe.FeaInp.from_inp(path)` 或 `fe.FeaInp.from_controller(controller)` | `FeaInp` 文档，可以写回文本、提取零件或转换成控制器 |
 | 迁移重构前的模型       | `fe.compat.load_legacy_model(path)`                                   | 从旧 `.npz` 转换出的控制器及一个 `legacy` 根工况    |
 
-## 用模型和结果恢复平衡状态
+## 平衡状态的加载与恢复
 
-以下示例读取[完整算例](workflow.md)生成的两份文件。在新进程中运行时，只需 CPU。`load_model()` 读入定义，`initialize()` 根据模型拓扑重新分配自由度。`StaticResult.load()` 可以独立读取结果。将两者配对后，即可展开完整位移、重放载荷和检查残差。
+本算例在 CPU 上读取[完整算例](workflow.md)生成的模型文件和结果文件。`load_model()` 读取模型定义与求解器配置，`initialize()` 根据模型拓扑分配自由度，`StaticResult.load()` 读取收敛结果。核对模型哈希后，可恢复完整广义位移和载荷并计算平衡残差。
 
 ```python
 from pathlib import Path
@@ -29,14 +29,14 @@ start, _ = assembly.get_rgc_slice("RP1")
 ry = assembly.gc_to_rgc(result.gc)[start + 4]
 
 assembly.prepare()
-assembly.apply(None, result.accepted_condition)
+assembly.apply(None, result.work_condition)
 residual = assembly.assemble_gc_force(result.gc)
 print(result.name, ry.item(), residual.norm().item())
 ```
 
 **模型与结果按 `model_hash` 配对。** [模型哈希](../../src/include/assembly/assembly.h) 对装配定义的序列化字节计算 64 位 FNV-1a，表示为 16 位十六进制字符串。节点、连接表、材料、实例放置、约束、边界和载荷定义共同确定模型身份。调整工况目标、求解选项或工作设备时，模型哈希保持相同。
 
-`result.work_condition` 保存目标工况。`result.accepted_condition` 对应 `result.gc`，收敛时复用目标，提前停止时保存实际载荷。父工况压力 2、目标压力 10、进度 0.25 时，实际压力为 4。上面的 `apply()` 可直接重放这一状态。跳过的步骤保留目标，Python 的 `gc` 和 `accepted_condition` 均为 `None`。
+`result.work_condition` 保存平衡位移 `result.gc` 对应的完整目标载荷。重放时直接施加该工况，父工况只在求解过程中提供加载起点。未收敛或跳过的工况仅报告状态，`result.save(path)` 直接返回，已有文件保持原样。
 
 [灵敏度分析](sensitivity.md)可直接使用已加载的定义和收敛结果。若要继续求解，将保存的 GC 作为根工况初值传给 [`solve()`](solver.md)。
 
@@ -63,27 +63,36 @@ for name in controller.solver.get_step_names():
 
 ## 当前参数与持久定义
 
-[`FEAController::save_model()`](../../src/kernel/controller.cpp) 写入持久定义。求解器调用 `Assembly::get_model_hash()`，按源定义的字段顺序写入当前节点坐标、材料和附加能量参数、实例放置与参考点参数。单元连接表使用升阶前的原始编号，同一份输入在建模和求解阶段得到相同哈希。优化时可直接编辑 `controller.definition`，调用 `initialize()` 后求解，再将这份定义与结果一同存档。若从工作模型更新节点，按下例同步原始坐标。
+[`FEAController::save_model()`](../../src/kernel/controller.cpp) 写入可编辑的装配定义。`initialize()` 对定义树做深拷贝，建立只读的组件和自由度编号。求解器通过 `assembly.get_definition().get_model_hash()` 记录本次求解使用的定义哈希。单元连接表保留升阶前的原始编号。
+
+修改节点坐标、材料参数或实例放置后，重新调用 `initialize()`，再求解并保存同一版本的模型与结果。
 
 ```python
-name = "final_model"
-working = assembly.get_part(name)
-controller.definition.get_part(name).parameters = working.get_parameters().detached()
-controller.save_model(folder / "current-design.tfea")
+part = controller.definition.get_part("final_model")
+nodes = part.parameters.nodes.clone()
+nodes[1, 0] = 1.01
+part.parameters = fe.PartParameters(nodes)
+assembly = controller.initialize()
+controller.solve()
+bend = controller.solver.get_result("bend")
+if bend.converged:
+    assert bend.model_hash == controller.definition.get_model_hash()
+    controller.save_model(folder / "current-design.tfea")
+    bend.save(folder / "current-design-bend.tres")
 ```
 
-材料和实例参数按同样原则写入各自定义。`.tfea` 保存输入值，重新构造时由 `prepare()` 恢复计算缓存。求导时需要的计算图由 `apply_design` 重新建立。`FEAController::load_model(path, devices)` 默认沿用文件中的工作线程设备列表，显式指定设备时使用新列表。CPU 主机可以用 `devices="cpu"` 读取原来配置多个 GPU 的模型。
+`.tfea` 保存输入值，重新构造时由 `prepare()` 恢复计算缓存。求导时需要的计算图由 `apply_design` 重新建立。`FEAController::load_model(path, devices)` 默认沿用文件中的工作线程设备列表，显式指定设备时使用新列表。CPU 主机可以用 `devices="cpu"` 读取原来配置多个 GPU 的模型。
 
 ## 存档结构
 
-两个 ZIP 容器共用 `format` 和 `model_hash`。前者标明用途和格式版本，后者关联模型与结果。`save()` 会覆盖同路径的旧存档。
+两个 ZIP 容器共用 `format` 和 `model_hash`。前者标明用途和格式版本，后者关联模型与结果。成功写入时覆盖同路径的旧存档。
 
-| 文件         | 格式标识                  | 其他成员                                                                                                                              |
-| ------------ | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| 模型 `.tfea` | `TorchFEA.Model.7`        | `definition` 保存完整的装配定义树，`solver` 保存求解选项、工况顺序、父工况名和每个工况的全部载荷参数                                  |
-| 结果 `.tres` | `TorchFEA.StaticResult.3` | `work_condition` 保存目标，提前停止时追加实际载荷。`gc` 保存已接受的独立位移，`status` 保存收敛标志、加载比例、线性求解后端和执行设备 |
+| 文件         | 格式标识                  | 其他成员                                                                                             |
+| ------------ | ------------------------- | ---------------------------------------------------------------------------------------------------- |
+| 模型 `.tfea` | `TorchFEA.Model.4`        | `definition` 保存完整的装配定义树，`solver` 保存求解选项、工况顺序、父工况名和每个工况的全部载荷参数 |
+| 结果 `.tres` | `TorchFEA.StaticResult.2` | `work_condition` 保存完整目标，`gc` 保存平衡位移，`status` 保存线性求解后端和执行设备                |
 
-[`StaticResult::load()`](../../src/kernel/solver/static/result.cpp) 读回的 GC 为一维 CPU 双精度张量，或在跳过该步骤时为空。`execution_device` 是当时执行该工况的设备记录。读回时使用存档中的格式标识、成员名和张量类型校验输入。
+[`StaticResult::load()`](../../src/kernel/solver/static/result.cpp) 读回的 GC 为一维 CPU 双精度张量，`converged=True`。`execution_device` 是当时执行该工况的设备记录。读回时使用存档中的格式标识、成员名和张量类型校验输入。
 
 ### 定义序列化
 
@@ -102,7 +111,7 @@ flowchart TB
 
 [控制器](../../src/kernel/controller.cpp) 直接调用 [`AssemblyDefinition::serialize()` 和 `deserialize()`](../../src/kernel/assembly/assembly.cpp) 读写定义树。父定义按名称遍历子定义。写入时调用 `child->serialize(out)`，读取时调用对应的 `Definition::deserialize(in)`。
 
--   **类型名**　各具体定义用 `m_type` 声明名称，在各自的源文件中向所属定义基类注册。`get_type()` 向存档和 [C 接口](../../src/torchfea.cpp) 提供同一类型名。
+-   **类型名**　各具体定义用 `m_type` 声明名称，在各自的源文件中向所属定义基类注册。`get_type()` 向存档和 [C 接口](../../src/api/) 提供同一类型名。
 -   **单元块**　[`TaggedDefinition::serialize()`](../../src/include/component.h) 统一写入类型名，再调用 `write_fields()`。例如 `C3D4Definition` 继承 [`Element3DDefinition`](../../src/kernel/part/elements/dimension3/element_3d.cpp) 的连接表、材料、分区和附加能量读写方法。[`ElementDefinition::deserialize()`](../../src/kernel/part/elements/base.cpp) 查表后创建具体单元定义，调用 `read_fields()` 恢复字段。
 -   **嵌套材料**　[加权材料](../../modules/topology/weighted_material.cpp) 先写入比例张量，再调用 `m_material_def->serialize(out)` 写入基础材料。读取时由 [`MaterialDefinition::deserialize()`](../../src/kernel/part/elements/materials/base.cpp) 恢复基础材料。`TORCHFEA_ENABLE_TOPOLOGY` 控制加权材料与 [FSkew 附加能量](../../modules/topology/fskew_penalty.cpp) 的编译。
 -   **求解器**　[`StaticOptions`](../../src/kernel/solver/static/solver.cpp) 读写迭代设置、增量控制和工作设备。`StaticImplicitSolver` 按顺序记录工况与父工况名。
@@ -137,7 +146,7 @@ namespace
 
 注册成功返回 `true`。同一类别的重复名称返回 `false`，保留首次登记的读取函数。[自定义点弹簧算例](../../tests/cpp/test_component_parameters.cpp) 演示注册前后对同一份零件存档的读取。
 
-## FeaInp 的五个入口
+## FeaInp 转换接口
 
 [`torchfea::inp::FeaInp`](../../src/include/inp/inp.h) 持有一个按源文件顺序排列的文档。Python 中的 [`fe.FeaInp`](../../python/torchfea/inp.py) 通过句柄持有它。按目标选择下表中的路径。
 
@@ -153,7 +162,7 @@ namespace
 
 ### 导出与重新导入
 
-下面沿用开头的控制器。先导出顺序加载作业，再分别读取零件和完整模型。转换后的控制器使用默认静力求解器，工况由调用方注册。读取载荷名称后，再按名称给出参数。
+本例将已加载的控制器导出为顺序加载作业，再分别读取零件和完整模型。导入的控制器使用默认静力求解器。调用方按载荷名称设置目标参数并注册工况。
 
 ```python
 job = fe.FeaInp.from_controller(controller, nlgeom=True, initial_increment=0.1)

@@ -24,14 +24,9 @@ namespace torchfea
         return std::make_shared<BoundaryConditionRpDefinition>(rp_name, components);
     }
 
-    std::shared_ptr<BaseBoundary> BoundaryConditionRpDefinition::create_component() const
+    std::shared_ptr<BaseBoundary> BoundaryConditionRpDefinition::_create_component() const
     {
-        auto definition = this->weak_from_this().lock();
-        if (!definition)
-        {
-            definition = std::make_shared<BoundaryConditionRpDefinition>(*this);
-        }
-        return std::shared_ptr<BoundaryConditionRp>(new BoundaryConditionRp(std::move(definition)));
+        return std::shared_ptr<BoundaryConditionRp>(new BoundaryConditionRp(this->shared_from_this()));
     }
 
     void BoundaryConditionRp::build_dofs()
@@ -46,11 +41,6 @@ namespace torchfea
             TORCH_CHECK(dof >= 0 && static_cast<uint64_t>(dof) < rp.get_num_rgc_dofs(), "Invalid reference component.");
             this->m_output_dofs.push_back(rp.get_rgc_slice().first + dof);
         }
-    }
-
-    void BoundaryConditionRp::set_parameters(const ComponentParameters &p_parameters)
-    {
-        TORCH_CHECK(dynamic_cast<const Parameters *>(&p_parameters), "Expected BoundaryConditionRpParameters.");
     }
 
     std::shared_ptr<BaseBoundary> BoundaryConditionRp::shallow_copy(torch::Device p_device) const

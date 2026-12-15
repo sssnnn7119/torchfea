@@ -40,7 +40,6 @@ class ResultInfo(ct.Structure):
         ("name", ct.c_char_p),
         ("backend", ct.c_char_p),
         ("execution_device", ct.c_char_p),
-        ("factor", ct.c_double),
         ("converged", ct.c_int32),
         ("has_gc", ct.c_int32),
     ]

@@ -18,56 +18,16 @@
 
 namespace torchfea
 {
-    namespace
-    {
-        /// Encodes the source mesh and its named constitutive contributions in a single field order.
-        /// @param[in,out] p_out Destination record.
-        /// @param[in] p_block Original block before order promotion.
-        /// @param[in] p_solid Optional working block supplying edited coefficients.
-        void write_solid(archive::Writer &p_out, const Element3DDefinition &p_block, const Element3D *p_solid)
-        {
-            p_out.integer(p_block.m_elems.size());
-            for (const auto &row : p_block.m_elems)
-            {
-                p_out.indices(row);
-            }
-            p_out.named(p_block.get_materials(),
-                        [&](const auto &name, const auto &material)
-                        {
-                            if (p_solid)
-                            {
-                                p_solid->get_material(name).get_input_definition()->serialize(p_out);
-                            }
-                            else
-                            {
-                                material.serialize(p_out);
-                            }
-                        });
-            p_out.named_indices(p_block.get_material_element_indices());
-            p_out.named(p_block.get_energies(),
-                        [&](const auto &name, const auto &energy)
-                        {
-                            if (p_solid)
-                            {
-                                p_solid->get_energy(name).get_input_definition()->serialize(p_out);
-                            }
-                            else
-                            {
-                                energy.serialize(p_out);
-                            }
-                        });
-        }
-    }
-
     void Element3DDefinition::write_fields(archive::Writer &p_out) const
     {
-        write_solid(p_out, *this, nullptr);
-    }
-
-    void Element3D::write_inputs(archive::Writer &p_out, const ElementDefinition &p_source) const
-    {
-        const auto record = p_out.begin_record(p_source.get_type());
-        write_solid(p_out, static_cast<const Element3DDefinition &>(p_source), this);
+        p_out.integer(this->m_elems.size());
+        for (const auto &row : this->m_elems)
+        {
+            p_out.indices(row);
+        }
+        p_out.named(this->get_materials());
+        p_out.named_indices(this->get_material_element_indices());
+        p_out.named(this->get_energies());
     }
 
     bool Element3DDefinition::read_fields(archive::Reader &p_in)
@@ -430,7 +390,7 @@ namespace torchfea
                     "A solid element requires a material or an element energy.");
         for (const auto &[name, definition] : p_definition.get_energies())
         {
-            auto energy = definition->create_component();
+            auto energy = definition->_create_component();
             TORCH_CHECK(energy, "Missing element energy: ", name);
             this->m_energies.emplace(name, std::move(energy));
         }
@@ -455,7 +415,7 @@ namespace torchfea
         for (const auto &[name, definition] : p_definition.get_materials())
         {
             TORCH_CHECK(definition, "Missing material definition: ", name);
-            auto material = definition->create_component();
+            auto material = definition->_create_component();
             TORCH_CHECK(material, "Missing material component: ", name);
             this->m_materials.emplace(name, std::move(material));
         }

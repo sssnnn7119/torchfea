@@ -21,14 +21,9 @@ namespace torchfea
         return std::make_shared<SpringRpPointDefinition>(rp_name);
     }
 
-    std::shared_ptr<BaseLoad> SpringRpPointDefinition::create_component() const
+    std::shared_ptr<BaseLoad> SpringRpPointDefinition::_create_component() const
     {
-        auto definition = this->weak_from_this().lock();
-        if (!definition)
-        {
-            definition = std::make_shared<SpringRpPointDefinition>(*this);
-        }
-        return std::shared_ptr<SpringRpPoint>(new SpringRpPoint(std::move(definition)));
+        return std::shared_ptr<SpringRpPoint>(new SpringRpPoint(this->shared_from_this()));
     }
 
     void SpringRpPoint::set_required_DoFs(std::span<uint8_t> p_mask) const
@@ -56,21 +51,22 @@ namespace torchfea
         const auto *target = dynamic_cast<const SpringRpPointParameters *>(&p_target);
         TORCH_CHECK(target && target->m_values.defined(), "Expected SpringRpPointParameters.");
 
-        auto current = std::make_shared<SpringRpPointParameters>(*target);
-        auto &values = current->m_values;
-        values = values.to(this->m_device);
-        if (values.numel() == 4)
+        return std::make_shared<SpringRpPointParameters>(*target);
+    }
+
+    torch::Tensor SpringRpPoint::_rest_length(const torch::Tensor &p_values) const
+    {
+        if (p_values.numel() == 5)
         {
-            const auto length = (values.slice(0, 1, 4) - this->m_reference).norm().reshape({1});
-            values = torch::cat({values, length});
+            return p_values[4];
         }
-        return current;
+        return (p_values.slice(0, 1, 4) - this->m_reference).norm();
     }
 
     torch::Tensor SpringRpPoint::get_potential_energy(const torch::Tensor &p_rgc) const
     {
         const auto values = this->_get_values();
-        return -.5 * values[0] * (this->_separation(p_rgc).norm() - values[-1]).square();
+        return -.5 * values[0] * (this->_separation(p_rgc).norm() - this->_rest_length(values)).square();
     }
 
     torch::Tensor SpringRpPoint::_separation(const torch::Tensor &p_rgc) const
@@ -91,7 +87,7 @@ namespace torchfea
                     p_rgc.new_empty({0})};
         }
         const auto n = d / length;
-        const auto extension = length - values[-1];
+        const auto extension = length - this->_rest_length(values);
         const auto f = values[0] * extension * n;
         const ForceContribution force{this->m_force_indices, f};
         if (!p_tangent)

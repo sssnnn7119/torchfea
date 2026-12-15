@@ -20,7 +20,7 @@
 namespace
 {
     using namespace torchfea;
-    constexpr std::string_view format = "TorchFEA.Model.7"; ///< Expected binary model version.
+    constexpr std::string_view format = "TorchFEA.Model.4"; ///< Expected binary model version.
 
     /// Checks that invalid archives cannot be decoded as a different model or result.
     /// @param[in] p_load Operation expected to reject a malformed record.
@@ -302,56 +302,42 @@ int main(int argc, char **argv)
     TORCH_CHECK(!placement.m_rotation.defined() && placement.m_translation[2].item<double>() == .15);
     const auto results = loaded->solve();
     TORCH_CHECK(results.size() == 5 && results[0].m_converged && results[3].m_converged);
-    TORCH_CHECK(!results[1].m_converged && results[1].m_factor == .25 && results[1].m_gc.defined());
-    TORCH_CHECK(!results[2].m_gc.defined());
-    TORCH_CHECK(!results[4].m_converged && results[4].m_gc.defined());
+    TORCH_CHECK(!results[1].m_converged && !results[2].m_converged && !results[4].m_converged);
     auto replay = loaded->get_definition().create_component();
     replay->initialize();
     replay->prepare();
-    const auto &target =
-        dynamic_cast<const PressureParameters &>(*restored.get_step("partial").m_load_parameters.at("p"));
-    target.m_values.fill_(99.);
+    // Later edits to targets and returned results must leave the solver snapshot intact.
+    restored.get_step("sibling").m_load_parameters.at("p")->m_values.fill_(99.);
     for (const auto &result : results)
     {
+        const auto &name = result.m_work_condition.m_name;
+        const auto &snapshot = restored.get_result(name);
+        if (!result.m_converged)
+        {
+            TORCH_CHECK(!result.m_gc.defined() && !snapshot.m_gc.defined());
+            TORCH_CHECK(result.m_work_condition.m_load_parameters.empty());
+            TORCH_CHECK(snapshot.m_work_condition.m_load_parameters.empty());
+            const auto path = directory / (name + "-unconverged.tres");
+            result.save(path);
+            TORCH_CHECK(!std::filesystem::exists(path));
+            continue;
+        }
         result.save(result_path);
         const auto state = StaticResult::load(result_path);
         TORCH_CHECK(state.m_model_hash == fields.at("model_hash") && state.m_model_hash == result.m_model_hash);
-        TORCH_CHECK(state.m_model_hash == restored.get_result(state.m_work_condition.m_name).m_model_hash);
-        TORCH_CHECK(state.m_work_condition.m_name == result.m_work_condition.m_name);
-        TORCH_CHECK(state.m_factor == result.m_factor && state.m_converged == result.m_converged);
+        TORCH_CHECK(state.m_model_hash == snapshot.m_model_hash && state.m_work_condition.m_name == name);
+        TORCH_CHECK(state.m_converged);
         TORCH_CHECK(state.m_backend == result.m_backend && state.m_execution_device == result.m_execution_device);
-        TORCH_CHECK(state.m_gc.defined() == result.m_gc.defined());
-        if (state.m_gc.defined())
-        {
-            TORCH_CHECK(state.m_gc.is_cpu() && state.m_gc.equal(result.m_gc) && !state.m_gc.requires_grad());
-            TORCH_CHECK(state.get_accepted_condition().m_name == state.m_work_condition.m_name);
-            // Replay the accepted load directly, even for a child whose parent had nonzero pressure.
-            replay->apply(nullptr, state.get_accepted_condition(), 1.);
-            TORCH_CHECK(replay->assemble_gc_force(state.m_gc).abs().max().item<double>() < options.m_tolerance);
-        }
-        else
-        {
-            TORCH_CHECK(state.get_accepted_condition().m_name.empty());
-        }
-        if (state.m_work_condition.m_name == "partial")
-        {
-            const auto &pressure =
-                dynamic_cast<const PressureParameters &>(*state.m_work_condition.m_load_parameters.at("p"));
-            TORCH_CHECK(pressure.get_pressure().item<double>() == .06);
-        }
-        if (state.m_work_condition.m_name == "child")
-        {
-            const auto &parameters = state.get_accepted_condition().m_load_parameters.at("p");
-            TORCH_CHECK(std::abs(parameters->m_values.item<double>() - (.001 + state.m_factor * .06)) < 1e-12);
-        }
+        TORCH_CHECK(state.m_gc.is_cpu() && state.m_gc.equal(result.m_gc) && !state.m_gc.requires_grad());
+        replay->apply(nullptr, state.m_work_condition, 1.);
+        TORCH_CHECK(replay->assemble_gc_force(state.m_gc).abs().max().item<double>() < options.m_tolerance);
     }
-    results[1].get_accepted_condition().m_load_parameters.at("p")->m_values.fill_(88.);
-    const auto &accepted = restored.get_result("partial").get_accepted_condition();
-    TORCH_CHECK(accepted.m_load_parameters.at("p")->m_values.item<double>() == .015);
-    const auto &returned = results[1].m_work_condition.m_load_parameters.at("p");
-    dynamic_cast<const PressureParameters &>(*returned).m_values.fill_(88.);
-    const auto &saved = restored.get_result("partial").m_work_condition.m_load_parameters.at("p");
-    TORCH_CHECK(dynamic_cast<const PressureParameters &>(*saved).get_pressure().item<double>() == .06);
+    // Saving a failure also preserves any prior equilibrium already stored at the same path.
+    results[4].save(result_path);
+    TORCH_CHECK(StaticResult::load(result_path).m_work_condition.m_name == "sibling");
+    results[3].m_work_condition.m_load_parameters.at("p")->m_values.fill_(88.);
+    const auto &saved = restored.get_result("sibling").m_work_condition.m_load_parameters.at("p");
+    TORCH_CHECK(dynamic_cast<const PressureParameters &>(*saved).get_pressure().item<double>() == .001);
     // A malformed parameter type in a later step invalidates the entire controller.
     auto records = fields.at("solver");
     records.at(records.rfind("Pressure")) = 'X';

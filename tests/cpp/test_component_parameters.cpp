@@ -69,8 +69,14 @@ namespace
 
         using ElementDefinition::ElementDefinition;
 
-        /// @return Model retaining this definition or a copy of a standalone definition.
-        std::shared_ptr<torchfea::BaseElement> create_component() const override;
+        /// @return Independent spring definition.
+        std::shared_ptr<const torchfea::ElementDefinition> clone() const override
+        {
+            return std::make_shared<PointSpringDefinition>(*this);
+        }
+
+        /// @return Spring retaining this frozen snapshot.
+        std::shared_ptr<torchfea::BaseElement> _create_component() const override;
 
         /// @return Type name for this test definition.
         std::string_view get_type() const noexcept override { return m_type; }
@@ -130,18 +136,8 @@ namespace
         const Definition &get_definition() const override { return *this->m_definition; }
 
         /// @return Independent working inputs retaining autograd history.
-        Parameters get_parameters() const { return this->m_parameters.clone(); }
+        Parameters get_parameters() const { return this->m_definition->m_parameters.clone(); }
 
-        /// @param[in] p_parameters Working inputs copied with their autograd history.
-        void set_parameters(const torchfea::ComponentParameters &p_parameters) override
-        {
-            const auto *parameters = dynamic_cast<const Parameters *>(&p_parameters);
-            TORCH_CHECK(parameters, "Expected PointSpringParameters.");
-            this->m_parameters = parameters->clone();
-        }
-
-        /// @param[in] p_device Prepared calculation device.
-        /// @return Mutable concrete snapshot.
         /// Prepares the local coordinate index of this spring.
         void prepare() override { this->m_index = index_tensor(this->get_local_rgc_indices()).flatten(); }
 
@@ -166,12 +162,11 @@ namespace
 
     private:
         std::shared_ptr<const PointSpringDefinition> m_definition; ///< Retained topology.
-        PointSpringParameters m_parameters;                        ///< Independent working inputs.
         torch::Tensor m_index;                                     ///< Attachment coordinate.
 
         /// @param[in] p_definition Spring attached to the first translation of one node.
         explicit PointSpring(std::shared_ptr<const PointSpringDefinition> p_definition)
-            : m_definition(std::move(p_definition)), m_parameters(this->m_definition->m_parameters.detached())
+            : m_definition(std::move(p_definition))
         {
             const auto node = this->get_definition().m_elems.at(0).at(0);
             this->m_local_rgc_indices =
@@ -181,14 +176,9 @@ namespace
         friend struct PointSpringDefinition;
     };
 
-    std::shared_ptr<torchfea::BaseElement> PointSpringDefinition::create_component() const
+    std::shared_ptr<torchfea::BaseElement> PointSpringDefinition::_create_component() const
     {
-        auto definition = this->weak_from_this().lock();
-        if (!definition)
-        {
-            definition = std::make_shared<PointSpringDefinition>(*this);
-        }
-        return std::shared_ptr<PointSpring>(new PointSpring(std::move(definition)));
+        return std::shared_ptr<PointSpring>(new PointSpring(this->shared_from_this()));
     }
 
     /// Verifies preparation and device transfer of a non-solid block in a part.
@@ -213,17 +203,6 @@ namespace
         auto &model = dynamic_cast<PointSpring &>(part->get_element(name));
         TORCH_CHECK(model.get_local_rgc_indices().m_indices.at(0) == 3);
         TORCH_CHECK(model.get_parent().lock().get() == part);
-        model.set_parameters(model.get_parameters());
-        bool rejected = false;
-        try
-        {
-            static_cast<BaseElement &>(model).set_parameters(C3D4Parameters{});
-        }
-        catch (const c10::Error &)
-        {
-            rejected = true;
-        }
-        TORCH_CHECK(rejected);
         assembly->prepare();
         const auto local = assembly->shallow_copy(torch::kMeta);
         TORCH_CHECK(local->get_part("part").get_element(name).get_device().is_meta());
@@ -258,35 +237,41 @@ namespace
         const auto &block_def = definition.get_elements().at("tet");
         const auto assembly = test::mesh_assembly(definition);
         const Element3D &block = dynamic_cast<const C3D4 &>(assembly->get_part("part").get_element("tet"));
-        TORCH_CHECK(&block.get_definition() == block_def.get());
+        TORCH_CHECK(&block.get_definition() != block_def.get());
+        TORCH_CHECK(&block.get_definition() ==
+                    assembly->get_part("part").get_definition().get_elements().at("tet").get());
         assembly->prepare();
         const auto original = std::dynamic_pointer_cast<const C3D4>(block.shallow_copy(torch::kCPU));
         TORCH_CHECK(original && original->m_weights.is_same(block.m_weights));
         TORCH_CHECK(torch::equal(original->quadrature().m_weights, block.quadrature().m_weights));
 
-        // A failed repeat preparation must not publish an incomplete workspace.
-        assembly->get_part("part").set_parameters(PartParameters(-nodes));
+        // Construct each geometry from the edited mesh. The original component remains usable.
+        auto edited = definition;
+        edited.m_parameters = PartParameters(-nodes);
+        const auto invalid = test::mesh_assembly(edited);
         bool rejected = false;
         try
         {
-            assembly->prepare();
+            invalid->prepare();
         }
         catch (const c10::Error &)
         {
             rejected = true;
         }
-        TORCH_CHECK(rejected && !assembly->is_prepared());
-        TORCH_CHECK(!assembly->shallow_copy(torch::kCPU)->is_prepared());
-        assembly->get_part("part").set_parameters(PartParameters(nodes * torch::tensor({2., 1., 1.})));
-        assembly->prepare();
+        TORCH_CHECK(rejected && !invalid->is_prepared());
+        TORCH_CHECK(!invalid->shallow_copy(torch::kCPU)->is_prepared());
         TORCH_CHECK(assembly->is_prepared());
+        edited.m_parameters = PartParameters(nodes * torch::tensor({2., 1., 1.}));
+        const auto rebuilt = test::mesh_assembly(edited);
+        rebuilt->prepare();
+        const auto &updated = dynamic_cast<const Element3D &>(rebuilt->get_part("part").get_element("tet"));
         TORCH_CHECK(original.get() != &block);
-        TORCH_CHECK(torch::allclose(block.get_weights(), 2. * original->get_weights()));
+        TORCH_CHECK(torch::allclose(updated.get_weights(), 2. * original->get_weights()));
         static_assert(std::is_same_v<decltype(element->create_component()), std::shared_ptr<BaseElement>>);
         static_assert(std::is_same_v<decltype(block_def->create_component()), std::shared_ptr<BaseElement>>);
         const ElementDefinition &erased = *block_def;
         const auto from_base = erased.create_component();
-        TORCH_CHECK(dynamic_cast<const C3D4 *>(from_base.get()) && &from_base->get_definition() == &erased);
+        TORCH_CHECK(dynamic_cast<const C3D4 *>(from_base.get()) && &from_base->get_definition() != &erased);
         AssemblyDefinition tree;
         tree.add_part(PartDefinition(definition), "mesh");
         const auto model = tree.create_component();
@@ -300,15 +285,34 @@ namespace
         TORCH_CHECK(element->get_materials().at("material_0") == material);
         copied_def.m_parameters.m_nodes.zero_();
         TORCH_CHECK(torch::equal(definition.m_parameters.m_nodes, nodes));
-        TORCH_CHECK(&part->get_element("tet").get_definition() == definition.get_elements().at("tet").get());
+        TORCH_CHECK(&part->get_element("tet").get_definition() != definition.get_elements().at("tet").get());
 
         const Component &component = *part;
         static_assert(std::is_same_v<decltype(part->get_definition()), const PartDefinition &>);
         TORCH_CHECK(&component.get_definition() == &part->get_definition());
-        part->set_parameters(PartParameters(nodes * 2));
-        TORCH_CHECK(&dynamic_cast<C3D4 &>(part->get_element("tet")).get_material().get_definition() ==
-                    definition.get_elements().at("tet")->get_materials().at("material_0").get());
-        TORCH_CHECK(torch::equal(part->get_nodes(), nodes * 2));
+        TORCH_CHECK(&part_element.get_material().get_definition() != material.get());
+
+        // Retained mutable aliases must be isolated even when the root has a shared owner.
+        auto owner = std::make_shared<AssemblyDefinition>(tree);
+        const auto frozen = owner->create_component();
+        const auto identity = frozen->get_definition().get_model_hash();
+        owner->get_parts().at("mesh")->m_parameters.m_nodes.mul_(2.);
+        material->m_parameters.m_E.fill_(20.);
+        element->m_elems[0][0] = 1;
+        owner->add_part(PartDefinition(PartParameters(nodes)), "extra");
+        TORCH_CHECK(frozen->get_definition().get_model_hash() == identity);
+        TORCH_CHECK(frozen->get_definition().get_parts().size() == 1);
+        const auto &frozen_part = frozen->get_part("mesh");
+        TORCH_CHECK(torch::equal(frozen_part.get_nodes(), nodes));
+        const auto &frozen_block = dynamic_cast<const C3D4 &>(frozen_part.get_element("tet"));
+        TORCH_CHECK(frozen_block.get_definition().m_elems.front().front() == 0);
+        TORCH_CHECK(
+            dynamic_cast<const LinearElastic &>(frozen_block.get_material()).get_parameters().m_E.item<double>() ==
+            10.);
+        element->m_elems[0][0] = 0;
+        const auto replacement = owner->create_component();
+        TORCH_CHECK(replacement->get_definition().get_model_hash() != identity);
+        TORCH_CHECK(torch::equal(replacement->get_part("mesh").get_nodes(), nodes * 2.));
     }
 
     /// Compares shared edge numbering, selections and geometry gradients with Python's mixed-block conversion.
@@ -356,16 +360,16 @@ namespace
         const auto &tet = dynamic_cast<const C3D10 &>(part->get_element("tet")).get_definition();
         const auto &wedge = dynamic_cast<const C3D15 &>(part->get_element("wedge")).get_definition();
         const auto &hex = dynamic_cast<const C3D20 &>(part->get_element("hex")).get_definition();
-        TORCH_CHECK(tet.get_materials().at("material_0") == material && tet.m_elems.size() == 1);
+        TORCH_CHECK(tet.get_materials().at("material_0") != material && tet.m_elems.size() == 1);
         TORCH_CHECK(tet.m_elems.front() == std::vector<int64_t>({1, 3, 0, 5, 13, 9, 8, 14, 17, 11}));
         TORCH_CHECK(wedge.m_elems.front() ==
                     std::vector<int64_t>({0, 1, 3, 4, 5, 7, 8, 13, 9, 19, 22, 20, 10, 14, 18}));
         TORCH_CHECK(hex.m_elems.front() ==
                     std::vector<int64_t>({0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 15, 9, 19, 21, 23, 20, 10, 14, 16, 18}));
         TORCH_CHECK(mesh.get_elements().at("tet")->m_elems.front().size() == 4);
-        TORCH_CHECK(part->get_parameters().m_nodes.size(0) == 8 && !part->get_nodes().requires_grad());
-        part->set_parameters(PartParameters(nodes));
-        assembly.prepare();
+        TORCH_CHECK(part->get_parameters().m_nodes.size(0) == 8 && part->get_nodes().requires_grad());
+        TORCH_CHECK(tet.get_materials().at("material_0") ==
+                    part->get_definition().get_elements().at("tet")->get_materials().at("material_0"));
         const auto local_model = part->shallow_copy(torch::kCPU);
         TORCH_CHECK(local_model->m_nodes.size(0) == 24 && torch::equal(local_model->m_nodes.slice(0, 0, 8), nodes));
         const auto &early_solid = dynamic_cast<const Element3D &>(local_model->get_element("tet"));
@@ -383,9 +387,11 @@ namespace
         const auto gradient = torch::autograd::grad({local_model->m_nodes.sum()}, {nodes}).front();
         const auto expected = torch::tensor({3., 3., 2.5, 3.5, 2.5, 4., 2.5, 3.}, torch::kDouble);
         TORCH_CHECK(torch::equal(gradient, expected.unsqueeze(1).expand_as(nodes)));
-        part->set_parameters(PartParameters(nodes * 2.));
-        assembly.prepare();
-        TORCH_CHECK(torch::equal(part->m_nodes, local_model->m_nodes * 2.));
+        auto scaled = mesh;
+        scaled.m_parameters = PartParameters(nodes * 2.);
+        const auto rebuilt = scaled.create_component();
+        rebuilt->prepare();
+        TORCH_CHECK(torch::equal(rebuilt->m_nodes, local_model->m_nodes * 2.));
 
         // An adjacent linear block must use the midside nodes supplied by a quadratic block.
         PartDefinition mixed{PartParameters(local_model->m_nodes), 2};
@@ -416,7 +422,7 @@ namespace
         TORCH_CHECK(&assembly.get_part("part") == &assembly.get_instance("instance").get_part());
         assembly.prepare();
         TORCH_CHECK(&assembly.get_part("part") == assembly.get_instance("instance").get_shared_part().get());
-        TORCH_CHECK(&assembly.get_instance("other").get_definition() == placement.get());
+        TORCH_CHECK(&assembly.get_instance("other").get_definition() != placement.get());
         TORCH_CHECK(assembly.get_instance("instance").get_rgc_slice().first == 0 &&
                     assembly.get_instance("other").get_rgc_slice().first == 3);
     }
@@ -469,7 +475,7 @@ namespace
         TORCH_CHECK(law.get_definition().m_parameters.m_E.item<double>() == 10.);
     }
 
-    /// Verifies isolation of constructor inputs, setter inputs and queried parameter fields.
+    /// Verifies isolation of constructor inputs, rebuilt components and queried parameter fields.
     void check_parameter_isolation()
     {
         auto nodes = torch::zeros({4, 3}, torch::kDouble);
@@ -495,12 +501,12 @@ namespace
         queried.m_nodes.fill_(3.);
         TORCH_CHECK(part->get_parameters().m_nodes.eq(0.).all().item<bool>());
 
-        part->set_parameters(parameters);
+        const auto rebuilt = torchfea::PartDefinition(parameters).create_component();
         parameters.m_nodes.fill_(4.);
-        TORCH_CHECK(part->get_parameters().m_nodes.eq(2.).all().item<bool>());
+        TORCH_CHECK(rebuilt->get_parameters().m_nodes.eq(2.).all().item<bool>());
     }
 
-    /// Verifies gradients through all material fields after constructor and setter copies.
+    /// Verifies gradients through all material fields before and after rebuilding a material.
     void check_parameter_gradients()
     {
         const auto young_modulus = torch::tensor(10., torch::kDouble).requires_grad_(true);
@@ -511,9 +517,8 @@ namespace
             torchfea::test::material_mesh(std::make_shared<torchfea::LinearElasticDefinition>(material_def)));
         auto &element = dynamic_cast<torchfea::C3D4 &>(assembly->get_part("part").get_element("block"));
         auto &material = dynamic_cast<torchfea::LinearElastic &>(element.get_material());
-        TORCH_CHECK(!material.get_parameters().m_E.requires_grad() && !material.get_parameters().m_nu.requires_grad());
+        TORCH_CHECK(material.get_parameters().m_E.requires_grad() && material.get_parameters().m_nu.requires_grad());
         TORCH_CHECK(material_def.m_parameters.m_E.data_ptr() != material.get_parameters().m_E.data_ptr());
-        material.set_parameters(material_def.m_parameters);
         assembly->prepare();
         const auto deformation = (torch::eye(3, torch::kDouble) * 1.05).reshape({1, 1, 3, 3});
         const auto energy = material.strain_energy_density_C3(deformation).sum();
@@ -524,9 +529,9 @@ namespace
 
         const auto updated_modulus = young_modulus * 2.;
         torchfea::LinearElasticParameters parameters(updated_modulus, poisson_ratio);
+        const auto rebuilt = torchfea::LinearElasticDefinition(parameters).create_component();
         {
             const torch::NoGradGuard guard;
-            material.set_parameters(parameters);
             parameters.m_E.zero_();
             parameters.m_nu.zero_();
             auto queried = material.get_parameters();
@@ -537,9 +542,9 @@ namespace
         const auto retained_response = material.material_Constitutive_C3(deformation, true);
         TORCH_CHECK(torch::allclose(retained_response.first, original_response.first));
         TORCH_CHECK(torch::allclose(retained_response.second, original_response.second));
-        assembly->prepare();
-        const auto updated_energy = material.strain_energy_density_C3(deformation).sum();
-        const auto updated_response = material.material_Constitutive_C3(deformation, true);
+        rebuilt->prepare();
+        const auto updated_energy = rebuilt->strain_energy_density_C3(deformation).sum();
+        const auto updated_response = rebuilt->material_Constitutive_C3(deformation, true);
         const auto updated_gradient = torch::autograd::grad({updated_energy}, {young_modulus}).front();
         TORCH_CHECK(torch::allclose(updated_energy, energy * 2., 1e-12, 1e-12));
         TORCH_CHECK(torch::allclose(updated_gradient, updated_energy / young_modulus, 1e-12, 1e-12));
@@ -627,17 +632,20 @@ namespace
         const auto gradient = torch::autograd::grad({applied_energy}, {magnitude}).front();
         TORCH_CHECK(torch::allclose(gradient, applied_energy / magnitude, 1e-12, 1e-12));
 
-        auto *const point = &assembly->get_reference_point("point");
-        point->set_parameters(ReferencePointParameters(position * 2.));
-        TORCH_CHECK(torch::allclose(point->get_node(), position));
-        assembly->prepare();
+        definition.set_reference_point(
+            std::make_shared<ReferencePointDefinition>(ReferencePointParameters(position * 2.)), "point");
+        TORCH_CHECK(torch::allclose(assembly->get_reference_point("point").get_node(), position));
+        const auto rebuilt = definition.create_component();
+        rebuilt->initialize();
+        rebuilt->prepare();
+        const auto &point = rebuilt->get_reference_point("point");
         {
             const torch::NoGradGuard guard;
-            auto queried = point->get_node();
+            auto queried = point.get_node();
             queried.zero_();
         }
-        TORCH_CHECK(torch::allclose(point->get_node(), position * 2.));
-        const auto position_gradient = torch::autograd::grad({point->get_node().sum()}, {position}).front();
+        TORCH_CHECK(torch::allclose(point.get_node(), position * 2.));
+        const auto position_gradient = torch::autograd::grad({point.get_node().sum()}, {position}).front();
         TORCH_CHECK(torch::allclose(position_gradient, torch::full_like(position, 2.)));
 
         // The local assembly keeps shared geometry alive without retaining its source.
@@ -731,8 +739,7 @@ namespace
             }
             catch (const c10::Error &error)
             {
-                invalid_root =
-                    std::string(error.what()).find("Unknown work condition for initial GC") != std::string::npos;
+                invalid_root = std::string(error.what()).find("Unknown work condition: missing") != std::string::npos;
             }
             TORCH_CHECK(invalid_root && !controller.get_assembly().is_prepared());
             TORCH_CHECK(!controller.get_assembly().get_part("part").m_nodes.defined());
@@ -766,7 +773,6 @@ namespace
                          "tet");
         torchfea::FEAController controller(make_instance_definition(mesh));
         auto *part = &controller.initialize().get_part("part");
-        auto &material = dynamic_cast<torchfea::C3D4 &>(part->get_element("tet")).get_material();
         const auto &first_model = controller.get_assembly().get_instance("first");
         const auto &second_model = controller.get_assembly().get_instance("second");
         const auto &local = part->get_element("tet").get_local_rgc_indices();
@@ -811,15 +817,10 @@ namespace
         TORCH_CHECK(system.m_force.slice(0, 12).eq(0.).all().item<bool>());
         TORCH_CHECK((system.m_indices[0] / 12).floor().eq((system.m_indices[1] / 12).floor()).all().item<bool>());
 
-        part->set_parameters(torchfea::PartParameters(nodes * 1.1));
-        material.set_parameters(
-            torchfea::LinearElasticParameters(torch::tensor(12., torch::kDouble), torch::tensor(.25, torch::kDouble)));
+        mesh.m_parameters = torchfea::PartParameters(nodes * 1.1);
+        material_def->m_parameters.m_E.fill_(12.);
         torchfea::FEAController other_controller(make_instance_definition(mesh));
-        auto &other_part = other_controller.initialize().get_part("part");
-        other_part.set_parameters(part->get_parameters());
-        dynamic_cast<torchfea::C3D4 &>(other_part.get_element("tet"))
-            .get_material()
-            .set_parameters(dynamic_cast<const torchfea::LinearElastic &>(material).get_parameters());
+        other_controller.initialize();
         other_controller.get_assembly().prepare();
         auto *const other = &other_controller.get_assembly();
         TORCH_CHECK(local_model->get_instance("first").get_shared_part() == reference_snapshot);
@@ -833,7 +834,10 @@ namespace
         controller.get_assembly().prepare();
         TORCH_CHECK(reference_snapshot == part->shared_from_this());
         TORCH_CHECK(placement->get_shared_part() == reference_snapshot);
-        const auto &rebuilt = controller.get_assembly();
+        TORCH_CHECK(torch::allclose(local_model->assemble_rgc_force(coordinates), system.m_force));
+        controller.get_definition().set_part(std::make_shared<torchfea::PartDefinition>(mesh), "part");
+        auto &rebuilt = controller.initialize();
+        rebuilt.prepare();
         TORCH_CHECK(torch::allclose(rebuilt.assemble_rgc_force(coordinates), other->assemble_rgc_force(coordinates)));
 
         torchfea::AssemblyDefinition invalid_definition;

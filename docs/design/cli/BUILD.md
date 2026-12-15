@@ -58,7 +58,7 @@ $env:PATH = "$torchLib;$env:PATH"
 ctest --test-dir build/native -C Release -R "^cli" --output-on-failure
 ```
 
-`cli_version` 验证程序启动和版本输出。CMake 找到 Python 解释器时，`cli` 使用 [check_solver.py](../../../tests/cli/check_solver.py) 检查单文件模型加载、工况求解、JSON、VTU、部分加载、跳过的子工况和错误退出码。CTest 通过 `archive` 测试生成 `model.tfea`。启用 Python 绑定时还会读回 `.tres`，与直接求解的 GC 对照。
+`cli_version` 验证程序启动和版本输出。CMake 找到 Python 解释器时，`cli` 使用 [check_solver.py](../../../tests/cli/check_solver.py) 检查单文件模型加载、工况求解、JSON、VTU、未收敛与跳过工况的状态及文件输出、错误退出码。CTest 通过 `archive` 测试生成 `model.tfea`。启用 Python 绑定时还会读回 `.tres`，与直接求解的 GC 对照。
 
 仓库中的 [beam.tfea](../../../example/models/beam.tfea) 包含梁模型和两步加载工况。安装 TorchFEA Python 包后，运行 [create_beam.py](../../../example/python/create_beam.py) 可生成 `build/beam.tfea`。
 

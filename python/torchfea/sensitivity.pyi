@@ -8,10 +8,8 @@ from .solver.static import StaticResult
 class StaticSensitivityState:
     """One CPU equilibrium, valid only during the objective callback."""
 
-    @property
-    def assembly(self) -> Assembly:
+    def apply(self) -> Assembly:
         """Select this state's loads on the assembly shared by all callback states."""
-        ...
 
     gc: torch.Tensor
     jacobian: dict[str, torch.Tensor]
@@ -24,7 +22,7 @@ class StaticSensitivityAnalyzer:
     """Rebuild CPU assemblies from a definition and independent equilibrium results.
 
     The design callback edits a temporary definition at the solved parameter
-    values. Reading state.assembly selects that state's loads on one read-only
+    values. Calling state.apply() selects that state's loads on one read-only
     assembly view. The view expires when the objective returns.
     """
 

@@ -27,7 +27,7 @@ namespace torchfea
 
         /// Applies this state's loads to the shared assembly.
         /// @return Borrowed assembly whose active loads change when another state is selected.
-        const Assembly &get_assembly() const
+        const Assembly &apply() const
         {
             this->m_assembly.apply(nullptr, this->m_work_condition, 1.);
             return this->m_assembly;
@@ -45,7 +45,7 @@ namespace torchfea
         /// Retains a definition tree and the equilibria to analyze, including results loaded from disk.
         /// @param[in] p_definition Model inputs at the solved design.
         /// @param[in] p_results Step snapshots, indexed by work-condition name.
-        explicit StaticSensitivityAnalyzer(AssemblyDefinition p_definition,
+        explicit StaticSensitivityAnalyzer(const AssemblyDefinition &p_definition,
                                            const std::vector<StaticResult> &p_results = {});
 
         /// Adds one result and verifies its model identity.
@@ -90,9 +90,9 @@ namespace torchfea
             const;
 
     private:
-        AssemblyDefinition m_definition;               ///< Source tree with immutable children shared across analyses.
-        std::string m_model_hash;                      ///< Model identity shared by all selected equilibria.
-        std::map<std::string, StaticResult> m_results; ///< Owned CPU results by work condition.
+        std::shared_ptr<const AssemblyDefinition> m_definition; ///< Frozen definition of the solved design.
+        std::string m_model_hash;                               ///< Model identity shared by all selected equilibria.
+        std::map<std::string, StaticResult> m_results;          ///< Owned CPU results by work condition.
 
         /// Rebuilds a CPU model from the solved definition, optionally reconnecting the design graph.
         /// @param[in] p_design Differentiable design values for the selected equilibria.

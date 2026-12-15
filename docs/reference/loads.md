@@ -2,7 +2,7 @@
 
 [说明书目录](../README.md) · [全部类型](README.md) · [模块说明](../guide/loads.md)
 
-载荷定义指定作用对象。各参数在工作向量中的排列与载荷 Jacobian 的列顺序相同。
+载荷定义指定作用对象。工况中的 `LoadParameters.m_values` 提供载荷 Jacobian 的全部列，列顺序与展平参数一致。弹簧省略原长时，本体从几何推导原长并保留计算图。
 
 | 职责                                 | 类型                                                                                                                                                                                        |
 | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -41,20 +41,20 @@
 
 ### BaseLoad
 
-[C++ 声明](../../src/include/assembly/loads/base.h#L132) · [Python 类型](../../python/torchfea/loads/base.pyi#L13) · 继承 [`AssemblyMember`](core.md#assemblymember)、[`EnergyProvider`](core.md#energyprovider)
+[C++ 声明](../../src/include/assembly/loads/base.h#L140) · [Python 类型](../../python/torchfea/loads/base.pyi#L13) · 继承 [`AssemblyMember`](core.md#assemblymember)、[`EnergyProvider`](core.md#energyprovider)
 
 -   弱引用　`m_parameters` → `LoadParameters`
 -   [通用方法](README.md#通用方法)　`shallow_copy`、`get_definition`、`interpolate_parameters`
 
 | 方法与访问范围                                                           | 作用                             |
 | ------------------------------------------------------------------------ | -------------------------------- |
-| [`has_parameters()`](../../src/include/assembly/loads/base.h#L153)       | 查询当前工况的参数绑定状态       |
-| [`get_parameter_values()`](../../src/include/assembly/loads/base.h#L157) | 复制当前工况已绑定的一维参数向量 |
-| 受保护 · [`_get_values()`](../../src/include/assembly/loads/base.h#L175) | 借用当前载荷的展平工作参数       |
+| [`has_parameters()`](../../src/include/assembly/loads/base.h#L161)       | 查询当前工况的参数绑定状态       |
+| [`get_parameter_values()`](../../src/include/assembly/loads/base.h#L165) | 复制当前工况已绑定的一维参数向量 |
+| 受保护 · [`_get_values()`](../../src/include/assembly/loads/base.h#L183) | 借用当前载荷的展平工作参数       |
 
 ### LoadDefinition::Registration
 
-[C++ 声明](../../src/include/assembly/loads/base.h#L118)
+[C++ 声明](../../src/include/assembly/loads/base.h#L126)
 
 载荷定义的字段读取函数和对应参数记录的构造函数。
 
@@ -64,7 +64,7 @@
 
 [C++ 声明](../../src/include/assembly/loads/base.h#L90) · [Python 类型](../../python/torchfea/loads/base.pyi#L11) · 继承 [`TaggedDefinition`](core.md#taggeddefinition)
 
--   [通用方法](README.md#通用方法)　`create_component`、`deserialize`、`register_type`、`_registry`
+-   [通用方法](README.md#通用方法)　`create_component`、`clone`、`_create_component`、`deserialize`、`register_type`、`_registry`
 
 ### LoadParameters
 
@@ -82,7 +82,7 @@
 
 ### Pressure
 
-[C++ 声明](../../src/include/assembly/loads/pressure.h#L91) · [Python 类型](../../python/torchfea/loads/pressure.pyi#L17) · 继承 [`BaseLoad`](loads.md#baseload)
+[C++ 声明](../../src/include/assembly/loads/pressure.h#L96) · [Python 类型](../../python/torchfea/loads/pressure.pyi#L17) · 继承 [`BaseLoad`](loads.md#baseload)
 
 -   弱引用　`m_surfaces` → `BaseSurface`
 -   张量　`m_reference`、`m_force_indices`、`m_index_force_coalesce`、`m_tangent_indices`、`m_index_matrix_coalesce`
@@ -91,10 +91,10 @@
 
 | 方法与访问范围                                                                           | 作用                                       |
 | ---------------------------------------------------------------------------------------- | ------------------------------------------ |
-| [`get_surfaces()`](../../src/include/assembly/loads/pressure.h#L119)                     | 读取当前关联的面插值组                     |
-| 私有 · [`_frames(p_rgc)`](../../src/include/assembly/loads/pressure.h#L175)              | 由面节点和形函数计算随动压力使用的局部几何 |
-| 私有 · [`_evaluate(p_rgc, p_tangent)`](../../src/include/assembly/loads/pressure.h#L183) | 按调用方需要计算力或同时计算力与切线       |
-| 私有 · [`bind_parent(p_parent)`](../../src/include/assembly/loads/pressure.h#L187)       | 保存指向父组件的弱引用，并按需连接下级组件 |
+| [`get_surfaces()`](../../src/include/assembly/loads/pressure.h#L124)                     | 读取当前关联的面插值组                     |
+| 私有 · [`_frames(p_rgc)`](../../src/include/assembly/loads/pressure.h#L180)              | 由面节点和形函数计算随动压力使用的局部几何 |
+| 私有 · [`_evaluate(p_rgc, p_tangent)`](../../src/include/assembly/loads/pressure.h#L188) | 按调用方需要计算力或同时计算力与切线       |
+| 私有 · [`bind_parent(p_parent)`](../../src/include/assembly/loads/pressure.h#L192)       | 保存指向父组件的弱引用，并按需连接下级组件 |
 
 ### PressureDefinition
 
@@ -102,7 +102,7 @@
 
 -   构造　[`PressureDefinition(p_instance_name, p_surface_name)`](../../src/include/assembly/loads/pressure.h#L70)
 -   值成员　`m_instance_name`、`m_surface_name`
--   [通用方法](README.md#通用方法)　`create_component`、`write_fields`、`read_fields`、`get_type`
+-   [通用方法](README.md#通用方法)　`create_component`、`clone`、`_create_component`、`write_fields`、`read_fields`、`get_type`
 
 ### PressureParameters
 
@@ -118,7 +118,7 @@
 
 ### BodyForce
 
-[C++ 声明](../../src/include/assembly/loads/body_force.h#L91) · [Python 类型](../../python/torchfea/loads/body_force.pyi#L17) · 继承 [`BaseLoad`](loads.md#baseload)
+[C++ 声明](../../src/include/assembly/loads/body_force.h#L96) · [Python 类型](../../python/torchfea/loads/body_force.pyi#L17) · 继承 [`BaseLoad`](loads.md#baseload)
 
 -   张量　`m_force_indices`、`m_volume`、`m_reference`
 -   共享持有　`m_definition` → `BodyForceDefinition`
@@ -130,7 +130,7 @@
 
 -   构造　[`BodyForceDefinition(p_instance_name, p_element_name)`](../../src/include/assembly/loads/body_force.h#L69)
 -   值成员　`m_instance_name`、`m_element_name`
--   [通用方法](README.md#通用方法)　`create_component`、`write_fields`、`read_fields`、`get_type`
+-   [通用方法](README.md#通用方法)　`create_component`、`clone`、`_create_component`、`write_fields`、`read_fields`、`get_type`
 
 ### BodyForceParameters
 
@@ -146,7 +146,7 @@
 
 ### ConcentrateForce
 
-[C++ 声明](../../src/include/assembly/loads/concentrate_force.h#L81) · [Python 类型](../../python/torchfea/loads/concentrate_force.pyi#L16) · 继承 [`BaseLoad`](loads.md#baseload)
+[C++ 声明](../../src/include/assembly/loads/concentrate_force.h#L86) · [Python 类型](../../python/torchfea/loads/concentrate_force.pyi#L16) · 继承 [`BaseLoad`](loads.md#baseload)
 
 -   张量　`m_force_indices`
 -   共享持有　`m_definition` → `ConcentrateForceDefinition`
@@ -158,7 +158,7 @@
 
 -   构造　[`ConcentrateForceDefinition(p_rp_name)`](../../src/include/assembly/loads/concentrate_force.h#L63)
 -   值成员　`m_rp_name`
--   [通用方法](README.md#通用方法)　`create_component`、`write_fields`、`read_fields`、`get_type`
+-   [通用方法](README.md#通用方法)　`create_component`、`clone`、`_create_component`、`write_fields`、`read_fields`、`get_type`
 
 ### ConcentrateForceParameters
 
@@ -174,7 +174,7 @@
 
 ### Moment
 
-[C++ 声明](../../src/include/assembly/loads/moment.h#L81) · [Python 类型](../../python/torchfea/loads/moment.pyi#L16) · 继承 [`BaseLoad`](loads.md#baseload)
+[C++ 声明](../../src/include/assembly/loads/moment.h#L86) · [Python 类型](../../python/torchfea/loads/moment.pyi#L16) · 继承 [`BaseLoad`](loads.md#baseload)
 
 -   张量　`m_force_indices`
 -   共享持有　`m_definition` → `MomentDefinition`
@@ -186,7 +186,7 @@
 
 -   构造　[`MomentDefinition(p_rp_name)`](../../src/include/assembly/loads/moment.h#L63)
 -   值成员　`m_rp_name`
--   [通用方法](README.md#通用方法)　`create_component`、`write_fields`、`read_fields`、`get_type`
+-   [通用方法](README.md#通用方法)　`create_component`、`clone`、`_create_component`、`write_fields`、`read_fields`、`get_type`
 
 ### MomentParameters
 
@@ -202,16 +202,17 @@
 
 ### SpringRpPoint
 
-[C++ 声明](../../src/include/assembly/loads/spring_rp_point.h#L99) · [Python 类型](../../python/torchfea/loads/spring_rp_point.pyi#L20) · 继承 [`BaseLoad`](loads.md#baseload)
+[C++ 声明](../../src/include/assembly/loads/spring_rp_point.h#L104) · [Python 类型](../../python/torchfea/loads/spring_rp_point.pyi#L20) · 继承 [`BaseLoad`](loads.md#baseload)
 
 -   张量　`m_force_indices`、`m_reference`、`m_tangent_indices`
 -   共享持有　`m_definition` → `SpringRpPointDefinition`
 -   [通用方法](README.md#通用方法)　`shallow_copy`、`set_required_DoFs`、`get_definition`、`interpolate_parameters`、`get_potential_energy`、`get_force`、`get_force_and_tangent`、`prepare`
 
-| 方法与访问范围                                                                                  | 作用                                 |
-| ----------------------------------------------------------------------------------------------- | ------------------------------------ |
-| 私有 · [`_separation(p_rgc)`](../../src/include/assembly/loads/spring_rp_point.h#L176)          | 由当前位移计算两端点间的相对向量     |
-| 私有 · [`_evaluate(p_rgc, p_tangent)`](../../src/include/assembly/loads/spring_rp_point.h#L183) | 按调用方需要计算力或同时计算力与切线 |
+| 方法与访问范围                                                                                  | 作用                                               |
+| ----------------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| 私有 · [`_separation(p_rgc)`](../../src/include/assembly/loads/spring_rp_point.h#L186)          | 由当前位移计算两端点间的相对向量                   |
+| 私有 · [`_rest_length(p_values)`](../../src/include/assembly/loads/spring_rp_point.h#L166)      | 读取显式原长或根据参考几何推导原长，保留几何计算图 |
+| 私有 · [`_evaluate(p_rgc, p_tangent)`](../../src/include/assembly/loads/spring_rp_point.h#L193) | 按调用方需要计算力或同时计算力与切线               |
 
 ### SpringRpPointDefinition
 
@@ -219,7 +220,7 @@
 
 -   构造　[`SpringRpPointDefinition(p_rp_name)`](../../src/include/assembly/loads/spring_rp_point.h#L81)
 -   值成员　`m_rp_name`
--   [通用方法](README.md#通用方法)　`create_component`、`write_fields`、`read_fields`、`get_type`
+-   [通用方法](README.md#通用方法)　`create_component`、`clone`、`_create_component`、`write_fields`、`read_fields`、`get_type`
 
 ### SpringRpPointParameters
 
@@ -239,16 +240,17 @@
 
 ### SpringRpRp
 
-[C++ 声明](../../src/include/assembly/loads/spring_rp_rp.h#L97) · [Python 类型](../../python/torchfea/loads/spring_rp_rp.pyi#L20) · 继承 [`BaseLoad`](loads.md#baseload)
+[C++ 声明](../../src/include/assembly/loads/spring_rp_rp.h#L102) · [Python 类型](../../python/torchfea/loads/spring_rp_rp.pyi#L20) · 继承 [`BaseLoad`](loads.md#baseload)
 
 -   张量　`m_force_indices`、`m_reference`、`m_tangent_indices`
 -   共享持有　`m_definition` → `SpringRpRpDefinition`
 -   [通用方法](README.md#通用方法)　`shallow_copy`、`set_required_DoFs`、`get_definition`、`interpolate_parameters`、`get_potential_energy`、`get_force`、`get_force_and_tangent`、`prepare`
 
-| 方法与访问范围                                                                               | 作用                                 |
-| -------------------------------------------------------------------------------------------- | ------------------------------------ |
-| 私有 · [`_separation(p_rgc)`](../../src/include/assembly/loads/spring_rp_rp.h#L175)          | 由当前位移计算两端点间的相对向量     |
-| 私有 · [`_evaluate(p_rgc, p_tangent)`](../../src/include/assembly/loads/spring_rp_rp.h#L182) | 按调用方需要计算力或同时计算力与切线 |
+| 方法与访问范围                                                                               | 作用                                               |
+| -------------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| 私有 · [`_separation(p_rgc)`](../../src/include/assembly/loads/spring_rp_rp.h#L185)          | 由当前位移计算两端点间的相对向量                   |
+| 私有 · [`_rest_length(p_values)`](../../src/include/assembly/loads/spring_rp_rp.h#L165)      | 读取显式原长或根据参考几何推导原长，保留几何计算图 |
+| 私有 · [`_evaluate(p_rgc, p_tangent)`](../../src/include/assembly/loads/spring_rp_rp.h#L192) | 按调用方需要计算力或同时计算力与切线               |
 
 ### SpringRpRpDefinition
 
@@ -256,7 +258,7 @@
 
 -   构造　[`SpringRpRpDefinition(p_rp_name1, p_rp_name2)`](../../src/include/assembly/loads/spring_rp_rp.h#L75)
 -   值成员　`m_rp_name1`、`m_rp_name2`
--   [通用方法](README.md#通用方法)　`create_component`、`write_fields`、`read_fields`、`get_type`
+-   [通用方法](README.md#通用方法)　`create_component`、`clone`、`_create_component`、`write_fields`、`read_fields`、`get_type`
 
 ### SpringRpRpParameters
 
@@ -274,7 +276,7 @@
 
 ### PenaltyDof
 
-[C++ 声明](../../src/include/assembly/loads/penalty_dof.h#L100) · [Python 类型](../../python/torchfea/loads/penalty_dof.pyi#L21) · 继承 [`BaseLoad`](loads.md#baseload)
+[C++ 声明](../../src/include/assembly/loads/penalty_dof.h#L105) · [Python 类型](../../python/torchfea/loads/penalty_dof.pyi#L21) · 继承 [`BaseLoad`](loads.md#baseload)
 
 -   张量　`m_force_indices`
 -   共享持有　`m_definition` → `PenaltyDofDefinition`
@@ -282,7 +284,7 @@
 
 | 方法与访问范围                                                               | 作用                               |
 | ---------------------------------------------------------------------------- | ---------------------------------- |
-| 私有 · [`_get_index()`](../../src/include/assembly/loads/penalty_dof.h#L166) | 将指定对象的局部分量转换为全局索引 |
+| 私有 · [`_get_index()`](../../src/include/assembly/loads/penalty_dof.h#L171) | 将指定对象的局部分量转换为全局索引 |
 
 ### PenaltyDofDefinition
 
@@ -290,7 +292,7 @@
 
 -   构造　[`PenaltyDofDefinition(p_obj_name, p_local_dof, p_obj_type)`](../../src/include/assembly/loads/penalty_dof.h#L77)
 -   值成员　`m_obj_name`、`m_local_dof`、`m_obj_type`
--   [通用方法](README.md#通用方法)　`create_component`、`write_fields`、`read_fields`、`get_type`
+-   [通用方法](README.md#通用方法)　`create_component`、`clone`、`_create_component`、`write_fields`、`read_fields`、`get_type`
 
 ### PenaltyDofParameters
 
@@ -338,21 +340,21 @@
 
 ### SphericalJoint
 
-[C++ 声明](../../src/include/assembly/loads/spherical_joint.h#L83) · [Python 类型](../../python/torchfea/loads/spherical_joint.pyi#L12) · 继承 [`PenaltyJoint`](loads.md#penaltyjoint)
+[C++ 声明](../../src/include/assembly/loads/spherical_joint.h#L88) · [Python 类型](../../python/torchfea/loads/spherical_joint.pyi#L12) · 继承 [`PenaltyJoint`](loads.md#penaltyjoint)
 
 -   共享持有　`m_definition` → `SphericalJointDefinition`
 -   [通用方法](README.md#通用方法)　`shallow_copy`、`interpolate_parameters`、`get_definition`
 
 | 方法                                                                      | 作用                           |
 | ------------------------------------------------------------------------- | ------------------------------ |
-| [`_projector()`](../../src/include/assembly/loads/spherical_joint.h#L107) | 生成当前关节的运动约束投影矩阵 |
+| [`_projector()`](../../src/include/assembly/loads/spherical_joint.h#L112) | 生成当前关节的运动约束投影矩阵 |
 
 ### SphericalJointDefinition
 
 [C++ 声明](../../src/include/assembly/loads/spherical_joint.h#L46) · [Python 类型](../../python/torchfea/loads/spherical_joint.pyi#L9) · 继承 [`PenaltyJointDefinition`](loads.md#penaltyjointdefinition)
 
 -   构造　[`SphericalJointDefinition(p_rp_name1, p_rp_name2)`](../../src/include/assembly/loads/spherical_joint.h#L61)
--   [通用方法](README.md#通用方法)　`create_component`、`write_fields`、`read_fields`、`get_type`
+-   [通用方法](README.md#通用方法)　`create_component`、`clone`、`_create_component`、`write_fields`、`read_fields`、`get_type`
 
 ### SphericalJointParameters
 
@@ -363,21 +365,21 @@
 
 ### SingleDoFJoint
 
-[C++ 声明](../../src/include/assembly/loads/single_dof_joint.h#L91) · [Python 类型](../../python/torchfea/loads/single_dof_joint.pyi#L17) · 继承 [`PenaltyJoint`](loads.md#penaltyjoint)
+[C++ 声明](../../src/include/assembly/loads/single_dof_joint.h#L96) · [Python 类型](../../python/torchfea/loads/single_dof_joint.pyi#L17) · 继承 [`PenaltyJoint`](loads.md#penaltyjoint)
 
 -   共享持有　`m_definition` → `SingleDoFJointDefinition`
 -   [通用方法](README.md#通用方法)　`shallow_copy`、`interpolate_parameters`、`get_definition`
 
 | 方法                                                                       | 作用                           |
 | -------------------------------------------------------------------------- | ------------------------------ |
-| [`_projector()`](../../src/include/assembly/loads/single_dof_joint.h#L115) | 生成当前关节的运动约束投影矩阵 |
+| [`_projector()`](../../src/include/assembly/loads/single_dof_joint.h#L120) | 生成当前关节的运动约束投影矩阵 |
 
 ### SingleDoFJointDefinition
 
 [C++ 声明](../../src/include/assembly/loads/single_dof_joint.h#L54) · [Python 类型](../../python/torchfea/loads/single_dof_joint.pyi#L14) · 继承 [`PenaltyJointDefinition`](loads.md#penaltyjointdefinition)
 
 -   构造　[`SingleDoFJointDefinition(p_rp_name1, p_rp_name2)`](../../src/include/assembly/loads/single_dof_joint.h#L69)
--   [通用方法](README.md#通用方法)　`create_component`、`write_fields`、`read_fields`、`get_type`
+-   [通用方法](README.md#通用方法)　`create_component`、`clone`、`_create_component`、`write_fields`、`read_fields`、`get_type`
 
 ### SingleDoFJointParameters
 
@@ -440,14 +442,14 @@
 
 ### Contact
 
-[C++ 声明](../../src/include/assembly/loads/contact.h#L111) · [Python 类型](../../python/torchfea/loads/contact.pyi#L34) · 继承 [`ContactBase`](loads.md#contactbase)
+[C++ 声明](../../src/include/assembly/loads/contact.h#L116) · [Python 类型](../../python/torchfea/loads/contact.pyi#L34) · 继承 [`ContactBase`](loads.md#contactbase)
 
 -   共享持有　`m_definition` → `ContactDefinition`
 -   [通用方法](README.md#通用方法)　`shallow_copy`、`interpolate_parameters`、`set_required_DoFs`、`prepare`、`get_definition`
 
 | 方法与访问范围                                                                    | 作用                                       |
 | --------------------------------------------------------------------------------- | ------------------------------------------ |
-| 私有 · [`bind_parent(p_parent)`](../../src/include/assembly/loads/contact.h#L157) | 保存指向父组件的弱引用，并按需连接下级组件 |
+| 私有 · [`bind_parent(p_parent)`](../../src/include/assembly/loads/contact.h#L162) | 保存指向父组件的弱引用，并按需连接下级组件 |
 
 ### ContactDefinition
 
@@ -455,7 +457,7 @@
 
 -   构造　[`ContactDefinition(p_instance_name1, p_instance_name2, p_surface_name1, p_surface_name2, p_mesh_size, p_pair_batch_size)`](../../src/include/assembly/loads/contact.h#L83)
 -   值成员　`m_instance_name1`、`m_instance_name2`、`m_surface_name1`、`m_surface_name2`
--   [通用方法](README.md#通用方法)　`create_component`、`write_fields`、`read_fields`、`get_type`
+-   [通用方法](README.md#通用方法)　`create_component`、`clone`、`_create_component`、`write_fields`、`read_fields`、`get_type`
 
 ### ContactParameters
 
@@ -466,14 +468,14 @@
 
 ### ContactSelf
 
-[C++ 声明](../../src/include/assembly/loads/contact_self.h#L115) · [Python 类型](../../python/torchfea/loads/contact_self.pyi#L36) · 继承 [`ContactBase`](loads.md#contactbase)
+[C++ 声明](../../src/include/assembly/loads/contact_self.h#L120) · [Python 类型](../../python/torchfea/loads/contact_self.pyi#L36) · 继承 [`ContactBase`](loads.md#contactbase)
 
 -   共享持有　`m_definition` → `ContactSelfDefinition`
 -   [通用方法](README.md#通用方法)　`shallow_copy`、`interpolate_parameters`、`set_required_DoFs`、`prepare`、`get_definition`
 
 | 方法与访问范围                                                                         | 作用                                       |
 | -------------------------------------------------------------------------------------- | ------------------------------------------ |
-| 私有 · [`bind_parent(p_parent)`](../../src/include/assembly/loads/contact_self.h#L162) | 保存指向父组件的弱引用，并按需连接下级组件 |
+| 私有 · [`bind_parent(p_parent)`](../../src/include/assembly/loads/contact_self.h#L167) | 保存指向父组件的弱引用，并按需连接下级组件 |
 
 ### ContactSelfDefinition
 
@@ -481,7 +483,7 @@
 
 -   构造　[`ContactSelfDefinition(p_instance_name, p_surface_name, p_ignore_min_normal, p_ignore_max_normal, p_initial_detect_ratio, p_mesh_size, p_pair_batch_size)`](../../src/include/assembly/loads/contact_self.h#L85)
 -   值成员　`m_instance_name`、`m_surface_name`、`m_ignore_min_normal`、`m_ignore_max_normal`、`m_initial_detect_ratio`
--   [通用方法](README.md#通用方法)　`create_component`、`write_fields`、`read_fields`、`get_type`
+-   [通用方法](README.md#通用方法)　`create_component`、`clone`、`_create_component`、`write_fields`、`read_fields`、`get_type`
 
 ### ContactSelfParameters
 

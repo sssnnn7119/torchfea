@@ -14,6 +14,7 @@ namespace
     using namespace torchfea;
     using namespace torchfea::topology;
 
+    /// Verifies independent penalty terms and model snapshots across a definition edit.
     void check_energy_only()
     {
         const auto nodes = torch::cat({torch::zeros({1, 3}, torch::kDouble), torch::eye(3, torch::kDouble)});
@@ -21,7 +22,9 @@ namespace
         const FSkewPenaltyDefinition first(FSkewPenaltyParameters(torch::tensor(.25, torch::kDouble)));
         const auto name = block.add_energy(first);
         TORCH_CHECK(name == "FSkewPenalty_0");
-        block.add_energy(FSkewPenaltyDefinition(FSkewPenaltyParameters(torch::tensor(.75, torch::kDouble))), "second");
+        const auto second =
+            std::make_shared<FSkewPenaltyDefinition>(FSkewPenaltyParameters(torch::tensor(.75, torch::kDouble)));
+        block.add_energy(second, "second");
         PartDefinition part{PartParameters(nodes), 2};
         part.add_element(std::move(block), "block");
         AssemblyDefinition def;
@@ -30,7 +33,7 @@ namespace
         const auto assembly = def.create_component();
         assembly->initialize();
         assembly->prepare();
-        auto &solid = dynamic_cast<Element3D &>(assembly->get_part("part").get_element("block"));
+        const auto &solid = dynamic_cast<const Element3D &>(assembly->get_part("part").get_element("block"));
         const auto local = assembly->shallow_copy(torch::kCPU, false);
         const auto snapshot = &dynamic_cast<const Element3D &>(local->get_part("part").get_element("block"));
         const auto &local_model = *snapshot;
@@ -44,17 +47,20 @@ namespace
         TORCH_CHECK(local_model.get_strain_energy_density(u).abs().max().item<double>() == 0.);
         const auto combined = local_model.get_force_and_tangent(u);
         TORCH_CHECK(torch::allclose(local_model.get_force(u).m_values, combined.m_force.m_values));
-        solid.get_energy("second").set_parameters(FSkewPenaltyParameters(torch::tensor(0., torch::kDouble)));
-        assembly->prepare();
-        const auto rebuilt = &solid;
-        TORCH_CHECK(rebuilt != snapshot && rebuilt->get_energy("second").get_parent().lock().get() == rebuilt);
+        second->m_parameters = FSkewPenaltyParameters(torch::tensor(0., torch::kDouble));
+        const auto edited = def.create_component();
+        edited->initialize();
+        edited->prepare();
+        const auto &rebuilt = dynamic_cast<const Element3D &>(edited->get_part("part").get_element("block"));
+        TORCH_CHECK(rebuilt.get_energy("second").get_parent().lock().get() == &rebuilt);
         TORCH_CHECK(local_model.get_energy("second").get_parent().lock().get() == snapshot);
         TORCH_CHECK(torch::allclose(local_model.get_potential_energy(u), energy));
-        const auto single = solid.get_force_and_tangent(u);
+        TORCH_CHECK(torch::allclose(solid.get_potential_energy(u), energy));
+        const auto single = rebuilt.get_force_and_tangent(u);
         TORCH_CHECK(torch::allclose(single.m_force.m_values, .25 * combined.m_force.m_values));
         TORCH_CHECK(torch::allclose(single.m_values, .25 * combined.m_values));
         archive::Writer output;
-        def.serialize(output);
+        assembly->get_definition().serialize(output);
         archive::Reader input(output.m_data);
         const auto definition = AssemblyDefinition::deserialize(input);
         input.finish();
@@ -79,6 +85,9 @@ namespace
         }
     }
 
+    /// Checks the stabilization energy, residual, tangent and design derivative.
+    /// @param[in] p_device Device for the element copy.
+    /// @param[in] p_order Displacement interpolation order.
     void check(const torch::Device p_device, const uint8_t p_order)
     {
         const auto nodes =
@@ -86,7 +95,8 @@ namespace
         C3D4Definition block({{0, 1, 2, 3}, {0, 2, 1, 4}});
         const LinearElasticDefinition law(LinearElasticParameters(torch::tensor(10.), torch::tensor(.2)));
         const auto gamma = torch::tensor({{.2}, {.7}}, torch::kDouble);
-        block.add_energy(FSkewPenaltyDefinition(FSkewPenaltyParameters(gamma)), "void");
+        const auto stabilization = std::make_shared<FSkewPenaltyDefinition>(FSkewPenaltyParameters(gamma));
+        block.add_energy(stabilization, "void");
         if (p_order == 2)
         {
             block.add_material(WeightedMaterialDefinition(law, WeightedMaterialParameters(gamma)), "law");
@@ -115,8 +125,8 @@ namespace
             TORCH_CHECK(law.get_material().get_device().is_meta());
         }
         assembly->prepare();
-        auto &solid = dynamic_cast<Element3D &>(assembly->get_part("part").get_element("block"));
-        auto &working = dynamic_cast<FSkewPenalty &>(solid.get_energy("void"));
+        const auto &solid = dynamic_cast<const Element3D &>(assembly->get_part("part").get_element("block"));
+        const auto &working = dynamic_cast<const FSkewPenalty &>(solid.get_energy("void"));
         const auto device = assembly->shallow_copy(p_device);
         const auto &placed = dynamic_cast<const Element3D &>(device->get_part("part").get_element("block"));
         const auto &penalty = dynamic_cast<const FSkewPenalty &>(placed.get_energy("void"));
@@ -169,17 +179,22 @@ namespace
 
         // Zero-valued coefficients must retain the derivative with respect to the stabilization field.
         const auto zero = torch::zeros({2, 4}, torch::kDouble).requires_grad_(true);
-        working.set_parameters(FSkewPenaltyParameters(zero));
-        assembly->prepare();
-        const auto value = working.get_potential_energy(local.cpu());
+        stabilization->m_parameters = FSkewPenaltyParameters(zero);
+        const auto edited = def.create_component();
+        edited->initialize();
+        edited->prepare();
+        const auto &updated = dynamic_cast<const Element3D &>(edited->get_part("part").get_element("block"));
+        const auto value = updated.get_energy("void").get_potential_energy(local.cpu());
         const auto grad = torch::autograd::grad({value}, {zero}).front();
         TORCH_CHECK(value.item<double>() == 0. && torch::allclose((grad * gamma).sum(), extra.cpu()));
         const auto reject = [&](const torch::Tensor &p_input, const char *p_message)
         {
-            working.set_parameters(FSkewPenaltyParameters(p_input));
+            stabilization->m_parameters = FSkewPenaltyParameters(p_input);
             try
             {
-                assembly->prepare();
+                const auto invalid = def.create_component();
+                invalid->initialize();
+                invalid->prepare();
             }
             catch (const c10::Error &error)
             {
@@ -195,6 +210,7 @@ namespace
     }
 }
 
+/// Runs stabilization checks for all available devices.
 int main()
 {
     check_energy_only();

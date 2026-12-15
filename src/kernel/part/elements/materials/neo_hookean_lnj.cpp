@@ -21,19 +21,14 @@ namespace torchfea
         return std::make_shared<NeoHookeanLnJDefinition>(NeoHookeanLnJParameters{p_in.tensor(), p_in.tensor()});
     }
 
-    std::shared_ptr<MaterialsBase> NeoHookeanLnJDefinition::create_component() const
+    std::shared_ptr<MaterialsBase> NeoHookeanLnJDefinition::_create_component() const
     {
-        auto definition = this->weak_from_this().lock();
-        if (!definition)
-        {
-            definition = std::make_shared<NeoHookeanLnJDefinition>(*this);
-        }
-        return std::shared_ptr<NeoHookeanLnJ>(new NeoHookeanLnJ(std::move(definition)));
+        return std::shared_ptr<NeoHookeanLnJ>(new NeoHookeanLnJ(this->shared_from_this()));
     }
 
     void NeoHookeanLnJ::prepare()
     {
-        const auto &parameters = *this->m_parameters;
+        const auto &parameters = this->m_definition->m_parameters;
         this->m_kappa = parameters.m_kappa;
         TORCH_CHECK(this->m_kappa.is_floating_point(), "Bulk modulus must be floating point.");
         this->m_volume_type = Volume::logarithmic;
@@ -49,19 +44,11 @@ namespace torchfea
         return {.5 * mu * (p_I1 - 3.), .5 * mu, {}, {}};
     }
 
-    void NeoHookeanLnJ::set_parameters(const ComponentParameters &p_parameters)
-    {
-        const auto *parameters = dynamic_cast<const Parameters *>(&p_parameters);
-        TORCH_CHECK(parameters, "Expected NeoHookeanLnJParameters.");
-        this->m_parameters = std::make_shared<Parameters>(*parameters);
-    }
-
     std::shared_ptr<MaterialsBase> NeoHookeanLnJ::shallow_copy(torch::Device p_device) const
     {
         auto copy = std::shared_ptr<NeoHookeanLnJ>(new NeoHookeanLnJ());
         copy->m_device = p_device;
         copy->m_definition = this->m_definition;
-        copy->m_parameters = this->m_parameters;
         copy->m_volume_type = this->m_volume_type;
 
         if (this->m_kappa.defined())

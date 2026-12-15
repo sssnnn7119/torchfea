@@ -88,6 +88,26 @@ namespace torchfea
         virtual void serialize(archive::Writer &p_out) const = 0;
 
     protected:
+        /// Copies the input tensors for a numerical or differentiable model.
+        /// @tparam P Concrete parameter record.
+        /// @param[in] p_parameters Editable source values.
+        /// @return Independent CPU values retaining their graph when gradient tracking is enabled.
+        template <class P> static P _copy_parameters(const P &p_parameters)
+        {
+            return at::GradMode::is_enabled() ? p_parameters.clone() : p_parameters.detached();
+        }
+
+        /// Replaces each child in a copied definition with an independent snapshot.
+        /// @tparam D Child definition family.
+        /// @param[in,out] p_children Private map of the new parent definition.
+        template <class D> static void _clone_children(std::map<std::string, std::shared_ptr<const D>> &p_children)
+        {
+            for (auto &[name, child] : p_children)
+            {
+                child = child->clone();
+            }
+        }
+
         /// Stores a concrete child without slicing its definition.
         /// @param[in,out] p_children Definitions owned by the parent.
         /// @param[in] p_definition Child value moved into shared storage.
@@ -153,7 +173,7 @@ namespace torchfea
         /// @param[in,out] p_mask CPU boolean mask. True keeps a coordinate in GC, false eliminates it.
         virtual void set_required_DoFs(std::span<uint8_t> p_mask) const {}
 
-        /// Provides the persistent model inputs separately from the editable parameter copies.
+        /// Provides the immutable input snapshot used to construct this model.
         ///
         /// @return Persistent inputs retained by this model.
         virtual const ComponentDefinition &get_definition() const = 0;
@@ -162,15 +182,6 @@ namespace torchfea
         torch::Device get_device() const noexcept { return this->m_device; }
 
     protected:
-        /// Copies the definition inputs for the active construction phase.
-        /// @tparam P Concrete CPU parameter record.
-        /// @param[in] p_parameters Initial values supplied by the definition.
-        /// @return Isolated values retaining the design graph during differentiable construction.
-        template <class P> static std::shared_ptr<const P> _initial_parameters(const P &p_parameters)
-        {
-            return std::make_shared<P>(at::GradMode::is_enabled() ? p_parameters.clone() : p_parameters.detached());
-        }
-
         /// Initializes a model without any device-specific state.
         Component() = default;
 

@@ -4,17 +4,17 @@
 
 本索引覆盖 `src/include`、`modules` 和 `applications/torchfea` 头文件中定义的类、结构体和枚举。本体、定义和参数按职责分组。类型名链接到成员表，基类链接指向继承方法。C++ 声明与 Python 类型链接提供完整签名。
 
-| 领域                                     | 类型数 | 主要入口                                                                                                                                                                                                               |
-| ---------------------------------------- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [控制器与公共协议](core.md)              | 10     | [`FEAController`](core.md#feacontroller) · [`TaggedDefinition`](core.md#taggeddefinition) · [`Component`](core.md#component) · [`AssemblyMember`](core.md#assemblymember) · [`EnergyProvider`](core.md#energyprovider) |
-| [装配、实例与约束](assembly.md)          | 27     | [`Assembly`](assembly.md#assembly) · [`Instance`](assembly.md#instance) · [`ReferencePoint`](assembly.md#referencepoint) · [`Couple`](assembly.md#couple) · [`Rotation`](assembly.md#rotation)                         |
-| [工况、载荷与接触](loads.md)             | 45     | [`WorkCondition`](loads.md#workcondition) · [`BaseLoad`](loads.md#baseload) · [`Pressure`](loads.md#pressure) · [`Contact`](loads.md#contact)                                                                          |
-| [零件、选面与插值](part.md)              | 24     | [`Part`](part.md#part) · [`Surface`](part.md#surface) · [`BaseSurface`](part.md#basesurface)                                                                                                                           |
-| [单元与积分数据](elements.md)            | 26     | [`BaseElement`](elements.md#baseelement) · [`Element3D`](elements.md#element3d) · [`C3D4`](elements.md#c3d4)                                                                                                           |
-| [材料、附加能量与拓扑优化](materials.md) | 39     | [`MaterialsBase`](materials.md#materialsbase) · [`NeoHookean`](materials.md#neohookean) · [`ElementEnergy`](materials.md#elementenergy) · [`topology::WeightedMaterial`](materials.md#topologyweightedmaterial)        |
-| [静力求解、线性代数与灵敏度](solver.md)  | 10     | [`StaticImplicitSolver`](solver.md#staticimplicitsolver) · [`StaticResult`](solver.md#staticresult) · [`SparseSolver`](solver.md#sparsesolver) · [`StaticSensitivityAnalyzer`](solver.md#staticsensitivityanalyzer)    |
-| [INP 文档、网格和关键字](inp.md)         | 48     | [`inp::FeaInp`](inp.md#inpfeainp) · [`inp::Mesh`](inp.md#inpmesh) · [`inp::InpRecord`](inp.md#inpinprecord)                                                                                                            |
-| [存档、旧模型与命令行](archive.md)       | 5      | [`archive::Writer`](archive.md#archivewriter) · [`archive::Reader`](archive.md#archivereader) · [`compat::Record`](archive.md#compatrecord) · [`cli::Arguments`](archive.md#cliarguments)                              |
+| 领域                                     | 类型数 | 主要入口                                                                                                                                                                                                                                                            |
+| ---------------------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [控制器与公共协议](core.md)              | 10     | [`FEAController`](core.md#feacontroller) · [`TaggedDefinition`](core.md#taggeddefinition) · [`TaskScheduler`](solver.md#taskscheduler) · [`Component`](core.md#component) · [`AssemblyMember`](core.md#assemblymember) · [`EnergyProvider`](core.md#energyprovider) |
+| [装配、实例与约束](assembly.md)          | 27     | [`Assembly`](assembly.md#assembly) · [`Instance`](assembly.md#instance) · [`ReferencePoint`](assembly.md#referencepoint) · [`Couple`](assembly.md#couple) · [`Rotation`](assembly.md#rotation)                                                                      |
+| [工况、载荷与接触](loads.md)             | 45     | [`WorkCondition`](loads.md#workcondition) · [`BaseLoad`](loads.md#baseload) · [`Pressure`](loads.md#pressure) · [`Contact`](loads.md#contact)                                                                                                                       |
+| [零件、选面与插值](part.md)              | 24     | [`Part`](part.md#part) · [`Surface`](part.md#surface) · [`BaseSurface`](part.md#basesurface)                                                                                                                                                                        |
+| [单元与积分数据](elements.md)            | 26     | [`BaseElement`](elements.md#baseelement) · [`Element3D`](elements.md#element3d) · [`C3D4`](elements.md#c3d4)                                                                                                                                                        |
+| [材料、附加能量与拓扑优化](materials.md) | 39     | [`MaterialsBase`](materials.md#materialsbase) · [`NeoHookean`](materials.md#neohookean) · [`ElementEnergy`](materials.md#elementenergy) · [`topology::WeightedMaterial`](materials.md#topologyweightedmaterial)                                                     |
+| [静力求解、线性代数与灵敏度](solver.md)  | 10     | [`StaticImplicitSolver`](solver.md#staticimplicitsolver) · [`StaticResult`](solver.md#staticresult) · [`SparseSolver`](solver.md#sparsesolver) · [`StaticSensitivityAnalyzer`](solver.md#staticsensitivityanalyzer)                                                 |
+| [INP 文档、网格和关键字](inp.md)         | 48     | [`inp::FeaInp`](inp.md#inpfeainp) · [`inp::Mesh`](inp.md#inpmesh) · [`inp::InpRecord`](inp.md#inpinprecord)                                                                                                                                                         |
+| [存档、旧模型与命令行](archive.md)       | 5      | [`archive::Writer`](archive.md#archivewriter) · [`archive::Reader`](archive.md#archivereader) · [`compat::Record`](archive.md#compatrecord) · [`cli::Arguments`](archive.md#cliarguments)                                                                           |
 
 ## 通用方法
 
@@ -26,20 +26,20 @@
 | `_get_required_rgc_dofs`   | 提供本组件所占的完整坐标数                                                                                |
 | `bind_parent`              | 保存指向父组件的弱引用，并按需连接下级组件                                                                |
 | `check_values`             | 校验工况中载荷参数的张量类型、维度与长度                                                                  |
-| `clone`                    | 复制参数结构和张量，并保留计算图                                                                          |
-| `create_component`         | 按具体定义创建本体，返回持有该本体的指针                                                                  |
+| `clone`                    | 参数复制各张量并保留计算图。定义递归复制子定义并按梯度模式复制参数                                        |
+| `create_component`         | 按具体定义生成独立快照，创建本体并绑定父子关系                                                            |
+| `_create_component`        | 私有构造入口，沿冻结的定义树创建子组件，同一树内共享只读定义                                              |
 | `deserialize`              | 从存档恢复当前对象。多态定义基类按类型名查询注册表                                                        |
 | `detached`                 | 创建独立参数，张量脱离原计算图                                                                            |
 | `detached_copy`            | 返回脱离计算图的独立载荷快照，保留具体参数类型                                                            |
 | `get_data_lines`           | 生成关键字下的数据行                                                                                      |
 | `get_definition`           | 读取本体保留的只读定义。控制器提供下一次构建使用的源定义                                                  |
-| `get_input_definition`     | 用当前材料或附加能量参数生成定义，供求解器计算模型哈希                                                    |
 | `get_force`                | 返回组装前的力索引和力值                                                                                  |
 | `get_force_and_tangent`    | 一次求值返回力与一致切线。附加能量项返回单元局部张量                                                      |
 | `get_header_values`        | 按导出顺序返回选项名和可选值                                                                              |
 | `get_keyword`              | 返回 Abaqus 关键字名                                                                                      |
 | `get_known_parameters`     | 列出本记录解析的关键字选项                                                                                |
-| `get_parameters`           | 返回工作参数副本，保留张量的计算图                                                                        |
+| `get_parameters`           | 返回组件构建时的参数副本，保留张量的计算图                                                                |
 | `get_parent`               | 返回父组件弱引用，根装配返回空引用                                                                        |
 | `get_potential_energy`     | 计算当前位移下该组件的标量势能                                                                            |
 | `get_surface_nodes`        | 取得各局部面的单元节点顺序                                                                                |
@@ -53,7 +53,6 @@
 | `register_type`            | 在定义基类登记具体定义及其读取方法，面单元用 `register_type<D>(order)` 指定分组顺序。重复登记返回 `false` |
 | `_registry`                | 定义基类的私有类型注册表，在首次使用时初始化                                                              |
 | `serialize`                | 写入当前记录及子记录。`TaggedDefinition` 统一写入多态定义的类型名                                         |
-| `set_parameters`           | 复制参数到当前组件，供下一次准备使用                                                                      |
 | `set_required_DoFs`        | 更新独立自由度掩码，保留参与计算的坐标并消去受约束坐标                                                    |
 | `shallow_copy`             | 在目标设备建立同类副本，同设备共享只读张量，跨设备迁移                                                    |
 | `strain_energy_density_C3` | 由变形梯度计算单位参考体积的储能                                                                          |
@@ -62,19 +61,19 @@
 
 ## Python 属性与方法
 
-| 对象                                                                                             | 入口                                                                          | 作用                                                                   |
-| ------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| [Component](../../python/torchfea/component.pyi)                                                 | `definition`、`parameters`、`device`                                          | 读取定义、工作参数和计算设备。参数化组件通过 `parameters` 写回当前输入 |
-| [FEAController](../../python/torchfea/controller.pyi)                                            | `definition`、`assembly`、`solver`                                            | 取得模型定义、装配与静力求解器                                         |
-| [StaticSensitivityAnalyzer](../../python/torchfea/sensitivity.pyi)                               | `fe.StaticSensitivityAnalyzer(definition, results)`                           | 从模型定义和结果建立独立分析器                                         |
-| [Part](../../python/torchfea/part.pyi) · [Instance](../../python/torchfea/assembly/instance.pyi) | `nodes`                                                                       | 分别返回原始局部坐标和放置后的全局坐标                                 |
-| [ElementDefinition](../../python/torchfea/elements/base.pyi)                                     | `set_materials()`、`delete_material()`、`material`                            | 指派材料、删除指定材料或全部材料、读取单个材料定义                     |
-| [Element3D](../../python/torchfea/elements/dimension3/element_3d.pyi)                            | `material`、`materials`、`energies`                                           | 读取单个材料、具名材料表和附加能量表                                   |
-| [SurfaceDefinition](../../python/torchfea/surface.pyi)                                           | `add_group(element_name, element_indices, face)`                              | 追加一个单元块的面选择                                                 |
-| [Surface](../guide/part.md#面积分数据)                                                           | `get_group_count()`、`get_points(i)`、`get_normals(i)`、`get_det_jacobian(i)` | 读取插值组数以及每组的积分点、带面积因子的法向和面积因子               |
-| [WorkCondition](../../python/torchfea/assembly/work_condition.pyi)                               | `set_load_parameters(name, parameters)`                                       | 在本工况中登记或替换指定载荷的绝对目标                                 |
-| [System](../../python/torchfea/assembly/assembly.pyi)                                            | `stiffness`                                                                   | 用 COO 索引和值构造合并重复项的稀疏切线                                |
-| [StaticResult](../../python/torchfea/solver/static/result.pyi)                                   | `model_hash`、`gc`、`work_condition`、`accepted_condition`                    | 查询模型标识、已接受的位移、目标与实际工况                             |
+| 对象                                                                                             | 入口                                                                          | 作用                                                     |
+| ------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------- | -------------------------------------------------------- |
+| [Component](../../python/torchfea/component.pyi)                                                 | `definition`、`parameters`、`device`                                          | 读取定义快照、参数副本和计算设备。在源定义中修改模型参数 |
+| [FEAController](../../python/torchfea/controller.pyi)                                            | `definition`、`assembly`、`solver`                                            | 取得模型定义、装配与静力求解器                           |
+| [StaticSensitivityAnalyzer](../../python/torchfea/sensitivity.pyi)                               | `fe.StaticSensitivityAnalyzer(definition, results)`                           | 从模型定义和结果建立独立分析器                           |
+| [Part](../../python/torchfea/part.pyi) · [Instance](../../python/torchfea/assembly/instance.pyi) | `nodes`                                                                       | 分别返回原始局部坐标和放置后的全局坐标                   |
+| [ElementDefinition](../../python/torchfea/elements/base.pyi)                                     | `set_materials()`、`delete_material()`、`material`                            | 指派材料、删除指定材料或全部材料、读取单个材料定义       |
+| [Element3D](../../python/torchfea/elements/dimension3/element_3d.pyi)                            | `material`、`materials`、`energies`                                           | 读取单个材料、具名材料表和附加能量表                     |
+| [SurfaceDefinition](../../python/torchfea/surface.pyi)                                           | `add_group(element_name, element_indices, face)`                              | 追加一个单元块的面选择                                   |
+| [Surface](../guide/part.md#面积分数据)                                                           | `get_group_count()`、`get_points(i)`、`get_normals(i)`、`get_det_jacobian(i)` | 读取插值组数以及每组的积分点、带面积因子的法向和面积因子 |
+| [WorkCondition](../../python/torchfea/assembly/work_condition.pyi)                               | `set_load_parameters(name, parameters)`                                       | 在本工况中登记或替换指定载荷的绝对目标                   |
+| [System](../../python/torchfea/assembly/assembly.pyi)                                            | `stiffness`                                                                   | 用 COO 索引和值构造合并重复项的稀疏切线                  |
+| [StaticResult](../../python/torchfea/solver/static/result.pyi)                                   | `model_hash`、`converged`、`gc`、`work_condition`                             | 查询模型标识、收敛状态及收敛解的位移和工况               |
 
 材料本体的 `mu`、`kappa`、`E` 等属性与对应的 `get_*()` 方法返回同一物理量。加权材料和附加能量的 `material_ratio`、`penalty_factor` 分别表示材料比例和惩罚系数。参数更新与场量查询见[材料与能量](../guide/materials.md)。
 
@@ -132,7 +131,7 @@
 
 ### N
 
-[`inp::NamedBlock`](inp.md#inpnamedblock) · [`inp::NamedRecord`](inp.md#inpnamedrecord) · [`NeoHookean`](materials.md#neohookean) · [`NeoHookeanDefinition`](materials.md#neohookeandefinition) · [`NeoHookeanLnJ`](materials.md#neohookeanlnj) · [`NeoHookeanLnJDefinition`](materials.md#neohookeanlnjdefinition) · [`NeoHookeanLnJParameters`](materials.md#neohookeanlnjparameters) · [`NeoHookeanParameters`](materials.md#neohookeanparameters) · [`inp::NodalForce`](inp.md#inpnodalforce) · [`inp::NodeOutput`](inp.md#inpnodeoutput) · [`inp::Nodes`](inp.md#inpnodes) · [`inp::NodeSet`](inp.md#inpnodeset)
+[`inp::NamedBlock`](inp.md#inpnamedblock) · [`inp::NamedRecord`](inp.md#inpnamedrecord) · [`NeoHookean`](materials.md#neohookean) · [`NeoHookeanDefinition`](materials.md#neohookeandefinition) · [`NeoHookeanLnJ`](materials.md#neohookeanlnj) · [`NeoHookeanLnJDefinition`](materials.md#neohookeanlnjdefinition) · [`NeoHookeanLnJParameters`](materials.md#neohookeanlnjparameters) · [`NeoHookeanParameters`](materials.md#neohookeanparameters) · [`inp::NodalForce`](inp.md#inpnodalforce) · [`inp::NodeOutput`](inp.md#inpnodeoutput) · [`inp::Nodes`](inp.md#inpnodes) · [`inp::NodeSet`](inp.md#inpnodeset) · [`NumericalError`](solver.md#numericalerror)
 
 ### O
 
@@ -152,11 +151,11 @@
 
 ### S
 
-[`ContactBase::Side`](loads.md#contactbaseside) · [`SingleDoFJoint`](loads.md#singledofjoint) · [`SingleDoFJointDefinition`](loads.md#singledofjointdefinition) · [`SingleDoFJointParameters`](loads.md#singledofjointparameters) · [`SolidQuadrature`](elements.md#solidquadrature) · [`inp::SolidSection`](inp.md#inpsolidsection) · [`SparseSolver`](solver.md#sparsesolver) · [`SphericalJoint`](loads.md#sphericaljoint) · [`SphericalJointDefinition`](loads.md#sphericaljointdefinition) · [`SphericalJointParameters`](loads.md#sphericaljointparameters) · [`inp::Spring`](inp.md#inpspring) · [`SpringRpPoint`](loads.md#springrppoint) · [`SpringRpPointDefinition`](loads.md#springrppointdefinition) · [`SpringRpPointParameters`](loads.md#springrppointparameters) · [`SpringRpRp`](loads.md#springrprp) · [`SpringRpRpDefinition`](loads.md#springrprpdefinition) · [`SpringRpRpParameters`](loads.md#springrprpparameters) · [`inp::Static`](inp.md#inpstatic) · [`StaticImplicitSolver`](solver.md#staticimplicitsolver) · [`StaticOptions`](solver.md#staticoptions) · [`StaticResult`](solver.md#staticresult) · [`StaticSensitivityAnalyzer`](solver.md#staticsensitivityanalyzer) · [`StaticSensitivityState`](solver.md#staticsensitivitystate) · [`StaticImplicitSolver::Step`](solver.md#staticimplicitsolverstep) · [`inp::Step`](inp.md#inpstep) · [`Surface`](part.md#surface) · [`inp::Surface`](inp.md#inpsurface) · [`inp::SurfaceBehavior`](inp.md#inpsurfacebehavior) · [`SurfaceDefinition`](part.md#surfacedefinition) · [`inp::SurfaceEntry`](inp.md#inpsurfaceentry) · [`SurfaceGroup`](part.md#surfacegroup) · [`inp::SurfaceInteraction`](inp.md#inpsurfaceinteraction) · [`inp::SurfaceLoad`](inp.md#inpsurfaceload) · [`SurfaceParameters`](part.md#surfaceparameters) · [`SurfaceQuadrature`](part.md#surfacequadrature) · [`System`](assembly.md#system)
+[`ContactBase::Side`](loads.md#contactbaseside) · [`SingleDoFJoint`](loads.md#singledofjoint) · [`SingleDoFJointDefinition`](loads.md#singledofjointdefinition) · [`SingleDoFJointParameters`](loads.md#singledofjointparameters) · [`SolidQuadrature`](elements.md#solidquadrature) · [`inp::SolidSection`](inp.md#inpsolidsection) · [`SparseSolver`](solver.md#sparsesolver) · [`SphericalJoint`](loads.md#sphericaljoint) · [`SphericalJointDefinition`](loads.md#sphericaljointdefinition) · [`SphericalJointParameters`](loads.md#sphericaljointparameters) · [`inp::Spring`](inp.md#inpspring) · [`SpringRpPoint`](loads.md#springrppoint) · [`SpringRpPointDefinition`](loads.md#springrppointdefinition) · [`SpringRpPointParameters`](loads.md#springrppointparameters) · [`SpringRpRp`](loads.md#springrprp) · [`SpringRpRpDefinition`](loads.md#springrprpdefinition) · [`SpringRpRpParameters`](loads.md#springrprpparameters) · [`inp::Static`](inp.md#inpstatic) · [`StaticImplicitSolver`](solver.md#staticimplicitsolver) · [`StaticOptions`](solver.md#staticoptions) · [`StaticResult`](solver.md#staticresult) · [`StaticSensitivityAnalyzer`](solver.md#staticsensitivityanalyzer) · [`StaticSensitivityState`](solver.md#staticsensitivitystate) · [`TaskScheduler::Step`](solver.md#taskschedulerstep) · [`inp::Step`](inp.md#inpstep) · [`Surface`](part.md#surface) · [`inp::Surface`](inp.md#inpsurface) · [`inp::SurfaceBehavior`](inp.md#inpsurfacebehavior) · [`SurfaceDefinition`](part.md#surfacedefinition) · [`inp::SurfaceEntry`](inp.md#inpsurfaceentry) · [`SurfaceGroup`](part.md#surfacegroup) · [`inp::SurfaceInteraction`](inp.md#inpsurfaceinteraction) · [`inp::SurfaceLoad`](inp.md#inpsurfaceload) · [`SurfaceParameters`](part.md#surfaceparameters) · [`SurfaceQuadrature`](part.md#surfacequadrature) · [`System`](assembly.md#system)
 
 ### T
 
-[`T3`](part.md#t3) · [`T3Definition`](part.md#t3definition) · [`T3Parameters`](part.md#t3parameters) · [`T6`](part.md#t6) · [`T6Definition`](part.md#t6definition) · [`T6Parameters`](part.md#t6parameters) · [`TaggedDefinition`](core.md#taggeddefinition)
+[`T3`](part.md#t3) · [`T3Definition`](part.md#t3definition) · [`T3Parameters`](part.md#t3parameters) · [`T6`](part.md#t6) · [`T6Definition`](part.md#t6definition) · [`T6Parameters`](part.md#t6parameters) · [`TaggedDefinition`](core.md#taggeddefinition) · [`TaskScheduler`](solver.md#taskscheduler)
 
 ### V
 

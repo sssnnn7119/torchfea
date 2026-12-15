@@ -56,7 +56,8 @@ def main(
     controller.save_model(output / "cantilever.tfea")
     controller.solve()
     tip = save_result(output, "cantilever", controller, ["beam"], "RP")
-    print(f"Tip displacement Uz = {tip[2]:.6f} mm")
+    if tip:
+        print(f"Tip displacement Uz = {tip[2]:.6f} mm")
 
 
 if __name__ == "__main__":

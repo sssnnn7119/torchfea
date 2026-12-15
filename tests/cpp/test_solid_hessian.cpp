@@ -21,13 +21,12 @@ namespace
         std::iota(row.begin(), row.end(), 0);
         D block({row});
         block.add_material(LinearElasticDefinition(LinearElasticParameters(torch::tensor(1.), torch::tensor(.25))));
-        PartDefinition part{PartParameters(p_nodes)};
+        const auto nodes = p_nodes.clone().requires_grad_(true);
+        PartDefinition part{PartParameters(nodes)};
         part.add_element(std::move(block), "block");
-        const auto assembly = test::mesh_assembly(std::move(part));
+        const auto assembly = test::mesh_assembly(part);
         auto &mesh = assembly->get_part("part");
         const auto &solid = dynamic_cast<const Element3D &>(mesh.get_element("block"));
-        const auto nodes = p_nodes.clone().requires_grad_(true);
-        mesh.set_parameters(PartParameters(nodes));
         assembly->prepare();
         const auto H = solid.get_shape_hessians()[0][0];
         TORCH_CHECK(torch::einsum("ai,ajk->ijk", {nodes, H}).abs().max().item<double>() < 1e-12);
@@ -58,9 +57,11 @@ namespace
         const auto direction = torch::arange(nodes.numel(), nodes.options()).reshape_as(nodes).sin();
         const auto evaluate = [&](const double p_step)
         {
-            mesh.set_parameters(PartParameters(p_nodes + p_step * direction));
-            assembly->prepare();
-            return solid.get_shape_hessians()[0][0].square().sum();
+            part.m_parameters = PartParameters(p_nodes + p_step * direction);
+            const auto perturbed = part.create_component();
+            perturbed->prepare();
+            const auto &block = dynamic_cast<const Element3D &>(perturbed->get_element("block"));
+            return block.get_shape_hessians()[0][0].square().sum();
         };
         constexpr double eps = 1.e-6;
         const auto plus = evaluate(eps);

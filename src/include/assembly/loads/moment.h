@@ -62,10 +62,11 @@ namespace torchfea
         /// @param[in] p_rp_name Reference point name.
         explicit MomentDefinition(std::string p_rp_name) { this->m_rp_name = std::move(p_rp_name); }
 
-        /// Creates the applied moment model for this selection. Work conditions supply the load values.
-        ///
-        /// @return Model retaining this definition or an independent copy.
-        std::shared_ptr<BaseLoad> create_component() const override;
+        /// @return Independent MomentDefinition snapshot.
+        std::shared_ptr<const LoadDefinition> clone() const override
+        {
+            return std::make_shared<MomentDefinition>(*this);
+        }
 
         /// Writes the fields of MomentDefinition.
         /// @param[in,out] p_out Destination archive member.
@@ -75,6 +76,10 @@ namespace torchfea
         /// @param[in,out] p_in Archive member positioned after the type tag.
         /// @return Restored inputs without derived data.
         static std::shared_ptr<const LoadDefinition> read_fields(archive::Reader &p_in);
+
+    private:
+        /// @return Model sharing this frozen snapshot.
+        std::shared_ptr<BaseLoad> _create_component() const override;
     };
 
     /// Moment conjugate to a reference point rotation vector.

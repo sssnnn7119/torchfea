@@ -95,7 +95,10 @@ namespace torchfea
         /// Creates the concrete load selected by the dynamic type of this definition.
         ///
         /// @return Model selected by this definition in a heterogeneous collection.
-        virtual std::shared_ptr<BaseLoad> create_component() const = 0;
+        std::shared_ptr<BaseLoad> create_component() const { return this->clone()->_create_component(); }
+
+        /// @return Independent snapshot of the concrete definition and all child inputs.
+        virtual std::shared_ptr<const LoadDefinition> clone() const = 0;
 
         /// Registers a load's definition reader and work-condition parameter factory before archive use.
         /// @tparam D Concrete definition specifying its work-condition parameter type.
@@ -114,6 +117,11 @@ namespace torchfea
         static std::shared_ptr<const LoadDefinition> deserialize(archive::Reader &p_in);
 
     private:
+        /// @return Component sharing this already frozen definition.
+        virtual std::shared_ptr<BaseLoad> _create_component() const = 0;
+
+        friend class Assembly;
+
         /// Archive operations selected by one stable load type name.
         struct Registration
         {

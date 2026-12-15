@@ -116,19 +116,16 @@ namespace
         options.m_maximum_step_length = StaticOptions{}.m_maximum_step_length;
         options.m_tolerance = StaticOptions{}.m_tolerance;
 
-        // The first quarter converges. The next trial at 0.625 fails and restores the quarter load.
+        // The first quarter converges, then the next trial fails. Only the status survives.
         options.m_initial_increment = .25;
         options.m_maximum_iteration = 1;
         const auto partial = solve(.06);
-        TORCH_CHECK(!partial.m_converged && partial.m_factor == .25 && is_direct(partial));
-        check_close(partial.m_gc, scalar(-0.0012523515863749279));
+        TORCH_CHECK(!partial.m_converged && !partial.m_gc.defined() && is_direct(partial));
+        TORCH_CHECK(partial.m_work_condition.m_name == "pressure" &&
+                    partial.m_work_condition.m_load_parameters.empty());
         check_cpu_model(model);
         TORCH_CHECK(model.is_prepared());
         check_close(model.get_load("p").get_parameter_values()[0], scalar(3e-6));
-        model.prepare();
-        model.apply(nullptr, partial.m_work_condition, partial.m_factor);
-        const auto &load = model.get_load("p");
-        check_close(load.get_parameter_values()[0].cpu(), scalar(.015));
 
         // A full Newton step leaves enough residual for the second accelerator solve to use loose CG.
         options.m_initial_increment = 1.;
@@ -141,9 +138,9 @@ namespace
         {
             options.m_maximum_iteration = limit;
             const auto failed = solve(.3);
-            TORCH_CHECK(!failed.m_converged && failed.m_factor == 0.);
+            TORCH_CHECK(!failed.m_converged);
             TORCH_CHECK((p_device.is_cpu() || limit == 5) ? is_direct(failed) : failed.m_backend == "cg");
-            check_close(failed.m_gc, scalar(0.));
+            TORCH_CHECK(!failed.m_gc.defined());
         }
 
         // Eleven small steps reject the full load. Retry at half load, then finish from that equilibrium.
@@ -151,7 +148,7 @@ namespace
         TORCH_CHECK(!solve(.3).m_converged);
         options.m_maximum_cutbacks = 2;
         const auto retried = solve(.3);
-        TORCH_CHECK(retried.m_converged && retried.m_factor == 1. && is_direct(retried));
+        TORCH_CHECK(retried.m_converged && is_direct(retried));
         check_close(retried.m_gc, scalar(-0.02600564676735468));
     }
 
@@ -191,7 +188,12 @@ namespace
             return controller;
         };
         const auto model = make_model(10., 0.);
-        const StaticSensitivityAnalyzer analyzer(model->get_definition(), model->get_solver().get_results());
+        // Retained editable children belong to the caller, even after analysis has started.
+        auto source = model->get_definition();
+        auto part = std::make_shared<PartDefinition>(*source.get_parts().at("part"));
+        source.set_part(part, "part");
+        const StaticSensitivityAnalyzer analyzer(source, model->get_solver().get_results());
+        part->m_parameters.m_nodes.mul_(2.);
         check_cpu_model(model->get_assembly());
         const auto jacobians = analyzer.get_jacobian({"b", "a"});
         // Reference values from the Python StaticImplicitSolver on this same two-load tetrahedron.
@@ -231,12 +233,12 @@ namespace
             {
                 const auto &a = p_states.at("a");
                 const auto &b = p_states.at("b");
-                const auto &assembly = a.get_assembly();
+                const auto &assembly = a.apply();
                 const auto &load = assembly.get_load("p");
                 check_close(load.get_parameter_values()[0], scalar(.02));
-                TORCH_CHECK(&b.get_assembly() == &assembly);
+                TORCH_CHECK(&b.apply() == &assembly);
                 check_close(load.get_parameter_values()[0], scalar(.05));
-                TORCH_CHECK(&a.get_assembly().get_load("p") == &load);
+                TORCH_CHECK(&a.apply().get_load("p") == &load);
                 check_close(load.get_parameter_values()[0], scalar(.02));
                 return (a.m_jacobian.at("p") * b.m_jacobian.at("q")).sum() + a.m_gc.sum() - b.m_gc.sum();
             });
@@ -289,7 +291,7 @@ namespace
         // The first backward pass must count the direct design term exactly once.
         const auto modulus = [](const auto &p_states)
         {
-            const auto &block = p_states.at("a").get_assembly().get_part("part").get_element("block");
+            const auto &block = p_states.at("a").apply().get_part("part").get_element("block");
             const auto &solid = dynamic_cast<const Element3D &>(block);
             return dynamic_cast<const LinearElastic &>(solid.get_material("material_0")).get_E();
         };
@@ -356,21 +358,19 @@ namespace
         const auto &pressure = dynamic_cast<const Pressure &>(model->get_assembly().get_load("p"));
         auto &law = dynamic_cast<LinearElastic &>(dynamic_cast<C3D4 &>(edited.get_element("block")).get_material());
         const auto material_snapshot = law.get_E();
-        const auto repeated =
-            analyzer.get_sensitivity({"a"}, design, apply,
-                                     [&](const auto &p_states)
-                                     {
-                                         const auto &state = p_states.at("a");
-                                         TORCH_CHECK(&state.get_assembly().get_part("part") != &edited);
-                                         TORCH_CHECK(modulus(p_states).requires_grad());
-                                         TORCH_CHECK(!law.get_parameters().m_E.requires_grad());
-                                         check_close(law.get_parameters().m_E, design);
-                                         return state.m_gc.sum();
-                                     });
+        const auto repeated = analyzer.get_sensitivity({"a"}, design, apply,
+                                                       [&](const auto &p_states)
+                                                       {
+                                                           const auto &state = p_states.at("a");
+                                                           TORCH_CHECK(&state.apply().get_part("part") != &edited);
+                                                           TORCH_CHECK(modulus(p_states).requires_grad());
+                                                           TORCH_CHECK(!law.get_parameters().m_E.requires_grad());
+                                                           check_close(law.get_parameters().m_E, design);
+                                                           return state.m_gc.sum();
+                                                       });
         check_close(repeated, single);
         TORCH_CHECK(edited.m_nodes.is_same(mesh_snapshot) && torch::equal(law.get_E(), material_snapshot));
-        // Rebind the same geometry and apply a different pressure. Each result retains its own target.
-        edited.set_parameters(PartParameters(edited.get_nodes().detach().requires_grad_(true)));
+        // Reapplying a different pressure leaves each saved target intact.
         auto other = step("other", .7);
         other.m_load_parameters.emplace("q", std::make_shared<PressureParameters>(scalar(.01)));
         model->get_assembly().apply(nullptr, other, 1.);
@@ -511,8 +511,8 @@ int main()
     TORCH_CHECK(branches[0].m_converged && !branches[1].m_converged);
     TORCH_CHECK(!branches[2].m_gc.defined() && branches[3].m_converged);
 
-    TORCH_CHECK(!comparison_controller.get_solver().get_result("overload").m_converged &&
-                comparison_controller.get_solver().get_result("overload").m_factor == branches[1].m_factor);
+    const auto &overload = comparison_controller.get_solver().get_result("overload");
+    TORCH_CHECK(!overload.m_converged && !overload.m_gc.defined());
     TORCH_CHECK(!comparison_controller.get_solver().get_result("skipped").m_gc.defined());
     check_close(comparison_controller.get_solver().get_result("sibling").m_gc, branches[3].m_gc);
 
@@ -546,8 +546,7 @@ int main()
     const auto zero_start = warm.solve();
     const auto explicit_zero = warm.solve({{"preload", warm.get_assembly().get_initial_gc()}});
     TORCH_CHECK(!zero_start[0].m_converged && !explicit_zero[0].m_converged);
-    check_close(zero_start[0].m_gc, torch::zeros_like(results[0].m_gc));
-    check_close(zero_start[0].m_gc, explicit_zero[0].m_gc);
+    TORCH_CHECK(!zero_start[0].m_gc.defined() && !explicit_zero[0].m_gc.defined());
 
     auto invalid_target = std::make_unique<StaticImplicitSolver>(threaded_options);
     invalid_target->add_step(root);
@@ -588,7 +587,7 @@ int main()
     const auto displacement = [](const auto &p_states)
     {
         const auto &state = p_states.at("close");
-        TORCH_CHECK(state.get_assembly().get_device().is_cpu() && state.m_gc.is_cpu());
+        TORCH_CHECK(state.apply().get_device().is_cpu() && state.m_gc.is_cpu());
         return state.m_gc.sum();
     };
     const StaticSensitivityAnalyzer analyzer(controller.get_definition(), results);
@@ -621,7 +620,7 @@ int main()
         const auto jacobian_norm = [](const auto &p_states)
         {
             const auto &state = p_states.at("close");
-            TORCH_CHECK(state.get_assembly().get_device().is_cpu() && state.m_gc.is_cpu());
+            TORCH_CHECK(state.apply().get_device().is_cpu() && state.m_gc.is_cpu());
             TORCH_CHECK(state.m_jacobian.at("p").is_cpu());
             return state.m_jacobian.at("p").square().sum();
         };
@@ -722,7 +721,7 @@ int main()
                                                            [&](const auto &p_states)
                                                            {
                                                                const auto &state = p_states.at("preload");
-                                                               return reaction(state.get_assembly(), state.m_gc);
+                                                               return reaction(state.apply(), state.m_gc);
                                                            });
     const auto shape_value = [&](const double p_delta)
     {
@@ -731,7 +730,7 @@ int main()
         const auto result = comparison_controller.solve().front();
         TORCH_CHECK(result.m_converged);
         placed.prepare();
-        placed.apply(nullptr, result.m_work_condition, result.m_factor);
+        placed.apply(nullptr, result.m_work_condition, 1.);
         return reaction(placed, result.m_gc);
     };
     const auto high = shape_value(design_step);

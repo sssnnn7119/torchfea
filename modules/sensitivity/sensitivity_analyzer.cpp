@@ -91,9 +91,9 @@ namespace torchfea
         }
     } // namespace
 
-    StaticSensitivityAnalyzer::StaticSensitivityAnalyzer(AssemblyDefinition p_definition,
+    StaticSensitivityAnalyzer::StaticSensitivityAnalyzer(const AssemblyDefinition &p_definition,
                                                          const std::vector<StaticResult> &p_results)
-        : m_definition(std::move(p_definition)), m_model_hash(this->m_definition.get_model_hash())
+        : m_definition(p_definition.clone()), m_model_hash(this->m_definition->get_model_hash())
     {
         for (const auto &result : p_results)
         {
@@ -119,7 +119,7 @@ namespace torchfea
         const std::function<void(AssemblyDefinition &, const torch::Tensor &)> &p_apply_design) const
     {
         const at::AutoGradMode grad(static_cast<bool>(p_apply_design));
-        auto definition = this->m_definition;
+        auto definition = *this->m_definition;
         if (p_apply_design)
         {
             p_apply_design(definition, p_design);
@@ -173,16 +173,12 @@ namespace torchfea
         const auto design_vars_grad = p_design.detach().cpu().clone().requires_grad_(true);
         const auto assembly = this->_build_assembly(design_vars_grad, p_apply_design);
 
-        // Keep only the numerical factors and displacement leaf for each equilibrium.
+        // The objective only needs the displacement leaves. Factorize after its first backward pass.
         std::map<std::string, StaticSensitivityState> fe_results;
-        std::vector<std::unique_ptr<SparseSolver>> K_solvers;
-        K_solvers.reserve(steps.size());
         std::vector<torch::Tensor> inputs{design_vars_grad};
         for (const StaticResult &step : steps)
         {
             auto &state = fe_results.try_emplace(step.m_work_condition.m_name, *assembly, step).first->second;
-            assembly->apply(nullptr, step.m_work_condition, 1.);
-            K_solvers.push_back(factorize_stiffness_matrix(*assembly, step.m_gc));
             state.m_gc.requires_grad_(true);
             inputs.push_back(state.m_gc);
         }
@@ -199,7 +195,6 @@ namespace torchfea
         for (std::size_t idx = 0; idx < steps.size(); ++idx)
         {
             const auto &fe_result = fe_results.at(p_steps[idx]);
-            const auto K_solver = std::move(K_solvers[idx]);
             const auto &GC_grad = fe_result.m_gc;
 
             // Adjoint equation solve: K * W = -d_Obj/d_U.
@@ -208,10 +203,13 @@ namespace torchfea
                 continue;
             }
             depends_on_gc = true;
+            // Only one stiffness factorization lives at a time, even for large work-condition trees.
+            const auto &active = fe_result.apply();
+            const auto K_solver = factorize_stiffness_matrix(active, GC_grad);
             const auto W_tensor = K_solver->solve(-GC_grad.grad());
 
             // Backward pass 2: total sensitivity from W^T * R.
-            const auto R = fe_result.get_assembly().assemble_gc_force(GC_grad);
+            const auto R = active.assemble_gc_force(GC_grad);
             const auto work = W_tensor.dot(R);
             if (work.requires_grad())
             {
@@ -236,19 +234,21 @@ namespace torchfea
 
         // Set gradient tracking for each step's GC and Jacobians.
         std::map<std::string, StaticSensitivityState> fe_results;
-        std::vector<std::unique_ptr<SparseSolver>> K_solvers;
-        K_solvers.reserve(steps.size());
+        std::unique_ptr<SparseSolver> K_solver;
         std::vector<torch::Tensor> inputs{design_vars_grad};
         for (const StaticResult &step : steps)
         {
             auto &fe_result = fe_results.try_emplace(step.m_work_condition.m_name, *assembly, step).first->second;
-            assembly->apply(nullptr, step.m_work_condition, 1.);
-
-            // Reuse each step's stiffness factors in its adjoint solve.
-            auto &K_solver = K_solvers.emplace_back(factorize_stiffness_matrix(*assembly, fe_result.m_gc));
             if (!p_loads.empty())
             {
+                assembly->apply(nullptr, step.m_work_condition, 1.);
+                K_solver = factorize_stiffness_matrix(*assembly, fe_result.m_gc);
                 fe_result.m_jacobian = compute_jacobian(*assembly, fe_result.m_gc, p_loads, *K_solver);
+                // Keep factors only when the adjoint immediately reuses this equilibrium.
+                if (steps.size() > 1)
+                {
+                    K_solver.reset();
+                }
             }
 
             // Prepare the autograd graph.
@@ -275,10 +275,14 @@ namespace torchfea
         {
             // Restore the step before assembling the residual, then bind fresh parameter leaves.
             const auto &fe_result = fe_results.at(p_steps[idx]);
-            const auto K_solver = std::move(K_solvers[idx]);
             const auto &GC = fe_result.m_gc;
 
-            const auto R_grad = fe_result.get_assembly().assemble_gc_force(GC);
+            const auto &active = fe_result.apply();
+            if (!K_solver)
+            {
+                K_solver = factorize_stiffness_matrix(active, GC);
+            }
+            const auto R_grad = active.assemble_gc_force(GC);
             const auto Ldx = GC.grad().defined() ? GC.grad() : torch::zeros_like(GC);
             const auto W0_tensor = -K_solver->solve(Ldx);
 
@@ -326,6 +330,7 @@ namespace torchfea
             }
             const auto wKdpKinv_tensor =
                 wKdp.abs().sum().item<double>() > 1e-8 ? K_solver->solve(wKdp) : torch::zeros_like(wKdp);
+            K_solver.reset();
             const auto obj_part_x = ((W0_tensor + wKdpKinv_tensor) * R_grad).sum();
             const auto obj_total = obj_part_x + obj_part_y;
             if (obj_total.requires_grad())

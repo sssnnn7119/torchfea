@@ -16,9 +16,9 @@ namespace torchfea
     {
         using Model = C3D6; ///< Model accepting these inputs.
 
-        /// Creates an empty record for a working parameter copy.
+        /// Creates an empty record for a parameter copy.
         ///
-        /// @return Independent working parameters.
+        /// @return Independent component parameters.
         C3D6Parameters clone() const { return *this; }
 
         /// Creates an empty record for model initialization.
@@ -41,10 +41,20 @@ namespace torchfea
 
         using Element3DDefinition::Element3DDefinition;
 
-        /// Creates the C3D6 solid block model from the definition.
-        ///
-        /// @return Model retaining this definition or a copy of a standalone definition.
-        std::shared_ptr<BaseElement> create_component() const override;
+        /// @return C3D15 block retaining the material regions and energy assignments.
+        std::shared_ptr<ElementDefinition> create_quadratic() const override;
+
+        /// @return Independent C3D6Definition snapshot.
+        std::shared_ptr<const ElementDefinition> clone() const override
+        {
+            auto copy = std::make_shared<C3D6Definition>(*this);
+            copy->_clone_contributions();
+            return copy;
+        }
+
+    private:
+        /// @return Model sharing this frozen snapshot.
+        std::shared_ptr<BaseElement> _create_component() const override;
     };
 
     /// Isoparametric 6-node solid with the TorchFEA reference quadrature.
@@ -53,7 +63,7 @@ namespace torchfea
     public:
         using Model = C3D6;                ///< Concrete model.
         using Definition = C3D6Definition; ///< Persistent inputs.
-        using Parameters = C3D6Parameters; ///< Working inputs.
+        using Parameters = C3D6Parameters; ///< Component inputs.
 
         /// Shares immutable model inputs and transfers prepared tensors to the selected device.
         /// @param[in] p_device Target calculation device.
@@ -76,15 +86,6 @@ namespace torchfea
         ///
         /// @return A separate parameter record with no continuous fields.
         Parameters get_parameters() const { return {}; }
-
-        /// Accepts the empty input record for this C3D6 solid block without changing its topology.
-        ///
-        /// @param[in] p_parameters Empty parameter record for this component type.
-        /// @throws c10::Error If the record does not match this model's Parameters type.
-        void set_parameters(const ComponentParameters &p_parameters) override
-        {
-            TORCH_CHECK(typeid(p_parameters) == typeid(Parameters), "Expected C3D6Parameters.");
-        }
 
         /// Provides this solid type's original Abaqus face node ordering.
         ///

@@ -41,7 +41,7 @@ namespace torchfea::topology
             return FSkewPenaltyParameters(_detach_tensor(this->m_penalty_factor));
         }
 
-        /// @return Independent working inputs retaining autograd history.
+        /// @return Independent input parameters retaining autograd history.
         FSkewPenaltyParameters clone() const { return *this; }
     };
 
@@ -55,13 +55,16 @@ namespace torchfea::topology
         /// @return Type name shared by the archive and C API.
         std::string_view get_type() const noexcept override { return m_type; }
 
-        FSkewPenaltyParameters m_parameters; ///< Initial working inputs.
+        FSkewPenaltyParameters m_parameters; ///< Initial model inputs.
 
         /// @param[in] p_parameters Initial pointwise stabilization coefficients.
         explicit FSkewPenaltyDefinition(FSkewPenaltyParameters p_parameters) : m_parameters(std::move(p_parameters)) {}
 
-        /// @return Working model initialized from a detached copy of the inputs.
-        std::shared_ptr<ElementEnergy> create_component() const override;
+        /// @return Independent FSkewPenaltyDefinition snapshot.
+        std::shared_ptr<const ElementEnergyDefinition> clone() const override
+        {
+            return std::make_shared<FSkewPenaltyDefinition>(_copy_parameters(this->m_parameters));
+        }
 
         /// Writes the fields of FSkewPenaltyDefinition.
         /// @param[in,out] p_out Destination archive member.
@@ -71,6 +74,10 @@ namespace torchfea::topology
         /// @param[in,out] p_in Archive member positioned after the type tag.
         /// @return Restored inputs without derived data.
         static std::shared_ptr<const ElementEnergyDefinition> read_fields(archive::Reader &p_in);
+
+    private:
+        /// @return Model sharing this frozen snapshot.
+        std::shared_ptr<ElementEnergy> _create_component() const override;
     };
 
     /// Stabilization energy computed from physical shape Hessians.
@@ -79,7 +86,7 @@ namespace torchfea::topology
     public:
         using Model = FSkewPenalty;                ///< Concrete model.
         using Definition = FSkewPenaltyDefinition; ///< Persistent configuration.
-        using Parameters = FSkewPenaltyParameters; ///< Working inputs.
+        using Parameters = FSkewPenaltyParameters; ///< Component inputs.
 
         /// Shares immutable model inputs and transfers prepared tensors to the selected device.
         /// @param[in] p_device Target calculation device.
@@ -89,7 +96,6 @@ namespace torchfea::topology
             auto copy = std::shared_ptr<FSkewPenalty>(new FSkewPenalty());
             copy->m_device = p_device;
             copy->m_definition = this->m_definition;
-            copy->m_parameters = this->m_parameters;
             if (this->m_hessians.defined())
             {
                 copy->m_penalty_factor = this->m_penalty_factor.to(p_device);
@@ -103,17 +109,8 @@ namespace torchfea::topology
         /// @return Immutable configuration retained for the model lifetime.
         const Definition &get_definition() const override { return *this->m_definition; }
 
-        /// @return The constitutive inputs used by this calculation.
-        std::shared_ptr<const ElementEnergyDefinition> get_input_definition() const override
-        {
-            return std::make_shared<Definition>(this->get_parameters());
-        }
-
-        /// @return Copy of working inputs preserving autograd history.
-        Parameters get_parameters() const { return this->m_parameters->clone(); }
-
-        /// @param[in] p_parameters New inputs for the next preparation.
-        void set_parameters(const ComponentParameters &p_parameters) override;
+        /// @return Copy of model inputs preserving autograd history.
+        Parameters get_parameters() const { return this->m_definition->m_parameters.clone(); }
 
         /// @return Nonnegative coefficients [element,q] before multiplication by quadrature weights.
         torch::Tensor get_penalty_factor() const
@@ -139,7 +136,6 @@ namespace torchfea::topology
         torch::Tensor m_weighted_factor; ///< Product of reference weights and penalty coefficients.
         torch::Tensor m_hessians;        ///< Physical shape Hessians [e,q,a,i,j].
         std::shared_ptr<const Definition> m_definition; ///< Immutable model inputs.
-        std::shared_ptr<const Parameters> m_parameters; ///< Working parameters.
 
         /// Creates an empty destination for shallow_copy().
         FSkewPenalty() = default;

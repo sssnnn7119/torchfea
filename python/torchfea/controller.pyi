@@ -12,7 +12,7 @@ from .solver import (
 )
 
 class FEAController:
-    """Edit definition and solver, then solve to create a new working tree."""
+    """Rebuild the assembly with initialize() after editing its definition."""
 
     definition: AssemblyDefinition
     solver: StaticImplicitSolver

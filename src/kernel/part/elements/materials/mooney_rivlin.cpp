@@ -23,19 +23,14 @@ namespace torchfea
             MooneyRivlinParameters{p_in.tensor(), p_in.tensor(), p_in.tensor()});
     }
 
-    std::shared_ptr<MaterialsBase> MooneyRivlinDefinition::create_component() const
+    std::shared_ptr<MaterialsBase> MooneyRivlinDefinition::_create_component() const
     {
-        auto definition = this->weak_from_this().lock();
-        if (!definition)
-        {
-            definition = std::make_shared<MooneyRivlinDefinition>(*this);
-        }
-        return std::shared_ptr<MooneyRivlin>(new MooneyRivlin(std::move(definition)));
+        return std::shared_ptr<MooneyRivlin>(new MooneyRivlin(this->shared_from_this()));
     }
 
     void MooneyRivlin::prepare()
     {
-        const auto &parameters = *this->m_parameters;
+        const auto &parameters = this->m_definition->m_parameters;
         this->m_kappa = parameters.m_kappa;
         TORCH_CHECK(this->m_kappa.is_floating_point(), "Bulk modulus must be floating point.");
         this->m_second = true;
@@ -54,19 +49,11 @@ namespace torchfea
         return {c10 * (p_I1 - 3.) + c01 * (p_I2 - 3.), c10, {}, c01};
     }
 
-    void MooneyRivlin::set_parameters(const ComponentParameters &p_parameters)
-    {
-        const auto *parameters = dynamic_cast<const Parameters *>(&p_parameters);
-        TORCH_CHECK(parameters, "Expected MooneyRivlinParameters.");
-        this->m_parameters = std::make_shared<Parameters>(*parameters);
-    }
-
     std::shared_ptr<MaterialsBase> MooneyRivlin::shallow_copy(torch::Device p_device) const
     {
         auto copy = std::shared_ptr<MooneyRivlin>(new MooneyRivlin());
         copy->m_device = p_device;
         copy->m_definition = this->m_definition;
-        copy->m_parameters = this->m_parameters;
         copy->m_second = this->m_second;
 
         if (this->m_kappa.defined())

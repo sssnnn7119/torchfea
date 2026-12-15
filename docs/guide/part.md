@@ -2,7 +2,7 @@
 
 [说明书目录](../README.md) · [整体流程](workflow.md) · [装配与自由度](assembly.md) · [材料与能量](materials.md) · [类与方法](../reference/part.md)
 
-`Part` 保存零件局部坐标系中的网格。一个零件可以在装配中放置多次。每个 `Instance` 有自己的姿态和位移区间，各实例共用这份网格、单元积分数据和曲面积分数据。查询连接关系从 `Part` 开始，查询某次放置后的节点位置和位移从 [Instance](assembly.md) 开始。
+`Part` 保存零件局部坐标系中的网格。引用同一零件的多个 `Instance` 共享网格、单元积分数据和曲面积分数据。各实例独立保存放置参数和位移区间。`Part` 提供单元连接关系查询，[Instance](assembly.md) 提供装配坐标系中的节点位置与位移查询。
 
 ## 四面体的体积与斜面面积
 
@@ -72,7 +72,7 @@ flowchart LR
 | `Component → Surface`                                         | `SurfaceDefinition`、`SurfaceParameters`                                          | 将一个曲面名解析成一个或多个插值组         |
 | `Component → BaseSurface → T3 / T6 / Q4 / Q8`                 | `BaseSurfaceDefinition`、`BaseSurfaceParameters` 分别派生出各插值类型的定义和参数 | 在同种插值的面上批量计算积分数据           |
 
-定义基类为 `ComponentDefinition`。零件的连续输入是 `PartParameters.m_nodes`。单元和曲面目前沿用 `EmptyParameters`，其 `get_parameters()` 返回对应的空记录，`set_parameters()` 校验记录类型。材料的连续输入由[各材料及附加能量](materials.md)分别管理。
+定义基类为 `ComponentDefinition`。零件的连续输入是 `PartParameters.m_nodes`。单元和曲面目前沿用 `EmptyParameters`，其 `get_parameters()` 返回对应的空记录。材料的连续输入由[各材料及附加能量](materials.md)分别管理。
 
 ## 零件创建、编辑与查询
 
@@ -88,7 +88,7 @@ flowchart LR
 | 删除         | `delete_element`、`delete_node_set`、`delete_surface` | 删除具名输入。删除单元块时一并调整引用它的曲面                                                            |
 | 实例化与归档 | `create_component()`、`serialize()`、`deserialize()`  | 从定义创建零件并绑定子对象，或保存和恢复原始定义。生成的中点和外表面由初始化重建                          |
 
-`PartParameters.validate()` 检查浮点坐标的形状为 `[N₀,3]`，`get_node_count()` 返回输入行数。构造和 `clone()` 复制 CPU 张量并保留计算图，`detached()` 提供脱离原计算图的副本。创建零件时使用后者。
+`PartParameters.validate()` 检查浮点坐标的形状为 `[N₀,3]`，`get_node_count()` 返回输入行数。构造和 `clone()` 复制 CPU 张量并保留计算图，`detached()` 提供脱离原计算图的副本。构建零件时按当前梯度模式选择对应方式。
 
 ### 初始化与二次节点
 
@@ -96,19 +96,19 @@ flowchart LR
 
 -   `order=1` 保留输入单元类型。直接输入二次单元时，中间节点与顶点都在原始节点表中。
 -   `order>1` 将 C3D4、C3D6、C3D8 分别转换为 C3D10、C3D15、C3D20。材料、分区、附加能量、单元行序和块名沿用原定义。
+-   各一次单元定义用 `create_quadratic()` 选择目标单元。二次单元定义用 `get_midside_nodes()` 提供角点数与局部边序。`Part` 统一分配跨块的中间节点编号。
 -   全零件按两端点编号较小者在前的规则识别同一条边。已有二次单元的共边可复用中点。新中点按端点对的字典序追加到节点表，连接表内则按各单元的局部边序排列。
 -   `Part.m_midpoint_edges` 只记录新中点的源端点对。取参考坐标或调用 `prepare()` 时，按两端点坐标的均值生成新坐标，导数沿平均运算传回两个端点。当节点集包含一条升阶边的两个端点时，对应中点也加入工作节点集。
 
-| 零件本体方法                                           | 返回或作用                                                                                                               | 使用时机                                                                         |
-| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------- |
-| `get_definition()`                                     | 初始化采用的源定义                                                                                                       | 检查原始网格及阶次                                                               |
-| `get_nodes()`、`get_parameters()`                      | 分别返回输入坐标 `[N₀,3]` 的副本和包含它的参数记录                                                                       | 更新几何或设置设计变量。Python 的 `part.nodes` 等价于前者                        |
-| `set_parameters(parameters)`                           | 替换同节点数的输入，保留参数计算图                                                                                       | 几何变化后重新准备或求解。改变输入行数、连接关系或阶次时修改定义并重新初始化装配 |
-| `get_node_count()`、`get_reference_nodes()`            | `N` 和包含全部中点的双精度坐标 `[N,3]`                                                                                   | 初始化完成即可查询。准备时将整表存入 `Part.m_nodes`                              |
-| `get_node_set(name)`、`get_node_sets()`                | 一个或全部工作节点集，包含升阶补入的中点                                                                                 | 边界、耦合或可视化选点                                                           |
-| `get_element(name)`、`get_surface(name)`               | 具名工作单元块或曲面                                                                                                     | 升阶后查看实际单元类型与面连接                                                   |
-| `get_surface_connectivity(name)`、`get_surfaces(name)` | 前者按选择顺序返回各面的节点行，后者在 C++ 中返回同名曲面的只读插值组列表                                                | 前者便于导出混合曲面，后者用于批量积分                                           |
-| `prepare()`、`shallow_copy(device)`                    | 先计算节点表，再准备单元和曲面。浅拷贝共享定义、工作输入、中点边表和节点集，按设备共享或迁移已准备的张量，重新绑定子对象 | 手动后处理时用 `assembly.prepare()`。求解器使用自己的装配副本                    |
+| 零件本体方法                                           | 返回或作用                                                                                                         | 使用时机                                                      |
+| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------- |
+| `get_definition()`                                     | 初始化采用的定义快照                                                                                               | 检查原始网格及阶次                                            |
+| `get_nodes()`、`get_parameters()`                      | 分别返回输入坐标 `[N₀,3]` 的副本和包含它的参数记录                                                                 | 读取建模坐标或选取设计变量。Python 的 `part.nodes` 等价于前者 |
+| `get_node_count()`、`get_reference_nodes()`            | `N` 和包含全部中点的双精度坐标 `[N,3]`                                                                             | 初始化完成即可查询。准备时将整表存入 `Part.m_nodes`           |
+| `get_node_set(name)`、`get_node_sets()`                | 一个或全部工作节点集，包含升阶补入的中点                                                                           | 边界、耦合或可视化选点                                        |
+| `get_element(name)`、`get_surface(name)`               | 具名工作单元块或曲面                                                                                               | 升阶后查看实际单元类型与面连接                                |
+| `get_surface_connectivity(name)`、`get_surfaces(name)` | 前者按选择顺序返回各面的节点行，后者在 C++ 中返回同名曲面的只读插值组列表                                          | 前者便于导出混合曲面，后者用于批量积分                        |
+| `prepare()`、`shallow_copy(device)`                    | 先计算节点表，再准备单元和曲面。浅拷贝共享只读定义、中点边表和节点集，按设备共享或迁移已准备的张量，重新绑定子对象 | 手动后处理时用 `assembly.prepare()`。求解器使用自己的装配副本 |
 
 `Part::set_required_DoFs(mask)` 逐块标记零件的局部自由度。`set_node_dofs(rows, mask)` 激活指定节点的三个平移分量，`set_surface_dofs(name, mask)` 对选中面的各组调用同一逻辑。每个实例在装配中有独立偏移，见[装配与编号](assembly.md)。
 

@@ -159,7 +159,6 @@ namespace
         assembly.add_load(PressureDefinition("ins", "closed"), "pressure");
         FEAController controller(std::move(assembly));
         auto *const part = &controller.initialize().get_part("part");
-        part->set_parameters(PartParameters(coordinates));
         const auto magnitude = torch::tensor(.7, torch::kDouble).requires_grad_(true);
         auto *const pressure = &dynamic_cast<Pressure &>(controller.get_assembly().get_load("pressure"));
         controller.get_assembly().prepare();
@@ -247,9 +246,7 @@ namespace
         assembly.add_load(PressureDefinition("second", "closed"), "p2");
         FEAController controller(std::move(assembly));
         auto *const part = &controller.initialize().get_part("part");
-        part->set_parameters(PartParameters(nodes));
         auto &instance = controller.get_assembly().get_instance("second");
-        instance.set_parameters(InstanceParameters(translation, rotation));
         const auto &identity = controller.get_assembly().get_instance("first");
         TORCH_CHECK(torch::equal(identity.get_rotation_matrix(), torch::eye(3, torch::kDouble)));
         TORCH_CHECK(torch::equal(identity.get_translation(), torch::zeros({3}, torch::kDouble)));
@@ -342,34 +339,39 @@ namespace
         TORCH_CHECK(worker_surface != bound && old_pressure.get_surfaces().front() == worker_surface);
         TORCH_CHECK(old_pressure.get_force(zero).m_indices.is_same(first_force.m_indices));
 
-        // A worker can still own the old load values when rebuilding the source geometry fails.
-        part->set_parameters(PartParameters(-nodes));
+        // A failed rebuild leaves the previous worker and its active loads intact.
+        controller.get_definition().set_part_parameters("part", PartParameters(-nodes));
+        auto &invalid = controller.initialize();
         bool rejected = false;
         try
         {
-            local_model.prepare();
+            invalid.prepare();
         }
         catch (const c10::Error &)
         {
             rejected = true;
         }
-        TORCH_CHECK(rejected && !local_model.is_prepared());
-        TORCH_CHECK(!first->has_parameters() && !second->has_parameters());
+        TORCH_CHECK(rejected && !invalid.is_prepared());
+        TORCH_CHECK(!invalid.get_load("p1").has_parameters() && !invalid.get_load("p2").has_parameters());
         TORCH_CHECK(old_worker->is_prepared() && old_pressure.has_parameters());
 
-        part->set_parameters(PartParameters(nodes * 1.1));
-        controller.get_assembly().prepare();
-        controller.get_assembly().apply(nullptr, condition, 1.);
-        const auto refreshed = part->get_surfaces("closed");
-        TORCH_CHECK(refreshed.front() == shared.front());
-        TORCH_CHECK(
-            torch::allclose(cache.m_nodes, 1.1 * nodes.index_select(0, triangles.flatten()).reshape({4, 3, 3})));
+        controller.get_definition().set_part_parameters("part", PartParameters(nodes * 1.1));
+        auto &rebuilt = controller.initialize();
+        rebuilt.prepare();
+        rebuilt.apply(nullptr, condition, 1.);
+        const auto refreshed = rebuilt.get_part("part").get_surfaces("closed");
+        TORCH_CHECK(refreshed.front() != shared.front());
+        TORCH_CHECK(torch::allclose(refreshed.front()->m_nodes,
+                                    1.1 * nodes.index_select(0, triangles.flatten()).reshape({4, 3, 3})));
         TORCH_CHECK(std::abs(old_pressure.get_potential_energy(zero).item<double>() + .7 / 6.) < 1e-12);
-        TORCH_CHECK(first->get_surfaces().front() == refreshed.front());
-        TORCH_CHECK(second->get_surfaces().front() == refreshed.front());
-        TORCH_CHECK(std::abs(first->get_potential_energy(zero).item<double>() + .7 / 6. * 1.1 * 1.1 * 1.1) < 1e-12);
+        const auto &first_updated = dynamic_cast<const Pressure &>(rebuilt.get_load("p1"));
+        const auto &second_updated = dynamic_cast<const Pressure &>(rebuilt.get_load("p2"));
+        TORCH_CHECK(first_updated.get_surfaces().front() == refreshed.front());
+        TORCH_CHECK(second_updated.get_surfaces().front() == refreshed.front());
+        TORCH_CHECK(std::abs(first_updated.get_potential_energy(zero).item<double>() + .7 / 6. * 1.1 * 1.1 * 1.1) <
+                    1e-12);
 
-        PartDefinition changed_definition(part->get_parameters());
+        PartDefinition changed_definition(rebuilt.get_part("part").get_parameters());
         changed_definition.add_element(C3D4Definition(std::vector<std::vector<int64_t>>{{0, 1, 2, 3}}, material),
                                        "tet");
         changed_definition.add_surface(SurfaceDefinition({{"tet", {0}, 2}}), "closed");

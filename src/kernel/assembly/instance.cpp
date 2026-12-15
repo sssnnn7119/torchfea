@@ -19,14 +19,9 @@ namespace torchfea
         return std::make_shared<InstanceDefinition>(part, InstanceParameters{p_in.tensor(), p_in.tensor()});
     }
 
-    std::shared_ptr<Instance> InstanceDefinition::create_component() const
+    std::shared_ptr<Instance> InstanceDefinition::_create_component() const
     {
-        auto definition = this->weak_from_this().lock();
-        if (!definition)
-        {
-            definition = std::make_shared<InstanceDefinition>(*this);
-        }
-        return std::shared_ptr<Instance>(new Instance(std::move(definition)));
+        return std::shared_ptr<Instance>(new Instance(this->shared_from_this()));
     }
 
     namespace
@@ -62,8 +57,8 @@ namespace torchfea
 
     void Instance::prepare()
     {
-        this->m_rotation_matrix = placement_rotation(this->m_parameters->m_rotation);
-        this->m_translation = placement_translation(this->m_parameters->m_translation);
+        this->m_rotation_matrix = placement_rotation(this->m_definition->m_parameters.m_rotation);
+        this->m_translation = placement_translation(this->m_definition->m_parameters.m_translation);
     }
 
     ElementDofs Instance::get_element_rgc_indices(const std::string &p_name) const
@@ -138,14 +133,14 @@ namespace torchfea
     {
         const at::AutoGradMode guard(true);
         return this->m_rotation_matrix.defined() ? this->m_rotation_matrix.clone()
-                                                 : placement_rotation(this->m_parameters->m_rotation);
+                                                 : placement_rotation(this->m_definition->m_parameters.m_rotation);
     }
 
     torch::Tensor Instance::get_translation() const
     {
         const at::AutoGradMode guard(true);
         return this->m_translation.defined() ? this->m_translation.clone()
-                                             : placement_translation(this->m_parameters->m_translation);
+                                             : placement_translation(this->m_definition->m_parameters.m_translation);
     }
 
     torch::Tensor Instance::get_potential_energy(const torch::Tensor &p_rgc) const
@@ -214,20 +209,12 @@ namespace torchfea
                 values.empty() ? empty : torch::cat(values)};
     }
 
-    void Instance::set_parameters(const ComponentParameters &p_parameters)
-    {
-        const auto *parameters = dynamic_cast<const Parameters *>(&p_parameters);
-        TORCH_CHECK(parameters, "Expected InstanceParameters.");
-        this->m_parameters = std::make_shared<Parameters>(parameters->clone());
-    }
-
     const Part &Instance::get_part() const
     {
         return *this->get_shared_part();
     }
 
-    Instance::Instance(std::shared_ptr<const InstanceDefinition> p_definition)
-        : m_definition(std::move(p_definition)), m_parameters(_initial_parameters(this->m_definition->m_parameters))
+    Instance::Instance(std::shared_ptr<const InstanceDefinition> p_definition) : m_definition(std::move(p_definition))
     {
     }
 
@@ -237,7 +224,6 @@ namespace torchfea
         copy->m_device = p_device;
         copy->m_rgc_slice = this->m_rgc_slice;
         copy->m_definition = this->m_definition;
-        copy->m_parameters = this->m_parameters;
 
         if (this->m_rotation_matrix.defined())
         {

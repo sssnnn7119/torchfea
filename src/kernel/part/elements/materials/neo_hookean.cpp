@@ -21,19 +21,14 @@ namespace torchfea
         return std::make_shared<NeoHookeanDefinition>(NeoHookeanParameters{p_in.tensor(), p_in.tensor()});
     }
 
-    std::shared_ptr<MaterialsBase> NeoHookeanDefinition::create_component() const
+    std::shared_ptr<MaterialsBase> NeoHookeanDefinition::_create_component() const
     {
-        auto definition = this->weak_from_this().lock();
-        if (!definition)
-        {
-            definition = std::make_shared<NeoHookeanDefinition>(*this);
-        }
-        return std::shared_ptr<NeoHookean>(new NeoHookean(std::move(definition)));
+        return std::shared_ptr<NeoHookean>(new NeoHookean(this->shared_from_this()));
     }
 
     void NeoHookean::prepare()
     {
-        const auto &parameters = *this->m_parameters;
+        const auto &parameters = this->m_definition->m_parameters;
 
         TORCH_CHECK(parameters.m_mu.defined() && parameters.m_mu.is_floating_point() && parameters.m_kappa.defined() &&
                         parameters.m_kappa.is_floating_point(),
@@ -92,19 +87,11 @@ namespace torchfea
         return {stress_transposed.transpose(-1, -2), tangent.transpose(-4, -3)};
     }
 
-    void NeoHookean::set_parameters(const ComponentParameters &p_parameters)
-    {
-        const auto *parameters = dynamic_cast<const Parameters *>(&p_parameters);
-        TORCH_CHECK(parameters, "Expected NeoHookeanParameters.");
-        this->m_parameters = std::make_shared<Parameters>(*parameters);
-    }
-
     std::shared_ptr<MaterialsBase> NeoHookean::shallow_copy(torch::Device p_device) const
     {
         auto copy = std::shared_ptr<NeoHookean>(new NeoHookean());
         copy->m_device = p_device;
         copy->m_definition = this->m_definition;
-        copy->m_parameters = this->m_parameters;
 
         if (this->m_mu.defined())
         {

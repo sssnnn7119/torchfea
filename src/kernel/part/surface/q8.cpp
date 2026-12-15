@@ -12,11 +12,7 @@ namespace torchfea
 
     std::shared_ptr<BaseSurface> Q8Definition::create_component() const
     {
-        auto definition = this->weak_from_this().lock();
-        if (!definition)
-        {
-            definition = std::make_shared<Q8Definition>(*this);
-        }
+        auto definition = std::make_shared<Q8Definition>(*this);
         return std::shared_ptr<Q8>(new Q8(std::move(definition)));
     }
 

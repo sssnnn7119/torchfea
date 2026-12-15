@@ -31,12 +31,12 @@ static torchfea_status rotation(const torchfea_handle_static_sensitivity_state *
     int64_t start, end;
     (void)p_context;
     CHECK(p_count == 1 || p_count == 2);
-    OK(torchfea_function_StaticSensitivityState_get_assembly(p_states[0], &assembly));
+    OK(torchfea_function_StaticSensitivityState_apply(p_states[0], &assembly));
     const torchfea_handle_part *part;
     const torchfea_handle_element_3d *solid;
     torchfea_handle_tensor *weights;
-    OK(torchfea_function_Assembly_get_const_part(assembly, "P", &part));
-    OK(torchfea_function_Part_get_const_element(part, "C3D4", &solid));
+    OK(torchfea_function_Assembly_get_part(assembly, "P", &part));
+    OK(torchfea_function_Part_get_element(part, "C3D4", &solid));
     OK(torchfea_function_Element3D_get_weights(solid, &weights));
     torchfea_destroy_Tensor(weights);
     OK(torchfea_function_StaticSensitivityState_get_gc(p_states[0], &gc));
@@ -213,9 +213,9 @@ static void test_definition_tree(const char *p_device, double p_expected)
     OK(torchfea_function_Assembly_get_num_gc_dofs(assembly, &independent_count));
     CHECK(independent_count == 1);
 
-    torchfea_handle_part *mesh;
-    torchfea_handle_element_3d *solid;
-    torchfea_handle_materials_base *law;
+    const torchfea_handle_part *mesh;
+    const torchfea_handle_element_3d *solid;
+    const torchfea_handle_materials_base *law;
     OK(torchfea_function_Assembly_get_part(assembly, "P", &mesh));
     OK(torchfea_function_Part_get_element(mesh, "C3D4", &solid));
     OK(torchfea_function_Element3D_get_material(solid, "rubber", &law));
@@ -246,7 +246,6 @@ static void test_definition_tree(const char *p_device, double p_expected)
     OK(torchfea_function_Assembly_prepare(assembly));
     OK(torchfea_function_Assembly_prepare(assembly));
     OK(torchfea_function_Assembly_apply(assembly, NULL, step, 1.));
-    torchfea_destroy_WorkCondition(step);
     OK(torchfea_function_Assembly_get_initial_gc(assembly, &gc));
     OK(torchfea_function_Assembly_assemble_gc_system(assembly, gc, &system));
     OK(torchfea_function_System_get_force(system, &force));
@@ -268,6 +267,24 @@ static void test_definition_tree(const char *p_device, double p_expected)
     OK(torchfea_function_Tensor_copy_to_cpu(gc, &angle, 1));
     CHECK(angle == 0.);
     torchfea_destroy_Tensor(gc);
+
+    /* Stop before convergence. Only the step status survives the solve. */
+    options.m_maximum_iteration = 0;
+    options.m_maximum_cutbacks = 0;
+    OK(torchfea_function_FEAController_set_solver(controller, &options));
+    OK(torchfea_function_FEAController_get_solver(controller, &solver));
+    OK(torchfea_function_StaticImplicitSolver_add_step(solver, step, NULL));
+    torchfea_destroy_WorkCondition(step);
+    OK(torchfea_function_FEAController_solve(controller, NULL));
+    OK(torchfea_function_StaticImplicitSolver_get_result(solver, "pressure", &result));
+    torchfea_result_info info;
+    OK(torchfea_function_StaticResult_get_info(result, &info));
+    CHECK(!info.m_converged && !info.m_has_gc);
+    CHECK(torchfea_function_StaticResult_get_gc(result, &gc) == TORCHFEA_INVALID_ARGUMENT);
+    CHECK(gc == NULL);
+    OK(torchfea_function_StaticResult_save(result, "stopped.tres"));
+    CHECK(fopen("stopped.tres", "rb") == NULL);
+    torchfea_destroy_StaticResult(result);
     torchfea_destroy_FEAController(controller);
 }
 
@@ -370,7 +387,7 @@ static void evaluate(double p_height, const char *p_device, double p_values[2], 
     torchfea_result_info info;
     OK(torchfea_function_StaticImplicitSolver_get_result(solver, "pressure", &result));
     OK(torchfea_function_StaticResult_get_info(result, &info));
-    CHECK(info.m_converged && info.m_has_gc && info.m_factor == 1.);
+    CHECK(info.m_converged && info.m_has_gc);
     CHECK(strcmp(info.m_name, "pressure") == 0 && strcmp(info.m_execution_device, p_device) == 0);
 
     const torchfea_handle_assembly_definition *definition;
@@ -407,7 +424,7 @@ static void evaluate(double p_height, const char *p_device, double p_values[2], 
         CHECK(fabs(value - jac) < 1e-10);
 
         uint64_t count;
-        torchfea_handle_part *part;
+        const torchfea_handle_part *part;
         torchfea_handle_tensor *nodes, *gradient;
         const int64_t *shape;
         size_t rank;
@@ -440,31 +457,31 @@ static void evaluate(double p_height, const char *p_device, double p_values[2], 
 
         /* Replay the step on a fresh assembly without relying on the solver's last applied load. */
         torchfea_handle_work_condition *target;
-        torchfea_handle_tensor *accepted, *force;
+        torchfea_handle_tensor *displacement, *force;
         double residual;
         OK(torchfea_function_StaticResult_get_work_condition(result, &target));
-        OK(torchfea_function_StaticResult_get_gc(result, &accepted));
+        OK(torchfea_function_StaticResult_get_gc(result, &displacement));
         OK(torchfea_function_Assembly_prepare(assembly));
         OK(torchfea_function_Assembly_get_num_gc_dofs(assembly, &count));
         CHECK(count == 1);
         OK(torchfea_function_Assembly_get_num_rgc_dofs(assembly, &count));
         CHECK(count == 18);
-        OK(torchfea_function_Assembly_apply(assembly, NULL, target, info.m_factor));
+        OK(torchfea_function_Assembly_apply(assembly, NULL, target, 1.));
         torchfea_destroy_WorkCondition(target);
-        OK(torchfea_function_Assembly_assemble_gc_force(assembly, accepted, &force));
+        OK(torchfea_function_Assembly_assemble_gc_force(assembly, displacement, &force));
         OK(torchfea_function_Tensor_copy_to_cpu(force, &residual, 1));
         CHECK(fabs(residual) < 1e-10);
         torchfea_destroy_Tensor(force);
-        torchfea_destroy_Tensor(accepted);
+        torchfea_destroy_Tensor(displacement);
     }
 
     torchfea_destroy_StaticSensitivityAnalyzer(analyzer);
     torchfea_destroy_FEAController(controller);
     if (p_gradients)
     {
-        OK(torchfea_function_StaticResult_save(result, "result.tfea"));
+        OK(torchfea_function_StaticResult_save(result, "result.tres"));
         torchfea_destroy_StaticResult(result);
-        OK(torchfea_function_StaticResult_load("result.tfea", &result));
+        OK(torchfea_function_StaticResult_load("result.tres", &result));
     }
     torchfea_handle_tensor *gc;
     OK(torchfea_function_StaticResult_get_gc(result, &gc));

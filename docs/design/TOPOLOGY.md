@@ -16,9 +16,9 @@ Visual Studio 多配置构建使用 `build/native/modules/topology/Release/topol
 
 **使用范围**　可使用 C++、C API 和 Python 建模。含加权材料或独立能量项的模型和求解器工况树一起保存为 `.tfea`，可直接交给命令行求解器。INP 导出会拒绝这两种定义，避免丢失计算项。线性 C3D4 的形函数二阶导数恒为零，FSkew 对它没有作用。可在 Part 定义上设置 `m_order = 2` 升阶为 C3D10。
 
-## 1. 从一个单元块看使用方式
+## 1. 单元块的材料加权与附加能量配置
 
-假设 `gripper` 的 `body` 块有两种叠加材料，`matrix` 随设计变化，`fiber` 保持原本响应。`rho` 和 `gamma` 分别为逐点相对密度和稳定化系数。
+单元块 `body` 采用 `matrix` 与 `fiber` 两种材料的叠加响应。`matrix` 的本构响应按积分点加权，`fiber` 保留原始本构响应。`rho` 和 `gamma` 分别表示各积分点的相对密度和稳定化系数。
 
 ```cpp
 #include <topology/weighted_material.h>
@@ -40,7 +40,7 @@ block.add_energy(FSkewPenaltyDefinition(FSkewPenaltyParameters(gamma)), "void");
 
 ## 2. 文件与编译边界
 
-[拓扑模组](../../modules/topology/CMakeLists.txt) 默认开启。`TORCHFEA_ENABLE_TOPOLOGY=ON` 将 `weighted_material.cpp` 和 `fskew_penalty.cpp` 直接编入 `torchfea_kernel`。仓库内 C++ 程序可通过别名 `torchfea_topology` 链接内核。命令行程序和 C API 共享库都链接该内核，Python 通过共享库调用拓扑接口。
+[拓扑模组](../../modules/topology/CMakeLists.txt) 默认开启。`TORCHFEA_ENABLE_TOPOLOGY=ON` 将 `weighted_material.cpp` 和 `fskew_penalty.cpp` 编入独立的对象库 `torchfea_topology`。它公开链接 `torchfea_kernel`。C++ 应用、命令行程序和 C API 共享库通过链接 `torchfea_topology` 引入拓扑类型及其注册代码，Python 通过共享库调用拓扑接口。
 
 使用 `-DTORCHFEA_ENABLE_TOPOLOGY=OFF` 可独立构建基础内核。此配置下，读取含拓扑定义的模型时，`FEAController::load_model()` 返回空指针，命令行返回 `2`，C API 返回 `TORCHFEA_IO_ERROR`。直接调用拓扑专用 C 接口时返回 `TORCHFEA_RUNTIME_ERROR`。
 

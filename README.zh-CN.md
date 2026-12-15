@@ -8,9 +8,9 @@ TorchFEA 可以计算结构在载荷下的变形、反力和应力，也能计�
 
 [快速上手](#快速上手) · [计算形状梯度](#计算形状梯度) · [从源码构建](#从源码构建) · [示例](#示例) · [使用说明书](docs/README.md) · [类与方法](docs/reference/README.md)
 
-## 可以用来做什么
+## 主要功能
 
-| 任务                   | TorchFEA 提供的能力                                                  | 从哪里开始                                        |
+| 任务                   | TorchFEA 提供的能力                                                  | 相关示例与接口                                    |
 | ---------------------- | -------------------------------------------------------------------- | ------------------------------------------------- |
 | 分析大变形结构         | 线弹性与超弹性实体、随动压力、体力、集中力和力矩                     | [受压板](example/python/surface_test.py)          |
 | 分析装配体             | 同一零件的多个实例、参考点、刚性耦合、弹簧、关节、接触和自接触       | [接触算例](example/python/contact_test.py)        |
@@ -24,7 +24,7 @@ TorchFEA 可以计算结构在载荷下的变形、反力和应力，也能计�
 
 ### 从命令行运行模型
 
-[命令行求解器](docs/design/cli/README.zh-CN.md) 从同一个 `.tfea` 文件读取装配定义和求解器工况树，按工况生成 `.tres`。运行时需要外部提供匹配的 LibTorch。完成[源码构建](#从源码构建)后，在仓库根目录运行[两步加载梁模型](example/models/beam.tfea)。
+[命令行求解器](docs/design/cli/README.zh-CN.md) 从同一个 `.tfea` 文件读取装配定义和求解器工况树，为每个收敛工况生成 `.tres`。运行时需要外部提供匹配的 LibTorch。完成[源码构建](#从源码构建)后，在仓库根目录运行[两步加载梁模型](example/models/beam.tfea)。
 
 以下示例使用 Linux x86-64 和 LibTorch 2.9.1，请将 `solver` 设为 `build/native/bin/` 中实际生成的文件路径。
 
@@ -57,13 +57,13 @@ python -c "import torch, torchfea; print(torch.__version__, torchfea.__file__)"
 
 安装时使用当前环境中 PyTorch 自带的 LibTorch。如果已有匹配的 CPU 或 CUDA 版 PyTorch，可以直接沿用。修改 Python 代码后可直接运行，修改 C++ 后需要重新执行第二条命令并重启 Python 进程。
 
-### 在 CPU 上跑第一个算例
+### 受压板静力分析（CPU）
 
 ```sh
 python example/python/surface_test.py
 ```
 
-这个算例读取仓库中的 [C3D8 模型](example/models/surface_c3d8.inp)，固定板的一端，在指定曲面施加压力。成功运行后，终端末尾应显示 `Part-2 max Ux` 约为 **20.18**。位移单位与输入模型的长度单位相同。
+[C3D8 板模型](example/models/surface_c3d8.inp)一端固定，指定曲面承受压力。实例 `Part-2` 的节点 X 向位移最大值（`Part-2 max Ux`）约为 **20.18**，位移单位与模型的长度单位一致。
 
 结果保存在 `build/example/output/surface_test/`。要查看变形和位移云图，可选装 PyVista。
 
@@ -96,10 +96,10 @@ controller = fe.FEAController(assembly)
 step = fe.WorkCondition("bend", {"pressure": fe.loads.PressureParameters(0.0005)})
 controller.solver.add_step(step)
 result = controller.solve()[0]
-print(result.converged, result.factor, result.backend)
+print(result.converged, result.backend)
 ```
 
-`result.converged` 为真且 `result.factor` 为 1 表示已达到目标载荷。若求解只完成了部分加载，先检查日志和载荷增量，再计算灵敏度。
+`result.converged` 为真表示工况在目标载荷下达到平衡。灵敏度分析使用收敛工况的结果。
 
 ### 2. 指定设计变量和目标函数
 
@@ -114,7 +114,7 @@ def apply_design(definition, nodes):
 
 def objective(states):
     state = states["bend"]
-    assembly = state.assembly
+    assembly = state.apply()
     start, end = assembly.get_rgc_slice("plate-1")
     u = assembly.gc_to_rgc(state.gc)[start:end].reshape(-1, 3)
     return u[part.node_sets["surfacepressure"], 0].mean()
@@ -206,14 +206,14 @@ export LD_LIBRARY_PATH="$(python -c 'import pathlib, torch; print(pathlib.Path(t
 
 除悬臂梁外，下列算例均提供 [Python](example/python)、[C++](example/kernel) 和 [C99](example/c) 三种写法，共用 [INP 模型](example/models)。C++ 可执行文件与脚本同名，C 版本追加 `_c`。
 
-| 算例                                                     | 计算内容                                   | 默认设备                     |
-| -------------------------------------------------------- | ------------------------------------------ | ---------------------------- |
-| [surface_test](example/python/surface_test.py)           | C3D8 四边形面上的压力与板变形              | CPU                          |
-| [cantilever_beam](example/python/cantilever_beam.py)     | 从 CAD 创建钢梁、自动升阶、施加端部集中力  | CPU                          |
-| [element_test](example/python/element_test.py)           | 比较六种实体单元在相同体力下的响应         | CPU                          |
-| [contact_test](example/python/contact_test.py)           | 充气执行器与旋转放置的实体接触             | CPU                          |
-| [self_contact_test](example/python/self_contact_test.py) | 充气执行器的四组曲面自接触                 | CPU                          |
-| [pressure_test](example/python/pressure_test.py)         | 四条加载路径、八个工况及末端转角的形状梯度 | 两个 CPU、两个 CUDA 工作线程 |
+| 算例                                                     | 计算内容                                  | 默认设备           |
+| -------------------------------------------------------- | ----------------------------------------- | ------------------ |
+| [surface_test](example/python/surface_test.py)           | C3D8 四边形面上的压力与板变形             | CPU                |
+| [cantilever_beam](example/python/cantilever_beam.py)     | 从 CAD 创建钢梁、自动升阶、施加端部集中力 | CPU                |
+| [element_test](example/python/element_test.py)           | 比较六种实体单元在相同体力下的响应        | CPU                |
+| [contact_test](example/python/contact_test.py)           | 充气执行器与旋转放置的实体接触            | CPU                |
+| [self_contact_test](example/python/self_contact_test.py) | 充气执行器的四组曲面自接触                | CPU                |
+| [pressure_test](example/python/pressure_test.py)         | 两步加压及末端转角的形状梯度              | 一个 CUDA 工作线程 |
 
 在仓库根目录运行原生示例，分别指定输入、输出目录和设备。Visual Studio 等多配置生成器通常将可执行文件放在 `build/native/Release/` 下。
 
@@ -241,7 +241,7 @@ python example/python/cantilever_beam.py
 python example/python/pressure_test.py example/models/pressure_c3d4.inp build/pressure-cpu cpu
 ```
 
-换成 `cuda` 后，前两个线程仍使用 CPU，后两个使用 CUDA。可先运行 `python -c "import torch; print(torch.cuda.is_available())"` 检查环境。CUDA 可用于张量计算、装配和共轭梯度求解，直接法分解在 CPU 上执行。
+Python 示例默认使用一个 CUDA 工作线程。C 和 C++ 示例默认运行四条路径，使用两个 CPU 和两个 CUDA 工作线程。可先运行 `python -c "import torch; print(torch.cuda.is_available())"` 检查环境。CUDA 可用于张量计算、装配和共轭梯度求解，直接法分解在 CPU 上执行。
 
 自定义工况时，`solver.add_step(step)` 创建独立根节点，`solver.add_step(step, parent="preload")` 从指定父工况续算。`controller.solve(gc0={"preload": initial_gc})` 只允许为根节点指定初始广义坐标，未指定的根节点从零开始。结果按工况注册顺序返回。
 
@@ -252,7 +252,7 @@ python example/python/pressure_test.py example/models/pressure_c3d4.inp build/pr
 | 文件                       | 内容与读取方式                                                                                 |
 | -------------------------- | ---------------------------------------------------------------------------------------------- |
 | `.tfea`                    | 装配定义、求解选项、工况树和各工况的完整载荷参数。用 `fe.load_model(path, devices="cpu")` 读取 |
-| `.tres`                    | 单个工况的载荷、已接受的广义坐标和收敛状态。用 `fe.solver.StaticResult.load(path)` 读取        |
+| `.tres`                    | 单个收敛工况的载荷、广义坐标和求解信息。用 `fe.solver.StaticResult.load(path)` 读取            |
 | `*_displacements.csv`      | 节点参考坐标和三向位移，供 [view_result.py](example/python/view_result.py) 使用                |
 | `pressure_sensitivity.csv` | 第一条路径终点的参考点绕 Y 轴转角对各节点坐标的梯度                                            |
 | `.log`                     | 迭代残差、载荷步和求解耗时，多线程时还记录工况、线程和设备                                     |

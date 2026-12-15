@@ -21,7 +21,7 @@ namespace torchfea
     /// Continuous inputs reserved for the named surface.
     struct SurfaceParameters final : EmptyParameters
     {
-        using Model = Surface; ///< Owner of the working inputs.
+        using Model = Surface; ///< Owner of the model inputs.
     };
 
     /// Named selection of solid faces, independent of the interpolation order.
@@ -29,7 +29,7 @@ namespace torchfea
     {
         using Model = Surface;              ///< Working model.
         using Parent = Part;                ///< Owning part.
-        SurfaceParameters m_parameters;     ///< Initial working inputs.
+        SurfaceParameters m_parameters;     ///< Initial model inputs.
         std::vector<SurfaceGroup> m_groups; ///< Face selections in input order.
 
         /// Collects block-local selections into a single surface.
@@ -39,7 +39,13 @@ namespace torchfea
         /// Resolves the selection against the actual interpolation order.
         /// @param[in] p_part Part containing the promoted or original element blocks.
         /// @return Surface owning its face interpolation groups.
-        std::shared_ptr<Surface> create_component(const Part &p_part) const;
+        std::shared_ptr<Surface> create_component(const Part &p_part) const
+        {
+            return this->clone()->_create_component(p_part);
+        }
+
+        /// @return Independent SurfaceDefinition snapshot.
+        std::shared_ptr<const SurfaceDefinition> clone() const { return std::make_shared<SurfaceDefinition>(*this); }
 
         /// Writes the persistent fields of SurfaceDefinition in archive order.
         /// @param[in,out] p_out Destination archive member.
@@ -49,6 +55,12 @@ namespace torchfea
         /// @param[in,out] p_in Archive member positioned at this record.
         /// @return Restored inputs without derived data.
         static std::shared_ptr<const SurfaceDefinition> deserialize(archive::Reader &p_in);
+
+    private:
+        /// @param[in] p_part Resolved owner of the selected faces.
+        /// @return Model sharing this frozen snapshot.
+        std::shared_ptr<Surface> _create_component(const Part &p_part) const;
+        friend class Part;
     };
 
     /// Named surface owned by a part and shared by its pressure and contact consumers.
@@ -56,7 +68,7 @@ namespace torchfea
     {
     public:
         using Definition = SurfaceDefinition; ///< Block-local selection.
-        using Parameters = SurfaceParameters; ///< Working inputs.
+        using Parameters = SurfaceParameters; ///< Component inputs.
 
         /// Shares immutable model inputs and transfers prepared tensors to the selected device.
         /// @param[in] p_device Target calculation device.
@@ -81,12 +93,6 @@ namespace torchfea
         const Definition &get_definition() const override { return *this->m_definition; }
         /// @return Empty parameter record for this surface.
         Parameters get_parameters() const { return {}; }
-        /// @param[in] p_parameters Empty parameter record for this surface.
-        /// @throws c10::Error If the supplied record has another type.
-        void set_parameters(const ComponentParameters &p_parameters)
-        {
-            TORCH_CHECK(typeid(p_parameters) == typeid(Parameters), "Expected SurfaceParameters.");
-        }
         /// @return Weak reference to the owning part.
         std::weak_ptr<const Part> get_parent() const noexcept { return this->m_parent; }
         /// @return Face-node rows in definition order, including promoted midside nodes.

@@ -17,11 +17,15 @@ namespace
     using namespace torchfea;
     using namespace torchfea::topology;
 
+    /// @param[in] p_x Numeric input.
+    /// @return Double-precision scalar for material inputs.
     torch::Tensor scalar(const double p_x)
     {
         return torch::tensor(p_x, torch::kDouble);
     }
 
+    /// @param[in] p_action Operation expected to fail.
+    /// @param[in] p_message Expected diagnostic fragment.
     void reject(const auto &p_action, const std::string &p_message)
     {
         try
@@ -36,8 +40,13 @@ namespace
         TORCH_CHECK(false, "Expected rejection: ", p_message);
     }
 
-    // Three distinct cells with volumes 1, 1 and 8. Two materials overlap on rows 0 and 2.
-    PartDefinition mesh(const torch::Tensor &p_ratio = {}, const bool p_empty = false)
+    /// Builds three cells with volumes 1, 1 and 8. Two materials overlap on rows 0 and 2.
+    /// @param[in] p_ratio Optional matrix weights.
+    /// @param[in] p_empty Selects an empty matrix region for validation tests.
+    /// @param[in] p_modulus Matrix modulus.
+    /// @return Definition with overlapping matrix and fiber regions.
+    PartDefinition mesh(const torch::Tensor &p_ratio = {}, const bool p_empty = false,
+                        const torch::Tensor &p_modulus = scalar(12.))
     {
         const auto cube = torch::tensor({{0., 0., 0.},
                                          {1., 0., 0.},
@@ -56,8 +65,8 @@ namespace
         const auto rows = p_empty ? std::vector<int64_t>{} : std::vector<int64_t>{2, 0};
         if (p_ratio.defined())
         {
-            block.add_material(WeightedMaterialDefinition(material, WeightedMaterialParameters(p_ratio)), "matrix",
-                               rows);
+            const LinearElasticDefinition matrix(LinearElasticParameters(p_modulus, scalar(.25)));
+            block.add_material(WeightedMaterialDefinition(matrix, WeightedMaterialParameters(p_ratio)), "matrix", rows);
         }
         else
         {
@@ -67,9 +76,11 @@ namespace
         return part;
     }
 
-    C3D8 &solid(Assembly &p_assembly)
+    /// @param[in] p_assembly Model prepared from the mesh fixture.
+    /// @return Solid block containing both regions.
+    const C3D8 &solid(const Assembly &p_assembly)
     {
-        return dynamic_cast<C3D8 &>(p_assembly.get_part("part").get_element("block"));
+        return dynamic_cast<const C3D8 &>(p_assembly.get_part("part").get_element("block"));
     }
 
     /// Checks the 64-record nesting limit and reuses the writer after a rejected outer layer.
@@ -135,6 +146,7 @@ namespace
         TORCH_CHECK(torch::allclose(shared->strain_energy_density_C3(F), expected));
     }
 
+    /// Checks that the wrapper consistently scales the nonlinear material response.
     void check_hyperelastic()
     {
         const OgdenDefinition law(OgdenParameters(scalar(2.), scalar(1.7), scalar(10.)));
@@ -155,6 +167,7 @@ namespace
     }
 }
 
+/// Runs weighted material response, gradient and archive checks.
 int main()
 {
     check_hyperelastic();
@@ -168,11 +181,10 @@ int main()
     reference->prepare();
     const auto &base = solid(*reference);
     const auto assembly = test::mesh_assembly(mesh(design));
-    auto &element = solid(*assembly);
-    auto &field = dynamic_cast<WeightedMaterial &>(element.get_material("matrix"));
-    TORCH_CHECK(!field.get_parameters().m_material_ratio.requires_grad());
+    const auto &element = solid(*assembly);
+    const auto &field = dynamic_cast<const WeightedMaterial &>(element.get_material("matrix"));
+    TORCH_CHECK(field.get_parameters().m_material_ratio.requires_grad());
     TORCH_CHECK(field.get_parent().lock().get() == &element);
-    field.set_parameters(WeightedMaterialParameters(design));
     assembly->prepare();
     const auto snapshot = std::dynamic_pointer_cast<const WeightedMaterial>(field.shallow_copy(torch::kCPU));
     TORCH_CHECK(&element.get_material("matrix") == &field);
@@ -204,17 +216,18 @@ int main()
 
     for (const double weight : {0., .5, 1.})
     {
-        field.set_parameters(WeightedMaterialParameters(scalar(weight)));
-        assembly->prepare();
+        const auto uniform = test::mesh_assembly(mesh(scalar(weight)));
+        uniform->prepare();
         const auto factor = torch::tensor({(1. + weight) / 2., 1., (1. + weight) / 2.}, ones.options());
-        TORCH_CHECK(torch::allclose(element.get_strain_energy_density(u),
+        TORCH_CHECK(torch::allclose(solid(*uniform).get_strain_energy_density(u),
                                     base.get_strain_energy_density(u) * factor.unsqueeze(1)));
     }
     TORCH_CHECK(torch::equal(snapshot->get_material_ratio(), design.index_select(0, rows)));
-    field.set_parameters(WeightedMaterialParameters(design.pow(3)));
-    assembly->prepare();
-    TORCH_CHECK(torch::allclose(field.get_material_ratio(), design.index_select(0, rows).pow(3)));
-    TORCH_CHECK(torch::allclose(field.get_volume_fraction(design), volume));
+    const auto cubic = test::mesh_assembly(mesh(design.pow(3)));
+    cubic->prepare();
+    const auto &cubic_field = dynamic_cast<const WeightedMaterial &>(solid(*cubic).get_material("matrix"));
+    TORCH_CHECK(torch::allclose(cubic_field.get_material_ratio(), design.index_select(0, rows).pow(3)));
+    TORCH_CHECK(torch::allclose(cubic_field.get_volume_fraction(design), volume));
     reject([&] { test::mesh_assembly(mesh(ones, true))->prepare(); }, "Empty");
     for (const auto &bad : {ones[0], ones.slice(1, 0, 7)})
     {
@@ -226,9 +239,9 @@ int main()
     }
     // Editing the base law only changes new snapshots, and its graph survives the wrapper.
     const auto modulus = scalar(24.).requires_grad_(true);
-    field.get_material().set_parameters(LinearElasticParameters(modulus, scalar(.25)));
-    assembly->prepare();
-    const auto weighted_energy = element.get_potential_energy(u);
+    const auto edited = test::mesh_assembly(mesh(design.pow(3), false, modulus));
+    edited->prepare();
+    const auto weighted_energy = solid(*edited).get_potential_energy(u);
     const auto dE = torch::autograd::grad({weighted_energy}, {modulus}).front();
     TORCH_CHECK(dE.item<double>() > 0.);
     TORCH_CHECK(torch::equal(snapshot->get_material_ratio(), design.index_select(0, rows)));

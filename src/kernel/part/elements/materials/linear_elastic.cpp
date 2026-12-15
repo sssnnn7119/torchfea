@@ -21,19 +21,14 @@ namespace torchfea
         return std::make_shared<LinearElasticDefinition>(LinearElasticParameters{p_in.tensor(), p_in.tensor()});
     }
 
-    std::shared_ptr<MaterialsBase> LinearElasticDefinition::create_component() const
+    std::shared_ptr<MaterialsBase> LinearElasticDefinition::_create_component() const
     {
-        auto definition = this->weak_from_this().lock();
-        if (!definition)
-        {
-            definition = std::make_shared<LinearElasticDefinition>(*this);
-        }
-        return std::shared_ptr<LinearElastic>(new LinearElastic(std::move(definition)));
+        return std::shared_ptr<LinearElastic>(new LinearElastic(this->shared_from_this()));
     }
 
     void LinearElastic::prepare()
     {
-        const auto &parameters = *this->m_parameters;
+        const auto &parameters = this->m_definition->m_parameters;
         TORCH_CHECK(parameters.m_E.defined() && parameters.m_E.is_floating_point() && parameters.m_nu.defined() &&
                         parameters.m_nu.is_floating_point(),
                     "Elastic constants must be floating tensors.");
@@ -85,19 +80,11 @@ namespace torchfea
                                                torch::einsum("...ik,jl->...ijkl", {b, identity}))};
     }
 
-    void LinearElastic::set_parameters(const ComponentParameters &p_parameters)
-    {
-        const auto *parameters = dynamic_cast<const Parameters *>(&p_parameters);
-        TORCH_CHECK(parameters, "Expected LinearElasticParameters.");
-        this->m_parameters = std::make_shared<Parameters>(*parameters);
-    }
-
     std::shared_ptr<MaterialsBase> LinearElastic::shallow_copy(torch::Device p_device) const
     {
         auto copy = std::shared_ptr<LinearElastic>(new LinearElastic());
         copy->m_device = p_device;
         copy->m_definition = this->m_definition;
-        copy->m_parameters = this->m_parameters;
 
         if (this->m_E.defined())
         {

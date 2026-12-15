@@ -14,7 +14,6 @@ namespace torchfea::test
     {
         AssemblyDefinition definition;
         definition.add_part(PartDefinition(std::move(p_part)), "part");
-        const torch::NoGradGuard numeric_phase;
         const auto assembly = definition.create_component();
         assembly->initialize();
         return assembly;

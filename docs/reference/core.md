@@ -37,28 +37,30 @@
 | [`set_solver(p_solver)`](../../src/include/controller.h#L70)          | 接收独占指针并替换当前求解器与工况树                                   |
 | [`save_model(p_path)`](../../src/include/controller.h#L75)            | 将装配定义和求解器工况树写入同一份 `.tfea` 存档                        |
 | [`load_model(p_path, p_devices)`](../../src/include/controller.h#L82) | 恢复完整装配定义、求解选项、工况关系及各工况的载荷参数。可指定工作设备 |
-| [`initialize()`](../../src/include/controller.h#L87)                  | 按定义创建 CPU 装配、绑定组件、分配坐标，清空上次结果                  |
-| [`solve(p_gc0)`](../../src/include/controller.h#L94)                  | 按根工况初值求解，按登记顺序返回所有工况的结果                         |
+| [`initialize()`](../../src/include/controller.h#L87)                  | 冻结定义树，创建 CPU 装配并分配自由度，清空上次结果                    |
+| [`solve(p_gc0)`](../../src/include/controller.h#L94)                  | 按根工况初值求解，按登记顺序返回状态，收敛工况附带平衡解               |
 | 私有 · [`_has_complete_loads()`](../../src/include/controller.h#L102) | 按名称和类型核对每个工况的载荷参数与装配中的全部载荷                   |
 
 ### ComponentDefinition
 
 [C++ 声明](../../src/include/component.h#L80) · [Python 类型](../../python/torchfea/component.pyi#L20)
 
-| 方法与访问范围                                                                         | 作用                                         |
-| -------------------------------------------------------------------------------------- | -------------------------------------------- |
-| [`serialize(p_out)`](../../src/include/component.h#L88)                                | 纯虚函数。由具体定义写入字段和子定义         |
-| 受保护 · [`_add(p_children, p_definition, p_name)`](../../src/include/component.h#L97) | 向命名表写入具体子定义，空名按类型和序号生成 |
+| 方法与访问范围                                                                          | 作用                                                   |
+| --------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| [`serialize(p_out)`](../../src/include/component.h#L88)                                 | 纯虚函数。由具体定义写入字段和子定义                   |
+| 受保护 · [`_copy_parameters(p_parameters)`](../../src/include/component.h#L95)          | 按梯度模式复制定义中的参数，取得独立 CPU 张量          |
+| 受保护 · [`_clone_children(p_children)`](../../src/include/component.h#L103)            | 对子定义表中的具体类型逐项调用 `clone()`，构建独立快照 |
+| 受保护 · [`_add(p_children, p_definition, p_name)`](../../src/include/component.h#L117) | 向命名表写入具体子定义，空名按类型和序号生成           |
 
 ### TaggedDefinition
 
-[C++ 声明](../../src/include/component.h#L119) · 继承 [`ComponentDefinition`](core.md#componentdefinition)
+[C++ 声明](../../src/include/component.h#L139) · 继承 [`ComponentDefinition`](core.md#componentdefinition)
 
 | 方法与访问范围                                                       | 作用                                         |
 | -------------------------------------------------------------------- | -------------------------------------------- |
-| [`get_type()`](../../src/include/component.h#L122)                   | 取得具体定义的稳定类型名                     |
-| [`serialize(p_out)`](../../src/include/component.h#L126)             | 统一写入类型名，再调用具体定义的字段写入方法 |
-| 受保护 · [`write_fields(p_out)`](../../src/include/component.h#L131) | 由派生定义写入本类型的字段和子记录           |
+| [`get_type()`](../../src/include/component.h#L142)                   | 取得具体定义的稳定类型名                     |
+| [`serialize(p_out)`](../../src/include/component.h#L146)             | 统一写入类型名，再调用具体定义的字段写入方法 |
+| 受保护 · [`write_fields(p_out)`](../../src/include/component.h#L151) | 由派生定义写入本类型的字段和子记录           |
 
 ### ComponentParameters
 
@@ -77,19 +79,18 @@
 
 ### Component
 
-[C++ 声明](../../src/include/component.h#L135) · [Python 类型](../../python/torchfea/component.pyi#L44)
+[C++ 声明](../../src/include/component.h#L155) · [Python 类型](../../python/torchfea/component.pyi#L44)
 
 -   值成员　`m_device`
 -   [通用方法](README.md#通用方法)　`prepare`、`set_required_DoFs`、`get_definition`
 
-| 方法与访问范围                                                                     | 作用                                                   |
-| ---------------------------------------------------------------------------------- | ------------------------------------------------------ |
-| [`get_device()`](../../src/include/component.h#L162)                               | 读取当前组件的计算设备                                 |
-| 受保护 · [`_initial_parameters(p_parameters)`](../../src/include/component.h#L169) | 从定义取得初值，数值阶段分离计算图，可微阶段保留计算图 |
+| 方法与访问范围                                       | 作用                   |
+| ---------------------------------------------------- | ---------------------- |
+| [`get_device()`](../../src/include/component.h#L182) | 读取当前组件的计算设备 |
 
 ### AssemblyMember
 
-[C++ 声明](../../src/include/component.h#L181) · 继承 [`Component`](core.md#component)
+[C++ 声明](../../src/include/component.h#L192) · 继承 [`Component`](core.md#component)
 
 -   弱引用　`m_parent` → `Assembly`
 -   值成员　`m_rgc_slice`
@@ -97,10 +98,10 @@
 
 | 方法与访问范围                                                            | 作用                                       |
 | ------------------------------------------------------------------------- | ------------------------------------------ |
-| [`get_num_rgc_dofs()`](../../src/include/component.h#L188)                | 返回完整坐标数量                           |
-| [`get_rgc_slice()`](../../src/include/component.h#L196)                   | 返回完整坐标区间 [begin,end)               |
+| [`get_num_rgc_dofs()`](../../src/include/component.h#L199)                | 返回完整坐标数量                           |
+| [`get_rgc_slice()`](../../src/include/component.h#L207)                   | 返回完整坐标区间 [begin,end)               |
 | 受保护 · [`bind_parent(p_parent)`](../../src/include/component.h#L179)    | 保存指向父组件的弱引用，并按需连接下级组件 |
-| 受保护 · [`_get_required_rgc_dofs()`](../../src/include/component.h#L209) | 提供本组件所占的完整坐标数                 |
+| 受保护 · [`_get_required_rgc_dofs()`](../../src/include/component.h#L220) | 提供本组件所占的完整坐标数                 |
 
 ### EnergyProvider
 

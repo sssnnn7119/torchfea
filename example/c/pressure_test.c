@@ -42,7 +42,7 @@ static torchfea_status objective(const torchfea_handle_static_sensitivity_state 
     (void)p_context;
     const torchfea_handle_assembly *assembly;
     torchfea_handle_tensor *gc = NULL, *rgc = NULL;
-    torchfea_status status = torchfea_function_StaticSensitivityState_get_assembly(p_states[0], &assembly);
+    torchfea_status status = torchfea_function_StaticSensitivityState_apply(p_states[0], &assembly);
     if (status == TORCHFEA_OK)
     {
         status = torchfea_function_StaticSensitivityState_get_gc(p_states[0], &gc);
@@ -152,22 +152,23 @@ int main(int argc, char **argv)
     torchfea_handle_static_result *result;
     torchfea_result_info info;
     run(torchfea_function_StaticImplicitSolver_get_result(solver, step, &result));
-    char *result_path = output_path(output, "pressure.tres");
-    run(torchfea_function_StaticResult_save(result, result_path));
-    free(result_path);
-    torchfea_function_StaticResult_get_info(result, &info);
-    printf("Converged: %s; load factor: %.12g\n", info.m_converged ? "yes" : "no", info.m_factor);
+    run(torchfea_function_StaticResult_get_info(result, &info));
     if (!info.m_converged)
     {
+        fprintf(stderr, "%s did not converge.\n", step);
         torchfea_destroy_StaticResult(result);
         torchfea_destroy_FEAController(controller);
         return EXIT_FAILURE;
     }
+    char *result_path = output_path(output, "pressure.tres");
+    run(torchfea_function_StaticResult_save(result, result_path));
+    free(result_path);
+    puts("Converged: yes");
 
     torchfea_handle_assembly *assembly;
     run(torchfea_function_FEAController_get_assembly(controller, &assembly));
     /* Differentiate Ry with respect to every original node coordinate. */
-    torchfea_handle_part *part;
+    const torchfea_handle_part *part;
     torchfea_handle_tensor *nodes, *gradient;
     torchfea_handle_static_sensitivity_analyzer *analyzer;
     run(torchfea_function_Assembly_get_part(assembly, "final_model", &part));

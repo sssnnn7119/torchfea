@@ -35,17 +35,12 @@ namespace torchfea
                                                        pair_batch_size);
     }
 
-    std::shared_ptr<BaseLoad> ContactSelfDefinition::create_component() const
+    std::shared_ptr<BaseLoad> ContactSelfDefinition::_create_component() const
     {
         TORCH_CHECK(this->m_pair_batch_size > 0 && this->m_mesh_size >= 0., "Invalid contact search controls.");
         TORCH_CHECK(this->m_ignore_min_normal < this->m_ignore_max_normal && this->m_initial_detect_ratio > 0.,
                     "Invalid self-contact search parameters.");
-        auto definition = this->weak_from_this().lock();
-        if (!definition)
-        {
-            definition = std::make_shared<ContactSelfDefinition>(*this);
-        }
-        return std::shared_ptr<ContactSelf>(new ContactSelf(std::move(definition)));
+        return std::shared_ptr<ContactSelf>(new ContactSelf(this->shared_from_this()));
     }
 
     void ContactSelf::set_required_DoFs(std::span<uint8_t> p_mask) const

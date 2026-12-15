@@ -1,8 +1,18 @@
-target_sources(torchfea_kernel PRIVATE weighted_material.cpp fskew_penalty.cpp)
-target_compile_definitions(torchfea_kernel PUBLIC TORCHFEA_ENABLE_TOPOLOGY)
-target_include_directories(torchfea_kernel PUBLIC "${PROJECT_SOURCE_DIR}/modules")
-
-add_library(torchfea_topology ALIAS torchfea_kernel)
+# Keep the registration objects in applications that only read topology archives.
+add_library(torchfea_topology OBJECT weighted_material.cpp fskew_penalty.cpp)
+target_link_libraries(torchfea_topology PUBLIC torchfea_kernel)
+target_include_directories(torchfea_topology PUBLIC "${PROJECT_SOURCE_DIR}/modules")
+set_target_properties(torchfea_topology PROPERTIES POSITION_INDEPENDENT_CODE ON)
+if(MSVC)
+    target_compile_options(torchfea_topology PRIVATE /utf-8 /bigobj)
+endif()
+if(TARGET torchfea_capi)
+    target_link_libraries(torchfea_capi PRIVATE torchfea_topology)
+    target_compile_definitions(torchfea_capi PRIVATE TORCHFEA_ENABLE_TOPOLOGY)
+endif()
+if(TARGET torchfea_cli)
+    target_link_libraries(torchfea_cli PRIVATE torchfea_topology)
+endif()
 
 if(TORCHFEA_BUILD_EXAMPLES)
     add_executable(topology_test example/topology_test.cpp)

@@ -16,9 +16,9 @@ namespace torchfea
     {
         using Model = C3D10; ///< Model accepting these inputs.
 
-        /// Creates an empty record for a working parameter copy.
+        /// Creates an empty record for a parameter copy.
         ///
-        /// @return Independent working parameters.
+        /// @return Independent component parameters.
         C3D10Parameters clone() const { return *this; }
 
         /// Creates an empty record for model initialization.
@@ -41,10 +41,24 @@ namespace torchfea
 
         using Element3DDefinition::Element3DDefinition;
 
-        /// Creates the C3D10 solid block model from the definition.
-        ///
-        /// @return Model retaining this definition or a copy of a standalone definition.
-        std::shared_ptr<BaseElement> create_component() const override;
+        /// @return Local corner pairs in Abaqus C3D10 midside-node order.
+        MidsideNodes get_midside_nodes() const override
+        {
+            static constexpr std::pair<int64_t, int64_t> edges[]{{0, 1}, {1, 2}, {0, 2}, {0, 3}, {1, 3}, {2, 3}};
+            return {4, edges};
+        }
+
+        /// @return Independent C3D10Definition snapshot.
+        std::shared_ptr<const ElementDefinition> clone() const override
+        {
+            auto copy = std::make_shared<C3D10Definition>(*this);
+            copy->_clone_contributions();
+            return copy;
+        }
+
+    private:
+        /// @return Model sharing this frozen snapshot.
+        std::shared_ptr<BaseElement> _create_component() const override;
     };
 
     /// Isoparametric 10-node solid with the TorchFEA reference quadrature.
@@ -53,7 +67,7 @@ namespace torchfea
     public:
         using Model = C3D10;                ///< Concrete model.
         using Definition = C3D10Definition; ///< Persistent inputs.
-        using Parameters = C3D10Parameters; ///< Working inputs.
+        using Parameters = C3D10Parameters; ///< Component inputs.
 
         /// Shares immutable model inputs and transfers prepared tensors to the selected device.
         /// @param[in] p_device Target calculation device.
@@ -76,15 +90,6 @@ namespace torchfea
         ///
         /// @return A separate parameter record with no continuous fields.
         Parameters get_parameters() const { return {}; }
-
-        /// Accepts the empty input record for this C3D10 solid block without changing its topology.
-        ///
-        /// @param[in] p_parameters Empty parameter record for this component type.
-        /// @throws c10::Error If the record does not match this model's Parameters type.
-        void set_parameters(const ComponentParameters &p_parameters) override
-        {
-            TORCH_CHECK(typeid(p_parameters) == typeid(Parameters), "Expected C3D10Parameters.");
-        }
 
         /// Provides this solid type's original Abaqus face node ordering.
         ///

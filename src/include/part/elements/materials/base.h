@@ -28,7 +28,10 @@ namespace torchfea
         /// Creates the concrete material selected by the dynamic type of this definition.
         ///
         /// @return Model selected by this definition in a heterogeneous collection.
-        virtual std::shared_ptr<MaterialsBase> create_component() const = 0;
+        std::shared_ptr<MaterialsBase> create_component() const { return this->clone()->_create_component(); }
+
+        /// @return Independent snapshot of the concrete definition and all child inputs.
+        virtual std::shared_ptr<const MaterialDefinition> clone() const = 0;
 
         /// Registers one concrete material definition before model archives are read.
         /// @tparam D Concrete definition providing a stable type name and field reader.
@@ -44,6 +47,12 @@ namespace torchfea
         static std::shared_ptr<const MaterialDefinition> deserialize(archive::Reader &p_in);
 
     private:
+        /// @return Component sharing this already frozen definition.
+        virtual std::shared_ptr<MaterialsBase> _create_component() const = 0;
+
+        friend class Element3D;
+        friend class MaterialsBase;
+
         using Registry = std::map<std::string, std::function<std::shared_ptr<const MaterialDefinition>(
                                                    archive::Reader &)>>; ///< Registered material readers.
 
@@ -64,18 +73,10 @@ namespace torchfea
         /// @return Concrete component for the selected device.
         virtual std::shared_ptr<MaterialsBase> shallow_copy(torch::Device p_device) const = 0;
 
-        /// @return Definition containing the active CPU inputs for model identification.
-        virtual std::shared_ptr<const MaterialDefinition> get_input_definition() const = 0;
-
-        /// Sets the inputs used by the next preparation.
-        ///
-        /// @param[in] p_parameters Independent working inputs of the concrete type.
-        virtual void set_parameters(const ComponentParameters &p_parameters) = 0;
-
         /// Allows destruction through the MaterialsBase interface.
         virtual ~MaterialsBase() = default;
 
-        /// Reads the persistent definition independently of the model's working parameters.
+        /// Reads the immutable inputs retained by this component.
         ///
         /// @return Definition of this material model.
         virtual const MaterialDefinition &get_definition() const override = 0;
@@ -100,6 +101,14 @@ namespace torchfea
                                                                                  bool p_tangent) const = 0;
 
     protected:
+        /// Creates a child material from the enclosing model's frozen inputs.
+        /// @param[in] p_definition Child of the frozen material definition.
+        /// @return Subordinate material with its own prepared coefficients.
+        static std::shared_ptr<MaterialsBase> _create_material(const MaterialDefinition &p_definition)
+        {
+            return p_definition._create_component();
+        }
+
         /// Broadcasts a material input on the element and quadrature axes.
         /// @param[in] p_value Scalar, per-point, per-element or two-dimensional field.
         /// @param[in] p_reference Scalar field [element,quadrature] defining dtype and device.

@@ -17,9 +17,9 @@ namespace torchfea
     {
         using Model = T3; ///< Model accepting these inputs.
 
-        /// Creates an empty record for a working parameter copy.
+        /// Creates an empty record for a parameter copy.
         ///
-        /// @return Independent working parameters.
+        /// @return Independent component parameters.
         T3Parameters clone() const { return *this; }
 
         /// Creates an empty record for model initialization.
@@ -29,7 +29,7 @@ namespace torchfea
     };
 
     /// Part-local face connectivity for T3.
-    struct T3Definition final : BaseSurfaceDefinition, std::enable_shared_from_this<T3Definition>
+    struct T3Definition final : BaseSurfaceDefinition
     {
         using Model = T3; ///< Model created by this definition.
 
@@ -45,7 +45,7 @@ namespace torchfea
 
         /// Creates the T3 face group model from the definition.
         ///
-        /// @return Model retaining this definition or a copy of a standalone definition.
+        /// @return Model retaining an independent definition snapshot.
         std::shared_ptr<BaseSurface> create_component() const override;
     };
 
@@ -55,7 +55,7 @@ namespace torchfea
     public:
         using Model = T3;                ///< Concrete model.
         using Definition = T3Definition; ///< Persistent inputs.
-        using Parameters = T3Parameters; ///< Working inputs.
+        using Parameters = T3Parameters; ///< Component inputs.
 
         /// Shares immutable model inputs and transfers prepared tensors to the selected device.
         /// @param[in] p_device Target calculation device.
@@ -82,15 +82,6 @@ namespace torchfea
         ///
         /// @return A separate parameter record with no continuous fields.
         Parameters get_parameters() const { return {}; }
-
-        /// Accepts the empty input record for this T3 face group without changing its topology.
-        ///
-        /// @param[in] p_parameters Empty parameter record for this component type.
-        /// @throws c10::Error If the record does not match this model's Parameters type.
-        void set_parameters(const ComponentParameters &p_parameters) override
-        {
-            TORCH_CHECK(typeid(p_parameters) == typeid(Parameters), "Expected T3Parameters.");
-        }
 
         /// Provides this surface type's original shape values, derivatives and integration weights.
         ///

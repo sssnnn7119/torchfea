@@ -1,11 +1,5 @@
 #include "part/part.h"
 
-#include "part/elements/dimension3/c3d10.h"
-#include "part/elements/dimension3/c3d15.h"
-#include "part/elements/dimension3/c3d20.h"
-#include "part/elements/dimension3/c3d4.h"
-#include "part/elements/dimension3/c3d6.h"
-#include "part/elements/dimension3/c3d8.h"
 #include "serialization/archive.h"
 
 #include <algorithm>
@@ -20,44 +14,6 @@ namespace torchfea
 {
     namespace
     {
-        /// Local edge endpoints in Abaqus midside-node order.
-        constexpr std::pair<int64_t, int64_t> tetrahedron_edges[]{{0, 1}, {1, 2}, {0, 2}, {0, 3}, {1, 3}, {2, 3}};
-        constexpr std::pair<int64_t, int64_t> wedge_edges[]{{0, 1}, {1, 2}, {0, 2}, {3, 4}, {4, 5},
-                                                            {3, 5}, {0, 3}, {1, 4}, {2, 5}};
-        constexpr std::pair<int64_t, int64_t> hexahedron_edges[]{{0, 1}, {1, 2}, {2, 3}, {3, 0}, {4, 5}, {5, 6},
-                                                                 {6, 7}, {7, 4}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
-
-        /// Target block and local edge ordering for one linear solid type.
-        struct QuadraticBlock
-        {
-            std::shared_ptr<Element3DDefinition>
-                m_definition; ///< New topology with the original row order and materials.
-            std::span<const std::pair<int64_t, int64_t>> m_edges; ///< Local endpoints in midside-node order.
-            std::size_t m_corners;                                ///< Expected number of linear nodes.
-        };
-
-        /// @param[in] p_block Original element definition.
-        /// @return Empty quadratic connectivity for a linear solid, or no target for other blocks.
-        QuadraticBlock quadratic_block(const ElementDefinition &p_block)
-        {
-            std::vector<std::vector<int64_t>> rows;
-            if (dynamic_cast<const C3D4Definition *>(&p_block))
-            {
-                return {std::make_shared<C3D10Definition>(std::move(rows)), tetrahedron_edges,
-                        C3D4::m_num_nodes_per_elem};
-            }
-            if (dynamic_cast<const C3D6Definition *>(&p_block))
-            {
-                return {std::make_shared<C3D15Definition>(std::move(rows)), wedge_edges, C3D6::m_num_nodes_per_elem};
-            }
-            if (dynamic_cast<const C3D8Definition *>(&p_block))
-            {
-                return {std::make_shared<C3D20Definition>(std::move(rows)), hexahedron_edges,
-                        C3D8::m_num_nodes_per_elem};
-            }
-            return {};
-        }
-
         /// Preserves existing midside nodes where linear and quadratic blocks meet.
         ///
         /// @param[in] p_definition Source blocks and original node coordinates.
@@ -68,31 +24,16 @@ namespace torchfea
             const auto node_count = p_definition.m_parameters.get_node_count();
             for (const auto &[name, block] : p_definition.get_elements())
             {
-                std::span<const std::pair<int64_t, int64_t>> edges;
-                std::size_t width;
-                if (dynamic_cast<const C3D10Definition *>(block.get()))
-                {
-                    edges = tetrahedron_edges;
-                    width = C3D10::m_num_nodes_per_elem;
-                }
-                else if (dynamic_cast<const C3D15Definition *>(block.get()))
-                {
-                    edges = wedge_edges;
-                    width = C3D15::m_num_nodes_per_elem;
-                }
-                else if (dynamic_cast<const C3D20Definition *>(block.get()))
-                {
-                    edges = hexahedron_edges;
-                    width = C3D20::m_num_nodes_per_elem;
-                }
-                else
+                const auto [corners, edges] = block->get_midside_nodes();
+                if (edges.empty())
                 {
                     continue;
                 }
                 for (const auto &row : block->m_elems)
                 {
-                    TORCH_CHECK(row.size() == width, "Invalid quadratic connectivity in block: ", name);
-                    auto index = width - edges.size();
+                    TORCH_CHECK(row.size() == corners + edges.size(),
+                                "Invalid quadratic connectivity in block: ", name);
+                    auto index = corners;
                     for (const auto &[a, b] : edges)
                     {
                         const auto mid = row[index++];
@@ -180,39 +121,15 @@ namespace torchfea
             return result;
         }
 
-        /// Writes original nodes and block topology, including the requested interpolation order.
-        /// @param[in,out] p_out Destination archive member.
-        /// @param[in] p_mesh Persistent mesh topology.
-        /// @param[in] p_part Optional working mesh for model identification.
-        void write_part(archive::Writer &p_out, const PartDefinition &p_mesh, const Part *p_part)
-        {
-            p_out.tensor(p_part ? p_part->get_nodes() : p_mesh.m_parameters.m_nodes);
-            p_out.integer(p_mesh.m_order);
-            p_out.named(p_mesh.get_elements(),
-                        [&](const auto &name, const auto &block)
-                        {
-                            if (p_part)
-                            {
-                                p_part->get_element(name).write_inputs(p_out, block);
-                            }
-                            else
-                            {
-                                block.serialize(p_out);
-                            }
-                        });
-            p_out.named_indices(p_mesh.get_node_sets());
-            p_out.named(p_mesh.get_surfaces());
-        }
-    }
+    } // namespace
 
     void PartDefinition::serialize(archive::Writer &p_out) const
     {
-        write_part(p_out, *this, nullptr);
-    }
-
-    void PartDefinition::write_inputs(archive::Writer &p_out, const Part &p_part) const
-    {
-        write_part(p_out, *this, &p_part);
+        p_out.tensor(this->m_parameters.m_nodes);
+        p_out.integer(this->m_order);
+        p_out.named(this->m_elements_def);
+        p_out.named_indices(this->m_node_sets);
+        p_out.named(this->m_surfaces_def);
     }
 
     std::shared_ptr<const PartDefinition> PartDefinition::deserialize(archive::Reader &p_in)
@@ -229,14 +146,20 @@ namespace torchfea
         return p_in.named(part->m_surfaces_def) ? part : nullptr;
     }
 
-    std::shared_ptr<Part> PartDefinition::create_component() const
+    std::shared_ptr<const PartDefinition> PartDefinition::clone() const
     {
-        auto definition = this->weak_from_this().lock();
-        if (!definition)
-        {
-            definition = std::make_shared<PartDefinition>(*this);
-        }
-        auto part = std::shared_ptr<Part>(new Part(std::move(definition)));
+        auto copy = std::make_shared<PartDefinition>(_copy_parameters(this->m_parameters), this->m_order);
+        copy->m_node_sets = this->m_node_sets;
+        copy->m_elements_def = this->m_elements_def;
+        copy->m_surfaces_def = this->m_surfaces_def;
+        _clone_children(copy->m_elements_def);
+        _clone_children(copy->m_surfaces_def);
+        return copy;
+    }
+
+    std::shared_ptr<Part> PartDefinition::_create_component() const
+    {
+        auto part = std::shared_ptr<Part>(new Part(this->shared_from_this()));
         part->_bind_children();
         return part;
     }
@@ -290,16 +213,6 @@ namespace torchfea
         }
     }
 
-    void Part::set_parameters(const ComponentParameters &p_parameters)
-    {
-        const auto *parameters = dynamic_cast<const Parameters *>(&p_parameters);
-        TORCH_CHECK(parameters, "Expected PartParameters with floating coordinates.");
-        parameters->validate();
-        TORCH_CHECK(parameters->get_node_count() == this->m_parameters->get_node_count(),
-                    "Create a new Assembly to change the node count.");
-        this->m_parameters = std::make_shared<Parameters>(*parameters);
-    }
-
     void Part::_bind_children()
     {
         const std::weak_ptr<const Part> owner = this->weak_from_this();
@@ -313,10 +226,9 @@ namespace torchfea
         }
     }
 
-    Part::Part(std::shared_ptr<const PartDefinition> p_definition)
-        : m_definition(std::move(p_definition)), m_parameters(_initial_parameters(this->m_definition->m_parameters))
+    Part::Part(std::shared_ptr<const PartDefinition> p_definition) : m_definition(std::move(p_definition))
     {
-        this->m_parameters->validate();
+        this->m_definition->m_parameters.validate();
         if (this->m_definition->m_order > 1)
         {
             this->_convert_linear_to_quadratic_elements();
@@ -325,18 +237,18 @@ namespace torchfea
         {
             if (!this->m_elements.contains(name))
             {
-                auto element = block->create_component();
+                auto element = block->_create_component();
                 TORCH_CHECK(element, "Missing element model: ", name);
                 this->m_elements.emplace(name, std::move(element));
             }
         }
         const auto boundary = std::make_shared<SurfaceDefinition>(exterior(this->m_elements));
-        this->m_surfaces.emplace(m_exterior_name, boundary->create_component(*this));
+        this->m_surfaces.emplace(m_exterior_name, boundary->_create_component(*this));
         for (const auto &[name, selection] : this->m_definition->get_surfaces())
         {
             TORCH_CHECK(name != m_exterior_name, "Surface name part_extern is reserved for the part exterior.");
             TORCH_CHECK(!selection->m_groups.empty(), "A surface requires at least one face.");
-            this->m_surfaces.emplace(name, selection->create_component(*this));
+            this->m_surfaces.emplace(name, selection->_create_component(*this));
         }
     }
 
@@ -349,7 +261,7 @@ namespace torchfea
 
     torch::Tensor Part::get_reference_nodes() const
     {
-        const auto &nodes = this->m_parameters->m_nodes;
+        const auto &nodes = this->m_definition->m_parameters.m_nodes;
         if (this->m_midpoint_edges->empty())
         {
             return nodes.scalar_type() == torch::kDouble ? nodes.clone() : nodes.to(torch::kDouble);
@@ -361,27 +273,25 @@ namespace torchfea
 
     void Part::_convert_linear_to_quadratic_elements()
     {
-        const auto node_count = this->m_parameters->get_node_count();
+        const auto node_count = this->m_definition->m_parameters.get_node_count();
         std::map<std::pair<int64_t, int64_t>, int64_t> midpoints;
-        std::map<std::string, QuadraticBlock> promoted;
+        std::map<std::string, std::shared_ptr<ElementDefinition>> promoted;
         for (const auto &[name, block] : this->m_definition->get_elements())
         {
-            auto target = quadratic_block(*block);
-            if (!target.m_definition)
+            auto target = block->create_quadratic();
+            if (!target)
             {
                 continue;
             }
-            target.m_definition->m_energies_def = static_cast<const Element3DDefinition &>(*block).get_energies();
-            target.m_definition->m_materials_def = block->m_materials_def;
-            target.m_definition->m_material_element_indices = block->m_material_element_indices;
+            const auto [corner_count, edges] = target->get_midside_nodes();
             for (const auto &row : block->m_elems)
             {
-                TORCH_CHECK(row.size() == target.m_corners, "Invalid linear connectivity in block: ", name);
+                TORCH_CHECK(row.size() == corner_count, "Invalid linear connectivity in block: ", name);
                 for (const auto node : row)
                 {
                     TORCH_CHECK(node >= 0 && node < node_count, "Invalid node index in block: ", name);
                 }
-                for (const auto &[a, b] : target.m_edges)
+                for (const auto &[a, b] : edges)
                 {
                     midpoints.try_emplace(std::minmax(row[a], row[b]), -1);
                 }
@@ -409,19 +319,20 @@ namespace torchfea
         for (const auto &[name, target] : promoted)
         {
             const auto &source = this->m_definition->get_elements().at(name)->m_elems;
-            auto &rows = target.m_definition->m_elems;
+            const auto [corner_count, edges] = target->get_midside_nodes();
+            auto &rows = target->m_elems;
             rows.reserve(source.size());
             for (const auto &corners : source)
             {
                 auto &row = rows.emplace_back();
-                row.reserve(target.m_corners + target.m_edges.size());
+                row.reserve(corner_count + edges.size());
                 row.insert(row.end(), corners.begin(), corners.end());
-                for (const auto &[a, b] : target.m_edges)
+                for (const auto &[a, b] : edges)
                 {
                     row.push_back(midpoints.at(std::minmax(corners[a], corners[b])));
                 }
             }
-            this->m_elements.emplace(name, target.m_definition->create_component());
+            this->m_elements.emplace(name, target->_create_component());
         }
         if (midpoints.empty())
         {
@@ -450,7 +361,6 @@ namespace torchfea
         auto copy = std::shared_ptr<Part>(new Part());
         copy->m_device = p_device;
         copy->m_definition = this->m_definition;
-        copy->m_parameters = this->m_parameters;
         if (this->m_nodes.defined())
         {
             copy->m_nodes = this->m_nodes.to(p_device);

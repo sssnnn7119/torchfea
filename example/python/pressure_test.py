@@ -24,7 +24,7 @@ def set_nodes(definition: fe.AssemblyDefinition, nodes: torch.Tensor) -> None:
 
 def objective(states: dict[str, fe.StaticSensitivityState]) -> torch.Tensor:
     state = states[OUTPUT_STEP]
-    assembly = state.assembly
+    assembly = state.apply()
     return reference_rotation(assembly, assembly.gc_to_rgc(state.gc))
 
 
@@ -68,11 +68,10 @@ def main(
         fe.loads.PressureDefinition("final_model-1", "surface_1_All"), "pressure"
     )
 
-    options = fe.solver.StaticOptions(
-        tolerance=1e-8, worker_devices=["cpu", "cpu", device, device]
-    )
+    options = fe.solver.StaticOptions(tolerance=1e-8, worker_devices=[device])
     controller = fe.FEAController(definition, options)
-    for route in range(1, 5):
+    route_count = 1
+    for route in range(1, route_count + 1):
         root = f"route_{route}_0.04kPa"
         target = f"route_{route}_0.06kPa"
         controller.solver.add_step(
@@ -87,11 +86,11 @@ def main(
     controller.solve()
     # Export the final equilibrium of the first route.
     result = controller.solver.get_result(OUTPUT_STEP)
-    result.save(output / "pressure.tres")
-    print(f"Converged: {result.converged}, load factor: {result.factor}")
-    gc = result.gc
-    if not result.converged or gc is None:
+    if not result.converged:
+        print(f"{OUTPUT_STEP} did not converge.")
         return
+    result.save(output / "pressure.tres")
+    gc = result.gc
 
     design = definition.get_part("final_model").parameters.nodes
     analyzer = fe.StaticSensitivityAnalyzer(definition, [result])

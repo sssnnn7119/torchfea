@@ -12,11 +12,7 @@ namespace torchfea
 
     std::shared_ptr<BaseSurface> T6Definition::create_component() const
     {
-        auto definition = this->weak_from_this().lock();
-        if (!definition)
-        {
-            definition = std::make_shared<T6Definition>(*this);
-        }
+        auto definition = std::make_shared<T6Definition>(*this);
         return std::shared_ptr<T6>(new T6(std::move(definition)));
     }
 

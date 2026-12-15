@@ -1,4 +1,5 @@
 #include "part/elements/dimension3/c3d4.h"
+#include "part/elements/dimension3/c3d10.h"
 
 #include <array>
 #include <cstdint>
@@ -14,14 +15,16 @@ namespace torchfea
         constexpr std::array<std::array<int64_t, 3>, 4> face_nodes{{{0, 2, 1}, {0, 1, 3}, {1, 2, 3}, {0, 3, 2}}};
     } // namespace
 
-    std::shared_ptr<BaseElement> C3D4Definition::create_component() const
+    std::shared_ptr<ElementDefinition> C3D4Definition::create_quadratic() const
     {
-        auto definition = this->weak_from_this().lock();
-        if (!definition)
-        {
-            definition = std::make_shared<C3D4Definition>(*this);
-        }
-        return std::shared_ptr<C3D4>(new C3D4(std::move(definition)));
+        auto target = std::make_shared<C3D10Definition>(std::vector<std::vector<int64_t>>{});
+        this->_copy_contributions(*target);
+        return target;
+    }
+
+    std::shared_ptr<BaseElement> C3D4Definition::_create_component() const
+    {
+        return std::shared_ptr<C3D4>(new C3D4(this->shared_from_this()));
     }
 
     constinit const std::array<std::span<const int64_t>, C3D4::m_num_surfaces> C3D4::m_surface_nodes{

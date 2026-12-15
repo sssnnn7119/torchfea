@@ -65,11 +65,3 @@ class MaterialsBase(_ParameterizedComponent):
         return self.Parameters._from_native(
             (values,) if isinstance(values, torch.Tensor) else values
         )
-
-    def set_parameters(self, parameters: MaterialParameters) -> None:
-        self._validate(parameters)
-        call(
-            type(self).__name__ + "_set_parameters",
-            self._handle,
-            *(getattr(parameters, f.name) for f in fields(parameters)),
-        )

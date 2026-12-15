@@ -23,19 +23,14 @@ namespace torchfea
             YeohParameters{p_in.tensor(), p_in.tensor(), p_in.tensor(), p_in.tensor()});
     }
 
-    std::shared_ptr<MaterialsBase> YeohDefinition::create_component() const
+    std::shared_ptr<MaterialsBase> YeohDefinition::_create_component() const
     {
-        auto definition = this->weak_from_this().lock();
-        if (!definition)
-        {
-            definition = std::make_shared<YeohDefinition>(*this);
-        }
-        return std::shared_ptr<Yeoh>(new Yeoh(std::move(definition)));
+        return std::shared_ptr<Yeoh>(new Yeoh(this->shared_from_this()));
     }
 
     void Yeoh::prepare()
     {
-        const auto &parameters = *this->m_parameters;
+        const auto &parameters = this->m_definition->m_parameters;
         this->m_kappa = parameters.m_kappa;
         TORCH_CHECK(this->m_kappa.is_floating_point(), "Bulk modulus must be floating point.");
 
@@ -56,19 +51,11 @@ namespace torchfea
         return {x * (c1 + x * (c2 + x * c3)), c1 + x * (2. * c2 + 3. * c3 * x), 2. * c2 + 6. * c3 * x, {}};
     }
 
-    void Yeoh::set_parameters(const ComponentParameters &p_parameters)
-    {
-        const auto *parameters = dynamic_cast<const Parameters *>(&p_parameters);
-        TORCH_CHECK(parameters, "Expected YeohParameters.");
-        this->m_parameters = std::make_shared<Parameters>(*parameters);
-    }
-
     std::shared_ptr<MaterialsBase> Yeoh::shallow_copy(torch::Device p_device) const
     {
         auto copy = std::shared_ptr<Yeoh>(new Yeoh());
         copy->m_device = p_device;
         copy->m_definition = this->m_definition;
-        copy->m_parameters = this->m_parameters;
 
         if (this->m_kappa.defined())
         {

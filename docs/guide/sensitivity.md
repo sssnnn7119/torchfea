@@ -2,7 +2,7 @@
 
 [说明书目录](../README.md) · [整体流程](workflow.md) · [静力求解](solver.md) · [类与方法](../reference/solver.md)
 
-压力导数衡量结构对载荷的响应。节点坐标导数衡量初始形状对平衡位移或压力响应的影响。
+载荷 Jacobian 表示平衡状态下独立广义位移对载荷参数的偏导数。形状灵敏度表示标量目标对初始节点坐标的总导数。目标函数可包含多个工况的平衡位移和载荷 Jacobian。
 
 | 待求量                             | `StaticSensitivityAnalyzer` 方法                                          | 输出                                             |
 | ---------------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------ |
@@ -31,7 +31,7 @@ print(dgc_dp.shape)
 
 `dgc_dp[:, 0]` 表示所有独立广义坐标对压力标量的导数。三分量力矩的块有三列，列序与[载荷参数](loads.md)的 `m_values` 一致。行号遵循 GC 编号，提取物理参考点的位移或转动时应考虑约束和 [RGC 展开](assembly.md)。
 
-## 例一　参考点转角对原始节点坐标的梯度
+## 参考点转角对初始节点坐标的梯度
 
 设计变量取自 `PartDefinition.parameters.nodes`。`apply_design` 将同一组坐标接入本次分析的自动微分图，`objective` 读取对应的平衡状态。参考点在 RGC 中按三个位移、三个转动分量排列，零基偏移 4 是绕 Y 轴的转动分量。
 
@@ -45,7 +45,7 @@ def apply_design(definition, nodes):
 
 def rotation(states):
     state = states["bend"]
-    assembly = state.assembly
+    assembly = state.apply()
     begin, _ = assembly.get_rgc_slice("RP1")
     return assembly.gc_to_rgc(state.gc)[begin + 4]
 
@@ -71,7 +71,7 @@ const auto gradient = analyzer.get_sensitivity(
     [](const auto &p_states)
     {
         const auto &state = p_states.at("bend");
-        const auto &assembly = state.get_assembly();
+        const auto &assembly = state.apply();
         const auto begin = assembly.get_rgc_slice("RP1").first;
         return assembly.gc_to_rgc(state.m_gc).select(0, begin + 4);
     });
@@ -88,23 +88,23 @@ const auto gradient = analyzer.get_sensitivity(
 | `apply_design(definition, design)` | `AssemblyDefinition` 副本和可求导的 CPU 叶张量 | 将带计算图的参数写入定义，保留求解时的数值、类型和形状                                                                         |
 | `objective(states)`                | 按工况名称查询的 `StaticSensitivityState` 映射 | 返回仅含一个浮点元素的 Tensor。普通灵敏度要求目标至少依赖一个所选工况的 `gc`。保持 Tensor 运算直到返回，`.item()` 会切断计算图 |
 
-`StaticSensitivityState` 记录一次回调所需的三项数据。
+`StaticSensitivityState` 提供工况切换方法和两组独立张量。
 
-| Python     | C++              | 含义                                                                     |
-| ---------- | ---------------- | ------------------------------------------------------------------------ |
-| `assembly` | `get_assembly()` | 在共享装配上施加该工况，返回只读视图。C++ 返回 `const Assembly &`        |
-| `gc`       | `m_gc`           | 从已收敛结果复制的可求导独立位移，形状 `[n]`                             |
-| `jacobian` | `m_jacobian`     | 按载荷名查询的可求导矩阵。仅在 `get_jacobian_sensitivity` 指定载荷时填充 |
+| Python     | C++          | 含义                                                                     |
+| ---------- | ------------ | ------------------------------------------------------------------------ |
+| `apply()`  | `apply()`    | 在共享装配上施加该工况，返回只读视图。C++ 返回 `const Assembly &`        |
+| `gc`       | `m_gc`       | 从已收敛结果复制的可求导独立位移，形状 `[n]`                             |
+| `jacobian` | `m_jacobian` | 按载荷名查询的可求导矩阵。仅在 `get_jacobian_sensitivity` 指定载荷时填充 |
 
 设计回调返回后，分析器核对定义哈希，再按 `create_component() → initialize() → prepare()` 构建一份 CPU 装配。所有工况复用这份装配及其载荷组件和 RGC 工作区。每次切换工况，`apply(nullptr, result.m_work_condition, 1.)` 恢复对应的载荷。各工况的 GC 和 Jacobian 独立保存。
 
-**查询载荷时，先取完当前工况的值，再切换工况。** 例如，访问 `states["preload"].assembly` 后，调用 `get_load("pressure").get_parameter_values()` 取得压力张量。访问 `states["bend"].assembly` 时，共享装配上的载荷随之切换。再次访问 `states["preload"].assembly` 即可恢复预载。装配和子组件视图仅在目标回调期间有效。
+**查询载荷时，先取完当前工况的值，再切换工况。** 调用 `assembly = states["preload"].apply()` 后，通过 `assembly.get_load("pressure").get_parameter_values()` 取得压力张量。`states["bend"].apply()` 将共享装配切换到弯曲工况。再次调用 `states["preload"].apply()` 即可恢复预载。装配和子组件视图仅在目标回调期间有效。
 
 设计张量可以是坐标、材料参数或映射到多个组件的变量。分析器通过 `design.detach().cpu().clone()` 创建叶张量并开启梯度记录。更新设计点时，将新数值写入控制器的定义，重新初始化、求解，再用新定义和结果创建分析器。
 
-### 从存档独立求导
+### 基于模型与结果存档的灵敏度分析
 
-[完整算例](workflow.md) 保存了模型和 `bend` 的结果。沿用上面的 `apply_design` 和 `rotation`，可在另一个进程中直接计算该步梯度。
+[完整算例](workflow.md)生成的模型文件和 `bend` 工况结果可用于独立进程中的灵敏度分析。以下代码使用本节定义的 `apply_design` 和 `rotation` 回调。
 
 ```python
 from pathlib import Path
@@ -118,9 +118,9 @@ nodes = definition.get_part("final_model").parameters.nodes
 saved_gradient = offline.get_sensitivity("bend", nodes, apply_design, rotation)
 ```
 
-## 例二　多个工况的载荷响应对形状的梯度
+## 多工况压力响应差的形状灵敏度
 
-下面把预加载和弯曲两个工况的压力响应组成一个目标。每个状态中的 `jacobian["pressure"]` 对应各自的平衡点，可以直接组合。
+目标函数为 `bend` 和 `preload` 两个平衡点的压力 Jacobian 之差的 Frobenius 范数平方。各工况的 `jacobian["pressure"]` 分别在对应的平衡点计算。
 
 ```python
 def response_change(states):
@@ -138,7 +138,7 @@ response_gradient = analyzer.get_jacobian_sensitivity(
 
 使用 `get_jacobian_sensitivity` 时，从回调参数读取 Jacobian 才能得到它对设计变量的贡献。预先在外部调用 `get_jacobian()` 得到的是数值快照，适合读取响应或独立校验。
 
-## 从平衡方程到梯度
+## 平衡方程与伴随灵敏度计算
 
 记平衡位移为 `u = gc`，设计变量为 `x`，载荷展平参数为 `p`。在已收敛工况上，组装残差满足 `R(u, x, p) = 0`，切线刚度为 `K = ∂R/∂u`。三种求导均复用平衡位移和目标工况。
 
@@ -150,16 +150,16 @@ response_gradient = analyzer.get_jacobian_sensitivity(
 
 ### 普通伴随灵敏度
 
-`get_sensitivity()` 先调用一次 `apply_design()`，构建可微装配。分析器在 `NoGradGuard` 下逐工况分解平衡点刚度。目标 `L` 第一次反向传播得到直接设计项和每个工况的位移偏导。对于目标涉及的每个工况，分析器依次执行两步。
+`get_sensitivity()` 调用一次 `apply_design()`，构建可微装配。目标 `L` 第一次反向传播得到直接设计项和每个工况的位移偏导。分析器逐个处理目标涉及的工况，每次只保留一份刚度分解。
 
-1. 用该工况的分解求解 `K W = -∂L/∂u`。
-2. 调用 `apply()` 恢复该工况，组装可微残差，将 `W·R` 对设计变量的导数累加到直接设计项。
+1. 恢复当前工况，在 `NoGradGuard` 下分解平衡点刚度，求解 `K W = -∂L/∂u`。
+2. 在同一工况下组装可微残差 `R`，将 `WᵀR` 对设计变量的导数累加到直接设计项。
 
-因此一次目标计算就能汇总所有工况的梯度。仅在加载路径上作为父节点的工况帮助求得子节点的平衡解。若目标还需要父节点本身的响应，应在 `steps` 中同时选中它。
+分析器在一次目标函数求值后累加各工况的梯度贡献。父工况的平衡位移可作为子工况的求解初值。目标函数包含父工况响应时，`steps` 还需显式包含该父工况。
 
 ### 包含 Jacobian 的伴随灵敏度
 
-`get_jacobian_sensitivity()` 先绑定设计图，再逐工况分解刚度，用同一工况的分解计算 `J` 和后续伴随向量。目标第一次反向传播同时给出对设计、位移和 Jacobian 各列的偏导。分析器依次调用 `apply()` 恢复各工况，计算对应的梯度贡献。
+`get_jacobian_sensitivity()` 先绑定设计图，再逐工况分解刚度并计算 `J`。目标第一次反向传播同时给出对设计、位移和 Jacobian 各列的偏导。单工况分析沿用前向分解。多工况分析在处理每个工况后释放分解，在伴随阶段依次恢复工况并重新分解当前刚度，以限制峰值内存。
 
 -   位移项使用 `W0 = -K⁻¹(∂L/∂u)`。对于每个有贡献的载荷参数列 `j`，求解 `K W1 = ∂L/∂J[:, j]`。
 -   在当前点用 `u + J[:, j] × (p[j] - p[j].detach())` 组装系统。括号中的数值为零，求导时会带入平衡位移沿该载荷方向的变化，因此可以同时求得刚度和残差随载荷变化的项。

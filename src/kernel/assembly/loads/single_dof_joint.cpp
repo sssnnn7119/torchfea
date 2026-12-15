@@ -23,14 +23,9 @@ namespace torchfea
         return std::make_shared<SingleDoFJointDefinition>(rp_name1, rp_name2);
     }
 
-    std::shared_ptr<BaseLoad> SingleDoFJointDefinition::create_component() const
+    std::shared_ptr<BaseLoad> SingleDoFJointDefinition::_create_component() const
     {
-        auto definition = this->weak_from_this().lock();
-        if (!definition)
-        {
-            definition = std::make_shared<SingleDoFJointDefinition>(*this);
-        }
-        return std::shared_ptr<SingleDoFJoint>(new SingleDoFJoint(std::move(definition)));
+        return std::shared_ptr<SingleDoFJoint>(new SingleDoFJoint(this->shared_from_this()));
     }
 
     std::shared_ptr<LoadParameters> SingleDoFJoint::interpolate_parameters(const LoadParameters *,

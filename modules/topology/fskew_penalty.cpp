@@ -21,14 +21,9 @@ namespace torchfea::topology
         return std::make_shared<FSkewPenaltyDefinition>(FSkewPenaltyParameters(p_in.tensor()));
     }
 
-    std::shared_ptr<ElementEnergy> FSkewPenaltyDefinition::create_component() const
+    std::shared_ptr<ElementEnergy> FSkewPenaltyDefinition::_create_component() const
     {
-        auto definition = this->weak_from_this().lock();
-        if (!definition)
-        {
-            definition = std::make_shared<FSkewPenaltyDefinition>(*this);
-        }
-        return std::shared_ptr<FSkewPenalty>(new FSkewPenalty(std::move(definition)));
+        return std::shared_ptr<FSkewPenalty>(new FSkewPenalty(this->shared_from_this()));
     }
 
     torch::Tensor FSkewPenalty::get_potential_energy(const torch::Tensor &p_u) const
@@ -58,7 +53,7 @@ namespace torchfea::topology
         const auto solid = this->get_parent().lock();
         TORCH_CHECK(solid, "FSkewPenalty requires its parent solid.");
         const auto &weights = solid->m_weights;
-        const auto &input = this->m_parameters->m_penalty_factor;
+        const auto &input = this->m_definition->m_parameters.m_penalty_factor;
         TORCH_CHECK(input.defined() && input.is_floating_point() &&
                         (input.dim() == 0 || input.sizes() == weights.sizes() ||
                          input.sizes() == c10::IntArrayRef({weights.size(0), 1})),
@@ -78,15 +73,7 @@ namespace torchfea::topology
         return gradient - gradient.transpose(2, 3);
     }
 
-    void FSkewPenalty::set_parameters(const ComponentParameters &p_parameters)
-    {
-        const auto *parameters = dynamic_cast<const Parameters *>(&p_parameters);
-        TORCH_CHECK(parameters, "Expected FSkewPenaltyParameters.");
-        this->m_parameters = std::make_shared<Parameters>(*parameters);
-    }
-
-    FSkewPenalty::FSkewPenalty(std::shared_ptr<const Definition> p_definition)
-        : m_definition(std::move(p_definition)), m_parameters(_initial_parameters(this->m_definition->m_parameters))
+    FSkewPenalty::FSkewPenalty(std::shared_ptr<const Definition> p_definition) : m_definition(std::move(p_definition))
     {
     }
 } // namespace torchfea::topology

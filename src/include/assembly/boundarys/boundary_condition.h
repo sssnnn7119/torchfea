@@ -17,9 +17,9 @@ namespace torchfea
     {
         using Model = BoundaryCondition; ///< Model accepting these inputs.
 
-        /// Creates an empty record for a working parameter copy.
+        /// Creates an empty record for a parameter copy.
         ///
-        /// @return Independent working parameters.
+        /// @return Independent component parameters.
         BoundaryConditionParameters clone() const { return *this; }
 
         /// Creates an empty record for model initialization.
@@ -56,10 +56,11 @@ namespace torchfea
         {
         }
 
-        /// Creates a boundary on the selected instance nodes for the prescribed translations.
-        ///
-        /// @return Model retaining this definition or a copy of a standalone definition.
-        std::shared_ptr<BaseBoundary> create_component() const override;
+        /// @return Independent BoundaryConditionDefinition snapshot.
+        std::shared_ptr<const BoundaryDefinition> clone() const override
+        {
+            return std::make_shared<BoundaryConditionDefinition>(*this);
+        }
 
         /// Writes the fields of BoundaryConditionDefinition.
         /// @param[in,out] p_out Destination archive member.
@@ -69,6 +70,10 @@ namespace torchfea
         /// @param[in,out] p_in Archive member positioned after the type tag.
         /// @return Restored inputs without derived data.
         static std::shared_ptr<const BoundaryDefinition> read_fields(archive::Reader &p_in);
+
+    private:
+        /// @return Model sharing this frozen snapshot.
+        std::shared_ptr<BaseBoundary> _create_component() const override;
     };
 
     /// Node-set boundary inputs preparing independent prescribed-coordinate calculations.
@@ -77,14 +82,14 @@ namespace torchfea
     public:
         using Model = BoundaryCondition;                ///< Concrete model.
         using Definition = BoundaryConditionDefinition; ///< Persistent inputs.
-        using Parameters = BoundaryConditionParameters; ///< Working inputs.
+        using Parameters = BoundaryConditionParameters; ///< Component inputs.
 
         /// Shares immutable model inputs and transfers prepared tensors to the selected device.
         /// @param[in] p_device Target calculation device.
         /// @return Local component with independent writable state.
         std::shared_ptr<BaseBoundary> shallow_copy(torch::Device p_device) const override;
 
-        /// Borrows the persistent definition of this nodal boundary without copying working parameters.
+        /// Borrows the persistent definition of this nodal boundary without copying component parameters.
         ///
         /// @return Borrowed persistent inputs retained by the model.
         const Definition &get_definition() const override { return *this->m_definition; }
@@ -93,12 +98,6 @@ namespace torchfea
         ///
         /// @return A separate parameter record with no continuous fields.
         Parameters get_parameters() const { return {}; }
-
-        /// Accepts the empty input record for this nodal boundary without changing its topology.
-        ///
-        /// @param[in] p_parameters Empty parameter record for this component type.
-        /// @throws c10::Error If the record does not match this model's Parameters type.
-        void set_parameters(const ComponentParameters &p_parameters) override;
 
     private:
         std::shared_ptr<const BoundaryConditionDefinition> m_definition; ///< Retained topology.

@@ -27,7 +27,14 @@ namespace
     {
         uint64_t m_count = 1;
 
-        std::shared_ptr<BaseConstraint> create_component() const override;
+        /// @return Isolated test definition for this constraint.
+        std::shared_ptr<const ConstraintDefinition> clone() const override
+        {
+            return std::make_shared<DriverDefinition>(*this);
+        }
+
+        /// @return Driver for this test or an empty component for the failure case.
+        std::shared_ptr<BaseConstraint> _create_component() const override;
 
         /// @return Type name for this test definition.
         std::string_view get_type() const noexcept override { return "Driver"; }
@@ -81,7 +88,6 @@ namespace
             p_rgc.index_copy_(0, output, 2 * p_rgc.index_select(0, input));
         }
 
-        void set_parameters(const ComponentParameters &) override {}
         /// @param[in] p_device Prepared calculation device.
         /// @return Mutable driver snapshot.
         /// Transfers the chain's numbering and prepared test indices.
@@ -125,14 +131,21 @@ namespace
         torch::Tensor m_indices; ///< COO indices for the driver.
     };
 
-    std::shared_ptr<BaseConstraint> DriverDefinition::create_component() const
+    std::shared_ptr<BaseConstraint> DriverDefinition::_create_component() const
     {
         return std::make_shared<Driver>(*this);
     }
 
     struct MissingConstraintDefinition final : ConstraintDefinition
     {
-        std::shared_ptr<BaseConstraint> create_component() const override { return nullptr; }
+        /// @return Isolated test definition for this constraint.
+        std::shared_ptr<const ConstraintDefinition> clone() const override
+        {
+            return std::make_shared<MissingConstraintDefinition>(*this);
+        }
+
+        /// @return Driver for this test or an empty component for the failure case.
+        std::shared_ptr<BaseConstraint> _create_component() const override { return nullptr; }
 
         /// @return Type name for this test definition.
         std::string_view get_type() const noexcept override { return "MissingConstraint"; }
@@ -370,15 +383,18 @@ int main()
     TORCH_CHECK(rejected);
     TORCH_CHECK(torch::allclose(local_model->assemble_rgc_force(q), full));
 
-    // Rebinding geometry changes direct queries and future caches, leaving the prepared worker intact.
+    // A rebuilt assembly sees the edited input while the previous worker retains its geometry.
     const auto design = (2. * X).requires_grad_(true);
-    assembly.get_part("part").set_parameters(PartParameters(design));
-    TORCH_CHECK(couple.get_offsets().equal(2. * offsets));
+    controller.get_definition().set_part_parameters("part", PartParameters(design));
+    TORCH_CHECK(couple.get_offsets().equal(offsets));
+    auto &rebuilt = controller.initialize();
+    const auto &updated = dynamic_cast<const Couple &>(rebuilt.get_constraint("rigid"));
+    TORCH_CHECK(updated.get_offsets().equal(2. * offsets));
     TORCH_CHECK(dynamic_cast<const Couple &>(local_model->get_constraint("rigid")).get_offsets().equal(offsets));
-    const auto expanded = assembly.gc_to_rgc(q);
-    assembly.prepare();
-    TORCH_CHECK(couple.get_offsets().equal(2. * offsets));
-    const auto cached = assembly.gc_to_rgc(q);
+    const auto expanded = rebuilt.gc_to_rgc(q);
+    rebuilt.prepare();
+    TORCH_CHECK(updated.get_offsets().equal(2. * offsets));
+    const auto cached = rebuilt.gc_to_rgc(q);
     TORCH_CHECK(cached.equal(expanded));
     const auto direct_gradient = torch::autograd::grad({expanded.sum()}, {design}, {}, true).front();
     const auto cached_gradient = torch::autograd::grad({cached.sum()}, {design}).front();

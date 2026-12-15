@@ -25,7 +25,10 @@ namespace torchfea
         using Model = ElementEnergy; ///< Model family selected by this definition.
 
         /// @return Independent working model for one block.
-        virtual std::shared_ptr<ElementEnergy> create_component() const = 0;
+        std::shared_ptr<ElementEnergy> create_component() const { return this->clone()->_create_component(); }
+
+        /// @return Independent snapshot of the concrete definition and all child inputs.
+        virtual std::shared_ptr<const ElementEnergyDefinition> clone() const = 0;
 
         /// Registers one concrete energy definition before model archives are read.
         /// @tparam D Concrete definition providing a stable type name and field reader.
@@ -41,6 +44,11 @@ namespace torchfea
         static std::shared_ptr<const ElementEnergyDefinition> deserialize(archive::Reader &p_in);
 
     private:
+        /// @return Component sharing this already frozen definition.
+        virtual std::shared_ptr<ElementEnergy> _create_component() const = 0;
+
+        friend class Element3D;
+
         using Registry = std::map<std::string, std::function<std::shared_ptr<const ElementEnergyDefinition>(
                                                    archive::Reader &)>>; ///< Registered energy readers.
 
@@ -54,20 +62,12 @@ namespace torchfea
     public:
         using Model = ElementEnergy;                ///< Model interface.
         using Definition = ElementEnergyDefinition; ///< Persistent configuration.
-        using Parameters = ElementEnergyParameters; ///< Working inputs.
+        using Parameters = ElementEnergyParameters; ///< Component inputs.
 
         /// Creates a device-local component without copying immutable inputs.
         /// @param[in] p_device Target device.
         /// @return Concrete component for the selected device.
         virtual std::shared_ptr<ElementEnergy> shallow_copy(torch::Device p_device) const = 0;
-
-        /// @return Definition containing the active CPU inputs for model identification.
-        virtual std::shared_ptr<const ElementEnergyDefinition> get_input_definition() const = 0;
-
-        /// Sets the inputs used by the next preparation.
-        ///
-        /// @param[in] p_parameters Independent working inputs of the concrete type.
-        virtual void set_parameters(const ComponentParameters &p_parameters) = 0;
 
         /// @param[in] p_u Block-local displacements [element,node,3].
         /// @return Total integrated energy of this term over the block.

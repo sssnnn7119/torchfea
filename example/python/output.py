@@ -4,7 +4,6 @@ import csv
 from pathlib import Path
 
 import torch
-
 import torchfea as fe
 
 
@@ -32,10 +31,11 @@ def save_result(
     reference_point: str | None = None,
 ) -> list[float]:
     result = controller.solver.get_result(name)
+    if not result.converged:
+        print(f"{name} did not converge.")
+        return []
     result.save(output / f"{name}.tres")
     gc = result.gc
-    if not result.converged or gc is None:
-        raise RuntimeError(f"{name} stopped at load factor {result.factor}")
 
     model = controller.assembly
     rgc = model.gc_to_rgc(gc)

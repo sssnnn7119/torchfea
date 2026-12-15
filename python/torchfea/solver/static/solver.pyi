@@ -1,8 +1,6 @@
 from collections.abc import Sequence
 
-import torch
-
-from ...assembly import Assembly, WorkCondition
+from ...assembly import WorkCondition
 from ...component import Device
 from .result import StaticResult
 
@@ -54,8 +52,3 @@ class StaticImplicitSolver:
     def get_results(self) -> list[StaticResult]: ...
     def get_result(self, name: str) -> StaticResult: ...
     def get_options(self) -> StaticOptions: ...
-    def solve(
-        self,
-        assembly: Assembly,
-        gc0: torch.Tensor | dict[str, torch.Tensor] | None = None,
-    ) -> list[StaticResult]: ...

@@ -8,6 +8,8 @@ C 和 C++ 文件使用仓库根目录的 `.clang-format`，缩进 4 个空格，
 
 CMake 使用 `cmake-format --line-width 120 --tab-size 4 --enable-markup=false`。Markdown、JSON 和 YAML 使用 Prettier，文档保留原有段落换行和代码块。TOML 使用 Taplo。Abaqus 的固定格式 Fortran 示例保留第 6 列续行标记与第 72 列行宽限制。
 
+技术文档的标题应明确计算对象、物理量或操作。正文使用规范的专业术语，区分模型定义、计算条件和结果。描述自由度时明确所属对象、分量及约束关系。
+
 ## 本次架构重构
 
 本次重构仅调整架构本身，包括职责划分、接口、数据组织、对象所有权和生命周期。算法沿用重构前的旧实现，保持原有计算公式、求解策略和数值语义，并通过旧实现算例与数值对照验证等价性。算法优化或替换作为独立任务讨论和实施。具体范围见[新内核架构](ARCHITECTURE.md#重构范围)。
@@ -26,9 +28,9 @@ CMake 使用 `cmake-format --line-width 120 --tab-size 4 --enable-markup=false`�
 
 定义树以 `shared_ptr<const T>` 保存子定义。子定义集合使用 `_def` 后缀，组件持有的子对象按领域名称命名。组件以弱指针引用父级。组件的 `prepare()` 准备本层数值数据，并按依赖顺序调用子组件。求解和灵敏度分析使用相同的准备流程，后者在 CPU 上保留计算图。
 
-组件使用 `m_definition` 保存只读定义，使用 `m_parameters` 保存当前输入。定义中的拓扑、名称和离散选择使用 STL 类型。连续量集中在具名 Parameters 结构体，数据成员均为 `torch::Tensor`。没有连续输入时从 `EmptyParameters` 派生具体参数类型。
+组件以 `m_definition` 持有只读定义快照。拓扑、名称和离散选择使用 STL 类型。连续量集中在具名 Parameters 结构体，数据成员均为 `torch::Tensor`。空参数类型继承 `EmptyParameters`。
 
-参数构造、赋值和查询保持副本隔离。构造本体时，`Component::_initial_parameters()` 按当前梯度模式读取定义中的初值。控制器初始化与数值求解使用 `detached()` 分离计算图，灵敏度分析的可微阶段使用 `clone()` 保留设计变量的计算图。调用 `set_parameters()` 后，下次准备采用新值。修改节点数量或拓扑时重新创建装配。
+在定义层修改参数。`create_component()` 递归复制定义和参数，组件通过 `get_parameters()` 返回独立副本。设备浅拷贝共享已冻结的定义。修改定义后，调用 `initialize()` 构造新装配。数值求解关闭梯度，灵敏度分析在构造时保留计算图。
 
 载荷目标使用 `m_instance_name`、`m_node_set_name`、`m_surface_name`、`m_rp_name` 等具名字段。曲面用单元块名、块内行号和 Abaqus 局部面号定义，内核编号从零开始。
 
@@ -42,9 +44,11 @@ CMake 使用 `cmake-format --line-width 120 --tab-size 4 --enable-markup=false`�
 
 `.tfea` 以 `definition` 和 `solver` 分别保存装配定义与求解器工况树。`StaticOptions` 自行读写选项，`WorkCondition` 读写工况名与载荷参数表，`LoadParameters` 读写类型名和一维双精度向量。`LoadDefinition::register_type<D>()` 登记定义字段读取函数和 `D::Parameters` 的构造函数。新增载荷时，参数类声明 `m_type`，载荷定义复用该名称，`check_values()` 校验参数排列。
 
+模型和结果的存档格式分别以最近一次正式发布为基准。格式兼容时沿用正式版编号。格式发生不兼容变更时，整个开发周期共用下一个编号，正式发布后再更新基准。
+
 模型和结果的 `model_hash` 均按装配定义的字段顺序计算 64 位 FNV-1a 哈希。模型存档使用持久定义，求解结果使用实际参与计算的参数。灵敏度模块从模型定义与结果独立构造。设计回调更新定义副本并保留求解时的数值，分析器重建 CPU 装配和工况。
 
-自定义材料和附加能量通过 `get_input_definition()` 返回带有当前参数的定义。单元的 `write_inputs()` 默认写入源定义。具有可调参数的单元按源定义的字段顺序写入当前输入，连接表沿用升阶前的编号。
+自定义材料和附加能量在定义中实现 `clone()` 和 `serialize()`。结果哈希采用组件创建时的源定义，单元连接表沿用升阶前的编号。
 
 同一设备上的已准备组件由工作线程只读共享。每个工作线程独立持有载荷、当前工况和 RGC 工作区。模型编号在 `initialize()` 中确定，各设备共用相同的编号。多设备求解从准备好的 CPU 装配迁移张量。
 
@@ -89,7 +93,7 @@ CMake 使用 `cmake-format --line-width 120 --tab-size 4 --enable-markup=false`�
 | 路径                                | 职责                                                                            |
 | ----------------------------------- | ------------------------------------------------------------------------------- |
 | `include/torchfea.h`                | 对外发布的 C 头文件，可由 C 和 C++ 调用方独立包含                               |
-| `src/torchfea.cpp`                  | 实现 C 入口，负责参数转换、句柄生命周期和异常转换                               |
+| `src/api/`                          | 按领域实现 C 入口，在 `common.h` 中统一处理句柄、参数转换和异常                 |
 | `cpp/include/torchfea/`、`cpp/src/` | 基于公开 C API 的 C++ 包装，使用 `torchfea::cpp` 命名空间，不包含内核私有头文件 |
 | `python/torchfea/`                  | 基于 `ctypes` 的 Python 包装，统一声明 C 函数原型并管理句柄、Tensor 引用和回调  |
 | `src/include/<模块>/`               | 私有 C++ 声明。跨模块共享的数据类型放在 `src/include/types/` 下                 |
@@ -120,7 +124,7 @@ CMake 使用 `cmake-format --line-width 120 --tab-size 4 --enable-markup=false`�
 
 -   **能用 `const` 就用 `const`。** 初始化后只读的局部变量声明为 `const` 或 `const auto`。形参只读借用时使用 `const T &` 或 `const T *`。只读的按值形参可在函数定义中加 `const`。只读成员函数声明为 `const`。在保留类原有赋值和移动语义的前提下，构造后固定的数据成员也声明为 `const`。
 -   组件协议由领域基类显式声明。所有模型组件直接或间接继承 `Component`。实例、参考点、载荷、约束和边界通过 `AssemblyMember` 持有装配引用和全局 RGC 区间。提供势能、力和切线的组件另行继承 `EnergyProvider`。
--   自定义材料实现 `prepare()` 和 `shallow_copy(device)`，在材料本体上计算能量、应力和切线。材料和附加能量实现 `get_input_definition()`，用当前参数生成参与结果哈希的定义。
+-   自定义材料实现 `prepare()` 和 `shallow_copy(device)`，在材料本体上计算能量、应力和切线。
 -   组合材料覆写 `bind_parent(p_parent)` 时，先调用 `MaterialsBase::bind_parent(p_parent)`，再对每个子材料调用 `_bind_child(*child)`。所属单元和分区在本体初始化时确定。`prepare()` 计算 CPU 缓存，`shallow_copy(device)` 共享或迁移已准备的数据。
 -   **能在编译期确定的量和选择，就在编译期确定。** 固定维数、索引表和其他常量表达式使用 `constexpr`，类共享常量使用 `static constexpr`。适合常量求值的纯函数声明为 `constexpr`，需要编译期结果时用 `constexpr` 接收。模板中由类型或模板实参决定的分支使用 `if constexpr`，编译期可验证的约束使用 `static_assert`。
 -   单元类型固定的节点数、面数、面节点表、形函数系数和积分表使用 `constexpr` 基础类型及 STL 数组。固定次数的积分表生成循环、积分点处的形函数值及自然坐标导数在编译期求值，并以 `constexpr` 表保存。Tensor 计算入口负责复制预计算表；本体在 `prepare()` 中计算依赖节点坐标的雅可比、物理坐标梯度及积分权重，并将它们连同计算图写入缓存。

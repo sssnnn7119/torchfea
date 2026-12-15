@@ -8,9 +8,9 @@ TorchFEA computes displacements, reaction forces, and stresses, along with their
 
 [Quick start](#quick-start) · [Shape gradients](#compute-a-shape-gradient) · [Build from source](#build-from-source) · [Examples](#examples) · [User manual (Chinese)](docs/README.md) · [Class reference](docs/reference/README.md)
 
-## What you can do with TorchFEA
+## Capabilities
 
-| Task                                    | Features                                                                                                                 | Start here                                                     |
+| Task                                    | Features                                                                                                                 | Examples and interfaces                                        |
 | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------- |
 | Analyze large deformations              | Linear elastic and hyperelastic solids, follower pressure, body forces, concentrated forces, and moments                 | [Plate under pressure](example/python/surface_test.py)         |
 | Model assemblies                        | Multiple instances of a part, reference points, rigid coupling, springs, joints, contact, and self-contact               | [Contact example](example/python/contact_test.py)              |
@@ -24,7 +24,7 @@ The kernel supports static analysis of 3D solids. Build a model in code or impor
 
 ### Run a model from the command line
 
-The [command-line solver](docs/design/cli/README.md) reads the model and all load steps from one `.tfea` file and writes a `.tres` result per load step. It requires a matching external LibTorch runtime. After [building from source](#build-from-source), run the [two-step beam](example/models/beam.tfea) from the repository root.
+The [command-line solver](docs/design/cli/README.md) reads the model and all load steps from one `.tfea` file and writes a `.tres` result for each converged load step. It requires a matching external LibTorch runtime. After [building from source](#build-from-source), run the [two-step beam](example/models/beam.tfea) from the repository root.
 
 This example uses Linux x86-64 and LibTorch 2.9.1. Set `solver` to the executable built in `build/native/bin/`.
 
@@ -57,13 +57,13 @@ python -c "import torch, torchfea; print(torch.__version__, torchfea.__file__)"
 
 The build uses the LibTorch libraries bundled with PyTorch in your active environment. You can keep an existing CPU or CUDA build of PyTorch 2.9.1. The editable install picks up changes to Python files directly. After editing C++ code, rerun the second command and restart Python.
 
-### Run your first example on the CPU
+### Static analysis of a plate under pressure (CPU)
 
 ```sh
 python example/python/surface_test.py
 ```
 
-The example reads the bundled [C3D8 model](example/models/surface_c3d8.inp), fixes one end of the plate, and applies pressure to a selected surface. Look for `Part-2 max Ux` near the end of the output. The value should be about **20.18** in the model’s length units.
+The example reads the bundled [C3D8 model](example/models/surface_c3d8.inp), fixes one end of the plate, and applies pressure to a selected surface. The maximum nodal displacement in the X direction for instance `Part-2` (`Part-2 max Ux`) is approximately **20.18** in the model’s length units.
 
 The example writes its results to `build/example/output/surface_test/`. To view the deformed mesh and displacement field, install PyVista and run the viewer.
 
@@ -96,10 +96,10 @@ controller = fe.FEAController(assembly)
 step = fe.WorkCondition("bend", {"pressure": fe.loads.PressureParameters(0.0005)})
 controller.solver.add_step(step)
 result = controller.solve()[0]
-print(result.converged, result.factor, result.backend)
+print(result.converged, result.backend)
 ```
 
-The solver has reached the target load when `result.converged` is true and `result.factor` is 1. If it stopped at a smaller load factor, check the log and load increments before computing sensitivities.
+`result.converged` is true when the solver reaches equilibrium at the target load. Sensitivity analysis requires a converged result.
 
 ### 2. Specify the design variables and objective
 
@@ -114,7 +114,7 @@ def apply_design(definition, nodes):
 
 def objective(states):
     state = states["bend"]
-    assembly = state.assembly
+    assembly = state.apply()
     start, end = assembly.get_rgc_slice("plate-1")
     u = assembly.gc_to_rgc(state.gc)[start:end].reshape(-1, 3)
     return u[part.node_sets["surfacepressure"], 0].mean()
@@ -206,14 +206,14 @@ See [SDK installation and library search paths](docs/design/CAPI.md#构建与安
 
 All examples except the cantilever beam have [Python](example/python), [C++](example/kernel), and [C99](example/c) versions that share the same [INP models](example/models). C++ executables use the Python script name without `.py`. C executables add the suffix `_c`.
 
-| Example                                                  | What it computes                                                                                                             | Default device               |
-| -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | ---------------------------- |
-| [surface_test](example/python/surface_test.py)           | Plate deformation under pressure applied to quadrilateral faces of C3D8 elements                                             | CPU                          |
-| [cantilever_beam](example/python/cantilever_beam.py)     | Tip displacement of a steel beam built from CAD, with automatic conversion to quadratic elements and a concentrated end load | CPU                          |
-| [element_test](example/python/element_test.py)           | Responses of six solid element types under the same body force                                                               | CPU                          |
-| [contact_test](example/python/contact_test.py)           | Contact between an inflatable actuator and a rotated solid                                                                   | CPU                          |
-| [self_contact_test](example/python/self_contact_test.py) | Self-contact across four groups of surfaces on an inflatable actuator                                                        | CPU                          |
-| [pressure_test](example/python/pressure_test.py)         | Four loading paths, eight load steps, and the shape gradient of the tip rotation                                             | Two CPU and two CUDA workers |
+| Example                                                  | What it computes                                                                                                             | Default device  |
+| -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | --------------- |
+| [surface_test](example/python/surface_test.py)           | Plate deformation under pressure applied to quadrilateral faces of C3D8 elements                                             | CPU             |
+| [cantilever_beam](example/python/cantilever_beam.py)     | Tip displacement of a steel beam built from CAD, with automatic conversion to quadratic elements and a concentrated end load | CPU             |
+| [element_test](example/python/element_test.py)           | Responses of six solid element types under the same body force                                                               | CPU             |
+| [contact_test](example/python/contact_test.py)           | Contact between an inflatable actuator and a rotated solid                                                                   | CPU             |
+| [self_contact_test](example/python/self_contact_test.py) | Self-contact across four groups of surfaces on an inflatable actuator                                                        | CPU             |
+| [pressure_test](example/python/pressure_test.py)         | Two pressure steps and the shape gradient of the tip rotation                                                                | One CUDA worker |
 
 Run the native examples from the repository root, passing the input file, output directory, and device. Multi-configuration generators such as Visual Studio typically put the executables in `build/native/Release/`.
 
@@ -235,13 +235,13 @@ Gmsh meshes a 100 × 10 × 10 mm steel beam. TorchFEA converts the linear C3D4 e
 
 ### Run multiple load steps with CPU and CUDA workers
 
-The pressure example uses 94,240 tetrahedral elements. Each path starts at 0.04 kPa and continues from that equilibrium state to 0.06 kPa. To run all four workers on the CPU, pass `cpu` as the third argument.
+The pressure example uses 94,240 tetrahedral elements. Each path starts at 0.04 kPa and continues from that equilibrium state to 0.06 kPa. To run both steps on the CPU, pass `cpu` as the third argument.
 
 ```sh
 python example/python/pressure_test.py example/models/pressure_c3d4.inp build/pressure-cpu cpu
 ```
 
-With `cuda` as the third argument, the first two workers use the CPU and the other two use CUDA. Check availability with `python -c "import torch; print(torch.cuda.is_available())"`. CUDA supports tensor operations, assembly, and conjugate gradient solves. Direct factorization runs on the CPU.
+The Python example defaults to one CUDA worker. The C and C++ examples run four paths with two CPU and two CUDA workers by default. Check availability with `python -c "import torch; print(torch.cuda.is_available())"`. CUDA supports tensor operations, assembly, and conjugate gradient solves. Direct factorization runs on the CPU.
 
 When defining your own loading paths, `solver.add_step(step)` creates an independent root step. Use `solver.add_step(step, parent="preload")` to continue from the equilibrium solution of `preload`. Only root steps accept initial generalized coordinates through `controller.solve(gc0={"preload": initial_gc})`. Unspecified roots start from zero. The solver returns results in registration order.
 
@@ -252,7 +252,7 @@ Examples write to `build/example/output/<example_name>/` by default. You can spe
 | File                       | Contents and usage                                                                                                                     |
 | -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
 | `.tfea`                    | Assembly definition and solver settings, including the full step tree and load targets. Read with `fe.load_model(path, devices="cpu")` |
-| `.tres`                    | Loads, accepted generalized coordinates, and convergence status for one step. Read with `fe.solver.StaticResult.load(path)`            |
+| `.tres`                    | Loads, generalized coordinates, and solver details for one converged step. Read with `fe.solver.StaticResult.load(path)`               |
 | `*_displacements.csv`      | Reference coordinates and all three displacement components at each node, used by [view_result.py](example/python/view_result.py)      |
 | `pressure_sensitivity.csv` | Gradient of the reference point’s Y-axis rotation with respect to nodal coordinates at the end of the first loading path               |
 | `.log`                     | Iteration residuals, load increments, and timings. Multi-worker runs also record the step, worker, and device                          |

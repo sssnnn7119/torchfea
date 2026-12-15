@@ -26,19 +26,14 @@ namespace torchfea
         return std::make_shared<ArrudaBoyceDefinition>(parameters, abaqus == 1);
     }
 
-    std::shared_ptr<MaterialsBase> ArrudaBoyceDefinition::create_component() const
+    std::shared_ptr<MaterialsBase> ArrudaBoyceDefinition::_create_component() const
     {
-        auto definition = this->weak_from_this().lock();
-        if (!definition)
-        {
-            definition = std::make_shared<ArrudaBoyceDefinition>(*this);
-        }
-        return std::shared_ptr<ArrudaBoyce>(new ArrudaBoyce(std::move(definition)));
+        return std::shared_ptr<ArrudaBoyce>(new ArrudaBoyce(this->shared_from_this()));
     }
 
     void ArrudaBoyce::prepare()
     {
-        const auto &parameters = *this->m_parameters;
+        const auto &parameters = this->m_definition->m_parameters;
         this->m_kappa = parameters.m_kappa;
         TORCH_CHECK(this->m_kappa.is_floating_point(), "Bulk modulus must be floating point.");
         this->m_volume_type = this->get_definition().m_abaqus_volume ? Volume::abaqus_arruda : Volume::quadratic;
@@ -64,19 +59,11 @@ namespace torchfea
                 {}};
     }
 
-    void ArrudaBoyce::set_parameters(const ComponentParameters &p_parameters)
-    {
-        const auto *parameters = dynamic_cast<const Parameters *>(&p_parameters);
-        TORCH_CHECK(parameters, "Expected ArrudaBoyceParameters.");
-        this->m_parameters = std::make_shared<Parameters>(*parameters);
-    }
-
     std::shared_ptr<MaterialsBase> ArrudaBoyce::shallow_copy(torch::Device p_device) const
     {
         auto copy = std::shared_ptr<ArrudaBoyce>(new ArrudaBoyce());
         copy->m_device = p_device;
         copy->m_definition = this->m_definition;
-        copy->m_parameters = this->m_parameters;
         copy->m_volume_type = this->m_volume_type;
 
         if (this->m_kappa.defined())

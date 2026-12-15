@@ -62,15 +62,6 @@ class Instance(_AssemblyComponent, EnergyProvider):
             )
         )
 
-    def set_parameters(self, parameters: InstanceParameters) -> None:
-        self._validate(parameters)
-        call(
-            "Instance_set_parameters",
-            self._handle,
-            parameters.translation,
-            parameters.rotation,
-        )
-
     def get_element_rgc_indices(self, name: str) -> torch.Tensor:
         """Return assembly RGC indices in element connectivity order."""
         return call("Instance_get_element_rgc_indices", self._handle, name)

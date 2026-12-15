@@ -80,10 +80,25 @@ namespace torchfea
         /// @return True when every material and energy type is known.
         bool read_fields(archive::Reader &p_in);
 
+    protected:
+        /// Detaches the copied block's constitutive definition tree from the editable source.
+        void _clone_contributions()
+        {
+            _clone_children(this->m_materials_def);
+            _clone_children(this->m_energies_def);
+        }
+
+        /// Retains material regions and energies when promoting a linear solid.
+        /// @param[out] p_target Empty quadratic definition with matching element row order.
+        void _copy_contributions(Element3DDefinition &p_target) const
+        {
+            p_target.m_materials_def = this->m_materials_def;
+            p_target.m_material_element_indices = this->m_material_element_indices;
+            p_target.m_energies_def = this->m_energies_def;
+        }
+
     private:
         std::map<std::string, std::shared_ptr<const ElementEnergyDefinition>> m_energies_def; ///< Block energies.
-
-        friend class Part;
     };
 
     /// Three-dimensional element block with shared interpolation data and prepared geometry.
@@ -113,11 +128,6 @@ namespace torchfea
         ///
         /// @return Connectivity and material selection of this solid block.
         const Element3DDefinition &get_definition() const override = 0;
-
-        /// Writes original connectivity with the current material and energy parameters.
-        /// @param[in,out] p_out Destination for the model identity.
-        /// @param[in] p_source Definition before order promotion.
-        void write_inputs(archive::Writer &p_out, const ElementDefinition &p_source) const override;
 
         /// Selects a working law for parameter edits.
         /// @param[in] p_name Name, optional only for a single law.

@@ -47,7 +47,9 @@ class Element3D(BaseElement):
     def get_energy(self, name: str) -> ElementEnergy:
         energy = self._definition.get_energy(name)
         model = _energies[type(energy).__name__.removesuffix("Definition")]
-        return model(self._borrow("Element3D", "energy", name), energy, self, name)
+        return model(
+            call("Element3D_get_energy", self._handle, name), energy, self, name
+        )
 
     def get_surface_nodes(self) -> tuple[tuple[int, ...], ...]:
         """Local node indices for each face in Abaqus face order."""
@@ -72,7 +74,7 @@ class Element3D(BaseElement):
         name = self._definition._material_name(name)
         mat = self._definition.materials[name]
         return _materials[type(mat).__name__.removesuffix("Definition")](
-            self._borrow("Element3D", "material", name), mat, self, name
+            call("Element3D_get_material", self._handle, name), mat, self, name
         )
 
     @property

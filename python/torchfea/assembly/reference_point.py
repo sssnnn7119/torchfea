@@ -36,10 +36,6 @@ class ReferencePoint(_AssemblyComponent):
     def get_parameters(self) -> ReferencePointParameters:
         return ReferencePointParameters._from_native((self.get_node(),))
 
-    def set_parameters(self, parameters: ReferencePointParameters) -> None:
-        self._validate(parameters)
-        call("ReferencePoint_set_parameters", self._handle, parameters.node)
-
     def get_node(self) -> torch.Tensor:
         return call("ReferencePoint_get_node", self._handle)
 

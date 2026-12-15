@@ -155,13 +155,8 @@ class Part(_ParameterizedComponent):
     def get_parameters(self) -> PartParameters:
         return PartParameters._from_native((self.get_nodes(),))
 
-    def set_parameters(self, parameters: PartParameters) -> None:
-        """Update source coordinates. A different node count requires a new Assembly."""
-        self._validate(parameters)
-        call("Part_set_parameters", self._handle, parameters.nodes)
-
     def get_element(self, name: str) -> Element3D:
-        handle = self._borrow("Part", "element", name)
+        handle = call("Part_get_element", self._handle, name)
         block = self._definition.elements[name]
         if self._definition.order > 1:
             block = ElementDefinition._read(call("Element3D_get_definition", handle))
@@ -169,7 +164,7 @@ class Part(_ParameterizedComponent):
         return model(handle, block, self, name)
 
     def get_surface(self, name: str) -> Surface:
-        handle = self._borrow("Part", "surface", name)
+        handle = call("Part_get_surface", self._handle, name)
         definition = self._definition.surfaces.get(name)
         if definition is None:
             definition = SurfaceDefinition._read(call("Surface_get_definition", handle))

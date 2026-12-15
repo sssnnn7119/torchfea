@@ -44,7 +44,7 @@ namespace torchfea::topology
             return WeightedMaterialParameters(_detach_tensor(this->m_material_ratio));
         }
 
-        /// @return Independent working inputs retaining autograd history.
+        /// @return Independent input parameters retaining autograd history.
         WeightedMaterialParameters clone() const { return *this; }
     };
 
@@ -81,8 +81,12 @@ namespace torchfea::topology
             TORCH_CHECK(this->m_material_def, "WeightedMaterial requires a base law.");
         }
 
-        /// @return Working material owning the base law and independent weight parameters.
-        std::shared_ptr<MaterialsBase> create_component() const override;
+        /// @return Independent WeightedMaterialDefinition snapshot.
+        std::shared_ptr<const MaterialDefinition> clone() const override
+        {
+            return std::make_shared<WeightedMaterialDefinition>(this->m_material_def->clone(),
+                                                                _copy_parameters(this->m_parameters));
+        }
 
         /// Writes the fields of WeightedMaterialDefinition.
         /// @param[in,out] p_out Destination archive member.
@@ -92,6 +96,10 @@ namespace torchfea::topology
         /// @param[in,out] p_in Archive member positioned after the type tag.
         /// @return Restored inputs without derived data.
         static std::shared_ptr<const MaterialDefinition> read_fields(archive::Reader &p_in);
+
+    private:
+        /// @return Model sharing this frozen snapshot.
+        std::shared_ptr<MaterialsBase> _create_component() const override;
     };
 
     /// Constitutive law scaled by a differentiable material ratio at each integration point.
@@ -100,7 +108,7 @@ namespace torchfea::topology
     public:
         using Model = WeightedMaterial;                ///< Concrete model.
         using Definition = WeightedMaterialDefinition; ///< Persistent configuration.
-        using Parameters = WeightedMaterialParameters; ///< Working inputs.
+        using Parameters = WeightedMaterialParameters; ///< Component inputs.
 
         /// Shares immutable model inputs and transfers prepared tensors to the selected device.
         /// @param[in] p_device Target calculation device.
@@ -110,7 +118,6 @@ namespace torchfea::topology
             auto copy = std::shared_ptr<WeightedMaterial>(new WeightedMaterial());
             copy->m_device = p_device;
             copy->m_definition = this->m_definition;
-            copy->m_parameters = this->m_parameters;
             if (this->m_material_ratio.defined())
             {
                 copy->m_material_ratio = this->m_material_ratio.to(p_device);
@@ -139,17 +146,8 @@ namespace torchfea::topology
         /// @return Immutable configuration retained for the model lifetime.
         const Definition &get_definition() const override { return *this->m_definition; }
 
-        /// @return The constitutive inputs used by this calculation.
-        std::shared_ptr<const MaterialDefinition> get_input_definition() const override
-        {
-            return std::make_shared<Definition>(this->m_material->get_input_definition(), this->get_parameters());
-        }
-
-        /// @return Copy of working inputs preserving autograd history.
-        Parameters get_parameters() const { return this->m_parameters->clone(); }
-
-        /// @param[in] p_parameters New inputs for the next preparation.
-        void set_parameters(const ComponentParameters &p_parameters) override;
+        /// @return Copy of model inputs preserving autograd history.
+        Parameters get_parameters() const { return this->m_definition->m_parameters.clone(); }
 
         /// @return Editable unweighted constitutive law.
         MaterialsBase &get_material() { return *this->m_material; }
@@ -163,7 +161,6 @@ namespace torchfea::topology
 
     private:
         std::shared_ptr<const Definition> m_definition; ///< Immutable model inputs.
-        std::shared_ptr<const Parameters> m_parameters; ///< Working parameters.
         std::shared_ptr<MaterialsBase> m_material;      ///< Constitutive model owned by this material.
         torch::Tensor m_material_ratio;                 ///< Prepared multiplier in material row order.
 

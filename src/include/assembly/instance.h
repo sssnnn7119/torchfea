@@ -88,8 +88,14 @@ namespace torchfea
 
         /// Creates a placement. The assembly binds its named part when creating the model.
         ///
-        /// @return Model retaining this definition or a copy of a standalone definition.
-        std::shared_ptr<Instance> create_component() const;
+        /// @return Model retaining an independent definition snapshot.
+        std::shared_ptr<Instance> create_component() const { return this->clone()->_create_component(); }
+
+        /// @return Independent InstanceDefinition snapshot.
+        std::shared_ptr<const InstanceDefinition> clone() const
+        {
+            return std::make_shared<InstanceDefinition>(this->m_part_name, _copy_parameters(this->m_parameters));
+        }
 
         /// Writes the persistent fields of InstanceDefinition in archive order.
         /// @param[in,out] p_out Destination archive member.
@@ -99,6 +105,11 @@ namespace torchfea
         /// @param[in,out] p_in Archive member positioned at this record.
         /// @return Restored inputs without derived data.
         static std::shared_ptr<const InstanceDefinition> deserialize(archive::Reader &p_in);
+
+    private:
+        /// @return Model sharing this frozen snapshot.
+        std::shared_ptr<Instance> _create_component() const;
+        friend class Assembly;
     };
 
     /// Placement inputs preparing independent calculations for one shared reference mesh.
@@ -107,7 +118,7 @@ namespace torchfea
     public:
         using Model = Instance;                ///< Concrete model.
         using Definition = InstanceDefinition; ///< Persistent inputs.
-        using Parameters = InstanceParameters; ///< Working inputs.
+        using Parameters = InstanceParameters; ///< Component inputs.
 
         /// Shares immutable model inputs and transfers prepared tensors to the selected device.
         /// @param[in] p_device Target calculation device.
@@ -149,16 +160,10 @@ namespace torchfea
         /// @return Borrowed persistent inputs retained by the model.
         const Definition &get_definition() const override { return *this->m_definition; }
 
-        /// Copies the current working inputs so changes to the returned tensors do not alter the model.
+        /// Copies the frozen parameters into independent CPU storage.
         ///
-        /// @return Independent working inputs retaining autograd history.
-        Parameters get_parameters() const { return this->m_parameters->clone(); }
-
-        /// Copies the supplied parameters for the next preparation.
-        ///
-        /// @param[in] p_parameters Working inputs copied with their autograd history.
-        /// @throws c10::Error If the record does not match this model's Parameters type.
-        void set_parameters(const ComponentParameters &p_parameters);
+        /// @return Independent input parameters retaining autograd history.
+        Parameters get_parameters() const { return this->m_definition->m_parameters.clone(); }
 
         /// Borrows the source part resolved by the assembly.
         ///
@@ -216,7 +221,6 @@ namespace torchfea
 
     private:
         std::shared_ptr<const InstanceDefinition> m_definition; ///< Retained topology.
-        std::shared_ptr<const InstanceParameters> m_parameters; ///< Independent working inputs.
         std::weak_ptr<const Part> m_part;                       ///< Shared mesh of this placement.
         std::shared_ptr<const CoordinateLayout> m_layout;       ///< Shared numbering for local element queries.
 

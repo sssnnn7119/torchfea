@@ -26,9 +26,11 @@ flowchart LR
 
 [根目录 CMake 配置](../../CMakeLists.txt)构建 `torchfea_kernel` 和 [`torchfea_sensitivity`](../../modules/sensitivity/CMakeLists.txt) 两个静态库。CLI 链接内核。C 接口同时提供有限元计算与独立灵敏度分析。Python 通过 `ctypes` 调用 C 接口，使用 `torch.Tensor` 交换数据。跨进程传递模型和结果时，使用 `.tfea` 和 `.tres` 文件。
 
+静力求解统一从 `FEAController` 发起。控制器根据定义构建装配，求解器管理工况树、调度工作线程并保存各步状态。[C 适配层](../design/CAPI.md#接口分工)按模块组织在 `src/api`，外部程序和 Python 绑定共用 `include/torchfea.h`。
+
 ## 悬臂梁算例
 
-从仓库根目录运行以下示例。已有的 [beam.tfea](../../example/models/beam.tfea) 含一个零件 `beam`、一个实例 `beam-1`、44 个节点、10 个 C3D8 单元，求解器中有 `preload → bend` 两个工况。下面都用 CPU 求解并检查 `bend`。该模型的完整向量有 132 项，约化向量有 120 项。达到目标时，`bend` 的载荷比例为 1。
+从仓库根目录运行以下示例。已有的 [beam.tfea](../../example/models/beam.tfea) 含一个零件 `beam`、一个实例 `beam-1`、44 个节点、10 个 C3D8 单元，求解器中有 `preload → bend` 两个工况。下面都用 CPU 求解并检查 `bend`。该模型的完整向量有 132 项，约化向量有 120 项。各接口通过收敛标志判断 `bend` 是否在目标载荷下达到平衡。
 
 ### Python
 
@@ -38,15 +40,15 @@ import torchfea as fe
 controller = fe.load_model("example/models/beam.tfea", devices="cpu")
 controller.solve()
 result = controller.solver.get_result("bend")
-print(result.name, result.converged, result.factor)
-
-gc = result.gc
 if result.converged:
+    gc = result.gc
     model = controller.assembly
     rgc = model.gc_to_rgc(gc)
     begin, end = model.get_rgc_slice("beam-1")
     displacement = rgc[begin:end].reshape(-1, 3)
     print(gc.shape, displacement[:, 2].min().item())
+else:
+    print(result.name, "not converged")
 ```
 
 这个实例的位移按节点 XYZ 顺序展开，最小 Z 向位移约为 `-0.004640`。`result.gc` 是独立广义坐标向量，按实例读取三维位移要先用 `gc_to_rgc()` 恢复完整坐标。`StaticResult` 全部字段见[静力求解](solver.md)。
@@ -71,9 +73,9 @@ int main()
     }
     controller->solve();
     const auto &result = controller->get_solver().get_result("bend");
-    std::cout << result.m_work_condition.m_name << ' ' << result.m_converged << ' ' << result.m_factor << '\n';
     if (!result.m_converged)
     {
+        std::cout << result.m_work_condition.m_name << " not converged\n";
         return 1;
     }
     const auto &model = controller->get_assembly();
@@ -122,13 +124,13 @@ int main(void)
     {
         status = torchfea_function_StaticResult_get_info(result, &info);
     }
-    if (status == TORCHFEA_OK)
+    if (status != TORCHFEA_OK)
     {
-        printf("%s %d %.8g\n", info.m_name, (int)info.m_converged, info.m_factor);
+        fprintf(stderr, "%s\n", torchfea_function_Error_get_last_error());
     }
     else
     {
-        fprintf(stderr, "%s\n", torchfea_function_Error_get_last_error());
+        printf("%s %s\n", info.m_name, info.m_converged ? "converged" : "not converged");
     }
 
     torchfea_destroy_StaticResult(result);
@@ -141,7 +143,7 @@ int main(void)
 }
 ```
 
-`solver` 是控制器借出的视图，由控制器负责释放。若要继续读取位移，应在销毁结果前调用 `torchfea_function_StaticResult_get_gc`，再通过 `torchfea_function_Assembly_gc_to_rgc` 展开。`Tensor_get_shape` 和 `Tensor_copy_to_cpu` 可用于分配并填充 C 数组。每个返回的独立张量都需要调用一次 `torchfea_destroy_Tensor`。直接建模与灵敏度回调可参考 [C 压力算例](../../example/c/pressure_test.c)。
+`solver` 是控制器借出的视图，由控制器负责释放。收敛后，在销毁结果前调用 `torchfea_function_StaticResult_get_gc` 读取位移，再通过 `torchfea_function_Assembly_gc_to_rgc` 展开。`Tensor_get_shape` 和 `Tensor_copy_to_cpu` 可用于分配并填充 C 数组。每个返回的独立张量都需要调用一次 `torchfea_destroy_Tensor`。直接建模与灵敏度回调可参考 [C 压力算例](../../example/c/pressure_test.c)。
 
 外部程序安装 SDK 后，在自己的 `CMakeLists.txt` 中使用以下配置，并通过 `CMAKE_PREFIX_PATH` 指向安装前缀。安装步骤见 [C 接口构建说明](../design/CAPI.md#构建与安装)。
 
@@ -167,26 +169,27 @@ cli=build/vscode/bin/torchfea-2.0.1-linux-x86_64-torch2.9.1
 
 `--info` 只读存档元数据。`--check` 在 CPU 上准备几何并逐个施加工况，输出 `RGC=132  GC=120`。最后一条命令才求解并写入结果，重复运行请指定新的输出目录。`summary.json` 中按工况名查找 `bend`，其 `result` 字段指向单工况存档，`vtu` 字段指向可视化文件。
 
-[parse_arguments()](../../applications/torchfea/arguments.cpp) 将选项读入 `Arguments`，由 [run()](../../applications/torchfea/application.cpp) 执行转换、检查或求解。[write_vtu()](../../applications/torchfea/vtu.cpp) 导出已接受的网格状态。进程退出码 0 表示操作成功，1 表示模型或执行异常，2 表示参数错误，3 表示部分工况提前停止或被跳过，4 表示输出失败。批处理要先检查退出码，再读取本次摘要。其他开关见 [CLI 使用说明](../design/cli/README.zh-CN.md)。
+[parse_arguments()](../../applications/torchfea/arguments.cpp) 将选项读入 `Arguments`，由 [run()](../../applications/torchfea/application.cpp) 执行转换、检查或求解。[write_vtu()](../../applications/torchfea/vtu.cpp) 导出收敛工况的网格状态。进程退出码 0 表示操作成功，1 表示模型或执行异常，2 表示参数错误，3 表示部分工况提前停止或被跳过，4 表示输出失败。批处理要先检查退出码，再读取本次摘要。其他开关见 [CLI 使用说明](../design/cli/README.zh-CN.md)。
 
 ## 类名、句柄和错误
 
 C 接口使用 `torchfea_create_类名`、`torchfea_function_类名_方法名` 和 `torchfea_destroy_类名`。句柄类型采用小写下划线形式，例如 `torchfea_handle_static_result`。下表的普通 C 方法省略 `torchfea_function_` 前缀。
 
-| 操作         | C++                                              | C                                                                                             | Python                                              |
-| ------------ | ------------------------------------------------ | --------------------------------------------------------------------------------------------- | --------------------------------------------------- |
-| 读模型       | `FEAController::load_model`                      | `FEAController_load_model`                                                                    | `fe.load_model` 或 `fe.FEAController.load_model`    |
-| 初始化       | `controller.initialize()`                        | `FEAController_initialize`                                                                    | `controller.initialize()`                           |
-| 取得装配     | `controller.get_assembly()`                      | `FEAController_get_assembly`                                                                  | `controller.assembly`                               |
-| 求解         | `controller.solve(initial_gc)`                   | `FEAController_solve` 或 `FEAController_solve_with_initial_gc`                                | `controller.solve(gc0=...)`                         |
-| 结果位移     | `result.m_gc`                                    | `StaticResult_get_gc`                                                                         | `result.gc`                                         |
-| 模型哈希     | `definition.get_model_hash()`                    | `AssemblyDefinition_get_model_hash`                                                           | `definition.get_model_hash()`                       |
-| 结果哈希     | `result.m_model_hash`                            | `StaticResult_get_model_hash`                                                                 | `result.model_hash`                                 |
-| 实际工况     | `result.get_accepted_condition()`                | `StaticResult_get_accepted_condition`                                                         | `result.accepted_condition`                         |
-| 创建分析器   | `StaticSensitivityAnalyzer(definition, results)` | `torchfea_create_StaticSensitivityAnalyzer` 后逐步调用 `StaticSensitivityAnalyzer_add_result` | `fe.StaticSensitivityAnalyzer(definition, results)` |
-| 读取零件节点 | `part.get_nodes()`                               | `Part_get_nodes`                                                                              | `part.nodes` 或 `part.get_nodes()`                  |
-| 更新源节点   | `part.set_parameters(PartParameters(nodes))`     | `Part_set_parameters`                                                                         | `part.parameters = fe.PartParameters(nodes)`        |
-| 批量载荷导数 | `analyzer.get_jacobian(...)`                     | `StaticSensitivityAnalyzer_get_jacobians`                                                     | `analyzer.get_jacobian(...)`                        |
+| 操作         | C++                                                           | C                                                                                             | Python                                                            |
+| ------------ | ------------------------------------------------------------- | --------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| 读模型       | `FEAController::load_model`                                   | `FEAController_load_model`                                                                    | `fe.load_model` 或 `fe.FEAController.load_model`                  |
+| 初始化       | `controller.initialize()`                                     | `FEAController_initialize`                                                                    | `controller.initialize()`                                         |
+| 取得装配     | `controller.get_assembly()`                                   | `FEAController_get_assembly`                                                                  | `controller.assembly`                                             |
+| 求解         | `controller.solve(initial_gc)`                                | `FEAController_solve` 或 `FEAController_solve_with_initial_gc`                                | `controller.solve(gc0=...)`                                       |
+| 结果位移     | `result.m_gc`                                                 | `StaticResult_get_gc`                                                                         | `result.gc`                                                       |
+| 模型哈希     | `definition.get_model_hash()`                                 | `AssemblyDefinition_get_model_hash`                                                           | `definition.get_model_hash()`                                     |
+| 结果哈希     | `result.m_model_hash`                                         | `StaticResult_get_model_hash`                                                                 | `result.model_hash`                                               |
+| 收敛工况     | `result.m_work_condition`                                     | `StaticResult_get_work_condition`                                                             | `result.work_condition`                                           |
+| 创建分析器   | `StaticSensitivityAnalyzer(definition, results)`              | `torchfea_create_StaticSensitivityAnalyzer` 后逐步调用 `StaticSensitivityAnalyzer_add_result` | `fe.StaticSensitivityAnalyzer(definition, results)`               |
+| 施加回调工况 | `state.apply()`                                               | `StaticSensitivityState_apply`                                                                | `state.apply()`                                                   |
+| 读取零件节点 | `part.get_nodes()`                                            | `Part_get_nodes`                                                                              | `part.nodes` 或 `part.get_nodes()`                                |
+| 更新源节点   | `definition.set_part_parameters(name, PartParameters(nodes))` | `AssemblyDefinition_set_part_parameters`                                                      | `definition.get_part(name).parameters = fe.PartParameters(nodes)` |
+| 批量载荷导数 | `analyzer.get_jacobian(...)`                                  | `StaticSensitivityAnalyzer_get_jacobians`                                                     | `analyzer.get_jacobian(...)`                                      |
 
 ### 所有权与有效期
 
@@ -201,7 +204,7 @@ C 接口使用 `torchfea_create_类名`、`torchfea_function_类名_方法名` �
 
 ### 状态、异常与收敛
 
-[C 适配层](../../src/torchfea.cpp)将内核异常转为 `torchfea_status`。失败时，在同一线程下一次返回状态码的调用前读取 `torchfea_function_Error_get_last_error()`。Python 的 [ctypes 适配层](../../python/torchfea/_ffi.py)按下表抛出异常。
+[C 适配层](../../src/api/common.h)将内核异常转为 `torchfea_status`。失败时，在同一线程下一次返回状态码的调用前读取 `torchfea_function_Error_get_last_error()`。Python 的 [ctypes 适配层](../../python/torchfea/_ffi.py)按下表抛出异常。
 
 | 状态值 | C 常量                      | Python 对应结果                                               |
 | ------ | --------------------------- | ------------------------------------------------------------- |
@@ -213,11 +216,11 @@ C 接口使用 `torchfea_create_类名`、`torchfea_function_类名_方法名` �
 | 5      | `TORCHFEA_CALLBACK_ERROR`   | `fe.Error`。Python 灵敏度回调自身抛出的异常会在调用方重新抛出 |
 | 6      | `TORCHFEA_RUNTIME_ERROR`    | `fe.Error`，继承 `RuntimeError`                               |
 
-载荷增量提前停止时，调用本身可能成功。使用结果前检查 `converged`，再用 `factor` 和 `gc` 判断实际进度。C 接口对应 `m_converged`、`m_factor` 和 `m_has_gc`。
+接口调用成功后，逐个检查工况的 `converged`。收敛工况提供位移和配套的载荷参数，可保存为 [`.tres`](../reference/archive.md#模型与结果)。未收敛和跳过的工况只返回状态，C 接口的 `m_has_gc` 为零，Python 的 `result.gc` 为 `None`，保存操作直接返回。
 
 ## Python 的便利接口与类型提示
 
-[Python 门面](../../python/torchfea/controller.py)维护可编辑的模型定义和求解器选项。`initialize()` 通过 C 接口创建控制器及工作装配，`solve()` 将当前 Python 求解选项和工况树同步给内核。直接修改工作组件参数会影响下一次求解。更新持久模型时，修改 `controller.definition` 并重新初始化。
+[Python 门面](../../python/torchfea/controller.py)维护可编辑的模型定义和求解器选项。`controller.initialize()` 根据定义快照构建装配，组件的模型参数只读。修改 `controller.definition` 后重新调用 `controller.initialize()`，让新坐标、材料或拓扑在新装配中生效。`controller.solve()` 首次求解时自动初始化，每轮将求解选项和工况树同步给内核。
 
 -   `fe.from_inp(path)` 直接返回控制器。需要只取一个零件时，用 `fe.FeaInp.from_inp(path).to_part(name)`。`fe.load_model(path, devices="cpu")` 可覆盖存档工作线程。
 -   `controller.solve(gc0=vector)` 将一个初值用于全部根工况。字典形式按根工况名称分配初值。`solver.get_step_names()` 和 `get_results()` 直接返回 Python 列表。

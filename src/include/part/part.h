@@ -27,7 +27,7 @@ namespace torchfea
         /// @param[in] p_nodes Floating reference coordinates [node,3], copied with their graph.
         explicit PartParameters(const torch::Tensor &p_nodes) : m_nodes(_clone_tensor(p_nodes)) {}
 
-        /// Validates the user-supplied reference geometry before model construction or replacement.
+        /// Validates the user-supplied reference geometry before model construction.
         void validate() const;
 
         /// @return Source node count used when assigning model coordinates.
@@ -168,17 +168,15 @@ namespace torchfea
 
         /// Creates the part, expands its connectivity if requested and resolves its named surfaces.
         ///
-        /// @return Model retaining this definition or a copy of a standalone definition.
-        std::shared_ptr<Part> create_component() const;
+        /// @return Model retaining an independent definition snapshot.
+        std::shared_ptr<Part> create_component() const { return this->clone()->_create_component(); }
+
+        /// @return Independent PartDefinition snapshot.
+        std::shared_ptr<const PartDefinition> clone() const;
 
         /// Writes the persistent fields of PartDefinition in archive order.
         /// @param[in,out] p_out Destination archive member.
         void serialize(archive::Writer &p_out) const override;
-
-        /// Writes the same topology using the coordinates and block inputs of a working mesh.
-        /// @param[in,out] p_out Destination for the model identity.
-        /// @param[in] p_part Working mesh in this assembly.
-        void write_inputs(archive::Writer &p_out, const Part &p_part) const;
 
         /// Restores PartDefinition from its saved fields.
         /// @param[in,out] p_in Archive member positioned at this record.
@@ -191,6 +189,10 @@ namespace torchfea
             m_elements_def; ///< Element definitions by block name.
         std::map<std::string, std::shared_ptr<const SurfaceDefinition>>
             m_surfaces_def; ///< Named selections of local element faces.
+
+        /// @return Model sharing this frozen snapshot.
+        std::shared_ptr<Part> _create_component() const;
+        friend class Assembly;
     };
 
     /// Shared reference mesh with element-owned materials.
@@ -199,7 +201,7 @@ namespace torchfea
     public:
         using Model = Part;                ///< Concrete model.
         using Definition = PartDefinition; ///< Persistent inputs.
-        using Parameters = PartParameters; ///< Working inputs.
+        using Parameters = PartParameters; ///< Component inputs.
 
         torch::Tensor m_nodes; ///< Float64 coordinates [node,3] including differentiable midside nodes.
 
@@ -220,7 +222,8 @@ namespace torchfea
         /// @return Number of nodes after interpolation order conversion.
         int64_t get_node_count() const
         {
-            return this->m_parameters->get_node_count() + static_cast<int64_t>(this->m_midpoint_edges->size() / 2);
+            return this->m_definition->m_parameters.get_node_count() +
+                   static_cast<int64_t>(this->m_midpoint_edges->size() / 2);
         }
 
         /// @param[in] p_name Node set on the resolved mesh.
@@ -253,16 +256,10 @@ namespace torchfea
         /// @return Borrowed persistent inputs retained by the model.
         const Definition &get_definition() const override { return *this->m_definition; }
 
-        /// Copies the current working inputs so changes to the returned tensors do not alter the model.
+        /// Copies the frozen parameters into independent CPU storage.
         ///
         /// @return Independent source coordinates before midpoint interpolation, retaining autograd history.
-        Parameters get_parameters() const { return this->m_parameters->clone(); }
-
-        /// Copies the supplied parameters for the next preparation.
-        ///
-        /// @param[in] p_parameters Source coordinates in the original node numbering, retaining autograd history.
-        /// @throws c10::Error If the parameter type or source coordinate shape changes.
-        void set_parameters(const ComponentParameters &p_parameters);
+        Parameters get_parameters() const { return this->m_definition->m_parameters.clone(); }
 
         /// @return Independent float64 CPU coordinates with differentiable midside nodes.
         torch::Tensor get_reference_nodes() const;
@@ -321,7 +318,6 @@ namespace torchfea
 
     private:
         std::shared_ptr<const PartDefinition> m_definition; ///< Retained topology.
-        std::shared_ptr<const PartParameters> m_parameters; ///< Independent working inputs.
         std::weak_ptr<const Assembly> m_parent;             ///< Direct model owner.
 
         std::shared_ptr<const std::vector<int64_t>> m_midpoint_edges = std::make_shared<

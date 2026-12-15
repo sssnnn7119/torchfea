@@ -57,14 +57,9 @@ namespace torchfea
         return surface;
     }
 
-    std::shared_ptr<Surface> SurfaceDefinition::create_component(const Part &p_part) const
+    std::shared_ptr<Surface> SurfaceDefinition::_create_component(const Part &p_part) const
     {
-        auto definition = this->weak_from_this().lock();
-        if (!definition)
-        {
-            definition = std::make_shared<SurfaceDefinition>(*this);
-        }
-        return std::shared_ptr<Surface>(new Surface(std::move(definition), p_part));
+        return std::shared_ptr<Surface>(new Surface(this->shared_from_this(), p_part));
     }
 
     Surface::Surface(std::shared_ptr<const Definition> p_definition, const Part &p_part)

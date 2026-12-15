@@ -94,7 +94,7 @@ void write_displacements(const char *p_output, const char *p_name, torchfea_hand
     fprintf(file, "instance,node_index,x,y,z,ux,uy,uz\n");
     for (size_t i = 0; i < p_count; ++i)
     {
-        torchfea_handle_instance *instance;
+        const torchfea_handle_instance *instance;
         torchfea_handle_tensor *nodes, *displacement;
         int64_t begin, end;
         run(torchfea_function_Assembly_get_instance(p_assembly, p_instances[i], &instance));
@@ -123,16 +123,17 @@ void save_result(const char *p_output, const char *p_name, torchfea_handle_fea_c
     run(torchfea_function_FEAController_get_solver(p_controller, &solver));
     run(torchfea_function_StaticImplicitSolver_get_result(solver, p_name, &result));
     run(torchfea_function_StaticResult_get_info(result, &info));
+    if (!info.m_converged)
+    {
+        fprintf(stderr, "%s did not converge.\n", p_name);
+        torchfea_destroy_StaticResult(result);
+        exit(EXIT_FAILURE);
+    }
     char filename[80];
     snprintf(filename, sizeof(filename), "%s.tres", p_name);
     char *path = output_path(p_output, filename);
     run(torchfea_function_StaticResult_save(result, path));
     free(path);
-    if (!info.m_converged)
-    {
-        fprintf(stderr, "%s stopped at load factor %.12g\n", p_name, info.m_factor);
-        exit(EXIT_FAILURE);
-    }
 
     torchfea_handle_assembly *assembly;
     torchfea_handle_tensor *gc, *rgc;

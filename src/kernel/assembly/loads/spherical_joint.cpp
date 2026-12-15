@@ -23,14 +23,9 @@ namespace torchfea
         return std::make_shared<SphericalJointDefinition>(rp_name1, rp_name2);
     }
 
-    std::shared_ptr<BaseLoad> SphericalJointDefinition::create_component() const
+    std::shared_ptr<BaseLoad> SphericalJointDefinition::_create_component() const
     {
-        auto definition = this->weak_from_this().lock();
-        if (!definition)
-        {
-            definition = std::make_shared<SphericalJointDefinition>(*this);
-        }
-        return std::shared_ptr<SphericalJoint>(new SphericalJoint(std::move(definition)));
+        return std::shared_ptr<SphericalJoint>(new SphericalJoint(this->shared_from_this()));
     }
 
     std::shared_ptr<LoadParameters> SphericalJoint::interpolate_parameters(const LoadParameters *,

@@ -2,11 +2,11 @@
 
 [说明书目录](../README.md) · [装配与约束](assembly.md) · [求解与调度](solver.md) · [灵敏度分析](sensitivity.md) · [类与方法](../reference/loads.md)
 
-一个载荷名称把三个对象连在一起。以气压为例，`PressureDefinition` 指定实例和受压面，`PressureParameters` 给出某个工况的压力值，`Pressure` 根据当前变形计算力和切线。同一受压面从充气到放气，只需在各工况里给出相应的压力值。
+载荷定义指定作用对象，工况按载荷名称提供参数，载荷组件计算载荷贡献及其切线。对于随动压力，`PressureDefinition` 指定实例和受压面，`PressureParameters` 给出目标压力，`Pressure` 根据当前构型计算等效节点力和切线刚度矩阵。
 
-## 两个工况下的参考点转角
+## 两步加载下的参考点转角及其对力矩的导数
 
-这个模型用手算结果核对两步加载下的转角和导数。参考点 `rp` 仅绕 Y 轴自由转动。`motor` 施加力矩，`torsion` 在同一分量上施加转动刚度 10，目标角为零。平衡时，转角等于力矩除以刚度。
+参考点 `rp` 仅保留绕 Y 轴的转动自由度。载荷 `motor` 施加绕 Y 轴的力矩 `M`，`torsion` 在同一自由度上施加转动刚度 `k = 10`，目标转角为零。平衡转角及其对力矩的导数分别为 `θ = M/k` 和 `∂θ/∂M = 1/k`。
 
 ```python
 import math
@@ -40,7 +40,7 @@ assert low_result.converged and high_result.converged
 assert math.isclose(high_result.gc[0].item(), 0.03)
 ```
 
-`low` 和 `high` 是工况名，`motor` 和 `torsion` 是载荷名。每个工况都给出装配中**全部载荷的绝对目标值**。上例的子工况力矩为 0.3，父子之间变化了 0.2。
+`low` 和 `high` 是工况名，`motor` 和 `torsion` 是载荷名。每个工况都给出装配中**全部载荷的绝对目标值**。工况 `low` 和 `high` 的目标力矩分别为 0.1 和 0.3，力矩增量为 0.2。
 
 ## 继承与持有关系
 
@@ -79,12 +79,12 @@ classDiagram
 
 `Assembly::apply(start, target, alpha)` 遍历本装配的载荷。每个载荷从同名参数中取值，调用 `interpolate_parameters()` 产生当前值，装配再把这些参数放到计算设备上并更新弱引用。`alpha` 的范围为 `[0,1]`，根工况的 `start` 在 Python 中为 `None`，在 C++ 中为 `nullptr`。
 
-| 载荷                     | 根工况                                             | 子工况                         |
-| ------------------------ | -------------------------------------------------- | ------------------------------ |
-| 压力、体力、集中力、力矩 | 从零按 `alpha` 线性增加到目标                      | 从父工况的值线性过渡到目标     |
-| `PenaltyDof`             | 刚度从零线性增加，目标位移或转角从一开始就取给定值 | 刚度和目标分量均从父值线性过渡 |
-| 两类弹簧                 | 直接采用目标参数，按需补齐原长                     | 同左                           |
-| 两类关节、两类接触       | 校验后直接采用目标参数                             | 同左                           |
+| 载荷                     | 根工况                                                     | 子工况                         |
+| ------------------------ | ---------------------------------------------------------- | ------------------------------ |
+| 压力、体力、集中力、力矩 | 从零按 `alpha` 线性增加到目标                              | 从父工况的值线性过渡到目标     |
+| `PenaltyDof`             | 刚度从零线性增加，目标位移或转角在整个加载过程中保持给定值 | 刚度和目标分量均从父值线性过渡 |
+| 两类弹簧                 | 直接采用目标参数                                           | 同左                           |
+| 两类关节、两类接触       | 校验后直接采用目标参数                                     | 同左                           |
 
 下面沿用开头的控制器，在装配上回放半个增量，然后恢复已收敛的状态，读取力矩贡献。
 
@@ -96,14 +96,14 @@ motor = assembly.get_load("motor")
 assert motor.has_parameters()
 assert math.isclose(motor.get_parameter_values()[1].item(), 0.2)
 
-assembly.apply(None, high_result.accepted_condition)
+assembly.apply(None, high_result.work_condition)
 rgc = assembly.gc_to_rgc(high_result.gc)
 force = motor.get_force(rgc)
 assert force.indices.tolist() == [3, 4, 5]
 assert math.isclose(force.values[1].item(), 0.3)
 ```
 
-`prepare()` 重建几何并清空已绑定工况。直接计算时按 `prepare() → apply() → get_force()` 的顺序操作。`apply()` 只改变当前载荷状态。若要得到中间点的平衡位移，应把该点注册为工况再求解。`result.work_condition` 保留目标，`result.accepted_condition` 对应最后接受的位移。跳过的工况保留目标，实际载荷和位移均为 `None`。
+`prepare()` 重建几何并清空已绑定工况。直接计算时按 `prepare() → apply() → get_force()` 的顺序操作。`apply()` 只改变当前载荷状态。若要得到中间点的平衡位移，应把该点注册为工况再求解。收敛后，`result.work_condition` 与 `result.gc` 可用于回放该步。
 
 ## 共同方法与参数列
 
@@ -128,14 +128,14 @@ assert math.isclose(force.values[1].item(), 0.3)
 | [`ConcentrateForce`](../../src/include/assembly/loads/concentrate_force.h) | `rp_name`                                                                 | `force[3]`                                  | 3          |
 | [`Moment`](../../src/include/assembly/loads/moment.h)                      | `rp_name`                                                                 | `moment[3]`                                 | 3          |
 | [`PenaltyDof`](../../src/include/assembly/loads/penalty_dof.h)             | `obj_name, local_dof, obj_type="auto"`                                    | `k, target`                                 | 2          |
-| [`SpringRpPoint`](../../src/include/assembly/loads/spring_rp_point.h)      | `rp_name`                                                                 | `k, point[3], rest_length`                  | 5          |
-| [`SpringRpRp`](../../src/include/assembly/loads/spring_rp_rp.h)            | `rp_name1, rp_name2`                                                      | `k, rest_length`                            | 2          |
+| [`SpringRpPoint`](../../src/include/assembly/loads/spring_rp_point.h)      | `rp_name`                                                                 | `k, point[3], [rest_length]`                | 4 或 5     |
+| [`SpringRpRp`](../../src/include/assembly/loads/spring_rp_rp.h)            | `rp_name1, rp_name2`                                                      | `k, [rest_length]`                          | 1 或 2     |
 | [`SphericalJoint`](../../src/include/assembly/loads/spherical_joint.h)     | `rp_name1, rp_name2`                                                      | `k, connection_point[3]`                    | 4          |
 | [`SingleDoFJoint`](../../src/include/assembly/loads/single_dof_joint.h)    | `rp_name1, rp_name2`                                                      | `k, connection_point[3], free_direction[6]` | 10         |
 | [`Contact`](../../src/include/assembly/loads/contact.h)                    | `instance_name1, instance_name2, surface_name1, surface_name2` 及搜索配置 | 下文六个接触参数                            | 6          |
 | [`ContactSelf`](../../src/include/assembly/loads/contact_self.h)           | `instance_name, surface_name` 及自接触和搜索配置                          | 同上                                        | 6          |
 
-## 选择载荷并理解计算结果
+## 载荷作用对象与力学响应
 
 ### 压力和体力
 
@@ -147,15 +147,15 @@ assert math.isclose(force.values[1].item(), 0.3)
 
 ### 参考点集中力、力矩和单分量惩罚
 
-`ConcentrateForce` 选择参考点前三项平移，`Moment` 选择后三项旋转。它们各自激活整组三个分量，势能项分别为力与平移、力矩与旋转向量的点积。两种载荷在给定工况下都返回恒定的力值和空切线。若参考点仅允许单轴运动，像开头的模型一样用 `BoundaryConditionRp` 固定其余分量。
+`ConcentrateForce` 选择参考点前三项平移，`Moment` 选择后三项旋转。它们各自激活整组三个分量，势能项分别为力与平移、力矩与旋转向量的点积。两种载荷在给定工况下都返回恒定的力值和空切线。参考点的单轴运动可通过 `BoundaryConditionRp` 固定其余五个分量来约束。
 
 `PenaltyDof` 作用于一个局部分量。`obj_type` 可取 `"rp"`、`"instance"` 或按名称自动识别的 `"auto"`。参考点分量按 `[Ux, Uy, Uz, Rx, Ry, Rz]` 编号，实例分量按 `3 × 节点局部编号 + 方向编号` 计算。设该分量的当前值为 `q`，返回力为 `k × (target - q)`，载荷切线为 `-k`。因此有限的 `k` 允许相对目标存在偏差，需要严格零位移时可使用[边界条件](assembly.md)。
 
-### 两种弹簧
+### 参考点间弹簧与定点弹簧
 
 `SpringRpPoint` 连接参考点和固定的全局坐标 `point`。`SpringRpRp` 连接两个参考点。两类弹簧只使用平移分量。`prepare()` 缓存端点参考位置或其差向量，`get_force()` 按当前轴线和伸长量返回弹簧力，`get_force_and_tangent()` 进一步计入轴线方向变化。
 
-省略 `rest_length` 时，`interpolate_parameters()` 按参考几何补齐初始长度。`SpringRpRp` 还将负的原长解释为采用初始距离。建议使用省略参数的写法表达自然原长，显式使用 `0.0` 表示零原长。展平值和位移 Jacobian 均包含补齐后的原长列。
+省略 `rest_length` 时，弹簧根据初始端点位置计算原长，并保留几何量的计算图。`SpringRpRp` 将负的原长解释为初始距离，`0.0` 表示零原长。Jacobian 的列严格对应 `LoadParameters.m_values`。显式提供原长时，最后一列对应原长。
 
 ### 球关节与单自由度关节
 

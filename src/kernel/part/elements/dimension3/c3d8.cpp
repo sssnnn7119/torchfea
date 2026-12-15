@@ -1,4 +1,5 @@
 #include "part/elements/dimension3/c3d8.h"
+#include "part/elements/dimension3/c3d20.h"
 
 #include <array>
 #include <cstdint>
@@ -16,14 +17,16 @@ namespace torchfea
             {{0, 3, 2, 1}, {4, 5, 6, 7}, {0, 1, 5, 4}, {1, 2, 6, 5}, {2, 3, 7, 6}, {0, 4, 7, 3}}};
     } // namespace
 
-    std::shared_ptr<BaseElement> C3D8Definition::create_component() const
+    std::shared_ptr<ElementDefinition> C3D8Definition::create_quadratic() const
     {
-        auto definition = this->weak_from_this().lock();
-        if (!definition)
-        {
-            definition = std::make_shared<C3D8Definition>(*this);
-        }
-        return std::shared_ptr<C3D8>(new C3D8(std::move(definition)));
+        auto target = std::make_shared<C3D20Definition>(std::vector<std::vector<int64_t>>{});
+        this->_copy_contributions(*target);
+        return target;
+    }
+
+    std::shared_ptr<BaseElement> C3D8Definition::_create_component() const
+    {
+        return std::shared_ptr<C3D8>(new C3D8(this->shared_from_this()));
     }
 
     constinit const std::array<std::span<const int64_t>, C3D8::m_num_surfaces> C3D8::m_surface_nodes{

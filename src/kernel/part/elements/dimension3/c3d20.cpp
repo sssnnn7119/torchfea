@@ -48,14 +48,9 @@ namespace torchfea
         }
     } // namespace
 
-    std::shared_ptr<BaseElement> C3D20Definition::create_component() const
+    std::shared_ptr<BaseElement> C3D20Definition::_create_component() const
     {
-        auto definition = this->weak_from_this().lock();
-        if (!definition)
-        {
-            definition = std::make_shared<C3D20Definition>(*this);
-        }
-        return std::shared_ptr<C3D20>(new C3D20(std::move(definition)));
+        return std::shared_ptr<C3D20>(new C3D20(this->shared_from_this()));
     }
 
     namespace

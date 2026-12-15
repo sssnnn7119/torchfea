@@ -73,10 +73,26 @@ namespace torchfea
         std::string add_material(std::shared_ptr<const MaterialDefinition> p_definition, std::string p_name = {},
                                  std::optional<std::vector<int64_t>> p_element_indices = std::nullopt);
 
+        /// Local edge endpoints follow the order of the appended midside nodes.
+        struct MidsideNodes
+        {
+            size_t m_corners = 0;                                 ///< Number of corner nodes at the start of each row.
+            std::span<const std::pair<int64_t, int64_t>> m_edges; ///< Pairs of local corner indices.
+        };
+
+        /// @return Edge layout for an existing quadratic element, empty for other interpolations.
+        virtual MidsideNodes get_midside_nodes() const { return {}; }
+
+        /// @return Empty higher-order block with the same assignments, or null for unchanged blocks.
+        virtual std::shared_ptr<ElementDefinition> create_quadratic() const { return {}; }
+
         /// Creates the concrete element selected by the dynamic type of this definition.
         ///
         /// @return Model selected by this definition in a heterogeneous collection.
-        virtual std::shared_ptr<BaseElement> create_component() const = 0;
+        std::shared_ptr<BaseElement> create_component() const { return this->clone()->_create_component(); }
+
+        /// @return Independent snapshot of the concrete definition and all child inputs.
+        virtual std::shared_ptr<const ElementDefinition> clone() const = 0;
 
         /// Registers one concrete element definition before model archives are read.
         /// @tparam D Concrete definition providing a stable type name and field reader.
@@ -99,6 +115,11 @@ namespace torchfea
         static std::shared_ptr<const ElementDefinition> deserialize(archive::Reader &p_in);
 
     private:
+        /// @return Component sharing this already frozen definition.
+        virtual std::shared_ptr<BaseElement> _create_component() const = 0;
+
+        friend class Part;
+
         using Registry = std::map<std::string, std::function<std::shared_ptr<const ElementDefinition>(
                                                    archive::Reader &)>>; ///< Registered element readers.
 
@@ -109,7 +130,7 @@ namespace torchfea
         std::map<std::string, std::vector<int64_t>>
             m_material_element_indices; ///< Optional sorted local rows for each restricted material.
 
-        friend class Part;
+        friend struct Element3DDefinition;
     };
 
     /// Standard C++ coordinate numbering shared by the model and its placements.
@@ -132,14 +153,6 @@ namespace torchfea
         /// @return Concrete component for the selected device.
         virtual std::shared_ptr<BaseElement> shallow_copy(torch::Device p_device) const = 0;
 
-        /// Writes original connectivity with the block's current model inputs.
-        /// @param[in,out] p_out Destination for the model identity.
-        /// @param[in] p_source Original block before any interpolation-order promotion.
-        virtual void write_inputs(archive::Writer &p_out, const ElementDefinition &p_source) const
-        {
-            p_source.serialize(p_out);
-        }
-
         /// Materializes the model's numbering for CPU evaluation or a tensor query.
         /// @param[in] p_dofs Local, full or reduced element numbering.
         /// @return Independent int64 tensor in element, node and coordinate order.
@@ -147,11 +160,6 @@ namespace torchfea
         {
             return torch::tensor(p_dofs.m_indices, torch::kLong).reshape(p_dofs.m_shape);
         }
-
-        /// Sets the inputs used by the next preparation.
-        ///
-        /// @param[in] p_parameters Independent working inputs of the concrete type.
-        virtual void set_parameters(const ComponentParameters &p_parameters) = 0;
 
         /// Counts the elements in this block.
         ///

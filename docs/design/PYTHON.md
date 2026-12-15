@@ -88,7 +88,7 @@ assembly.add_instance(fe.InstanceDefinition("final_model"), "final_model-1")
 
 ## 从 INP 导入整个模型并求解
 
-[完整压力示例](../../example/python/pressure_test.py) 还包含日志、节点位移、灵敏度和 CSV 导出。示例启动四个工作线程，默认设备列表为 `["cpu", "cpu", "cuda", "cuda"]`。第三个命令行参数控制后两个线程的设备，传 `cpu` 即可在纯 CPU 环境运行。四条独立路线各自从零载荷加载到 0.04 kPa，再继续到 0.06 kPa。日志记录全部八个任务，示例导出第一条路线的最终结果和转角灵敏度。下面的简化示例只配置一个 CPU 工况。
+[完整压力示例](../../example/python/pressure_test.py) 使用一个工作线程，依次加载至 0.04 kPa 和 0.06 kPa，导出最终位移和转角灵敏度。第三个命令行参数指定设备，默认值为 `cuda`，使用 CPU 时传 `cpu`。`route_count` 控制独立加载路径的数量。下面的示例配置一个 CPU 工况。
 
 ```python
 import torchfea as fe
@@ -107,7 +107,7 @@ if result.converged and gc is not None:
     start, end = assembly.get_rgc_slice("final_model-1")
     displacement = assembly.gc_to_rgc(gc)[start:end].reshape(-1, 3)
     assembly.prepare()
-    assembly.apply(None, result.accepted_condition)
+    assembly.apply(None, result.work_condition)
     force = assembly.assemble_rgc_force(gc)[start:end].reshape(-1, 3)
 ```
 
@@ -149,17 +149,17 @@ results = controller.solve()
 
 对 CAD 返回的 `PartDefinition`，可以先调用 `part.get_element("C3D4").add_material(material, "matrix")`。指定 `element_indices=[0, 2]` 可只给第 0、2 行分配材料。各材料作用范围可以重叠，所有单元在构建前都必须分配材料。多材料模型通过 `get_material(name)` 访问指定材料。曲面可以用 `add_group(block_name, rows, face)` 继续加入其他块的面。
 
-每个工况保存所有载荷的绝对目标值。省略 `parent` 或传 `None` 会创建独立根工况。要从某个工况继续加载，请显式指定 `parent`。`controller.solve(gc0)` 可传入初始广义坐标。结果按注册顺序返回，也可用 `controller.solver.get_result("first")` 查询。跳过的工况可能没有 `gc`。`result.backend` 记录该工况使用的线性求解器。`controller.solver.get_linear_solver_backend()` 按注册顺序返回最后一个有解向量的工况所用的后端，尚无结果时返回 `"not_run"`。
+每个工况保存所有载荷的绝对目标值。省略 `parent` 或传 `None` 会创建独立根工况。指定 `parent` 时从父工况的收敛解续算。`controller.solve(gc0)` 按注册顺序返回结果，也可用 `controller.solver.get_result("first")` 查询。`result.converged` 为真时可以读取 `gc`、回放载荷和保存结果。`controller.solver.get_linear_solver_backend()` 返回按注册顺序最后一个实际尝试的后端，初始值为 `"not_run"`。
 
-| 层次       | 访问方式                                              | 作用                                                                                                            |
-| ---------- | ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| Definition | `controller.definition.get_load("load")`              | 编辑下次构建使用的持久定义。载荷定义只选择作用对象                                                              |
-| 工作本体   | `controller.assembly.get_part("P")`                   | 读取和修改本次构建的工作参数，定义树按只读使用                                                                  |
-| Parameters | `part_model.set_parameters(fe.PartParameters(nodes))` | 工作参数保留显式赋值的计算图。初始参数从定义独立复制并 detach                                                   |
-| 参考几何   | `part_model.get_reference_nodes()`                    | 根据当前节点参数计算参考坐标，包含升阶中点                                                                      |
-| 工况参数   | `result.work_condition.load_parameters`               | 用 `step.set_load_parameters(name, parameters)` 设置目标。施加工况后用 `load.get_parameter_values()` 查询当前值 |
+| 层次       | 访问方式                                                                    | 作用                                                                                                            |
+| ---------- | --------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| Definition | `controller.definition.get_load("load")`                                    | 编辑下次构建使用的持久定义。载荷定义只选择作用对象                                                              |
+| 组件       | `controller.assembly.get_part("P")`                                         | 查询本次构建时确定的几何和参数                                                                                  |
+| Parameters | `controller.definition.get_part("P").parameters = fe.PartParameters(nodes)` | 在定义中替换节点坐标。组件的 `get_parameters()` 返回独立副本                                                    |
+| 参考几何   | `part_model.get_reference_nodes()`                                          | 根据当前节点参数计算参考坐标，包含升阶中点                                                                      |
+| 工况参数   | `result.work_condition.load_parameters`                                     | 用 `step.set_load_parameters(name, parameters)` 设置目标。施加工况后用 `load.get_parameter_values()` 查询当前值 |
 
-`controller.initialize()` 根据当前定义创建 CPU 本体并分配自由度。首次 `controller.solve()` 自动初始化，之后复用本体和工作参数。现有 Part 可更新同尺寸的节点坐标。改变节点数量时，更新 `controller.definition` 中的 Part 定义并调用 `controller.initialize()` 创建新的 Assembly。此时原本体、运行态视图和求解结果失效。
+`controller.initialize()` 从当前定义创建独立的 CPU 组件树并分配自由度。首次 `controller.solve()` 自动完成初始化，后续求解复用该装配。修改节点、材料或拓扑后，调用 `controller.initialize()` 启用新定义，同时清空旧结果。调用 `controller.set_solver(solver)` 时，控制器复制求解选项和工况树，独立管理结果。
 
 `assembly.get_initial_gc()` 返回 CPU 零初值。`assembly.get_rgc_slice(name)`、`assembly.gc_to_rgc(result.gc)` 和 `assembly.get_instance(name).nodes` 可直接查询位移和参考坐标。求解时根据 `worker_devices` 创建数值缓存，求解结束后释放。灵敏度分析在 CPU 上独立准备装配，从每个结果的工况恢复载荷参数。
 
@@ -180,11 +180,11 @@ gc_ids = instance.get_element_gc_indices(block_name)
 
 实例、参考点、载荷、约束和边界均可用 `get_num_rgc_dofs()` 查询自身占用的区间长度。约束的 `get_input_dofs()`、`get_output_dofs()` 分别返回驱动、从属分量的 RGC 编号。边界的 `get_output_dofs()` 返回固定分量的 RGC 编号。
 
-计算应力、力或势能时，先调用 `controller.assembly.prepare()` 准备 CPU 计算数据。计算力或势能前，调用 `assembly.apply(None, result.accepted_condition)` 恢复与位移对应的载荷。提前停止的结果也保存该步实际载荷，跳过的工况返回 `None`。
+计算应力、力或势能时，先调用 `controller.assembly.prepare()` 准备 CPU 计算数据。计算力或势能前，调用 `assembly.apply(None, result.work_condition)` 恢复收敛工况的载荷。
 
 ## 多根工况的初始 GC
 
-`controller.solve(gc0=...)` 和 `controller.solver.solve(assembly, gc0=...)` 都接受按根工况名称索引的字典。每个值必须是有限的一维 `torch.float64` 张量，长度等于当前模型的独立自由度数。复用历史结果前，请确认自由度排列一致。
+`controller.solve(gc0=...)` 接受按根工况名称索引的字典。每个值必须是有限的一维 `torch.float64` 张量，长度等于当前模型的独立自由度数。复用历史结果前，请确认自由度排列一致。
 
 ```python
 controller.solver.add_step(fe.WorkCondition("other", {"load": fe.loads.PressureParameters(0.03)}))
@@ -196,7 +196,7 @@ results = controller.solve(gc0={"first": previous})
 
 ## 超弹性材料
 
-与 `NeoHookean` 一样，材料通过定义添加到单元块，例如 `fe.materials.NeoHookeanLnJDefinition(fe.materials.NeoHookeanLnJParameters(mu=0.45, kappa=4.5))`。工作本体上的 `element.get_material("matrix").set_parameters(...)` 保留计算图。修改后，请在直接计算前重新调用 `assembly.prepare()`。
+材料通过定义添加到单元块，例如 `fe.materials.NeoHookeanLnJDefinition(fe.materials.NeoHookeanLnJParameters(mu=0.45, kappa=4.5))`。修改材料定义后重新初始化装配。灵敏度回调在临时定义上连接设计变量的计算图。
 
 | 材料            | 参数顺序                                                                   |
 | --------------- | -------------------------------------------------------------------------- |
@@ -239,7 +239,7 @@ instance = assembly.get_instance("ins")
 part = instance.get_part()
 block = part.get_element("solid")
 result = controller.solver.get_result("second")
-assembly.apply(None, result.accepted_condition)
+assembly.apply(None, result.work_condition)
 rgc = assembly.gc_to_rgc(result.gc)
 u = instance.get_local_displacement(rgc)
 points = block.get_gaussian_points() @ instance.get_rotation_matrix().T + instance.get_translation()
@@ -311,7 +311,7 @@ def apply_design(definition, rho):
 
 `apply_design` 接收 `AssemblyDefinition` 副本和可求导的设计张量。回调写入与求解时一致的参数值。分析器每次调用只构建并准备一份 CPU 装配，通过 `apply()` 依次施加各工况。`objective` 接收各工况的状态，返回标量张量。
 
-每个状态独立保存 `gc` 和指定的 `jacobian`。访问 `state.assembly` 会在共享装配上施加该工况并返回只读视图。先读取本工况的载荷值，再切换到其他工况。重新访问原状态的 `assembly` 可恢复对应载荷。视图仅在目标回调期间有效。
+每个状态独立保存 `gc` 和指定的 `jacobian`。`state.apply()` 在共享装配上施加该工况并返回只读视图。先读取本工况的载荷值，再切换到其他工况。重新调用原状态的 `apply()` 可恢复对应载荷。视图仅在目标回调期间有效。
 
 ```python
 design = controller.definition.get_part("P").parameters.nodes
@@ -322,7 +322,7 @@ def apply_design(definition, nodes):
 
 def objective(states):
     state = states["second"]
-    assembly = state.assembly
+    assembly = state.apply()
     start, _ = assembly.get_rgc_slice("rp")
     return assembly.gc_to_rgc(state.gc)[start + 4]
 

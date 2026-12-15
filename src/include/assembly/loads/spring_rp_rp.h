@@ -78,10 +78,11 @@ namespace torchfea
             this->m_rp_name2 = std::move(p_rp_name2);
         }
 
-        /// Creates the two-point spring model for this selection. Work conditions supply the load values.
-        ///
-        /// @return Model retaining this definition or an independent copy.
-        std::shared_ptr<BaseLoad> create_component() const override;
+        /// @return Independent SpringRpRpDefinition snapshot.
+        std::shared_ptr<const LoadDefinition> clone() const override
+        {
+            return std::make_shared<SpringRpRpDefinition>(*this);
+        }
 
         /// Writes the fields of SpringRpRpDefinition.
         /// @param[in,out] p_out Destination archive member.
@@ -91,6 +92,10 @@ namespace torchfea
         /// @param[in,out] p_in Archive member positioned after the type tag.
         /// @return Restored inputs without derived data.
         static std::shared_ptr<const LoadDefinition> read_fields(archive::Reader &p_in);
+
+    private:
+        /// @return Model sharing this frozen snapshot.
+        std::shared_ptr<BaseLoad> _create_component() const override;
     };
 
     /// Axial spring between two reference points.
@@ -154,6 +159,11 @@ namespace torchfea
         void prepare() override;
 
     private:
+        /// Derives an omitted rest length from geometry on the current computation graph.
+        /// @param[in] p_values Independent parameters of the active work condition.
+        /// @return Specified or geometry-dependent rest length.
+        torch::Tensor _rest_length(const torch::Tensor &p_values) const;
+
         torch::Tensor m_force_indices;   ///< Active full coordinates.
         torch::Tensor m_reference;       ///< Reference separation.
         torch::Tensor m_tangent_indices; ///< Cartesian product of active coordinates.

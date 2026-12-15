@@ -28,14 +28,9 @@ namespace torchfea
         return std::make_shared<PressureDefinition>(instance_name, surface_name);
     }
 
-    std::shared_ptr<BaseLoad> PressureDefinition::create_component() const
+    std::shared_ptr<BaseLoad> PressureDefinition::_create_component() const
     {
-        auto definition = this->weak_from_this().lock();
-        if (!definition)
-        {
-            definition = std::make_shared<PressureDefinition>(*this);
-        }
-        return std::shared_ptr<Pressure>(new Pressure(std::move(definition)));
+        return std::shared_ptr<Pressure>(new Pressure(this->shared_from_this()));
     }
 
     void Pressure::set_required_DoFs(std::span<uint8_t> p_mask) const

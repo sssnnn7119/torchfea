@@ -12,6 +12,17 @@
 | 旧存档字段访问             | [`compat::Record`](archive.md#compatrecord)   |
 | 命令行解析结果             | [`cli::Arguments`](archive.md#cliarguments)   |
 
+## 模型与结果
+
+[`archive::save` 与 `archive::load`](../../src/include/serialization/archive.h) 以 ZIP 成员组织数据。`format` 标识文件类型和版本，`model_hash` 由装配定义的序列化内容计算。
+
+| 文件                                                          | `format`                  | 其他成员                                                                                  |
+| ------------------------------------------------------------- | ------------------------- | ----------------------------------------------------------------------------------------- |
+| [模型 `.tfea`](../../src/kernel/controller.cpp)               | `TorchFEA.Model.4`        | `definition` 保存装配定义，`solver` 保存求解选项、工况顺序、父子关系及每步的全部载荷参数  |
+| [单步结果 `.tres`](../../src/kernel/solver/static/result.cpp) | `TorchFEA.StaticResult.2` | `work_condition` 保存收敛工况，`gc` 保存独立位移向量，`status` 保存线性求解后端和执行设备 |
+
+控制器发起求解后，求解器按注册顺序保留各步状态。只有收敛工况写入结果文件。读取 `.tres` 时，`StaticResult::load` 将 `m_converged` 设为 `true`。C 接口分别由 [`controller.cpp`](../../src/api/controller.cpp) 和 [`solver.cpp`](../../src/api/solver.cpp) 提供模型与结果的读写入口。
+
 ## 类型与成员
 
 ### archive::Writer

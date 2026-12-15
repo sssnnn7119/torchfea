@@ -66,13 +66,13 @@ int main(const int p_argc, char **p_argv)
         // Export the final equilibrium of the first route.
         const std::string output_step = "route_1_0.06kPa";
         const auto &result = solver.get_result(output_step);
-        result.save(output / "pressure.tres");
-        std::cout << "Converged: " << (result.m_converged ? "yes" : "no") << "; load factor: " << result.m_factor
-                  << std::endl;
         if (!result.m_converged)
         {
+            std::cerr << output_step << " did not converge" << std::endl;
             return EXIT_FAILURE;
         }
+        result.save(output / "pressure.tres");
+        std::cout << "Converged: yes" << std::endl;
 
         /// Reads the physical y rotation independently of reduced-coordinate ordering.
         ///
@@ -97,7 +97,7 @@ int main(const int p_argc, char **p_argv)
                                      [&](const auto &p_states)
                                      {
                                          const auto &state = p_states.at(output_step);
-                                         const auto &assembly = state.get_assembly();
+                                         const auto &assembly = state.apply();
                                          return reference_rotation(assembly, assembly.gc_to_rgc(state.m_gc));
                                      });
         example::write_sensitivity(output / "pressure_sensitivity.csv", "final_model", design, gradient);

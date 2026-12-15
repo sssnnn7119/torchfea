@@ -134,11 +134,6 @@ namespace torchfea
         torch::Tensor m_points;       ///< Reference integration points [face,q,xyz].
         torch::Tensor m_normals;      ///< Reference oriented area normals [face,q,xyz].
         torch::Tensor m_indices;      ///< Part-local displacement indices [face,node,xyz], int64.
-        /// Sets the inputs used by the next preparation.
-        ///
-        /// @param[in] p_parameters Independent working inputs of the concrete type.
-        virtual void set_parameters(const ComponentParameters &p_parameters) = 0;
-
         /// Computes surface integration data from the same faces used during numbering.
         void prepare() override;
 
@@ -150,7 +145,7 @@ namespace torchfea
         /// @return Weak parent reference, empty before binding or expired after the owner is released.
         std::weak_ptr<const Surface> get_parent() const noexcept { return this->m_parent; }
 
-        /// Borrows the persistent definition of this face connectivity without copying working parameters.
+        /// Borrows the persistent definition of this face connectivity without copying component parameters.
         ///
         /// @return Immutable definition retained by this model.
         virtual const BaseSurfaceDefinition &get_definition() const override = 0;

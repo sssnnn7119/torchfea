@@ -27,14 +27,9 @@ namespace torchfea
         return std::make_shared<CoupleDefinition>(instance_name, node_set_name, rp_name);
     }
 
-    std::shared_ptr<BaseConstraint> CoupleDefinition::create_component() const
+    std::shared_ptr<BaseConstraint> CoupleDefinition::_create_component() const
     {
-        auto definition = this->weak_from_this().lock();
-        if (!definition)
-        {
-            definition = std::make_shared<CoupleDefinition>(*this);
-        }
-        return std::shared_ptr<Couple>(new Couple(std::move(definition)));
+        return std::shared_ptr<Couple>(new Couple(this->shared_from_this()));
     }
 
     void Couple::build_dofs()
@@ -130,11 +125,6 @@ namespace torchfea
         const auto rot = this->m_input_indices.slice(0, 3);
         p_indices = torch::cat({p_indices, ForceAndTangent::dense_coo_indices(rot)}, 1);
         p_values = torch::cat({p_values, geometric.flatten()});
-    }
-
-    void Couple::set_parameters(const ComponentParameters &p_parameters)
-    {
-        TORCH_CHECK(dynamic_cast<const Parameters *>(&p_parameters), "Expected CoupleParameters.");
     }
 
     std::shared_ptr<BaseConstraint> Couple::shallow_copy(torch::Device p_device) const

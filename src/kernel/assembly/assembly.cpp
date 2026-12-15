@@ -31,50 +31,6 @@ namespace torchfea
         return model_hash(definition.m_data);
     }
 
-    namespace
-    {
-        /// Writes definitions in canonical order, optionally substituting the inputs of a solved model.
-        /// @param[in,out] p_out Destination archive member.
-        /// @param[in] p_definition Persistent assembly topology.
-        /// @param[in] p_model Optional working assembly supplying current parameters.
-        void write_assembly(archive::Writer &p_out, const AssemblyDefinition &p_definition, const Assembly *p_model)
-        {
-            if (p_model)
-            {
-                p_out.named(p_definition.get_parts(), [&](const auto &name, const auto &part)
-                            { part.write_inputs(p_out, p_model->get_part(name)); });
-                p_out.named(p_definition.get_instances(),
-                            [&](const auto &name, const auto &instance)
-                            {
-                                InstanceDefinition(instance.m_part_name, p_model->get_instance(name).get_parameters())
-                                    .serialize(p_out);
-                            });
-                p_out.named(
-                    p_definition.get_reference_points(),
-                    [&](const auto &name, const auto &)
-                    {
-                        ReferencePointDefinition(p_model->get_reference_point(name).get_parameters()).serialize(p_out);
-                    });
-            }
-            else
-            {
-                p_out.named(p_definition.get_parts());
-                p_out.named(p_definition.get_instances());
-                p_out.named(p_definition.get_reference_points());
-            }
-            p_out.named(p_definition.get_loads());
-            p_out.named(p_definition.get_constraints());
-            p_out.named(p_definition.get_boundaries());
-        }
-    }
-
-    std::string Assembly::get_model_hash() const
-    {
-        archive::Writer inputs;
-        write_assembly(inputs, this->get_definition(), this);
-        return AssemblyDefinition::model_hash(inputs.m_data);
-    }
-
     void AssemblyDefinition::set_part_parameters(const std::string &p_name, PartParameters p_parameters)
     {
         auto &part = this->m_parts_def.at(p_name);
@@ -85,7 +41,12 @@ namespace torchfea
 
     void AssemblyDefinition::serialize(archive::Writer &p_out) const
     {
-        write_assembly(p_out, *this, nullptr);
+        p_out.named(this->m_parts_def);
+        p_out.named(this->m_instances_def);
+        p_out.named(this->m_reference_points_def);
+        p_out.named(this->m_loads_def);
+        p_out.named(this->m_constraints_def);
+        p_out.named(this->m_boundaries_def);
     }
 
     std::shared_ptr<AssemblyDefinition> AssemblyDefinition::deserialize(archive::Reader &p_in)
@@ -100,14 +61,21 @@ namespace torchfea
         return definition;
     }
 
+    std::shared_ptr<const AssemblyDefinition> AssemblyDefinition::clone() const
+    {
+        auto definition = std::make_shared<AssemblyDefinition>(*this);
+        _clone_children(definition->m_parts_def);
+        _clone_children(definition->m_instances_def);
+        _clone_children(definition->m_reference_points_def);
+        _clone_children(definition->m_loads_def);
+        _clone_children(definition->m_constraints_def);
+        _clone_children(definition->m_boundaries_def);
+        return definition;
+    }
+
     std::shared_ptr<Assembly> AssemblyDefinition::create_component() const
     {
-        auto definition = this->weak_from_this().lock();
-        if (!definition)
-        {
-            definition = std::make_shared<AssemblyDefinition>(*this);
-        }
-        auto assembly = std::shared_ptr<Assembly>(new Assembly(std::move(definition)));
+        auto assembly = std::shared_ptr<Assembly>(new Assembly(this->clone()));
         assembly->_bind_children();
         return assembly;
     }
@@ -422,45 +390,40 @@ namespace torchfea
         this->m_rgc = torch::zeros({this->m_inverse.numel()}, torch::kDouble);
     }
 
-    void Assembly::set_parameters(const ComponentParameters &p_parameters)
-    {
-        TORCH_CHECK(dynamic_cast<const Parameters *>(&p_parameters), "Expected AssemblyParameters.");
-    }
-
     Assembly::Assembly(std::shared_ptr<const AssemblyDefinition> p_definition)
         : m_definition(std::move(p_definition)), m_layout(std::make_shared<CoordinateLayout>())
     {
         for (const auto &[name, part_def] : this->m_definition->get_parts())
         {
-            this->m_parts.emplace(name, part_def->create_component());
+            this->m_parts.emplace(name, part_def->_create_component());
         }
         for (const auto &[name, instance_def] : this->m_definition->get_instances())
         {
-            this->m_instances.emplace(name, instance_def->create_component());
+            this->m_instances.emplace(name, instance_def->_create_component());
         }
         for (const auto &[name, reference_point_def] : this->m_definition->get_reference_points())
         {
             TORCH_CHECK(!this->m_instances.contains(name), "Duplicate coordinate owner: ", name);
-            this->m_reference_points.emplace(name, reference_point_def->create_component());
+            this->m_reference_points.emplace(name, reference_point_def->_create_component());
         }
         for (const auto &[name, load_def] : this->m_definition->get_loads())
         {
             TORCH_CHECK(load_def, "Missing load definition: ", name);
-            auto load = load_def->create_component();
+            auto load = load_def->_create_component();
             TORCH_CHECK(load, "Missing load model: ", name);
             this->m_loads.emplace(name, std::move(load));
         }
         for (const auto &[name, constraint_def] : this->m_definition->get_constraints())
         {
             TORCH_CHECK(constraint_def, "Missing constraint definition: ", name);
-            auto constraint = constraint_def->create_component();
+            auto constraint = constraint_def->_create_component();
             TORCH_CHECK(constraint, "Missing constraint model: ", name);
             this->m_constraints.emplace(name, std::move(constraint));
         }
         for (const auto &[name, boundary_def] : this->m_definition->get_boundaries())
         {
             TORCH_CHECK(boundary_def, "Missing boundary definition: ", name);
-            auto boundary = boundary_def->create_component();
+            auto boundary = boundary_def->_create_component();
             TORCH_CHECK(boundary, "Missing boundary model: ", name);
             this->m_boundaries.emplace(name, std::move(boundary));
         }

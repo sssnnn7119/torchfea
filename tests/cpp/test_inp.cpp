@@ -159,7 +159,7 @@ namespace
                                                        [&](const auto &p_states)
                                                        {
                                                            const auto &state = p_states.at("pressure");
-                                                           return rotation(state.get_assembly(), state.m_gc);
+                                                           return rotation(state.apply(), state.m_gc);
                                                        });
         const auto original_nodes = controller->get_assembly().get_part("P").get_nodes();
         TORCH_CHECK(!gradient.requires_grad() && !original_nodes.requires_grad());
@@ -259,25 +259,28 @@ namespace
         TORCH_CHECK(assembly.get_instance("first").get_parent().lock().get() == &assembly);
         TORCH_CHECK(assembly.get_reference_point("point").get_parent().lock().get() == &assembly);
         TORCH_CHECK(&assembly.get_instance("first").get_part() == &assembly.get_part("P"));
+        const auto &snapshot = assembly.get_definition();
+        TORCH_CHECK(snapshot.get_model_hash() == definition.get_model_hash());
         TORCH_CHECK(&assembly.get_reference_point("point").get_definition() ==
-                    definition.get_reference_points().at("point").get());
-        for (const auto &[name, inputs] : definition.get_loads())
+                    snapshot.get_reference_points().at("point").get());
+        for (const auto &[name, inputs] : snapshot.get_loads())
         {
             const auto &load = assembly.get_load(name);
             TORCH_CHECK(load.get_parent().lock().get() == &assembly);
-            TORCH_CHECK(&load.get_definition() == inputs.get());
+            TORCH_CHECK(&load.get_definition() == inputs.get() && inputs != definition.get_loads().at(name));
         }
-        for (const auto &[name, inputs] : definition.get_constraints())
+        for (const auto &[name, inputs] : snapshot.get_constraints())
         {
             const auto &constraint = assembly.get_constraint(name);
             TORCH_CHECK(constraint.get_parent().lock().get() == &assembly);
-            TORCH_CHECK(&constraint.get_definition() == inputs.get());
+            TORCH_CHECK(&constraint.get_definition() == inputs.get() &&
+                        inputs != definition.get_constraints().at(name));
         }
-        for (const auto &[name, inputs] : definition.get_boundaries())
+        for (const auto &[name, inputs] : snapshot.get_boundaries())
         {
             const auto &boundary = assembly.get_boundary(name);
             TORCH_CHECK(boundary.get_parent().lock().get() == &assembly);
-            TORCH_CHECK(&boundary.get_definition() == inputs.get());
+            TORCH_CHECK(&boundary.get_definition() == inputs.get() && inputs != definition.get_boundaries().at(name));
         }
         TORCH_CHECK(torch::allclose(assembly.get_instance("first").get_nodes()[0],
                                     torch::tensor({-2., 1., 3.}, torch::kDouble), 1e-10, 1e-12));

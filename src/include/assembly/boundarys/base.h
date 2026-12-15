@@ -27,7 +27,10 @@ namespace torchfea
         /// Creates the concrete boundary selected by the dynamic type of this definition.
         ///
         /// @return Model selected by this definition in a heterogeneous collection.
-        virtual std::shared_ptr<BaseBoundary> create_component() const = 0;
+        std::shared_ptr<BaseBoundary> create_component() const { return this->clone()->_create_component(); }
+
+        /// @return Independent snapshot of the concrete definition and all child inputs.
+        virtual std::shared_ptr<const BoundaryDefinition> clone() const = 0;
 
         /// Registers one concrete boundary definition before model archives are read.
         /// @tparam D Concrete definition providing a stable type name and field reader.
@@ -43,6 +46,11 @@ namespace torchfea
         static std::shared_ptr<const BoundaryDefinition> deserialize(archive::Reader &p_in);
 
     private:
+        /// @return Component sharing this already frozen definition.
+        virtual std::shared_ptr<BaseBoundary> _create_component() const = 0;
+
+        friend class Assembly;
+
         using Registry = std::map<std::string, std::function<std::shared_ptr<const BoundaryDefinition>(
                                                    archive::Reader &)>>; ///< Registered boundary readers.
 
@@ -63,11 +71,6 @@ namespace torchfea
         /// @return Concrete component for the selected device.
         virtual std::shared_ptr<BaseBoundary> shallow_copy(torch::Device p_device) const = 0;
 
-        /// Sets the inputs used by the next preparation.
-        ///
-        /// @param[in] p_parameters Independent working inputs of the concrete type.
-        virtual void set_parameters(const ComponentParameters &p_parameters) = 0;
-
         /// @return Read-only model indices of the affected coordinates.
         const std::vector<int64_t> &get_output_dofs() const { return this->m_output_dofs; }
 
@@ -85,7 +88,7 @@ namespace torchfea
         /// Allows destruction through the BaseBoundary interface.
         virtual ~BaseBoundary() = default;
 
-        /// Reads the persistent definition independently of the model's working parameters.
+        /// Reads the immutable inputs retained by this component.
         ///
         /// @return Definition of this boundary model.
         virtual const BoundaryDefinition &get_definition() const override = 0;

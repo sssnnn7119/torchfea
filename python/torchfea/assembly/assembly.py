@@ -154,18 +154,22 @@ _groups = (
 
 
 class Assembly(_ParameterizedComponent):
-    """Working model. Parameter updates retain autograd history."""
+    """An initialized model with fixed inputs and a selectable work condition."""
 
     Definition = AssemblyDefinition
     Parameters = AssemblyParameters
 
     @classmethod
-    def _view(cls, h, definition, *, readonly=False, shared_definition=False):
+    def _view(cls, h, definition, *, readonly=False):
         result = cls(h, definition, None, "")
         result._readonly = readonly
-        result._shared_definition = shared_definition
         result._analysis_lock = Lock()
         return result
+
+    def _require_writable(self):
+        """Reserve callback load selection for StaticSensitivityState.apply()."""
+        if self._readonly:
+            raise TypeError("The objective's assembly is read-only")
 
     @contextmanager
     def _analysis(self):
@@ -209,18 +213,20 @@ class Assembly(_ParameterizedComponent):
 
     def get_part(self, name: str) -> Part:
         definition = self._definition.parts[name]
-        return Part(self._borrow("Assembly", "part", name), definition, self, name)
+        return Part(
+            call("Assembly_get_part", self._handle, name), definition, self, name
+        )
 
     def get_instance(self, name: str) -> Instance:
         definition = self._definition.instances[name]
         return Instance(
-            self._borrow("Assembly", "instance", name), definition, self, name
+            call("Assembly_get_instance", self._handle, name), definition, self, name
         )
 
     def get_reference_point(self, name: str) -> ReferencePoint:
         definition = self._definition.reference_points[name]
         return ReferencePoint(
-            self._borrow("Assembly", "reference_point", name),
+            call("Assembly_get_reference_point", self._handle, name),
             definition,
             self,
             name,
@@ -229,7 +235,7 @@ class Assembly(_ParameterizedComponent):
     def get_load(self, name: str) -> BaseLoad:
         definition = self._definition.loads[name]
         return _loads[type(definition).__name__.removesuffix("Definition")](
-            self._borrow("Assembly", "load", name), definition, self, name
+            call("Assembly_get_load", self._handle, name), definition, self, name
         )
 
     def get_constraint(self, name: str) -> BaseConstraint:

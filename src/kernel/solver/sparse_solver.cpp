@@ -435,12 +435,12 @@ namespace torchfea
             }
             if (csr.nonZeros() == 0)
             {
-                throw std::runtime_error("SparseLU factorization failed: singular matrix");
+                throw NumericalError("SparseLU factorization failed: singular matrix");
             }
             this->m_factors.compute(Eigen::SparseMatrix<Scalar>(csr));
             if (this->m_factors.info() != Eigen::Success)
             {
-                throw std::runtime_error("SparseLU factorization failed: " + this->m_factors.lastErrorMessage());
+                throw NumericalError("SparseLU factorization failed: " + this->m_factors.lastErrorMessage());
             }
         }
 
@@ -466,7 +466,7 @@ namespace torchfea
             result = this->m_factors.solve(rhs);
             if (this->m_factors.info() != Eigen::Success)
             {
-                throw std::runtime_error("SparseLU solve failed");
+                throw NumericalError("SparseLU solve failed");
             }
             return solution.t().reshape(p_rhs.sizes()).contiguous();
         }
@@ -506,7 +506,7 @@ namespace torchfea
             const int error = this->call(12, 1, b.data_ptr(), x.data_ptr());
             if (error)
             {
-                throw std::runtime_error("PARDISO factorization error " + std::to_string(error));
+                throw NumericalError("PARDISO factorization error " + std::to_string(error));
             }
         }
 
@@ -522,7 +522,7 @@ namespace torchfea
             const int error = this->call(33, static_cast<int>(b.size(0)), b.data_ptr(), x.data_ptr());
             if (error)
             {
-                throw std::runtime_error("PARDISO solve error " + std::to_string(error));
+                throw NumericalError("PARDISO solve error " + std::to_string(error));
             }
             return x.t().reshape(p_rhs.sizes()).contiguous();
         }
@@ -794,7 +794,7 @@ namespace torchfea
                 const auto result = this->m_pardiso->solve(p_rhs);
                 if (!torch::isfinite(result).all().item<bool>())
                 {
-                    throw std::runtime_error("non-finite solution");
+                    throw NumericalError("non-finite solution");
                 }
                 return result;
             }

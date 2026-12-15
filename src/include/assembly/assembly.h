@@ -38,9 +38,9 @@ namespace torchfea
     {
         using Model = Assembly; ///< Model accepting these inputs.
 
-        /// Creates an empty record for a working parameter copy.
+        /// Creates an empty record for a parameter copy.
         ///
-        /// @return Independent working parameters.
+        /// @return Independent component parameters.
         AssemblyParameters clone() const { return *this; }
 
         /// Creates an empty record for model initialization.
@@ -50,7 +50,7 @@ namespace torchfea
     };
 
     /// Persistent component definitions and model parameters of one finite element problem.
-    struct AssemblyDefinition : ComponentDefinition, std::enable_shared_from_this<AssemblyDefinition>
+    struct AssemblyDefinition : ComponentDefinition
     {
         using Model = Assembly; ///< Model created by this definition.
 
@@ -224,9 +224,12 @@ namespace torchfea
         /// @return Whether the named load existed.
         bool delete_load(const std::string &p_name) { return this->m_loads_def.erase(p_name) != 0; }
 
+        /// @return An independent snapshot of this definition and every child definition.
+        std::shared_ptr<const AssemblyDefinition> clone() const;
+
         /// Creates the assembly and binds its children, instance parts and load surfaces.
         ///
-        /// @return An unnumbered model retaining the definition or a copy of a standalone definition.
+        /// @return Unnumbered model retaining an independent definition tree.
         std::shared_ptr<Assembly> create_component() const;
 
         /// Writes the persistent fields of AssemblyDefinition in archive order.
@@ -264,7 +267,7 @@ namespace torchfea
     public:
         using Model = Assembly;                ///< Concrete model.
         using Definition = AssemblyDefinition; ///< Persistent inputs.
-        using Parameters = AssemblyParameters; ///< Working inputs.
+        using Parameters = AssemblyParameters; ///< Component inputs.
 
         /// Creates a local assembly, transferring only device-dependent tensors.
         /// @param[in] p_device Target calculation device.
@@ -278,19 +281,10 @@ namespace torchfea
         /// @return Borrowed persistent inputs retained by the model.
         const Definition &get_definition() const override { return *this->m_definition; }
 
-        /// @return Identity of the model inputs used in this calculation.
-        std::string get_model_hash() const;
-
         /// Returns the empty parameter record used by this assembly topology.
         ///
         /// @return A separate parameter record with no continuous fields.
         Parameters get_parameters() const { return {}; }
-
-        /// Accepts the empty input record for this assembly topology without changing its topology.
-        ///
-        /// @param[in] p_parameters Empty parameter record for this component type.
-        /// @throws c10::Error If the record does not match this model's Parameters type.
-        void set_parameters(const ComponentParameters &p_parameters);
 
         /// Identifies this assembly as the root of the model tree.
         ///

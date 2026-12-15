@@ -4,22 +4,14 @@
 #include "serialization/archive.h"
 #include "solver/sparse_solver.h"
 
-#include <c10/core/DeviceGuard.h>
-#include <c10/core/StreamGuard.h>
-
 #include <chrono>
 #include <cmath>
-#include <condition_variable>
-#include <exception>
 #include <iomanip>
 #include <iostream>
 #include <limits>
 #include <mutex>
-#include <set>
 #include <sstream>
-#include <thread>
 #include <utility>
-#include <unordered_set>
 
 namespace torchfea
 {
@@ -199,7 +191,7 @@ namespace torchfea
     {
         for (auto it = this->m_results.rbegin(); it != this->m_results.rend(); ++it)
         {
-            if (it->m_gc.defined())
+            if (it->m_backend != "not_run")
             {
                 return it->m_backend;
             }
@@ -220,7 +212,9 @@ namespace torchfea
 
     std::optional<std::string> StaticImplicitSolver::get_parent(const std::string &p_name) const
     {
-        const auto parent = this->m_steps.at(this->m_indices.at(p_name)).m_parent;
+        const auto step = this->m_indices.find(p_name);
+        TORCH_CHECK(step != this->m_indices.end(), "Unknown work condition: ", p_name);
+        const auto parent = this->m_steps[step->second].m_parent;
         return parent ? std::optional<std::string>(this->get_step_name(*parent)) : std::nullopt;
     }
 
@@ -248,267 +242,47 @@ namespace torchfea
     std::vector<StaticResult> StaticImplicitSolver::solve(
         const std::unordered_map<torch::Device, std::shared_ptr<Assembly>> &p_models, const InitialGC &p_gc0)
     {
-        // All workers use the same model. Capture its identity before applying the first load.
-        const auto model_hash = p_models.at(torch::kCPU)->get_model_hash();
-
-        // Worker order and multiplicity come from the configuration, including repeated devices.
-        std::vector<std::shared_ptr<Assembly>> worker_models;
-        worker_models.reserve(this->m_options.m_worker_devices.size());
-        std::unordered_set<torch::Device> devices;
-        for (const auto requested : this->m_options.m_worker_devices)
-        {
-            const auto device = resolve_device(requested);
-            const auto &local_assembly = p_models.at(device);
-            if (devices.insert(device).second)
-            {
-                worker_models.push_back(local_assembly);
-            }
-            else
-            {
-                // Additional workers share device state and own their loads and RGC buffers.
-                worker_models.push_back(local_assembly->shallow_copy(device));
-            }
-        }
-
-        // The single worker runs on the caller's streams. Threads also need streams for initial guesses.
-        const bool parallel = worker_models.size() > 1;
-        std::vector<c10::Stream> streams;
-        if (parallel)
-        {
-            for (const auto &[name, gc] : p_gc0)
-            {
-                devices.insert(gc.device());
-            }
-            for (const auto device : devices)
-            {
-                if (!device.is_cpu())
-                {
-                    const auto stream = c10::impl::VirtualGuardImpl(device.type()).getStream(device);
-                    stream.synchronize();
-                    streams.push_back(stream);
-                }
-            }
-        }
-        // Build the task tree from parent indices. Only roots are ready initially.
-        // Each step has a fixed result slot, regardless of which worker finishes first.
-        const auto count = this->m_steps.size();
-        std::vector<StaticResult> results(count);
-        std::vector<std::vector<size_t>> children(count);
-        std::set<size_t> ready;
-        for (size_t i = 0; i < count; ++i)
-        {
-            if (const auto parent = this->m_steps[i].m_parent)
-            {
-                children[*parent].push_back(i);
-            }
-            else
-            {
-                ready.insert(i);
-            }
-        }
-
-        size_t remaining = count;
-        // Serve waiting workers in arrival order. A producer rejoining the queue must not
-        // reclaim its own child ahead of a worker already waiting for work.
-        size_t next_ticket = 0;
-        size_t serving = 0;
-        std::mutex mutex;
-        std::condition_variable changed;
-        std::exception_ptr failure;
-
-        /// Stops dispatch and wakes waiting workers while preserving the first exception.
-        /// @param[in] p_error Exception from thread startup or task execution.
-        const auto cancel = [&](const std::exception_ptr &p_error)
-        {
-            {
-                const std::lock_guard lock(mutex);
-                if (!failure)
-                {
-                    failure = p_error;
-                }
-            }
-            changed.notify_all();
-        };
-
-        struct WorkerStats
-        {
-            size_t m_tasks = 0; ///< Steps solved or attempted by this worker, excluding skips.
-            double m_busy = 0.; ///< Wall seconds from claiming a step through device synchronization.
-        };
-        std::vector<WorkerStats> stats(worker_models.size());
-
-        /// Runs ready work on one bound device and releases children after their parent finishes.
-        /// @param[in] p_worker Zero-based slot in the configured worker list.
-        const auto run = [&](const size_t p_worker)
-        {
-            auto &context = *worker_models[p_worker];
-            auto &worker = stats[p_worker];
-            std::string label;
-            std::optional<c10::Stream> worker_stream;
-            try
-            {
-                const torch::NoGradGuard worker_phase;
-                const c10::DeviceGuard device_guard(context.get_device());
-                const c10::MultiStreamGuard caller_streams(streams);
-                if (parallel && context.get_device().is_cuda())
-                {
-                    const c10::impl::VirtualGuardImpl impl(context.get_device().type());
-                    worker_stream = impl.getStreamFromGlobalPool(context.get_device());
-                }
-                const c10::OptionalStreamGuard stream_guard(worker_stream);
-                while (true)
-                {
-                    size_t i;
-                    {
-                        // Claim one ready step under the queue lock, then release the lock for the solve.
-                        std::unique_lock lock(mutex);
-                        const auto ticket = next_ticket++;
-                        changed.wait(lock,
-                                     [&] { return failure || !remaining || (ticket == serving && !ready.empty()); });
-                        if (failure || !remaining)
-                        {
-                            return;
-                        }
-                        i = *ready.begin();
-                        ready.erase(ready.begin());
-                        ++serving;
-                        if (!ready.empty())
-                        {
-                            changed.notify_all();
-                        }
-                    }
-                    // Only roots accept initial guesses. Children continue from the parent equilibrium.
-                    // For each increment, _solve_with_cutback applies the interpolated work condition to all
-                    // loads in this worker context before running Newton iterations.
-                    const auto &[step, parent] = this->m_steps[i];
-                    if (parallel)
-                    {
-                        label = message("[task=", step.m_name, " worker=", p_worker + 1,
-                                        " device=", context.get_device(), "] ");
-                    }
-                    if (!parent || results[*parent].m_converged)
-                    {
-                        const auto start = seconds();
-                        torch::Tensor gc;
-                        if (parent)
-                        {
-                            gc = results[*parent].m_gc;
-                        }
-                        else if (const auto it = p_gc0.find(step.m_name); it != p_gc0.end())
-                        {
-                            gc = it->second;
-                        }
-                        results[i] = this->_solve_with_cutback(context, i, gc, label);
-                        if (worker_stream)
-                        {
-                            // Publish completed displacements before a child runs on another stream.
-                            worker_stream->synchronize();
-                        }
-                        if (parallel)
-                        {
-                            const auto elapsed = seconds() - start;
-                            ++worker.m_tasks;
-                            worker.m_busy += elapsed;
-                            log_message(LogLevel::info,
-                                        message(label, "finished converged=", results[i].m_converged ? "yes" : "no",
-                                                " elapsed_s=", std::fixed, std::setprecision(6), elapsed));
-                        }
-                    }
-                    else
-                    {
-                        log_message(LogLevel::warning,
-                                    message(label, "Work condition ", step.m_name, " skipped because parent ",
-                                            this->get_step_name(*parent), " did not converge"));
-                    }
-                    {
-                        const std::lock_guard lock(mutex);
-                        // Queue children even after failure to converge: each child checks its parent
-                        // and propagates the skip to its own descendants. Other branches can continue.
-                        ready.insert(children[i].begin(), children[i].end());
-                        --remaining;
-                    }
-                    changed.notify_all();
-                }
-            }
-            catch (...)
-            {
-                cancel(std::current_exception());
-                if (!label.empty())
-                {
-                    log_message(LogLevel::error, label + "aborted");
-                }
-                if (worker_stream)
-                {
-                    try
-                    {
-                        worker_stream->synchronize();
-                    }
-                    catch (...)
-                    {
-                        // The scheduling thread rethrows the first worker failure after joining the pool.
-                    }
-                }
-            }
-        };
+        const auto model_hash = p_models.at(torch::kCPU)->get_definition().get_model_hash();
+        const TaskScheduler scheduler(this->m_options.m_worker_devices, p_models);
+        std::vector<StaticResult> results(this->m_steps.size());
         log_message(LogLevel::info, "------------------------ FEA Start ------------------------");
-        const auto pool_start = seconds();
-        if (!parallel)
-        {
-            run(0);
-        }
-        else
-        {
-            std::vector<std::thread> workers;
-            workers.reserve(worker_models.size());
-            try
-            {
-                for (size_t i = 0; i < worker_models.size(); ++i)
-                {
-                    workers.emplace_back(run, i);
-                }
-            }
-            catch (...)
-            {
-                // Cancel the queue if a later thread fails to start. Join all started workers before rethrowing.
-                cancel(std::current_exception());
-            }
-            for (auto &worker : workers)
-            {
-                worker.join();
-            }
-        }
-        if (failure)
-        {
-            std::rethrow_exception(failure);
-        }
-        if (parallel)
-        {
-            const auto elapsed = seconds() - pool_start;
-            for (size_t i = 0; i < worker_models.size(); ++i)
-            {
-                log_message(LogLevel::info, message("[worker=", i + 1, " device=", worker_models[i]->get_device(),
-                                                    "] tasks=", stats[i].m_tasks, " busy_s=", std::fixed,
-                                                    std::setprecision(6), stats[i].m_busy, " pool_s=", elapsed));
-            }
-        }
-        // Keep the solver's snapshots independent of the caller's writable tensors.
+
+        // A root uses its supplied initial guess or zero. A child starts from its parent's equilibrium.
+        scheduler.run(this->m_steps, p_gc0,
+                      [&](Assembly &p_model, const size_t p_index, const std::string &p_label)
+                      {
+                          const auto &[step, parent] = this->m_steps[p_index];
+                          torch::Tensor initial;
+                          if (parent)
+                          {
+                              initial = results[*parent].m_gc;
+                          }
+                          else if (const auto it = p_gc0.find(step.m_name); it != p_gc0.end())
+                          {
+                              initial = it->second;
+                          }
+                          auto &result = results[p_index];
+                          result = this->_solve_with_cutback(p_model, p_index, initial, p_label);
+                          return result.m_converged;
+                      });
+
+        // Keep status slots for the whole tree. Only converged steps own equilibrium data.
         auto snapshots = results;
-        for (size_t i = 0; i < count; ++i)
+        for (size_t i = 0; i < results.size(); ++i)
         {
             const auto &step = this->m_steps[i].m_condition;
             auto &result = results[i];
             auto &snapshot = snapshots[i];
-            // Even skipped steps retain their model and target inputs.
             result.m_model_hash = snapshot.m_model_hash = model_hash;
-            result.m_work_condition = step.detached_copy();
-            snapshot.m_work_condition = step.detached_copy();
-            if (!result.m_converged && result.m_gc.defined())
+            if (result.m_converged)
             {
-                snapshot.m_accepted_condition = result.m_accepted_condition.detached_copy();
-            }
-            if (result.m_gc.defined())
-            {
+                result.m_work_condition = step.detached_copy();
+                snapshot.m_work_condition = step.detached_copy();
                 snapshot.m_gc = result.m_gc.clone();
+            }
+            else
+            {
+                result.m_work_condition.m_name = snapshot.m_work_condition.m_name = step.m_name;
             }
         }
         this->m_results = std::move(snapshots);
@@ -554,13 +328,13 @@ namespace torchfea
             {
                 failure = !this->_solve_iteration(p_assembly, GC_trial, state);
             }
-            catch (const std::exception &error)
+            catch (const NumericalError &error)
             {
-                if (!dynamic_cast<const c10::Error *>(&error) && !dynamic_cast<const std::runtime_error *>(&error) &&
-                    !dynamic_cast<const std::invalid_argument *>(&error))
-                {
-                    throw;
-                }
+                log_message(LogLevel::warning,
+                            message(p_label, "load increment ", trial_factor, " failed: ", error.what()));
+            }
+            catch (const c10::LinAlgError &error)
+            {
                 log_message(LogLevel::warning,
                             message(p_label, "load increment ", trial_factor, " failed: ", error.what()));
             }
@@ -579,19 +353,16 @@ namespace torchfea
             if (cutback_count >= this->m_options.m_maximum_cutbacks ||
                 trial_increment <= this->m_options.m_minimum_increment * (1. + 1e-12))
             {
-                // Only a stopped step needs the previous load for the final residual.
-                p_assembly.apply(parent, step, accepted_factor);
-                result.m_accepted_condition = p_assembly.get_work_condition();
-                log_message(LogLevel::warning, message(p_label, "Static solve stopped at load factor ", accepted_factor,
-                                                       " after ", cutback_count, " cutbacks"));
-                break;
+                log_message(LogLevel::warning, p_label + "Work condition " + step.m_name + " did not converge");
+                result.m_backend = state.m_backend;
+                result.m_execution_device = p_assembly.get_device();
+                return result;
             }
             increment =
                 std::max(this->m_options.m_minimum_increment, trial_increment * this->m_options.m_cutback_factor);
         }
 
-        result.m_factor = accepted_factor;
-        result.m_converged = accepted_factor >= 1. - 1e-14;
+        result.m_converged = true;
         log_message(LogLevel::info, message(p_label, "total_iter:", total_iterations, ", total_time:", std::fixed,
                                             std::setprecision(2), seconds() - t00));
         double error = 0.;
@@ -622,7 +393,7 @@ namespace torchfea
         }
         if (!torch::isfinite(p_dGC).all().item<bool>())
         {
-            throw std::invalid_argument("dGC has nan or inf");
+            throw NumericalError("dGC has nan or inf");
         }
         while (alpha >= 1e-12)
         {

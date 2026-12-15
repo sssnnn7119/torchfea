@@ -87,16 +87,14 @@ class TopologyTest(unittest.TestCase):
         self.assertIsInstance(body.material, fe.topology.WeightedMaterial)
         self.assertIsInstance(body.energies["void"], fe.FSkewPenalty)
         base = body.material.get_material()
-        base.parameters = fe.LinearElasticParameters(12.0, 0.3)
-        old = body.get_energy("void")
-        torch.testing.assert_close(old.penalty_factor, penalty.penalty_factor)
+        with self.assertRaises(AttributeError):
+            base.parameters = fe.LinearElasticParameters(12.0, 0.3)
+        block.material.material.parameters = fe.LinearElasticParameters(12.0, 0.3)
         x = self.rho.clone().requires_grad_()
-        apply_design(restored.assembly, x)
-        restored.assembly.prepare()
-        torch.testing.assert_close(
-            old.get_penalty_factor(), body.get_energy("void").penalty_factor
-        )
-        self.assertEqual(base.E.item(), 12.0)
+        apply_design(restored.definition, x)
+        restored.initialize().prepare()
+        body = restored.assembly.get_part("cube").get_element("body")
+        self.assertEqual(body.material.get_material().E.item(), 12.0)
         mat = body.material
         torch.testing.assert_close(mat.material_ratio, ratio.material_ratio)
         torch.testing.assert_close(

@@ -109,8 +109,6 @@ class Component:
         "_handle",
         "_name",
         "_parent",
-        "_readonly",
-        "_shared_definition",
     )
 
     def __init__(
@@ -124,22 +122,13 @@ class Component:
         self._definition = definition
         self._parent = parent
         self._name = name
-        self._readonly = parent._readonly if parent is not None else False
-        self._shared_definition = parent is not None and parent._shared_definition
-
-    def _borrow(self, model: str, child: str, *args) -> Handle:
-        """Propagate a read-only objective view to its child handles."""
-        query = "get_const" if self._readonly else "get"
-        return call(f"{model}_{query}_{child}", self._handle, *args)
 
     def get_parent(self) -> Component | None:
         return self._parent
 
     def get_definition(self) -> ComponentDefinition:
-        """Copy shared callback metadata only when a caller requests it."""
-        return (
-            deepcopy(self._definition) if self._shared_definition else self._definition
-        )
+        """Return an independent copy of this component's frozen inputs."""
+        return deepcopy(self._definition)
 
     @property
     def definition(self) -> ComponentDefinition:
@@ -156,33 +145,16 @@ class Component:
 
 
 class _ParameterizedComponent(Component):
-    """A component with editable working inputs."""
+    """A component with read-only inputs."""
 
     Parameters = EmptyParameters
 
     def get_parameters(self) -> ComponentParameters | None:
         return self.Parameters()
 
-    def set_parameters(self, parameters: ComponentParameters) -> None:
-        self._validate(parameters)
-
-    def _require_writable(self):
-        """Enforce the objective's read-only view throughout the assembly tree."""
-        if self._readonly:
-            raise TypeError("The objective's assembly is read-only")
-
-    def _validate(self, parameters):
-        self._require_writable()
-        if not isinstance(parameters, self.Parameters):
-            raise TypeError(f"Expected {self.Parameters.__name__}")
-
     @property
     def parameters(self) -> ComponentParameters | None:
         return self.get_parameters()
-
-    @parameters.setter
-    def parameters(self, value: ComponentParameters) -> None:
-        self.set_parameters(value)
 
 
 class _AssemblyMember(Component):
@@ -202,7 +174,7 @@ class _AssemblyMember(Component):
 
 
 class _AssemblyComponent(_AssemblyMember, _ParameterizedComponent):
-    """An assembly member with editable working inputs."""
+    """An assembly member with read-only inputs."""
 
 
 def _add(entries, value, name, expected, *, prefix=None):

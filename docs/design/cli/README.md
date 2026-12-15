@@ -2,11 +2,11 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
-The solver reads a single `.tfea` file. Its `definition` section stores the assembly definition. The `solver` section stores solver options, the full step tree and all load parameters for each step. The solver writes one `.tres` archive per step and optionally exports ParaView grids.
+The solver reads a single `.tfea` file. Its `definition` section stores the assembly definition. The `solver` section stores solver options, the full step tree and all load parameters for each step. The solver writes one `.tres` archive per converged step and optionally exports ParaView grids.
 
 The CLI produces a single executable. Provide the matching LibTorch shared libraries through an external SDK or PyTorch installation. MKL is optional. See [Build and runtime configuration](BUILD.md) for details.
 
-## Try the two-step beam
+## Two-step cantilever beam analysis
 
 After building in `build/native`, run these commands from the repository root on Linux or macOS.
 
@@ -48,7 +48,7 @@ Use `--version` to see the build-time LibTorch version. Use the same version, CP
 | `--device cpu`                        | Use one CPU worker, including when the saved model requests CUDA                                                                                                     |
 | `-o, --output DIR`                    | Write to DIR. By default, `path/model.tfea` writes to `path/model/`. Choose a fresh directory for a new run                                                          |
 | `--log FILE`                          | Append diagnostics to FILE. The default is `model.log` inside the output directory                                                                                   |
-| `--export vtu`                        | Write one unstructured grid for each step with an accepted state                                                                                                     |
+| `--export vtu`                        | Write one unstructured grid for each converged step                                                                                                                  |
 | `--verbose` / `--quiet`               | Show detailed records or suppress normal progress. Library warnings and errors may still appear on stderr                                                            |
 | `-h, --help` / `--version`            | Print usage or version                                                                                                                                               |
 
@@ -56,17 +56,17 @@ Load dependencies follow the archived step tree even with several workers. Worke
 
 ## Reading results
 
--   `summary.json` records the input model path, solver version, solve time in seconds and the ordered step list. Each entry gives the original name, parent, status, load factor, device, backend and relative output filenames. Use these filenames directly. Nonportable names and collisions receive a unique fallback such as `step-2.tres`.
--   Each `.tres` stores the model hash, target loads, accepted coordinates and convergence status. A stopped step also stores the loads at the last accepted increment. A skipped step retains just the target and status alongside the model hash.
--   `.vtu` contains the reference mesh of each placed solid instance and nodal `Displacement`. Cell arrays `FirstPiolaStress` and `GreenLagrangeStrain` contain nine row-major components in global axes, averaged using reference quadrature volumes. An incomplete step shows its last accepted state. A skipped step has no grid.
+-   `summary.json` records the input model path, solver version, solve time in seconds and the ordered step list. Each entry contains `name`, `parent`, `converged` and `status`. Status values are `converged`, `not_converged` and `skipped`. Converged steps also include the device, backend and relative output filenames. Use these filenames directly. Nonportable names and collisions receive a unique fallback such as `step-2.tres`.
+-   Each `.tres` stores the model hash, target loads, equilibrium displacement, backend and device. Only converged steps produce a `.tres` archive and an optional `.vtu` grid.
+-   `.vtu` contains the reference mesh of each placed solid instance and nodal `Displacement`. Cell arrays `FirstPiolaStress` and `GreenLagrangeStrain` contain nine row-major components in global axes, averaged using reference quadrature volumes.
 -   `.log` includes iteration details. Parallel runs label tasks with the worker and device.
 
-| Exit | Meaning                                                                                  |
-| ---- | ---------------------------------------------------------------------------------------- |
-| 0    | Requested operation succeeded. For a solve, every step converged                         |
-| 1    | Input file, device or solver error                                                       |
-| 2    | Command-line error or unknown model or load type                                         |
-| 3    | At least one step was incomplete or skipped. Inspect `summary.json` before using results |
-| 4    | Output path conflict or write failure. Some files may already exist                      |
+| Exit | Meaning                                                                                          |
+| ---- | ------------------------------------------------------------------------------------------------ |
+| 0    | Requested operation succeeded. For a solve, every step converged                                 |
+| 1    | Input file, device or solver error                                                               |
+| 2    | Command-line error or unknown model or load type                                                 |
+| 3    | At least one step failed to converge or was skipped. Inspect `summary.json` before using results |
+| 4    | Output path conflict or write failure. Some files may already exist                              |
 
-A returned load factor is the fraction of the increment from the parent to the current target. An incomplete parent prevents its children from running. Independent branches can still finish. For automation, check the process exit code before opening any existing summary.
+`converged` is true when the step reaches equilibrium at its target load. If a parent fails to converge, the scheduler skips its descendants and continues independent branches. For automation, check the process exit code before opening any existing summary.

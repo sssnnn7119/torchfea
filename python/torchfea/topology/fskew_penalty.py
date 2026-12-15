@@ -39,10 +39,6 @@ class FSkewPenalty(ElementEnergy):
         factor = call("FSkewPenalty_get_parameters", self._handle)
         return self.Parameters._from_native((factor,))
 
-    def set_parameters(self, parameters: FSkewPenaltyParameters) -> None:
-        self._validate(parameters)
-        call("FSkewPenalty_set_parameters", self._handle, parameters.penalty_factor)
-
     def get_penalty_factor(self) -> torch.Tensor:
         """Coefficients [element, integration point] before quadrature weighting."""
         return call("FSkewPenalty_get_penalty_factor", self._handle)

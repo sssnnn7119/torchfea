@@ -12,7 +12,7 @@ from pathlib import Path
 
 
 def main():
-    """Check stored load steps, solver outputs and partial results."""
+    """Check stored steps and restrict result files to converged equilibria."""
     cli, beam, partial = map(Path, sys.argv[1:])
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
@@ -68,7 +68,8 @@ def main():
         assert report["success"] and len(report["steps"]) == 2
         assert report["steps"][1]["parent"] == "preload"
         for step in report["steps"]:
-            assert step["converged"] and step["factor"] == 1 and step["device"] == "cpu"
+            assert step["converged"] and step["device"] == "cpu"
+            assert "factor" not in step
             with zipfile.ZipFile(output / step["result"]) as archive:
                 assert archive.testzip() is None
         piece = ET.parse(output / "bend.vtu").find(".//Piece")
@@ -103,16 +104,19 @@ def main():
         assert not report["success"] and "worker=" in (root / "jobs.log").read_text()
         assert [s["status"] for s in report["steps"]] == [
             "converged",
-            "incomplete",
+            "not_converged",
             "skipped",
             "converged",
-            "incomplete",
+            "not_converged",
         ]
-        assert report["steps"][1]["factor"] == 0.25
-        assert report["steps"][2]["device"] is None
-        assert (incomplete / "skipped.tres").is_file() and not (
-            incomplete / "skipped.vtu"
-        ).exists()
+        for step in report["steps"]:
+            if step["converged"]:
+                assert (incomplete / step["result"]).is_file()
+                assert (incomplete / step["vtu"]).is_file()
+            else:
+                assert set(step) == {"name", "parent", "status", "converged"}
+                assert not (incomplete / (step["name"] + ".tres")).exists()
+                assert not (incomplete / (step["name"] + ".vtu")).exists()
 
         if "TORCHFEA_LIBRARY" in os.environ:
             import torch
@@ -123,11 +127,6 @@ def main():
                 actual = fe.StaticResult.load(output / (expected.name + ".tres"))
                 assert actual.model_hash == expected.model_hash
                 torch.testing.assert_close(actual.gc, expected.gc)
-            skipped = fe.StaticResult.load(incomplete / "skipped.tres")
-            assert skipped.gc is None and skipped.accepted_condition is None
-            child = fe.StaticResult.load(incomplete / "child.tres")
-            pressure = child.accepted_condition.load_parameters["p"].pressure.item()
-            assert math.isclose(pressure, 0.001 + 0.06 * child.factor)
             for name in ("../escape", 'a"b', "BEND", "aux", "step-3"):
                 controller.solver.add_step(
                     fe.WorkCondition(name, {"body": fe.BodyForceParameters([0, 0, 0])})

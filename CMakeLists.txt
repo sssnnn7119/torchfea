@@ -80,6 +80,7 @@ add_library(
     src/kernel/assembly/boundarys/boundary_condition_rp.cpp
     src/kernel/assembly/boundarys/boundary_condition.cpp
     src/kernel/solver/sparse_solver.cpp
+    src/kernel/solver/task_scheduler.cpp
     src/kernel/solver/static/solver.cpp)
 target_precompile_headers(torchfea_kernel PRIVATE <torch/types.h>)
 set_source_files_properties(src/kernel/logging.cpp thirdparty/ckdtree/build.cxx thirdparty/ckdtree/query_pairs.cxx
@@ -98,8 +99,10 @@ set_target_properties(torchfea_kernel PROPERTIES POSITION_INDEPENDENT_CODE ON)
 # Link every kernel object into final binaries so each component's static registration runs.
 # Intermediate static libraries forward these objects to their consumers.
 target_sources(
-    torchfea_kernel INTERFACE
-    "$<$<IN_LIST:$<TARGET_PROPERTY:TYPE>,EXECUTABLE;SHARED_LIBRARY;MODULE_LIBRARY>:$<TARGET_OBJECTS:torchfea_kernel>>")
+    torchfea_kernel
+    INTERFACE
+        "$<$<IN_LIST:$<TARGET_PROPERTY:TYPE>,EXECUTABLE;SHARED_LIBRARY;MODULE_LIBRARY>:$<TARGET_OBJECTS:torchfea_kernel>>"
+)
 if(MSVC)
     target_compile_options(torchfea_kernel PRIVATE /utf-8 /bigobj)
     # MSBuild parallelizes projects. Ninja already schedules individual source
@@ -114,7 +117,21 @@ add_subdirectory(modules/sensitivity)
 option(TORCHFEA_BUILD_CAPI "Build the public C99 shared library" ON)
 if(TORCHFEA_BUILD_CAPI)
     include(GNUInstallDirs)
-    add_library(torchfea_capi SHARED src/torchfea.cpp)
+    add_library(
+        torchfea_capi SHARED
+        src/api/common.cpp
+        src/api/tensor.cpp
+        src/api/inp.cpp
+        src/api/materials.cpp
+        src/api/topology.cpp
+        src/api/elements.cpp
+        src/api/part.cpp
+        src/api/assembly.cpp
+        src/api/loads.cpp
+        src/api/controller.cpp
+        src/api/solver.cpp
+        src/api/sensitivity.cpp)
+    target_precompile_headers(torchfea_capi PRIVATE "src/api/common.h")
     add_library(TorchFEA::capi ALIAS torchfea_capi)
     target_link_libraries(torchfea_capi PRIVATE torchfea_sensitivity)
     target_include_directories(torchfea_capi PUBLIC "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"

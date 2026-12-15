@@ -17,14 +17,13 @@ from .solver.static import StaticResult
 class StaticSensitivityState:
     """One CPU equilibrium, valid only during the objective callback."""
 
-    _get_assembly: Callable[[], Assembly]
+    _apply: Callable[[], Assembly]
     gc: torch.Tensor
     jacobian: dict[str, torch.Tensor]
 
-    @property
-    def assembly(self) -> Assembly:
+    def apply(self) -> Assembly:
         """Select this state's loads on the assembly shared by all callback states."""
-        return self._get_assembly()
+        return self._apply()
 
 
 ApplyDesign = Callable[[AssemblyDefinition, torch.Tensor], None]
@@ -42,7 +41,7 @@ class StaticSensitivityAnalyzer:
     """Rebuild CPU assemblies from a definition and independent equilibrium results.
 
     The design callback edits a temporary definition at the solved parameter
-    values. Reading state.assembly selects that state's loads on one read-only
+    values. Calling state.apply() selects that state's loads on one read-only
     assembly view. The view expires when the objective returns.
     """
 
@@ -131,11 +130,9 @@ class StaticSensitivityAnalyzer:
             def select_assembly(state):
                 """Apply the selected loads only when the objective needs the assembly."""
                 nonlocal assembly
-                handle = call("StaticSensitivityState_get_assembly", state)
+                handle = call("StaticSensitivityState_apply", state)
                 if assembly is None:
-                    assembly = Assembly._view(
-                        handle, definition, readonly=True, shared_definition=True
-                    )
+                    assembly = Assembly._view(handle, definition, readonly=True)
                 return assembly
 
             try:

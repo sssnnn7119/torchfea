@@ -3,9 +3,8 @@
 import unittest
 
 import torch
-from test_bindings import model
-
 import torchfea as fe
+from test_bindings import model
 
 
 class PartQueries(unittest.TestCase):
@@ -72,10 +71,9 @@ class PartQueries(unittest.TestCase):
     def test_material_response(self):
         """Compare the element stress with direct evaluation and automatic differentiation."""
         controller = model()
+        nodes = controller.definition.get_part("P").parameters.nodes.requires_grad_()
         assembly = controller.initialize()
         part = assembly.get_part("P")
-        nodes = part.get_nodes().requires_grad_()
-        part.parameters = fe.PartParameters(nodes)
         assembly.prepare()
         block = part.get_element("solid")
         indices, volumes = block.get_nodal_volumes()

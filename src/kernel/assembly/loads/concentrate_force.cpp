@@ -21,14 +21,9 @@ namespace torchfea
         return std::make_shared<ConcentrateForceDefinition>(rp_name);
     }
 
-    std::shared_ptr<BaseLoad> ConcentrateForceDefinition::create_component() const
+    std::shared_ptr<BaseLoad> ConcentrateForceDefinition::_create_component() const
     {
-        auto definition = this->weak_from_this().lock();
-        if (!definition)
-        {
-            definition = std::make_shared<ConcentrateForceDefinition>(*this);
-        }
-        return std::shared_ptr<ConcentrateForce>(new ConcentrateForce(std::move(definition)));
+        return std::shared_ptr<ConcentrateForce>(new ConcentrateForce(this->shared_from_this()));
     }
 
     void ConcentrateForce::set_required_DoFs(std::span<uint8_t> p_mask) const

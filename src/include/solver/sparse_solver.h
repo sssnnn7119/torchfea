@@ -6,10 +6,18 @@
 #include <exception>
 #include <memory>
 #include <mutex>
+#include <stdexcept>
 #include <string>
 
 namespace torchfea
 {
+    /// A numerical failure that permits retrying the current load increment at a smaller step.
+    class NumericalError : public std::runtime_error
+    {
+    public:
+        using std::runtime_error::runtime_error;
+    };
+
     /// Solves one fixed sparse square matrix for one or more right-hand sides.
     class SparseSolver
     {

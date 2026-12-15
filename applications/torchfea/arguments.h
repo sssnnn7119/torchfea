@@ -16,7 +16,7 @@ namespace torchfea::cli
         bool m_convert = false;             ///< Convert a legacy model without running a solve.
         bool m_info = false;                ///< Print model metadata without initializing devices.
         bool m_check = false;               ///< Check the mesh and load steps on CPU.
-        bool m_vtu = false;                 ///< Export accepted states for ParaView.
+        bool m_vtu = false;                 ///< Export converged states for ParaView.
         bool m_verbose = false;             ///< Include debug messages on the console.
         bool m_quiet = false;               ///< Suppress progress on the console.
         bool m_help = false;                ///< Display usage.

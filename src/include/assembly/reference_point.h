@@ -72,8 +72,14 @@ namespace torchfea
 
         /// Creates the reference point with an independent copy of its initial position.
         ///
-        /// @return Model retaining this definition or a copy of a standalone definition.
-        std::shared_ptr<ReferencePoint> create_component() const;
+        /// @return Model retaining an independent definition snapshot.
+        std::shared_ptr<ReferencePoint> create_component() const { return this->clone()->_create_component(); }
+
+        /// @return Independent ReferencePointDefinition snapshot.
+        std::shared_ptr<const ReferencePointDefinition> clone() const
+        {
+            return std::make_shared<ReferencePointDefinition>(_copy_parameters(this->m_parameters));
+        }
 
         /// Writes the persistent fields of ReferencePointDefinition in archive order.
         /// @param[in,out] p_out Destination archive member.
@@ -83,6 +89,11 @@ namespace torchfea
         /// @param[in,out] p_in Archive member positioned at this record.
         /// @return Restored inputs without derived data.
         static std::shared_ptr<const ReferencePointDefinition> deserialize(archive::Reader &p_in);
+
+    private:
+        /// @return Model sharing this frozen snapshot.
+        std::shared_ptr<ReferencePoint> _create_component() const;
+        friend class Assembly;
     };
 
     /// Reference-point position inputs preparing independent calculation geometry.
@@ -91,7 +102,7 @@ namespace torchfea
     public:
         using Model = ReferencePoint;                ///< Concrete model.
         using Definition = ReferencePointDefinition; ///< Persistent inputs.
-        using Parameters = ReferencePointParameters; ///< Working inputs.
+        using Parameters = ReferencePointParameters; ///< Component inputs.
 
         torch::Tensor m_node; ///< Independent float64 reference position [3], retaining its input graph.
 
@@ -116,20 +127,13 @@ namespace torchfea
         /// @return Borrowed persistent inputs retained by the model.
         const Definition &get_definition() const override { return *this->m_definition; }
 
-        /// Copies the current working inputs so changes to the returned tensors do not alter the model.
+        /// Copies the frozen parameters into independent CPU storage.
         ///
-        /// @return Independent working inputs retaining autograd history.
-        Parameters get_parameters() const { return this->m_parameters->clone(); }
-
-        /// Copies the supplied parameters for the next preparation.
-        ///
-        /// @param[in] p_parameters Working inputs copied with their autograd history.
-        /// @throws c10::Error If the record does not match this model's Parameters type.
-        void set_parameters(const ComponentParameters &p_parameters);
+        /// @return Independent input parameters retaining autograd history.
+        Parameters get_parameters() const { return this->m_definition->m_parameters.clone(); }
 
     private:
         std::shared_ptr<const ReferencePointDefinition> m_definition; ///< Retained topology.
-        std::shared_ptr<const ReferencePointParameters> m_parameters; ///< Independent working inputs.
 
         /// Creates an empty destination for shallow_copy().
         ReferencePoint() = default;
@@ -138,7 +142,7 @@ namespace torchfea
         ///
         /// @param[in] p_definition Immutable inputs retained by the factory.
         explicit ReferencePoint(std::shared_ptr<const ReferencePointDefinition> p_definition)
-            : m_definition(std::move(p_definition)), m_parameters(_initial_parameters(this->m_definition->m_parameters))
+            : m_definition(std::move(p_definition))
         {
         }
 

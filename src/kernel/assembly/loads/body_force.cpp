@@ -24,14 +24,9 @@ namespace torchfea
         return std::make_shared<BodyForceDefinition>(instance_name, element_name);
     }
 
-    std::shared_ptr<BaseLoad> BodyForceDefinition::create_component() const
+    std::shared_ptr<BaseLoad> BodyForceDefinition::_create_component() const
     {
-        auto definition = this->weak_from_this().lock();
-        if (!definition)
-        {
-            definition = std::make_shared<BodyForceDefinition>(*this);
-        }
-        return std::shared_ptr<BodyForce>(new BodyForce(std::move(definition)));
+        return std::shared_ptr<BodyForce>(new BodyForce(this->shared_from_this()));
     }
 
     void BodyForce::set_required_DoFs(std::span<uint8_t> p_mask) const

@@ -28,7 +28,7 @@ class FEAController:
         options: StaticOptions | None = None,
     ):
         self.definition = definition if definition is not None else AssemblyDefinition()
-        self.solver = StaticImplicitSolver(options)
+        self._solver = StaticImplicitSolver(options)
         self._assembly = None
 
     @property
@@ -47,10 +47,15 @@ class FEAController:
         return self.definition
 
     def get_solver(self) -> StaticImplicitSolver:
-        return self.solver
+        return self._solver
 
     def set_solver(self, solver: StaticImplicitSolver) -> None:
-        self.solver = solver
+        """Adopt a private copy of the options and load tree, starting with empty results."""
+        owned = StaticImplicitSolver(solver.options)
+        owned._steps = deepcopy(solver._steps)
+        self._solver = owned
+
+    solver = property(get_solver, set_solver)
 
     def _native(self):
         handle = call(
@@ -67,7 +72,7 @@ class FEAController:
             call("FEAController_get_definition", handle)
         )
         result = cls(definition)
-        result.solver = StaticImplicitSolver._read(handle)
+        result._solver = StaticImplicitSolver._read(handle)
         return result
 
     def initialize(self) -> Assembly:
@@ -88,11 +93,34 @@ class FEAController:
     ) -> list[StaticResult]:
         """Solve the tree and return results in registration order.
 
-        Working parameter edits survive repeated solves. Call initialize() after
-        editing definitions. Worker assemblies are released on exit.
+        Call initialize() after editing the definition. Supply a common initial
+        GC or a mapping by root name. Other roots start at zero. Each child
+        starts from its parent's equilibrium.
         """
         assembly = self._assembly if self._assembly is not None else self.initialize()
-        return self.solver.solve(assembly, gc0)
+        plan = self.solver
+        controller = assembly._handle.owner
+        with assembly._analysis():
+            plan._results.clear()
+            call("FEAController_set_solver", controller, plan.options._native())
+            solver = plan._register(controller)
+            if isinstance(gc0, dict):
+                call(
+                    "FEAController_solve_with_initial_gc",
+                    controller,
+                    list(gc0),
+                    list(gc0.values()),
+                    len(gc0),
+                )
+            else:
+                call("FEAController_solve", controller, gc0)
+            plan._results = {
+                name: StaticResult(
+                    call("StaticImplicitSolver_get_result", solver, name)
+                )
+                for name in plan._steps
+            }
+            return plan.get_results()
 
     def save_model(self, path: str | os.PathLike[str]) -> None:
         """Save the model, solver settings and complete work-condition tree."""

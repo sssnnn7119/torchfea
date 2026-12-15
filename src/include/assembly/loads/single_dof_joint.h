@@ -72,10 +72,11 @@ namespace torchfea
             this->m_rp_name2 = std::move(p_rp_name2);
         }
 
-        /// Creates the single-DoF joint model for this selection. Work conditions supply the load values.
-        ///
-        /// @return Model retaining this definition or an independent copy.
-        std::shared_ptr<BaseLoad> create_component() const override;
+        /// @return Independent SingleDoFJointDefinition snapshot.
+        std::shared_ptr<const LoadDefinition> clone() const override
+        {
+            return std::make_shared<SingleDoFJointDefinition>(*this);
+        }
 
         /// Writes the fields of SingleDoFJointDefinition.
         /// @param[in,out] p_out Destination archive member.
@@ -85,6 +86,10 @@ namespace torchfea
         /// @param[in,out] p_in Archive member positioned after the type tag.
         /// @return Restored inputs without derived data.
         static std::shared_ptr<const LoadDefinition> read_fields(archive::Reader &p_in);
+
+    private:
+        /// @return Model sharing this frozen snapshot.
+        std::shared_ptr<BaseLoad> _create_component() const override;
     };
 
     /// Joint with one free relative screw direction.

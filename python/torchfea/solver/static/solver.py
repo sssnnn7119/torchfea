@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from copy import deepcopy
 from dataclasses import dataclass, fields
 
 import torch
 
 from ..._ffi import Options, call, names, strings
-from ...assembly import Assembly, WorkCondition
+from ...assembly import WorkCondition
 from ...component import Device
 from .result import StaticResult
 
@@ -74,7 +75,7 @@ class StaticImplicitSolver:
         worker_devices: Sequence[Device] | Device | None = None,
         tol_error: float | None = None,
     ):
-        self.options = options if options is not None else StaticOptions()
+        self.options = deepcopy(options) if options is not None else StaticOptions()
         if tolerance is not None and tol_error is not None:
             raise TypeError("Specify tolerance only once")
         if tolerance is not None or tol_error is not None:
@@ -106,7 +107,7 @@ class StaticImplicitSolver:
     def get_linear_solver_backend(self) -> str:
         """Return the last attempted step's backend in registration order."""
         for result in reversed(self._results.values()):
-            if result._has_gc:
+            if result.backend != "not_run":
                 return result.backend
         return "not_run"
 
@@ -139,38 +140,3 @@ class StaticImplicitSolver:
                 call("StaticImplicitSolver_get_parent", solver, name),
             )
         return obj
-
-    def solve(
-        self,
-        assembly: Assembly,
-        gc0: torch.Tensor | dict[str, torch.Tensor] | None = None,
-    ) -> list[StaticResult]:
-        """Solve on the working assembly, preserving edited parameters.
-
-        The worker assemblies are released when the solve exits.
-        gc0 accepts one float64 vector or a dictionary keyed only by root name.
-        Missing roots start at zero. Children inherit their parent solution.
-        """
-        assembly._require_writable()
-        controller = assembly._handle.owner
-        with assembly._analysis():
-            self._results.clear()
-            call("FEAController_set_solver", controller, self.options._native())
-            solver = self._register(controller)
-            if isinstance(gc0, dict):
-                call(
-                    "FEAController_solve_with_initial_gc",
-                    controller,
-                    list(gc0),
-                    list(gc0.values()),
-                    len(gc0),
-                )
-            else:
-                call("FEAController_solve", controller, gc0)
-            self._results = {
-                name: StaticResult(
-                    call("StaticImplicitSolver_get_result", solver, name)
-                )
-                for name in self._steps
-            }
-            return self.get_results()

@@ -27,7 +27,10 @@ namespace torchfea
         /// Creates the concrete constraint selected by the dynamic type of this definition.
         ///
         /// @return Model selected by this definition in a heterogeneous collection.
-        virtual std::shared_ptr<BaseConstraint> create_component() const = 0;
+        std::shared_ptr<BaseConstraint> create_component() const { return this->clone()->_create_component(); }
+
+        /// @return Independent snapshot of the concrete definition and all child inputs.
+        virtual std::shared_ptr<const ConstraintDefinition> clone() const = 0;
 
         /// Registers one concrete constraint definition before model archives are read.
         /// @tparam D Concrete definition providing a stable type name and field reader.
@@ -43,6 +46,11 @@ namespace torchfea
         static std::shared_ptr<const ConstraintDefinition> deserialize(archive::Reader &p_in);
 
     private:
+        /// @return Component sharing this already frozen definition.
+        virtual std::shared_ptr<BaseConstraint> _create_component() const = 0;
+
+        friend class Assembly;
+
         using Registry = std::map<std::string, std::function<std::shared_ptr<const ConstraintDefinition>(
                                                    archive::Reader &)>>; ///< Registered constraint readers.
 
@@ -64,11 +72,6 @@ namespace torchfea
         virtual std::shared_ptr<BaseConstraint> shallow_copy(torch::Device p_device) const = 0;
         torch::Tensor m_input_indices;  ///< Flat device indices of all driving coordinates.
         torch::Tensor m_output_indices; ///< Flat device indices of all dependent coordinates.
-        /// Sets the inputs used by the next preparation.
-        ///
-        /// @param[in] p_parameters Independent working inputs of the concrete type.
-        virtual void set_parameters(const ComponentParameters &p_parameters) = 0;
-
         /// Reconstructs dependent displacements from the driving coordinates.
         ///
         /// @param[in,out] p_rgc Full coordinates with upstream relations applied, updated at dependent rows.
@@ -115,7 +118,7 @@ namespace torchfea
         /// Allows destruction through the BaseConstraint interface.
         virtual ~BaseConstraint() = default;
 
-        /// Borrows the persistent definition of this kinematic relation without copying working parameters.
+        /// Borrows the persistent definition of this kinematic relation without copying component parameters.
         ///
         /// @return Definition of this constraint model.
         virtual const ConstraintDefinition &get_definition() const override = 0;

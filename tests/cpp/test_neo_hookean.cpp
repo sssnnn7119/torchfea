@@ -23,8 +23,7 @@ namespace
             test::mesh_assembly(test::material_mesh(std::make_shared<NeoHookeanDefinition>(material_def)));
         auto &element = dynamic_cast<C3D4 &>(assembly->get_part("part").get_element("block"));
         auto &material = dynamic_cast<NeoHookean &>(element.get_material());
-        TORCH_CHECK(!material.get_parameters().m_mu.requires_grad());
-        material.set_parameters(material_def.m_parameters);
+        TORCH_CHECK(material.get_parameters().m_mu.requires_grad());
         assembly->prepare();
         auto prepared = material.get_mu();
         TORCH_CHECK(prepared.requires_grad());
@@ -60,11 +59,11 @@ namespace
         TORCH_CHECK(torch::allclose(gradients[0], shear_derivative, 1e-10, 1e-12));
         TORCH_CHECK(torch::allclose(gradients[1], bulk_derivative, 1e-10, 1e-12));
         const auto snapshot = material.shallow_copy(torch::kCPU);
-        material.set_parameters(NeoHookeanParameters(mu * 2, kappa * 2));
+        const auto doubled = NeoHookeanDefinition(NeoHookeanParameters(mu * 2, kappa * 2)).create_component();
         TORCH_CHECK(torch::equal(material.get_kappa(), kappa));
         TORCH_CHECK(torch::allclose(material.strain_energy_density_C3(deformation).sum(), energy));
-        assembly->prepare();
-        TORCH_CHECK(torch::allclose(material.strain_energy_density_C3(deformation).sum(), energy * 2));
+        doubled->prepare();
+        TORCH_CHECK(torch::allclose(doubled->strain_energy_density_C3(deformation).sum(), energy * 2));
         TORCH_CHECK(torch::allclose(snapshot->strain_energy_density_C3(deformation).sum(), energy));
         auto query = material.get_parameters();
         query.m_mu.zero_();

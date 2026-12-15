@@ -21,14 +21,9 @@ namespace torchfea
         return std::make_shared<MomentDefinition>(rp_name);
     }
 
-    std::shared_ptr<BaseLoad> MomentDefinition::create_component() const
+    std::shared_ptr<BaseLoad> MomentDefinition::_create_component() const
     {
-        auto definition = this->weak_from_this().lock();
-        if (!definition)
-        {
-            definition = std::make_shared<MomentDefinition>(*this);
-        }
-        return std::shared_ptr<Moment>(new Moment(std::move(definition)));
+        return std::shared_ptr<Moment>(new Moment(this->shared_from_this()));
     }
 
     void Moment::set_required_DoFs(std::span<uint8_t> p_mask) const
