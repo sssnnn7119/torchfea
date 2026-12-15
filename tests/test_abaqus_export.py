@@ -314,3 +314,23 @@ def test_existing_element_examples_export_valid_connectivity(tmp_path, element_t
         assert not current
         assert all(len(row) == expected + 1 for row in connectivity)
         assert all(1 <= n <= node_count for row in connectivity for n in row[1:])
+
+
+@pytest.mark.parametrize("kind", [loads.Spring_RP_Point, loads.Spring_RP_RP])
+@pytest.mark.parametrize("rest_length", [None, 1.])
+def test_native_axial_spring_exports_default_or_explicit_rest_length(kind, rest_length, tmp_path):
+    controller = controller_fixture()
+    if kind is loads.Spring_RP_Point:
+        spring = kind("rp", [2., 1., 1.], 3., rest_length)
+    else:
+        controller.assembly.add_reference_point(torchfea.ReferencePoint([2., 1., 1.]), "anchor")
+        spring = kind("rp", "anchor", 3., rest_length)
+    controller.assembly.add_load(spring, "axial")
+    before = controller.get_model_hash()
+    output = tmp_path / "native-spring.inp"
+    controller.export_inp(output)
+    deck = records(output.read_text())
+    assert controller.get_model_hash() == before
+    axial = [data for params, data in of_kind(deck, "spring") if params["elset"].startswith("tf_spring")]
+    assert [[""], ["3"]] in axial
+    assert any(params.get("type") == "springa" for params, _ in of_kind(deck, "element"))

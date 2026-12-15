@@ -60,16 +60,15 @@ class FEAController(Serializable):
         Returns:
             bool: True if the solution converged, False otherwise.
         """
-        # Capture the identity before initialization creates solver caches.
-        # The result must remain paired with the persistent model definition,
-        # not with those transient arrays.
-        model_hash = self.get_model_hash()
-        result_compatibility_hash = self.get_result_compatibility_hash()
         if if_initialize:
             self.initialize()
         else:
             self.assembly.define_required_DoFs()
 
+        # Initialization resolves default physical parameters such as spring rest
+        # lengths. Hash that resolved model; transient solver caches are excluded.
+        model_hash = self.get_model_hash()
+        result_compatibility_hash = self.get_result_compatibility_hash()
         result = self.solver.solve(GC0=GC0, *args, **kwargs)
         result.model_hash = model_hash
         result.compatibility_hash = result_compatibility_hash

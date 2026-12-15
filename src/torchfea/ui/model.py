@@ -501,7 +501,7 @@ class CAEProject:
             elif isinstance(load, loads.Spring_RP_Point):
                 item = LoadDefinition(str(name), "spring_rp_point", target=load.rp_name,
                                       values=tensor_list(load.point) + [float(load.k),
-                                          -1.0 if load.rest_length is None else float(load.rest_length)],
+                                          float(load.rest_length)],
                                       enabled=enabled_value(load.enabled))
             elif isinstance(load, loads.Penalty_DoF):
                 item = LoadDefinition(str(name), "penalty_dof", target=load.obj_name,

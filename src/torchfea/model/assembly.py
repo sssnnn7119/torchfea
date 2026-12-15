@@ -1050,7 +1050,7 @@ class Assembly(Serializable):
 
     def get_work_conditions(self) -> WorkCondition:
         """
-        Get parameters about all loads in the FEA model.
+        Capture load parameters and enabled states without sharing parameter storage.
 
         Returns:
             WorkCondition: The work condition object containing the parameters.
@@ -1058,7 +1058,7 @@ class Assembly(Serializable):
         workcondition = WorkCondition()
 
         for name, load in self._loads.items():
-            workcondition.load_info[name] = load._parameters
+            workcondition.load_info[name] = load._parameters.clone()
 
         for name, ins in self._instances.items():
             workcondition.ins_enabled[name] = ins.enabled
@@ -1071,9 +1071,9 @@ class Assembly(Serializable):
 
         return workcondition
 
-    def set_work_conditions(self, workcondition: WorkCondition):
+    def set_work_conditions(self, workcondition: WorkCondition) -> None:
         """
-        Set parameters for loads in the FEA model.
+        Restore loads and enabled states without modifying the saved work condition.
 
         Args:
             workcondition (WorkCondition): The work condition object containing the parameters.
@@ -1084,7 +1084,7 @@ class Assembly(Serializable):
         load_info = workcondition.load_info
         for name, info in load_info.items():
             if name in self._loads:
-                self._loads[name]._parameters = info
+                self._loads[name]._parameters = info.clone()
             else:
                 print(
                     f"Warning: Load '{name}' not found in the model. Skipping parameter update."

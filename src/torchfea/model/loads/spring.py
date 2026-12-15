@@ -1,7 +1,12 @@
+from typing import TYPE_CHECKING
+
 import numpy as np
 import torch
 
 from .base import BaseLoad
+
+if TYPE_CHECKING:
+    from ..assembly import Assembly
 
 
 def _spring_tangent_block(
@@ -62,29 +67,28 @@ class Spring_RP_RP(BaseLoad):
         rl = rest_length if rest_length is not None else -1.0
         self._parameters = torch.tensor([k, rl], dtype=torch.float64)
 
-    @property
-    def k(self) -> float:
-        return self._parameters[0]
-
-    @k.setter
-    def k(self, value: float) -> None:
-        self._parameters[0] = value
-
-    @property
-    def rest_length(self) -> float:
-        return self._parameters[1]
-
-    @rest_length.setter
-    def rest_length(self, value: float) -> None:
-        self._parameters[1] = value
-
-        # indices cache
         self._rp_index1: int | None = None
         self._rp_index2: int | None = None
         self._idx_tr1: torch.Tensor | None = None
         self._idx_tr2: torch.Tensor | None = None
 
-    def initialize(self, assembly):
+    @property
+    def k(self) -> torch.Tensor:
+        return self._parameters[0]
+
+    @k.setter
+    def k(self, value: float | torch.Tensor) -> None:
+        self._parameters[0] = value
+
+    @property
+    def rest_length(self) -> torch.Tensor:
+        return self._parameters[1]
+
+    @rest_length.setter
+    def rest_length(self, value: float | torch.Tensor) -> None:
+        self._parameters[1] = value
+
+    def initialize(self, assembly: "Assembly") -> None:
         super().initialize(assembly)
         rp1 = assembly.get_reference_point(self.rp_name1)
         rp2 = assembly.get_reference_point(self.rp_name2)
@@ -104,7 +108,7 @@ class Spring_RP_RP(BaseLoad):
         if self.rest_length < 0:
             p1 = rp1.node.to(assembly.device).to(torch.get_default_dtype())
             p2 = rp2.node.to(assembly.device).to(torch.get_default_dtype())
-            self.rest_length = torch.linalg.norm(p2 - p1).item()
+            self.rest_length = torch.linalg.norm(p2 - p1)
 
     def _get_stiffness(
         self, RGC: list[torch.Tensor], if_onlyforce: bool = False, *args, **kwargs
@@ -212,39 +216,71 @@ class Spring_RP_Point(BaseLoad):
     _serialized_attributes_exclude = ["_rp_index", "_idx_tr"]
 
     def __init__(
-        self, rp_name: str, point: list[float], k: float, rest_length: float = None
+        self, rp_name: str, point: list[float], k: float,
+        rest_length: float | None = None,
     ) -> None:
+        """Define a ground spring with load-case parameters [k, L0, Px, Py, Pz].
 
+        Args:
+            rp_name (str): Registered reference point at the moving end.
+            point (list[float]): Fixed-end coordinates in global model units.
+            k (float): Axial spring stiffness.
+            rest_length (float | None): Unloaded length. None uses the initial
+                distance to the reference point when the assembly initializes.
+        """
         super().__init__()
         self.rp_name = rp_name
-
-        self.point = torch.tensor(point)
-        self.k = torch.tensor(k)
-        self.rest_length = None if rest_length is None else torch.tensor(rest_length)
-
+        length = -1.0 if rest_length is None else rest_length
+        self._parameters = torch.tensor([k, length, *point], dtype=torch.float64)
         self._rp_index: int | None = None
         self._idx_tr: torch.Tensor | None = None
 
-    def initialize(self, assembly):
+    @property
+    def k(self) -> torch.Tensor:
+        """Return the stiffness scalar from the active load-case tensor."""
+        return self._parameters[0]
+
+    @k.setter
+    def k(self, value: float | torch.Tensor) -> None:
+        self._parameters[0] = value
+
+    @property
+    def rest_length(self) -> torch.Tensor:
+        """Return the rest length; a negative value requests initialization."""
+        return self._parameters[1]
+
+    @rest_length.setter
+    def rest_length(self, value: float | torch.Tensor) -> None:
+        self._parameters[1] = value
+
+    @property
+    def point(self) -> torch.Tensor:
+        """Return the ground-anchor XYZ coordinates from the active load case."""
+        return self._parameters[2:5]
+
+    @point.setter
+    def point(self, value: list[float] | torch.Tensor) -> None:
+        self._parameters[2:5] = torch.as_tensor(
+            value, dtype=self._parameters.dtype, device=self._parameters.device,
+        )
+
+    def initialize(self, assembly: "Assembly") -> None:
+        """Bind reference-point indices and resolve an unspecified rest length.
+
+        Args:
+            assembly (Assembly): Owning assembly providing coordinates and DoF indices.
+        """
         super().initialize(assembly)
         rp = assembly.get_reference_point(self.rp_name)
         self._rp_index = rp._RGC_index
-        s = assembly._RGC_list_indexStart[self._rp_index]
-        self._idx_tr = torch.arange(s, s + 3, device=assembly.device, dtype=torch.int64)
-        # Materialize _P on the correct device/dtype via property setter
-        self.point = torch.tensor(self.point)
-
-        # Default rest length from initial geometry if not provided
-        if self.rest_length is None:
-            x0 = rp.node.to(assembly.device).to(torch.get_default_dtype())
-            self.rest_length = torch.linalg.norm(self.point - x0)
+        start = assembly._RGC_list_indexStart[self._rp_index]
+        self._idx_tr = torch.arange(start, start + 3, device=assembly.device, dtype=torch.int64)
+        if self.rest_length < 0:
+            self.rest_length = torch.linalg.norm(self.point - rp.node.to(self.point))
 
     def _get_stiffness(
         self, RGC: list[torch.Tensor], if_onlyforce: bool = False, *args, **kwargs
     ):
-
-        if type(self.point) != torch.Tensor:
-            self.point = torch.tensor(self.point)
 
         rp = self._assembly.get_reference_point(self.rp_name)
         x = (
@@ -280,9 +316,6 @@ class Spring_RP_Point(BaseLoad):
         return F_indices, F_values, K_indices, K_values
 
     def _get_potential_energy(self, RGC: list[torch.Tensor]) -> torch.Tensor:
-        if type(self.point) != torch.Tensor:
-            self.point = torch.tensor(self.point)
-
         rp = self._assembly.get_reference_point(self.rp_name)
         x = (
             rp.node.to(self._assembly.device).to(torch.get_default_dtype())

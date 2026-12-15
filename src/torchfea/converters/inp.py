@@ -433,7 +433,7 @@ class _ControllerToInp:
             for dof in range(1, 4):
                 self.fixed[b, dof] = 0.
         length = float(np.linalg.norm(x2 - x1))
-        rest = length if load.rest_length is None else _scalar(load.rest_length, "rest length")
+        rest = _scalar(load.rest_length, "rest length")
         if rest < 0:
             rest = length
         if length <= 0 or not np.isclose(rest, length, rtol=1e-10, atol=1e-12):
