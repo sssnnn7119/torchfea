@@ -130,6 +130,8 @@ namespace
         TORCH_CHECK(query.dim() == 1 && query.device() == p_rgc.device() && query.dtype() == torch::kDouble);
         query.zero_();
         auto leaf = p_assembly.enable_load_gradients({p_name}).front();
+        TORCH_CHECK(leaf.device() == p_rgc.device() && load.get_parameter_values().device() == p_rgc.device(),
+                    p_name, " gradient parameters must stay on the assembly device");
         close(leaf, before, p_name + " isolated parameter query");
         TORCH_CHECK(leaf.is_leaf() && leaf.requires_grad());
         close(torch::autograd::grad({load.get_parameter_values().sum()}, {leaf}).front(), torch::ones_like(leaf),
@@ -464,10 +466,14 @@ namespace
             auto &assembly = loaded->initialize();
             assembly.prepare();
             const auto device = assembly.shallow_copy(torch::kMeta);
-            const auto &copy = *device;
+            // A meta tensor cannot be copied back to CPU, even on CPU-only CI.
+            device->apply(nullptr, restored, 1.);
             for (const auto &[name, parameters] : values)
             {
-                TORCH_CHECK(copy.get_load(name).get_device().is_meta());
+                const auto &load = device->get_load(name);
+                TORCH_CHECK(load.get_device().is_meta());
+                const auto leaf = device->enable_load_gradients({name}).front();
+                TORCH_CHECK(leaf.is_meta() && load.get_parameter_values().is_meta(), name);
             }
         }
         auto &assembly = loaded->initialize();
@@ -541,6 +547,13 @@ namespace
         for (const auto &[name, value] : values)
         {
             check_load(local_model, name, rgc);
+        }
+        const auto snapshot = local_model.get_work_condition();
+        for (const auto &[name, parameters] : snapshot.m_load_parameters)
+        {
+            TORCH_CHECK(parameters->m_values.is_cpu() && !parameters->m_values.requires_grad(),
+                        name, " result parameters must be detached CPU snapshots");
+            close(parameters->m_values, local_model.get_load(name).get_parameter_values(), name + " snapshot");
         }
         auto separated = zero.clone();
         const auto [offset, end] = local_model.get_rgc_slice("b");

@@ -30,12 +30,11 @@ namespace torchfea
             this->_pack({{p_k, 1}, {p_connection_point, 3}});
         }
 
-        /// @return Independent targets without a computation graph for result snapshots.
-        std::shared_ptr<const LoadParameters> detached_copy() const override
+        /// @param[in] p_device Destination device, CPU for result snapshots.
+        /// @return Independent targets detached from the input graph.
+        std::shared_ptr<const LoadParameters> detached_copy(torch::Device p_device = torch::kCPU) const override
         {
-            auto copy = std::make_shared<SphericalJointParameters>(*this);
-            copy->m_values = _detach_tensor(copy->m_values);
-            return copy;
+            return this->_detached_copy<SphericalJointParameters>(p_device);
         }
 
         /// @return Independent parameters retaining the input graph.
