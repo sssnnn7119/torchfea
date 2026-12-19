@@ -13,6 +13,7 @@
 #include <c10/util/Exception.h>
 #include <torch/cuda.h>
 
+#include <barrier>
 #include <cstdint>
 #include <iostream>
 #include <utility>
@@ -614,6 +615,20 @@ int main()
     std::vector<std::weak_ptr<const Component>> gpu_snapshots;
     if (torch::cuda::is_available())
     {
+        // Exercise both workers' first CUDA determinant before any other GPU solve loads LibTorch's linalg kernels.
+        {
+            const torch::Device device("cuda:0");
+            const auto identity = torch::eye(3, X.options().device(device));
+            const TaskScheduler scheduler({device, device}, {{device, assembly.shallow_copy(device)}});
+            std::barrier<> ready(2);
+            scheduler.run({{step("first", .02), {}}, {step("second", .04), {}}},
+                          [&](Assembly &, size_t, const std::string &)
+                          {
+                              ready.arrive_and_wait();
+                              check_close(torch::det(identity).cpu(), scalar(1.));
+                              return true;
+                          });
+        }
         check_static_solver(mesh, torch::Device("cuda:0"));
         threaded_options.m_worker_devices = {torch::Device("cuda"), torch::Device("cuda:0")};
         comparison_controller.set_solver(std::make_unique<StaticImplicitSolver>(threaded_options));

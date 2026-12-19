@@ -55,6 +55,13 @@ namespace torchfea
             }
             for (const auto device : devices)
             {
+                if (device.is_cuda())
+                {
+                    // Load CUDA linalg on the caller stream before workers can race on first use (PyTorch #90613).
+                    static std::once_flag cuda_linalg;
+                    std::call_once(cuda_linalg, [device]
+                                   { (void)torch::det(torch::eye(3, torch::device(device).dtype(torch::kDouble))); });
+                }
                 if (!device.is_cpu())
                 {
                     const auto stream = c10::impl::VirtualGuardImpl(device.type()).getStream(device);
