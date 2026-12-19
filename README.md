@@ -6,7 +6,7 @@
 
 TorchFEA computes displacements, reaction forces, and stresses, along with their derivatives with respect to design variables. The [soft actuator example](example/python/pressure_test.py) uses the change in equilibrium tip rotation between two pressure levels as its objective. Adjoint analysis gives the gradient with respect to the initial nodal coordinates and material parameters.
 
-[Quick start](#quick-start) · [Shape gradients](#compute-a-shape-gradient) · [Build from source](#build-from-source) · [Examples](#examples) · [User manual (Chinese)](docs/README.md) · [Class reference](docs/reference/README.md)
+[Quick start](#quick-start) · [Shape gradients](#compute-a-shape-gradient) · [Build from source](docs/guide/build.en.md) · [Examples](#examples) · [User manual (Chinese)](docs/README.md) · [Class reference](docs/reference/README.md)
 
 ## Capabilities
 
@@ -15,30 +15,26 @@ TorchFEA computes displacements, reaction forces, and stresses, along with their
 | Analyze large deformations              | Linear elastic and hyperelastic solids, follower pressure, body forces, concentrated forces, and moments                 | [Plate under pressure](example/python/surface_test.py)         |
 | Model assemblies                        | Multiple instances of a part, reference points, rigid coupling, springs, joints, contact, and self-contact               | [Contact example](example/python/contact_test.py)              |
 | Compare loading paths                   | Independent root steps, branching load histories, per-root initial conditions, and concurrent CPU and CUDA workers       | [Multi-step pressure example](example/python/pressure_test.py) |
-| Optimize shapes and material properties | Adjoint sensitivities with respect to nodal coordinates and material parameters, load Jacobians, and their sensitivities | [Python sensitivity API](docs/design/PYTHON.md#灵敏度)         |
-| Embed the solver in an application      | Python exchanges PyTorch tensors through ctypes. C and C++ applications can link against the shared library              | [C API](docs/design/CAPI.md)                                   |
+| Optimize shapes and material properties | Adjoint sensitivities with respect to nodal coordinates and material parameters, load Jacobians, and their sensitivities | [Python sensitivity API](docs/guide/sensitivity.md)            |
+| Embed the solver in an application      | Python exchanges PyTorch tensors through ctypes. C and C++ applications can link against the shared library              | [C API](docs/guide/c-api.md)                                   |
 
-The kernel supports static analysis of 3D solids. Build a model in code or import a part or assembly from an Abaqus INP file. After importing, configure the solver and load steps in your application. See the [INP guide](docs/design/INP.md) for supported keywords and export limitations.
+The kernel supports static analysis of 3D solids. Build a model in code or import a part or assembly from an Abaqus INP file. After importing, configure the solver and load steps in your application. See the [INP guide](docs/guide/inp.md) for supported keywords and export limitations.
 
 ## Quick start
 
 ### Run a model from the command line
 
-The [command-line solver](docs/design/cli/README.md) reads the model and all load steps from one `.tfea` file and writes a `.tres` result for each converged load step. It requires a matching external LibTorch runtime. After [building from source](#build-from-source), run the [two-step beam](example/models/beam.tfea) from the repository root.
-
-This example uses Linux x86-64 and LibTorch 2.9.1. Set `solver` to the executable built in `build/native/bin/`.
+After [building the CLI](docs/guide/build.en.md), run the [two-step beam](example/models/beam.tfea) from the repository root. Use the executable name from your build.
 
 ```sh
-solver=build/native/bin/torchfea-2.0.1-linux-x86_64-torch2.9.1
-"$solver" example/models/beam.tfea --check
-"$solver" example/models/beam.tfea -o results --export vtu
+build/native/bin/torchfea-2.0.2-linux-x86_64-torch2.9.1 example/models/beam.tfea -o build/example/beam --export vtu
 ```
 
-Check `results/summary.json` for convergence and open `results/bend.vtu` in ParaView.
+Check `build/example/beam/summary.json` for convergence and open `bend.vtu` in ParaView. The [CLI guide](docs/guide/cli.en.md) covers model checks, [step selection and initial displacements](docs/guide/cli.en.md#step-selection-and-initial-displacements), worker devices, and exit codes.
 
 ### Get the source
 
-The commands below use the source and examples from the `develop` branch. If you already have a checkout, run the installation commands from the repository root. For C or C++, skip to [Build from source](#build-from-source).
+The commands below use the source and examples from the `develop` branch. If you already have a checkout, run the installation commands from the repository root. For C or C++, skip to [Build from source](docs/guide/build.en.md).
 
 ```sh
 git clone --branch develop https://github.com/sssnnn7119/torchfea.git
@@ -55,7 +51,7 @@ python -m pip install --no-build-isolation -e .
 python -c "import torch, torchfea; print(torch.__version__, torchfea.__file__)"
 ```
 
-The build uses the LibTorch libraries bundled with PyTorch in your active environment. You can keep an existing CPU or CUDA build of PyTorch 2.9.1. The editable install picks up changes to Python files directly. After editing C++ code, rerun the second command and restart Python.
+The build uses the LibTorch libraries bundled with PyTorch in your active environment. You can keep an existing CPU or CUDA build of PyTorch 2.9.1. The editable install picks up changes to Python files directly. After editing C++ code, [rebuild the shared library](docs/guide/interfaces.md#本地动态库与增量开发) and restart Python.
 
 ### Static analysis of a plate under pressure (CPU)
 
@@ -129,78 +125,7 @@ print(gradient.shape)
 
 The gradient has shape `torch.Size([3813, 3])`. Each row corresponds to an original node, and the columns correspond to X, Y, and Z. For example, `gradient[i, 2]` is the partial derivative of the mean X displacement on the loaded surface with respect to node `i`’s initial Z coordinate. The solver forms the adjoint equations at equilibrium, avoiding a separate solve for each coordinate perturbation.
 
-For an objective that spans several load steps, read multiple states in the same callback. If it also depends on a load Jacobian, use `get_jacobian_sensitivity()`. See [Design variables and adjoint sensitivities](docs/design/ARCHITECTURE.md#6-设计变量与伴随灵敏度) for the derivation and implementation.
-
-<a id="build"></a>
-
-## Build from source
-
-Use CMake to debug the kernel, run the C and C++ examples, or install the SDK for another application. Run the commands below from the repository root.
-
-### Requirements
-
-| Dependency           | Details                                                                                                                                         |
-| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| Toolchain            | CMake ≥ 3.20, C99, and C++20. GCC, Clang, and MSVC are supported                                                                                |
-| LibTorch             | Use the libraries bundled with PyTorch or a standalone SDK. The Python bindings require PyTorch 2.9.1                                           |
-| Python bindings      | Python ≥ 3.12 and NumPy ≥ 2. You can disable Python packaging for a native build                                                                |
-| Bundled dependencies | The repository includes [Eigen, ckdtree, libzip, and zlib](thirdparty/README.md)                                                                |
-| Sparse direct solver | On x86, TorchFEA tries MKL PARDISO first and falls back to Eigen SparseLU if the runtime is unavailable. Other architectures use Eigen SparseLU |
-
-The [CI workflow](.github/workflows/release.yml) covers Linux and Windows on x86-64 and ARM64, plus macOS on Apple Silicon.
-
-### Compile and test
-
-Activate the environment containing PyTorch. If you have multiple Python installations, append `-DPython3_EXECUTABLE=/path/to/python` to the first command.
-
-```sh
-cmake -S . -B build/native -DCMAKE_BUILD_TYPE=Release
-cmake --build build/native --config Release --parallel 4
-ctest --test-dir build/native -C Release --output-on-failure
-```
-
-For a standalone LibTorch SDK, replace the first command with the one below. Use a fresh build directory when switching SDKs, Python environments, or compilers.
-
-```sh
-cmake -S . -B build/native -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=/path/to/libtorch -DTORCHFEA_BUILD_PYTHON=OFF
-```
-
-| Target                                       | Output                                                                                                                                                           | CMake option (on by default) |
-| -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- |
-| `torchfea_kernel`                            | Static C++ library with headers in [src/include](src/include)                                                                                                    | Always built                 |
-| `torchfea_sensitivity`                       | [Static sensitivity module](modules/sensitivity) for analysis of in-memory and saved results, linked to the kernel                                               | Always built                 |
-| `torchfea_topology`                          | [Topology module](docs/design/TOPOLOGY.md) for Gauss-point material weights and FSkew void stabilization · [Example](modules/topology/example/topology_test.cpp) | `TORCHFEA_ENABLE_TOPOLOGY`   |
-| `torchfea_cli`                               | Standalone [command-line solver](docs/design/cli/README.md) in `bin/`                                                                                            | `TORCHFEA_BUILD_CLI`         |
-| `torchfea_capi`                              | Shared library with a C99 API and [torchfea.h](include/torchfea.h)                                                                                               | `TORCHFEA_BUILD_CAPI`        |
-| `torchfea_python`                            | Python package with the shared library and type hints. Requires the C API                                                                                        | `TORCHFEA_BUILD_PYTHON`      |
-| `surface_test`, `surface_test_c`, and others | Native C++ and C examples                                                                                                                                        | `TORCHFEA_BUILD_EXAMPLES`    |
-| `test_*`                                     | Kernel and API regression tests                                                                                                                                  | `BUILD_TESTING`              |
-
-To build just the C API and its dependencies, run `cmake --build build/native --config Release --target torchfea_capi --parallel 4`. To use the Python package built by CMake without installing it, add `build/native/python` to `PYTHONPATH`.
-
-### Link an external C or C++ project
-
-Install the C API once. When you change your application code, you only need to rebuild the application.
-
-```sh
-cmake --install build/native --config Release --prefix ./build/native/sdk
-```
-
-Add the imported target to your application’s CMake project. When configuring the project, set `CMAKE_PREFIX_PATH` to the absolute path of the installed SDK.
-
-```cmake
-find_package(TorchFEA CONFIG REQUIRED)
-add_executable(my_analysis main.cpp)
-target_link_libraries(my_analysis PRIVATE TorchFEA::capi)
-```
-
-Include `<torchfea.h>` in your source files. The SDK provides the shared library, header, and CMake configuration. The matching LibTorch shared libraries must also be discoverable when you build and run your application. On Linux with a PyTorch installation, you can set the library search path as follows.
-
-```sh
-export LD_LIBRARY_PATH="$(python -c 'import pathlib, torch; print(pathlib.Path(torch.__file__).parent / "lib")')${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-```
-
-See [SDK installation and library search paths](docs/design/CAPI.md#构建与安装) for other platforms.
+For an objective that spans several load steps, read multiple states in the same callback. If it also depends on a load Jacobian, use `get_jacobian_sensitivity()`. See [Design variables and adjoint sensitivities](docs/design/sensitivity.md) for the derivation and implementation.
 
 ## Examples
 
@@ -224,18 +149,20 @@ build/native/surface_test_c example/models/surface_c3d8.inp build/c-surface cpu
 
 ### Build a cantilever beam from CAD
 
-Install the separate [torchfea_cad](https://github.com/sssnnn7119/torchfea_cad) package to start from geometry without an INP file. The commands below assume that the CAD and TorchFEA repositories are in the same parent directory.
+Installing TorchFEA with pip also installs Gmsh 4.15 on Linux x86-64, Windows x64 and macOS. On Linux and Windows ARM64, set `TORCHFEA_GMSH_LIBRARY` to a local Gmsh library for CAD. See [CAD from C++ and Python](docs/guide/cad.en.md).
 
 ```sh
-python -m pip install -e ../torchfea_cad
+python -m pip install -e .
 python example/python/cantilever_beam.py
 ```
 
-Gmsh meshes a 100 × 10 × 10 mm steel beam. TorchFEA converts the linear C3D4 elements to quadratic C3D10 elements. The left end is fixed. The right end face is coupled to a reference point at its center, where a 100 N force acts in the negative Z direction. The expected tip displacement is approximately **−0.1903 mm**. See the [cantilever walkthrough](docs/design/PYTHON.md#从-cad-创建悬臂梁) for the modeling steps.
+Gmsh meshes a 100 × 10 × 10 mm steel beam. TorchFEA converts the linear C3D4 elements to quadratic C3D10 elements. The left end is fixed. The right end face is coupled to a reference point at its center, where a 100 N force acts in the negative Z direction. The expected tip displacement is approximately **−0.1903 mm**. See the [cantilever source](example/python/cantilever_beam.py) for the modeling steps.
+
+Outputs are saved under `build/example/output/cantilever_beam/`. To view the tip displacement field, run `python example/python/view_result.py build/example/output/cantilever_beam/cantilever.tfea`.
 
 ### Run multiple load steps with CPU and CUDA workers
 
-The pressure example uses 20,723 nodes and 94,240 C3D4 elements. Each loading path reaches equilibrium at 0.04 kPa and then at 0.06 kPa. The objective is the change in equilibrium rotation of reference point `RP1` about the Y axis on the first path, `J = Ry(0.06 kPa) − Ry(0.04 kPa)`. One call to `get_sensitivity()` computes the derivatives of `J` with respect to all initial nodal coordinates and two `NeoHookean` parameters, the initial shear modulus `mu` and bulk modulus `kappa`.
+The [pressure example](example/python/pressure_test.py) differentiates the change in tip rotation between two equilibria with respect to all nodal coordinates and the two Neo-Hookean moduli. See the [design vector and output columns](docs/guide/sensitivity.md#两工况转角增量对节点坐标和材料参数的导数).
 
 Pass `cpu` as the third argument to run both steps on the CPU.
 
@@ -245,44 +172,16 @@ python example/python/pressure_test.py example/models/pressure_c3d4.inp build/pr
 
 The Python example defaults to one CUDA worker. The C and C++ examples run four paths with two CPU and two CUDA workers by default. Check availability with `python -c "import torch; print(torch.cuda.is_available())"`. CUDA supports tensor operations, assembly, and conjugate gradient solves. Direct factorization runs on the CPU.
 
-`solver.add_step(step)` creates an independent root step. `solver.add_step(step, parent="preload")` creates a child that starts from the equilibrium solution of `preload`. Set the initial displacement of the root step `preload` with `controller.solver.set_initial_guess({"preload": initial_gc})`. Other roots start from zero. Each call to `controller.solve()` reuses this configuration and returns results in registration order. Call `controller.solver.set_initial_guess({})` to clear the initial guesses.
-
-### View and reuse results
-
-Examples write to `build/example/output/<example_name>/` by default. You can specify a different directory on the command line.
-
-| File                                        | Contents and usage                                                                                                                       |
-| ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `.tfea`                                     | Assembly definition and solver settings, including the full step tree and load targets. Read with `fe.load_model(path, devices="cpu")`   |
-| `.tres`                                     | Loads, generalized coordinates, and solver details for one converged step. Read with `fe.solver.StaticResult.load(path)`                 |
-| `*_displacements.csv`                       | Reference coordinates and all three displacement components at each node, used by [view_result.py](example/python/view_result.py)        |
-| `pressure_preload.tres` and `pressure.tres` | Equilibria at 0.04 kPa and 0.06 kPa on the first path, respectively. `pressure_displacements.csv` contains the final nodal displacements |
-| `pressure_sensitivity.csv`                  | Derivatives of `J` with respect to each node’s initial coordinates in columns `dJ_dx`, `dJ_dy`, and `dJ_dz`                              |
-| `pressure_material_sensitivity.csv`         | Parameters of `material_0` in the `C3D4` block and their corresponding derivatives `dJ_dmu` and `dJ_dkappa`                              |
-| `.log`                                      | Iteration residuals, load increments, and timings. Multi-worker runs also record the step, worker, and device                            |
-
-TorchFEA saves models and results separately. Archives omit autograd graphs, runtime caches, and stiffness matrix factorizations. After loading a model, call `initialize()` to prepare runtime data or `solve()` to run the analysis again.
+Each example writes its model, results, log and displacement tables to `build/example/output/<example_name>/` by default. See [model and result files](docs/guide/io.md) for loading a saved solution.
 
 ## Supported elements, materials, and outputs
 
 -   **Solids and surfaces** include C3D4, C3D6, C3D8, C3D10, C3D15, C3D20, T3, T6, Q4, and Q8. TorchFEA collects faces that occur only once into the `part_extern` surface. You can query face topology and triangulated surface meshes.
--   **Materials** include LinearElastic, NeoHookean, NeoHookeanLnJ, MooneyRivlin, Yeoh, Gent, ArrudaBoyce, and Ogden. You can assign materials to subsets of elements or superpose material responses. See the [material mapping limits](docs/design/INP.md#材料与单元) for INP export.
+-   **Materials** include LinearElastic, NeoHookean, NeoHookeanLnJ, MooneyRivlin, Yeoh, Gent, ArrudaBoyce, and Ogden. You can assign materials to subsets of elements or superpose material responses. See the [material mapping limits](docs/guide/inp.md#材料与单元) for INP export.
 -   **Postprocessing** provides forces and stiffness in the full coordinate system, integration point coordinates and weights, shape functions, deformation gradients, strain energy density, and first Piola–Kirchhoff stress.
-
-## Troubleshooting
-
-| Problem                                                              | What to check                                                                                                                                                                                              |
-| -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| CMake selects the wrong PyTorch installation or cannot find LibTorch | Check the `Using PyTorch from` message. Set `-DPython3_EXECUTABLE=...` or `-DTorch_DIR=.../share/cmake/Torch` to select an installation                                                                    |
-| Python reports a missing shared library or undefined symbol          | Check the package path with `python -c "import torchfea; print(torchfea.__file__)"`. If you set `TORCHFEA_LIBRARY`, make sure it points to a library built from the same source revision                   |
-| The solver uses SparseLU on x86                                      | Run `python -c "import torchfea as fe; print(fe.solver.SparseSolver.pardiso_diagnostic())"`. For native applications, set `PYPARDISO_MKL_RT` to the absolute path of the MKL runtime library before launch |
-| A Windows Debug build fails to link                                  | Use `RelWithDebInfo` or `Release` with a Release build of PyTorch. Debug requires a matching Debug LibTorch SDK                                                                                            |
-| VS Code still links to the previous Python environment               | Run `Python: Select Interpreter`, then `CMake: Delete Cache and Reconfigure`, and rebuild the target                                                                                                       |
 
 ## Documentation
 
-[Command-line solver](docs/design/cli/README.md) · [User manual (Chinese)](docs/README.md) · [Design notes](docs/design/README.md) · [CLI build and dependencies (Chinese)](docs/design/cli/BUILD.md)
-
-[Python API](docs/design/PYTHON.md) · [C API](docs/design/CAPI.md) · [INP conversion](docs/design/INP.md) · [Kernel architecture](docs/design/ARCHITECTURE.md) · [Coding conventions](docs/design/CODING_RULES.md)
+[Build and dependencies](docs/guide/build.en.md) · [CLI](docs/guide/cli.en.md) · [Programming interfaces](docs/guide/interfaces.md) · [Kernel architecture](docs/design/architecture.md) · [Coding conventions](docs/design/coding-rules.md)
 
 Developed by Zenan Song

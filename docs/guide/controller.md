@@ -105,16 +105,16 @@ classDiagram
 
 ## FEAController 方法
 
-| C++ 内核                                        | Python 入口                                                   | 作用及对已有对象的影响                                                                                                     |
-| ----------------------------------------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `FEAController(definition, options)`            | `fe.FEAController(definition, options)`                       | 保存定义并配置求解器。此时可以先注册工况                                                                                   |
-| `get_definition()`                              | `controller.definition`                                       | 编辑后续初始化和存档使用的定义。已有本体继续使用此前的构建结果                                                             |
-| `has_assembly()`                                | `controller.has_assembly()`                                   | 返回常驻装配的创建状态                                                                                                     |
-| `initialize()`                                  | `controller.initialize()`                                     | 创建 CPU 组件，绑定父子对象，计算自由度编号，清空旧结果并返回新装配                                                        |
-| `get_assembly()`                                | `controller.assembly`                                         | 取得当前常驻装配。显式初始化或首次求解后可用                                                                               |
-| `get_solver()`、`set_solver(...)`               | `controller.solver`、`controller.set_solver(...)`             | 取得或替换求解器。C++ 通过 `std::move` 转交独占指针                                                                        |
-| `solve()`                                       | `controller.solve()`                                          | 清空上次结果，按设备准备临时装配，使用[求解器配置的根工况初值](solver.md#根工况初值与续算)求解，按注册顺序返回状态和收敛解 |
-| `save_model(path)`、`load_model(path, devices)` | `controller.save_model(path)`、`fe.load_model(path, devices)` | 读写装配定义、求解选项和完整工况树。读取时可指定工作设备                                                                   |
+| C++ 内核                                        | Python 入口                                                   | 作用及对已有对象的影响                                                                                                           |
+| ----------------------------------------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `FEAController(definition, options)`            | `fe.FEAController(definition, options)`                       | 保存定义并配置求解器。此时可以先注册工况                                                                                         |
+| `get_definition()`                              | `controller.definition`                                       | 编辑后续初始化和存档使用的定义。已有本体继续使用此前的构建结果                                                                   |
+| `has_assembly()`                                | `controller.has_assembly()`                                   | 返回常驻装配的创建状态                                                                                                           |
+| `initialize()`                                  | `controller.initialize()`                                     | 创建 CPU 组件，绑定父子对象，计算自由度编号，清空旧结果并返回新装配                                                              |
+| `get_assembly()`                                | `controller.assembly`                                         | 取得当前常驻装配。显式初始化或首次求解后可用                                                                                     |
+| `get_solver()`、`set_solver(...)`               | `controller.solver`、`controller.set_solver(...)`             | 取得或替换求解器。C++ 通过 `std::move` 转交独占指针                                                                              |
+| `solve()`                                       | `controller.solve()`                                          | 清空上次结果，按设备准备临时装配，使用[求解器配置的根工况初值](solver.md#根工况初值与子工况继承)求解，按注册顺序返回状态和收敛解 |
+| `save_model(path)`、`load_model(path, devices)` | `controller.save_model(path)`、`fe.load_model(path, devices)` | 读写装配定义、求解选项和完整工况树。读取时可指定工作设备                                                                         |
 
 ## 参数更新与重算
 
@@ -129,17 +129,4 @@ classDiagram
 
 显式初始化按当前梯度模式保留设计变量的计算图。数值求解关闭梯度记录。控制器从常驻装配创建 CPU 副本并调用 `prepare()`，再按设备迁移张量。相同设备上的线程共享只读数据，各自持有载荷状态和位移缓冲区。求解返回时释放临时装配。
 
-[四面体算例](workflow.md)中的节点坐标可以直接在源定义上更新。下面将顶点沿 Z 轴抬高 0.01，重建装配并保存新输入。
-
-```python
-part = controller.definition.get_part("final_model")
-nodes = part.parameters.nodes.clone()
-nodes[3, 2] += 0.01
-part.parameters = fe.PartParameters(nodes)
-assembly = controller.initialize()
-controller.save_model(output / "updated.tfea")
-```
-
-`save_model()` 保存源定义，求解结果的哈希由本次装配的定义快照计算。先完成重建和求解，再保存同一设计点的模型与结果。
-
-继续阅读 [自由度与装配](assembly.md)、[工况调度](solver.md) 和 [模型文件与结果](io.md)。
+[修改模型后保存结果](io.md#修改模型后保存结果)给出坐标更新、装配重建、重新求解与哈希核对的连续示例。

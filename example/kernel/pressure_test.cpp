@@ -6,7 +6,9 @@
 #include "output.h"
 #include "part/elements/dimension3/c3d4.h"
 #include "part/elements/materials/neo_hookean.h"
+#ifdef TORCHFEA_ENABLE_SENSITIVITY
 #include "sensitivity/sensitivity_analyzer.h"
+#endif
 #include "solver/sparse_solver.h"
 
 #include <cstdlib>
@@ -85,6 +87,7 @@ int main(const int p_argc, char **p_argv)
         example::write_displacements(output / "pressure_displacements.csv", model, model.gc_to_rgc(result.m_gc),
                                      {"final_model-1"});
 
+#ifdef TORCHFEA_ENABLE_SENSITIVITY
         const auto &block = *part.get_elements().at("C3D4");
         const auto &material = dynamic_cast<const NeoHookeanDefinition &>(*block.get_materials().at("material_0"));
         const auto &parameters = material.m_parameters;
@@ -136,6 +139,9 @@ int main(const int p_argc, char **p_argv)
         std::cout << "dJ/dmu = " << material_gradient[0].item<double>()
                   << ", dJ/dkappa = " << material_gradient[1].item<double>() << '\n';
         std::cout << "Saved displacements and sensitivities to " << output << std::endl;
+#else
+        std::cout << "Saved displacements to " << output << std::endl;
+#endif
         return EXIT_SUCCESS;
     }
     catch (const std::exception &error)

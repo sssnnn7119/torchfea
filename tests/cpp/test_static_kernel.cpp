@@ -1,7 +1,9 @@
 #include "assembly_fixture.h"
 #include "assembly/loads/pressure.h"
 #include "controller.h"
+#ifdef TORCHFEA_ENABLE_SENSITIVITY
 #include "sensitivity/sensitivity_analyzer.h"
+#endif
 #include "part/elements/dimension3/c3d4.h"
 #include "part/surface/base_surface.h"
 #include "part/elements/materials/linear_elastic.h"
@@ -11,6 +13,7 @@
 #include <c10/util/Exception.h>
 #include <torch/cuda.h>
 
+#include <barrier>
 #include <cstdint>
 #include <iostream>
 #include <utility>
@@ -152,6 +155,7 @@ namespace
         check_close(retried.m_gc, scalar(-0.02600564676735468));
     }
 
+#ifdef TORCHFEA_ENABLE_SENSITIVITY
     /// Replaces the tetrahedron's constitutive definition and keeps its topology and named sets.
     /// @param[in,out] p_definition Assembly definition for one design point.
     /// @param[in] p_modulus Young's modulus at the current design point.
@@ -395,6 +399,7 @@ namespace
             [](const auto &p_states) { return p_states.at("idle").m_gc.sum(); });
         check_close(zero, scalar(0.));
     }
+#endif
 } // namespace
 /// Runs the pressure model and its configured numerical checks.
 ///
@@ -432,7 +437,9 @@ int main()
     options.m_tolerance = 1e-12;
     options.m_initial_increment = .5;
     check_static_solver(mesh, torch::kCPU);
+#ifdef TORCHFEA_ENABLE_SENSITIVITY
     check_sensitivity_analyzer(mesh, options);
+#endif
     FEAController controller(make_definition(mesh), options);
     FEAController comparison_controller(make_definition(mesh), options);
     controller.initialize().prepare();
@@ -596,6 +603,7 @@ int main()
     check_cpu_model(assembly.get_load("p"));
     check_cpu_model(comparison_material);
 
+#ifdef TORCHFEA_ENABLE_SENSITIVITY
     const auto displacement = [](const auto &p_states)
     {
         const auto &state = p_states.at("close");
@@ -603,9 +611,24 @@ int main()
         return state.m_gc.sum();
     };
     const StaticSensitivityAnalyzer analyzer(controller.get_definition(), results);
+#endif
     std::vector<std::weak_ptr<const Component>> gpu_snapshots;
     if (torch::cuda::is_available())
     {
+        // Exercise both workers' first CUDA determinant before any other GPU solve loads LibTorch's linalg kernels.
+        {
+            const torch::Device device("cuda:0");
+            const auto identity = torch::eye(3, X.options().device(device));
+            const TaskScheduler scheduler({device, device}, {{device, assembly.shallow_copy(device)}});
+            std::barrier<> ready(2);
+            scheduler.run({{step("first", .02), {}}, {step("second", .04), {}}},
+                          [&](Assembly &, size_t, const std::string &)
+                          {
+                              ready.arrive_and_wait();
+                              check_close(torch::det(identity).cpu(), scalar(1.));
+                              return true;
+                          });
+        }
         check_static_solver(mesh, torch::Device("cuda:0"));
         threaded_options.m_worker_devices = {torch::Device("cuda"), torch::Device("cuda:0")};
         comparison_controller.set_solver(std::make_unique<StaticImplicitSolver>(threaded_options));
@@ -622,6 +645,7 @@ int main()
         }
         check_cpu_model(assembly);
         check_cpu_model(*part);
+#ifdef TORCHFEA_ENABLE_SENSITIVITY
         const StaticSensitivityAnalyzer gpu_analyzer(comparison_controller.get_definition(), gpu);
         const auto gpu_gradient = gpu_analyzer.get_sensitivity({"close"}, E, set_modulus, displacement);
         TORCH_CHECK(gpu_gradient.is_cpu());
@@ -641,6 +665,7 @@ int main()
         TORCH_CHECK(gpu_dy.is_cpu());
         check_close(cpu_dy, gpu_dy);
         std::cout << "CUDA static sensitivity and load Jacobian checks passed.\n";
+#endif
 
         // Mix CPU and available GPUs in one task pool, then inspect each prepared tree.
         threaded_options.m_worker_devices = {torch::kCPU, torch::Device("cuda:0")};
@@ -686,6 +711,7 @@ int main()
     {
         TORCH_CHECK(snapshot.expired(), "CPU solve retained a preceding GPU local_model.");
     }
+#ifdef TORCHFEA_ENABLE_SENSITIVITY
     const auto grad = analyzer.get_sensitivity({"close"}, E, set_modulus, displacement);
     comparison_controller.set_solver(make_parallel_solver());
     const auto parallel_results = comparison_controller.solve();
@@ -749,6 +775,7 @@ int main()
     const auto low = shape_value(-design_step);
     TORCH_CHECK(shape_grad.abs().item<double>() > 1e-6);
     check_close(shape_grad, (high - low) / (2 * design_step));
+#endif
     AssemblyDefinition invalid_definition;
     invalid_definition.add_instance(InstanceDefinition("missing"), "ins");
     bool rejected = false;
@@ -761,6 +788,7 @@ int main()
         rejected = true;
     }
     TORCH_CHECK(rejected);
+#ifdef TORCHFEA_ENABLE_SENSITIVITY
     // The last perturbed geometry remains in the definition through solver replacement.
     const auto final_parameters = comparison_controller.get_assembly().get_part("part").get_parameters();
     comparison_controller.get_definition().set_part_parameters("part", final_parameters);
@@ -773,4 +801,7 @@ int main()
     TORCH_CHECK(owned_result.m_converged);
     check_close(owned_result.m_gc, shape_gc);
     std::cout << "Static equilibrium, force, tangent, branches and adjoint verified.\n";
+#else
+    std::cout << "Static equilibrium, force, tangent and branches verified.\n";
+#endif
 }

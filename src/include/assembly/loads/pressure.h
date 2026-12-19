@@ -37,12 +37,11 @@ namespace torchfea
         /// @param[in] p_pressure New pressure.
         void set_pressure(const torch::Tensor &p_pressure) { this->_set_field(0, 1, p_pressure, 1); }
 
-        /// @return Independent targets without a computation graph for result snapshots.
-        std::shared_ptr<const LoadParameters> detached_copy() const override
+        /// @param[in] p_device Destination device, CPU for result snapshots.
+        /// @return Independent targets detached from the input graph.
+        std::shared_ptr<const LoadParameters> detached_copy(torch::Device p_device = torch::kCPU) const override
         {
-            auto copy = std::make_shared<PressureParameters>(*this);
-            copy->m_values = _detach_tensor(copy->m_values);
-            return copy;
+            return this->_detached_copy<PressureParameters>(p_device);
         }
 
         /// @return Independent parameters retaining the input graph.

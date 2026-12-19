@@ -13,7 +13,9 @@
 #include "assembly/boundarys/boundary_condition_rp.h"
 #include "assembly/constraints/couple.h"
 #include "controller.h"
+#ifdef TORCHFEA_ENABLE_SENSITIVITY
 #include "sensitivity/sensitivity_analyzer.h"
+#endif
 #include "inp/inp.h"
 #include "inp/parse.h"
 #include "part/elements/dimension3/c3d4.h"
@@ -111,10 +113,19 @@ namespace
         spring_copy.set_rest_length({});
         TORCH_CHECK(spring_copy.m_values.numel() == 1 && !spring_copy.get_rest_length().defined());
 
-        SpringRpPointParameters anchored(scalar(3.), xyz(1., 2., 3.), scalar(4.));
+        SpringRpPointParameters anchored(scalar(3.), scalar(4.), xyz(1., 2., 3.));
         anchored.set_point(xyz(5., 6., 7.));
-        close(anchored.m_values, torch::tensor({3., 5., 6., 7., 4.}, torch::kDouble), "spring field order");
+        close(anchored.m_values, torch::tensor({3., 4., 5., 6., 7.}, torch::kDouble), "spring field order");
         close(anchored.get_point(), xyz(5., 6., 7.), "spring point");
+        anchored.set_rest_length({});
+        close(anchored.m_values, torch::tensor({3., 5., 6., 7.}, torch::kDouble), "inferred spring length");
+        TORCH_CHECK(!anchored.get_rest_length().defined());
+        anchored.set_point(xyz(8., 9., 10.));
+        auto length = scalar(2.).requires_grad_(true);
+        anchored.set_rest_length(length);
+        close(anchored.m_values, torch::tensor({3., 2., 8., 9., 10.}, torch::kDouble), "restored spring length");
+        close(torch::autograd::grad({anchored.m_values[1]}, {length}).front(), scalar(1.), "spring length graph");
+        close(anchored.get_point(), xyz(8., 9., 10.), "restored spring point");
     }
 
     // Check a component separately so errors cannot cancel between load families.
@@ -128,6 +139,8 @@ namespace
         TORCH_CHECK(query.dim() == 1 && query.device() == p_rgc.device() && query.dtype() == torch::kDouble);
         query.zero_();
         auto leaf = p_assembly.enable_load_gradients({p_name}).front();
+        TORCH_CHECK(leaf.device() == p_rgc.device() && load.get_parameter_values().device() == p_rgc.device(),
+                    p_name, " gradient parameters must stay on the assembly device");
         close(leaf, before, p_name + " isolated parameter query");
         TORCH_CHECK(leaf.is_leaf() && leaf.requires_grad());
         close(torch::autograd::grad({load.get_parameter_values().sum()}, {leaf}).front(), torch::ones_like(leaf),
@@ -314,6 +327,7 @@ namespace
         TORCH_CHECK(standard.to_controller()->get_definition().get_loads().contains("contact:a.top:b.bottom"));
     }
 
+#ifdef TORCHFEA_ENABLE_SENSITIVITY
     // Differentiate a contact-load Jacobian with respect to the initial separation.
     void check_contact_design(AssemblyDefinition p_definition, const WorkCondition &p_step)
     {
@@ -369,6 +383,7 @@ namespace
         TORCH_CHECK(gradient.abs().item<double>() > 1e-6);
         close(gradient, (plus - minus) / (2 * h), "contact Jacobian sensitivity");
     }
+#endif
 
     void check_components(const std::filesystem::path &p_dir, const torch::Device p_device, const uint8_t p_order)
     {
@@ -421,7 +436,7 @@ namespace
         values["body"] = std::make_shared<BodyForceParameters>(v);
         values["penalty"] = std::make_shared<PenaltyDofParameters>(scalar(4.), scalar(.03));
         values["spring"] = std::make_shared<SpringRpRpParameters>(scalar(3.));
-        values["ground"] = std::make_shared<SpringRpPointParameters>(scalar(3.), xyz(2., 0., 0.));
+        values["ground"] = std::make_shared<SpringRpPointParameters>(scalar(3.), torch::Tensor{}, xyz(2., 0., 0.));
         values["ball"] = std::make_shared<SphericalJointParameters>(scalar(2.), xyz(.5, .1, 0.));
         values["hinge"] = std::make_shared<SingleDoFJointParameters>(
             scalar(2.), xyz(.5, .1, 0.), torch::tensor({0., 0., 0., 0., 0., 1.}, torch::kDouble));
@@ -431,7 +446,9 @@ namespace
         if (p_device.is_cpu() && p_order == 1)
         {
             check_inp(definition, step, p_dir);
+#ifdef TORCHFEA_ENABLE_SENSITIVITY
             check_contact_design(definition, step);
+#endif
         }
         FEAController source(definition);
         source.get_solver().add_step(step);
@@ -458,10 +475,14 @@ namespace
             auto &assembly = loaded->initialize();
             assembly.prepare();
             const auto device = assembly.shallow_copy(torch::kMeta);
-            const auto &copy = *device;
+            // A meta tensor cannot be copied back to CPU, even on CPU-only CI.
+            device->apply(nullptr, restored, 1.);
             for (const auto &[name, parameters] : values)
             {
-                TORCH_CHECK(copy.get_load(name).get_device().is_meta());
+                const auto &load = device->get_load(name);
+                TORCH_CHECK(load.get_device().is_meta());
+                const auto leaf = device->enable_load_gradients({name}).front();
+                TORCH_CHECK(leaf.is_meta() && load.get_parameter_values().is_meta(), name);
             }
         }
         auto &assembly = loaded->initialize();
@@ -536,6 +557,13 @@ namespace
         {
             check_load(local_model, name, rgc);
         }
+        const auto snapshot = local_model.get_work_condition();
+        for (const auto &[name, parameters] : snapshot.m_load_parameters)
+        {
+            TORCH_CHECK(parameters->m_values.is_cpu() && !parameters->m_values.requires_grad(),
+                        name, " result parameters must be detached CPU snapshots");
+            close(parameters->m_values, local_model.get_load(name).get_parameter_values(), name + " snapshot");
+        }
         auto separated = zero.clone();
         const auto [offset, end] = local_model.get_rgc_slice("b");
         // Coincident Gauss points lie on the constant part of the distance cutoff.
@@ -590,10 +618,12 @@ namespace
         TORCH_CHECK(results[0].m_converged && results[1].m_converged);
         close(results[0].m_gc, scalar(.1), "first displacement");
         close(results[1].m_gc, scalar(.2), "second displacement");
+#ifdef TORCHFEA_ENABLE_SENSITIVITY
         const StaticSensitivityAnalyzer analyzer(controller.get_definition(), results);
         const auto jacobian = analyzer.get_jacobian({"next"}).at("next");
         close(jacobian.at("force"), xyz(.2, 0., 0.), "force Jacobian");
         close(jacobian.at("spring"), torch::tensor({-.04, 1.}, torch::kDouble), "spring Jacobian");
+#endif
     }
 }
 

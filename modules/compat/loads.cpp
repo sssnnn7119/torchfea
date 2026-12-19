@@ -28,8 +28,8 @@ namespace torchfea::compat
             if (type == "Spring_RP_Point")
             {
                 p_definition.add_load(SpringRpPointDefinition(load.text("rp_name")), name);
-                target = std::make_shared<SpringRpPointParameters>(load.tensor("k"), load.tensor("point"),
-                                                                   load.tensor("rest_length", true));
+                target = std::make_shared<SpringRpPointParameters>(load.tensor("k"), load.tensor("rest_length", true),
+                                                                   load.tensor("point"));
                 continue;
             }
 

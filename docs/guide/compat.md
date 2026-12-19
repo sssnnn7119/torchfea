@@ -1,25 +1,45 @@
 # 旧版 TorchFEA 模型转换
 
-`torchfea_compat` 读取重构前 Python 和 C++ 保存的模型 `.npz`，生成当前内核的 `FEAController`。控制器包含名为 `legacy` 的根工况，可直接编辑或求解。省略设备时使用一个 CPU 工作线程。
+[说明书目录](../README.md) · [命令行求解器](cli.md) · [模型与结果文件](io.md) · [兼容模块源码](../../modules/compat/)
 
-`save_model()` 生成一个 `.tfea` 文件。`definition` 保存装配定义，`solver` 保存求解选项、`legacy` 根工况和该工况的全部载荷参数。
+`torchfea_compat` 读取重构前 Python 和 C++ 保存的模型 `.npz`，生成含装配定义、求解选项和全部载荷参数的控制器。旧载荷值对应名为 `legacy` 的根工况。省略设备时，求解器使用一个 CPU 工作线程。
 
-构建开关 `TORCHFEA_ENABLE_COMPAT` 默认开启。设为 `OFF` 时，命令行和内核跳过转换模块，C 动态库仍保留导入函数，调用时返回 `TORCHFEA_RUNTIME_ERROR`。Python 对应调用会抛出 `RuntimeError`，提示重新启用该开关。
+构建开关 `TORCHFEA_ENABLE_COMPAT` 默认开启。设为 `OFF` 时，命令行和内核跳过转换模块，C 动态库仍保留导入函数，调用时返回 `TORCHFEA_RUNTIME_ERROR`。Python 调用会抛出 `RuntimeError`，提示重新启用该开关。完成转换后，原生模型可由常规构建直接读取。
+
+## 命令行
+
+在仓库根目录使用[命令行指南](cli.md)中设置的 `solver`，以下命令转换随附的[测试模型](../../modules/compat/tests/hash-model.npz)。
+
+```sh
+mkdir -p build/example/compat
+"$solver" --convert modules/compat/tests/hash-model.npz build/example/compat/legacy.tfea
+"$solver" build/example/compat/legacy.tfea --info
+"$solver" build/example/compat/legacy.tfea --check
+"$solver" build/example/compat/legacy.tfea -o build/example/compat/results
+```
+
+`--convert INPUT OUTPUT` 按内容识别旧存档，目标文件建议使用 `.tfea` 后缀。目标路径已有文件时返回退出码 `4`。转换后用 `--info` 查看 `legacy` 工况，用 `--check` 检查网格、自由度和载荷。
 
 ## Python 接口
 
 ```python
+from pathlib import Path
+
 import torchfea as fe
 
-model = fe.compat.load_legacy_model("old.npz", devices=["cpu", "cpu"])
-model.save_model("build/model.tfea")
+old = Path("modules/compat/tests/hash-model.npz")
+model = fe.compat.load_legacy_model(old, devices=["cpu", "cpu"])
+assert model.solver.get_step_names() == ["legacy"]
+destination = Path("build/example/compat/converted.tfea")
+destination.parent.mkdir(parents=True, exist_ok=True)
+model.save_model(destination)
 
-restored = fe.load_model("build/model.tfea")
+restored = fe.load_model(destination)
 result = restored.solve()[0]
 print(result.name, result.converged)
 ```
 
-`devices` 可以传入单个设备名、`torch.device` 或设备列表。列表中每项对应一个工作线程。`fe.load_model()` 恢复模型和工况，可直接调用 `solve()`。
+`devices` 可以传入单个设备名、`torch.device` 或设备列表。列表中每项对应一个工作线程。
 
 ## C 接口
 
@@ -41,20 +61,6 @@ torchfea_status convert_model(const char *input, const char *output)
 }
 ```
 
-## 命令行
-
-转换功能集成在 [TorchFEA 命令行求解器](../../docs/design/cli/README.zh-CN.md) 中。在仓库根目录使用已配置的构建目录，以下以 Linux 单配置构建为例。请按实际构建结果设置 `solver`。
-
-```sh
-cmake --build build/vscode --target torchfea_cli
-solver=build/vscode/bin/torchfea-2.0.1-linux-x86_64-torch2.9.1
-"$solver" --convert old.npz build/model.tfea
-"$solver" build/model.tfea --check
-"$solver" build/model.tfea -o build/example/legacy
-```
-
-`--convert INPUT OUTPUT` 按内容识别旧存档，将模型和工况写入指定的单个文件。建议使用 `.tfea` 后缀。目标路径已有文件时返回退出码 `4`。转换后用 `--info` 查看 `legacy` 工况，用 `--check` 检查网格、自由度和载荷。
-
 ## C++ 接口
 
 调用方链接 `torchfea_compat`，通过 `compat/legacy_model.h` 引入接口。
@@ -70,7 +76,7 @@ model->save_model("build/model.tfea");
 
 ## 数据映射
 
-旧模型在 `data.npy` 中保存一棵控制器对象树。读取器检查 `model_hash.npy` 是否存在，只解析数据所需的 NumPy 构造和容器操作，跳过 `source_code.npy`。旧哈希仅用于识别文件结构，不用于验证内容或关联结果。
+旧模型在 `data.npy` 中保存一棵控制器对象树。[读取器](../../modules/compat/numpy_archive.cpp)检查 `model_hash.npy` 是否存在，只解析数据所需的 NumPy 构造和容器操作，跳过 `source_code.npy`。旧哈希仅用于识别文件结构，不用于验证内容或关联结果。
 
 | 旧数据                                          | 转换结果                                                                                                 |
 | ----------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
@@ -90,4 +96,4 @@ cmake --build build/vscode --target test_compat test_compat_capi torchfea_python
 ctest --test-dir build/vscode -R '^compat' --output-on-failure
 ```
 
-`tests/` 下两份旧版 C++ 存档分别覆盖带原始单元标签的 Mooney–Rivlin 压力模型和带参考点耦合的线弹性模型。C 和 Python 测试检查设备列表和工况，Python 测试还会在构建目录保存、重载并求解转换后的模型。用 NumPy 构造的 `fields.npz` 另行检查跨块曲面、逐积分点材料场、材料分区和整数参考点坐标。
+[兼容模块测试目录](../../modules/compat/tests/)下两份旧版 C++ 存档分别覆盖带原始单元标签的 Mooney–Rivlin 压力模型和带参考点耦合的线弹性模型。C 和 Python 测试检查设备列表和工况，Python 测试还会在构建目录保存、重载并求解转换后的模型。用 NumPy 构造的 `fields.npz` 另行检查跨块曲面、逐积分点材料场、材料分区和整数参考点坐标。

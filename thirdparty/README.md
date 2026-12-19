@@ -20,3 +20,8 @@ the target platform. PARDISO uses the optional Intel MKL runtime on x86.
 The libzip integration uses the upstream platform checks and links the
 vendored zlib target. The zlib target uses the upstream portable C sources and
 configuration header. Each directory retains its upstream license.
+
+- `gmsh/gmshc.h` is the unmodified Gmsh 4.15.2 C API header from the
+  [Gmsh SDK](https://gmsh.info/). See `gmsh/LICENSE.txt`. The runtime library is external.
+- `nlohmann/json.hpp` is the [3.12.0 single header](https://github.com/nlohmann/json/releases/tag/v3.12.0)
+  for CAD history files. See `nlohmann/LICENSE.MIT`.

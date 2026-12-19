@@ -42,6 +42,9 @@ int main(const int p_argc, char **p_argv)
   -o, --output DIR           Write results under DIR (default: MODEL/)
   -d, --devices DEV...       One worker per device, e.g. cpu cpu cuda:0 cuda:0
       --device DEV           Use one worker instead of the stored worker list
+      --step NAME            Solve this step and its ancestors (repeat for more targets)
+      --initial-guess ROOT FILE
+                             Start a root from the GC in a .tres file (repeat for other roots)
       --export vtu           Export displacements, strain and stress to ParaView
       --log FILE             Append diagnostics to FILE (default: MODEL/MODEL.log)
       --verbose              Print detailed iteration records

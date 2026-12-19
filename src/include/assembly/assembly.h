@@ -409,7 +409,7 @@ namespace torchfea
         /// @return Independent CPU snapshot of the currently applied load parameters.
         WorkCondition get_work_condition() const { return this->m_work_condition.detached_copy(); }
 
-        /// Isolates selected load parameters for Jacobian calculations on this CPU assembly.
+        /// Isolates selected load parameters for Jacobian calculations on the assembly device.
         /// @param[in] p_names Load names in Jacobian column order.
         /// @return Differentiable leaf tensors bound to the selected loads.
         std::vector<torch::Tensor> enable_load_gradients(const std::vector<std::string> &p_names);

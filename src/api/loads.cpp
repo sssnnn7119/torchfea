@@ -422,15 +422,15 @@ torchfea_status torchfea_create_SpringRpRpParameters(const torchfea_handle_tenso
 }
 
 torchfea_status torchfea_create_SpringRpPointParameters(const torchfea_handle_tensor *p_k,
-                                                        const torchfea_handle_tensor *p_point,
                                                         const torchfea_handle_tensor *p_rest_length,
+                                                        const torchfea_handle_tensor *p_point,
                                                         torchfea_handle_load_parameters **p_out_parameters)
 {
     return output(p_out_parameters,
                   [&]
                   {
                       return new torchfea_handle_load_parameters{std::make_shared<torchfea::SpringRpPointParameters>(
-                          tensor(p_k), tensor(p_point), p_rest_length ? tensor(p_rest_length) : torch::Tensor{})};
+                          tensor(p_k), p_rest_length ? tensor(p_rest_length) : torch::Tensor{}, tensor(p_point))};
                   });
 }
 

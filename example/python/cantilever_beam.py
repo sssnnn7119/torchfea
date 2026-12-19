@@ -1,4 +1,4 @@
-"""Build a cantilever in torchfea_cad and solve for its tip deflection (mm, N, MPa)."""
+"""Build a cantilever in TorchFEA CAD and solve for its tip deflection (mm, N, MPa)."""
 
 import logging
 import sys
@@ -6,7 +6,6 @@ from pathlib import Path
 
 import torchfea as fe
 from output import save_result
-from torchfea_cad import CADHistory
 
 
 def main(
@@ -19,7 +18,7 @@ def main(
 
     # Center the cross section on the X axis.
     length, width, height = 100.0, 10.0, 10.0
-    cad = CADHistory(mesh_size=4.0)
+    cad = fe.cad.CADHistory(mesh_size=4.0)
     cad.add_box(y=-width / 2, z=-height / 2, dx=length, dy=width, dz=height)
     cad.save(output / "cantilever.json")
 

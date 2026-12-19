@@ -38,12 +38,11 @@ namespace torchfea
         /// @param[in] p_free_direction New free direction.
         void set_free_direction(const torch::Tensor &p_free_direction) { this->_set_field(4, 6, p_free_direction, 10); }
 
-        /// @return Independent targets without a computation graph for result snapshots.
-        std::shared_ptr<const LoadParameters> detached_copy() const override
+        /// @param[in] p_device Destination device, CPU for result snapshots.
+        /// @return Independent targets detached from the input graph.
+        std::shared_ptr<const LoadParameters> detached_copy(torch::Device p_device = torch::kCPU) const override
         {
-            auto copy = std::make_shared<SingleDoFJointParameters>(*this);
-            copy->m_values = _detach_tensor(copy->m_values);
-            return copy;
+            return this->_detached_copy<SingleDoFJointParameters>(p_device);
         }
 
         /// @return Independent parameters retaining the input graph.

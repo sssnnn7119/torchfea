@@ -11,11 +11,15 @@
 
 namespace torchfea
 {
+    /// Original parameter indices in the requested output order, grouped by load within each step.
+    using LoadColumns = std::map<std::string, std::vector<int64_t>>;
+    using JacobianColumns = std::map<std::string, LoadColumns>;
+
     /// One converged work condition exposed to the objective during differentiation.
     struct StaticSensitivityState
     {
         torch::Tensor m_gc;                              ///< Reduced equilibrium displacement on CPU.
-        std::map<std::string, torch::Tensor> m_jacobian; ///< [GC, flattened parameter] by load name.
+        std::map<std::string, torch::Tensor> m_jacobian; ///< [GC, requested column] by load name.
 
         /// Borrows the analysis assembly and the solved step for the objective callback.
         /// @param[in,out] p_assembly One prepared CPU assembly for the entire analysis.
@@ -77,17 +81,18 @@ namespace torchfea
         /// Differentiates a scalar objective through both equilibrium and the requested load Jacobians.
         ///
         /// @param[in] p_steps Unique converged work-condition names.
-        /// @param[in] p_loads Load Jacobians to expose to the objective, empty for displacement only.
+        /// @param[in] p_loads Whole load blocks for all steps. Leave empty when requesting individual columns.
         /// @param[in] p_design Floating design tensor at the solved point.
         /// @param[in] p_apply_design Binds the solved parameter values and design graph on a local definition.
         /// @param[in] p_objective Scalar objective evaluated once over all selected states.
+        /// @param[in] p_columns Optional step-to-load selections. Unlisted steps receive no Jacobians.
         /// @return Detached CPU derivative including direct, equilibrium and Jacobian contributions.
         torch::Tensor get_jacobian_sensitivity(
             const std::vector<std::string> &p_steps, const std::vector<std::string> &p_loads,
             const torch::Tensor &p_design,
             const std::function<void(AssemblyDefinition &, const torch::Tensor &)> &p_apply_design,
-            const std::function<torch::Tensor(const std::map<std::string, StaticSensitivityState> &)> &p_objective)
-            const;
+            const std::function<torch::Tensor(const std::map<std::string, StaticSensitivityState> &)> &p_objective,
+            const JacobianColumns &p_columns = {}) const;
 
     private:
         std::shared_ptr<const AssemblyDefinition> m_definition; ///< Frozen definition of the solved design.
