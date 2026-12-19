@@ -2,7 +2,9 @@
 #include "assembly/constraints/couple.h"
 #include "assembly/loads/pressure.h"
 #include "controller.h"
+#ifdef TORCHFEA_ENABLE_SENSITIVITY
 #include "sensitivity/sensitivity_analyzer.h"
+#endif
 #include "inp/inp.h"
 #include "inp/mesh.h"
 #include "inp/parse.h"
@@ -117,6 +119,7 @@ namespace
         TORCH_CHECK(part.m_order == p_order && part.m_parameters.m_nodes.equal(design));
         TORCH_CHECK(part.get_elements().contains("C3D4") && part.get_node_sets() == part_def->get_node_sets());
         TORCH_CHECK(part.get_surfaces().size() == part_def->get_surfaces().size());
+#ifdef TORCHFEA_ENABLE_SENSITIVITY
         // Restore each equilibrium from disk before initializing the loaded controller.
         StaticSensitivityAnalyzer analyzer(loaded->get_definition());
         for (const auto &result : results)
@@ -211,6 +214,7 @@ namespace
         const auto predicted = (jacobian_gradient * direction).sum().item<double>();
         TORCH_CHECK(std::abs(predicted - jacobian_difference) < 1e-6 * (1 + std::abs(jacobian_difference)),
                     "Jacobian sensitivity ", predicted, " vs ", jacobian_difference);
+#endif
         for (const auto &replacement : {std::string("*Cload\nins.tip,1,.1\n"), std::string("*Cload\nrp,7,.1\n"),
                                         std::string("*Boundary\nins.base,1,1,.1\n")})
         {

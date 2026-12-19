@@ -19,6 +19,7 @@
 | 使用指南                             | 计算内容                                                | 类与方法                                                            |
 | ------------------------------------ | ------------------------------------------------------- | ------------------------------------------------------------------- |
 | [控制器与组件](guide/controller.md)  | 定义快照、对象持有、参数更新和重算                      | [控制器与公共协议](reference/core.md)                               |
+| [CAD 建模与网格](guide/cad.md) | 实体操作、STEP、三角边界、空腔与网格集合 | [C++ and Python](guide/cad.en.md) |
 | [零件、单元与曲面](guide/part.md)    | 局部编号、二次升阶、选面、积分点与三角网格              | [零件与插值](reference/part.md) · [实体单元](reference/elements.md) |
 | [材料与附加能量](guide/materials.md) | 本构参数、材料分区、密度场与拓扑优化                    | [材料与能量](reference/materials.md)                                |
 | [装配与约束](guide/assembly.md)      | 实例放置、参考点、边界条件、耦合、GC 与 RGC             | [装配与坐标变换](reference/assembly.md)                             |

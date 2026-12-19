@@ -149,10 +149,10 @@ build/native/surface_test_c example/models/surface_c3d8.inp build/c-surface cpu
 
 ### 从 CAD 创建悬臂梁
 
-安装独立的 [torchfea_cad](https://github.com/sssnnn7119/torchfea_cad) 后即可从几何开始，无需准备 INP。以下命令假设配套的 CAD 源码与 TorchFEA 目录相邻。
+安装 TorchFEA 时，pip 会在 Linux x86-64、Windows x64 和 macOS 上自动安装 Gmsh 4.15。Linux 和 Windows ARM64 用户使用 CAD 时，需通过 `TORCHFEA_GMSH_LIBRARY` 指定本机动态库。详见 [CAD 建模与三角边界](docs/guide/cad.md)。
 
 ```sh
-python -m pip install -e ../torchfea_cad
+python -m pip install -e .
 python example/python/cantilever_beam.py
 ```
 

@@ -11,6 +11,7 @@
 | 工具链      | CMake ≥ 3.20、C99、C++20。可用 GCC、Clang 或 MSVC                                          |
 | LibTorch    | 可从当前 Python 环境的 PyTorch 获取，也可单独提供 SDK。Python 绑定固定使用 PyTorch 2.9.1   |
 | Python 绑定 | Python ≥ 3.12、NumPy ≥ 2。使用原生接口时可关闭 Python 打包                                 |
+| Gmsh 4.15 | pip 在 Linux x86-64、Windows x64 和 macOS 上自动安装。其他平台及原生程序见 [CAD 运行依赖](cad.md)。 |
 | 仓库内依赖  | [Eigen、ckdtree、libzip、zlib](../../thirdparty/README.md) 随源码构建                      |
 | 稀疏直接法  | x86 优先使用 MKL PARDISO，运行库不可用时回退到 Eigen SparseLU。其他架构使用 Eigen SparseLU |
 
@@ -35,14 +36,19 @@ cmake -S . -B build/native -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=/path/
 | 构建目标                            | 产物与用途                                                                                                                                    | 对应开关，默认开启         |
 | ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------- |
 | `torchfea_kernel`                   | C++ 静态库，原生头文件在 [src/include](../../src/include)                                                                                     | 始终构建                   |
-| `torchfea_sensitivity`              | [静力灵敏度模块](../../modules/sensitivity)，链接内核，支持独立读取的求解结果                                                                 | 始终构建                   |
+| `torchfea_sensitivity`              | [静力灵敏度模块](../../modules/sensitivity)，链接内核，支持独立读取的求解结果                                                                 | `TORCHFEA_ENABLE_SENSITIVITY` |
 | `torchfea_topology`                 | [拓扑建模模组](materials.md#拓扑优化组件)，支持逐高斯点材料权重和 FSkew 空单元惩罚 · [示例](../../modules/topology/example/topology_test.cpp) | `TORCHFEA_ENABLE_TOPOLOGY` |
+| `torchfea_cad` | [CAD 建模与网格划分](cad.md)，通过 Gmsh 创建零件 | `TORCHFEA_ENABLE_CAD` |
 | `torchfea_compat`                   | 为命令行和 C 接口提供[旧模型转换](compat.md)                                                                                                  | `TORCHFEA_ENABLE_COMPAT`   |
 | `torchfea_cli`                      | `bin/` 下的[命令行求解器](cli.md)                                                                                                             | `TORCHFEA_BUILD_CLI`       |
 | `torchfea_capi`                     | C99 共享库和 [torchfea.h](../../include/torchfea.h)                                                                                           | `TORCHFEA_BUILD_CAPI`      |
 | `torchfea_python`                   | 含动态库和类型提示的 Python 包，依赖 C API                                                                                                    | `TORCHFEA_BUILD_PYTHON`    |
 | `surface_test`、`surface_test_c` 等 | 原生 C++ 和 C 示例                                                                                                                            | `TORCHFEA_BUILD_EXAMPLES`  |
 | `test_*`                            | 内核与接口回归测试                                                                                                                            | `BUILD_TESTING`            |
+
+使用 `-DTORCHFEA_ENABLE_SENSITIVITY=OFF` 可关闭静力灵敏度、载荷 Jacobian 及其灵敏度计算。静力求解、模型与结果存取仍可使用。Python 可通过 `torchfea.sensitivity.is_available()` 查询当前动态库是否支持灵敏度分析。
+
+配置时传入 `-DTORCHFEA_ENABLE_CAD=OFF` 可跳过 CAD 模组的编译。C API 保留函数入口，调用 CAD 时会提示如何启用。此开关不改变 Python 包的默认安装依赖。
 
 只需某个目标时，可用 `cmake --build build/native --config Release --target torchfea_capi --parallel 4`。使用 CMake 生成的 Python 包时，把 `build/native/python` 加入 `PYTHONPATH` 即可，无需再次安装。
 

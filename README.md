@@ -149,10 +149,10 @@ build/native/surface_test_c example/models/surface_c3d8.inp build/c-surface cpu
 
 ### Build a cantilever beam from CAD
 
-Install the separate [torchfea_cad](https://github.com/sssnnn7119/torchfea_cad) package to start from geometry without an INP file. The commands below assume that the CAD and TorchFEA repositories are in the same parent directory.
+Installing TorchFEA with pip also installs Gmsh 4.15 on Linux x86-64, Windows x64 and macOS. On Linux and Windows ARM64, set `TORCHFEA_GMSH_LIBRARY` to a local Gmsh library for CAD. See [CAD from C++ and Python](docs/guide/cad.en.md).
 
 ```sh
-python -m pip install -e ../torchfea_cad
+python -m pip install -e .
 python example/python/cantilever_beam.py
 ```
 

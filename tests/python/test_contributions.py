@@ -60,6 +60,7 @@ class Contributions(unittest.TestCase):
             internal[2] - external[2], system.stiffness.to_dense()
         )
 
+    @unittest.skipUnless(fe.sensitivity.is_available(), "Sensitivity module disabled")
     def test_mixed_parameter_columns(self):
         """Check a three-column moment followed by a scalar pressure against finite differences."""
 
@@ -94,6 +95,7 @@ class Contributions(unittest.TestCase):
             gradient[3, 2], (plus - minus) / (2 * h), rtol=1e-5, atol=1e-8
         )
 
+    @unittest.skipUnless(fe.sensitivity.is_available(), "Sensitivity module disabled")
     def test_jacobian_blocks(self):
         """Two pressure loads on the same face have identical columns at each equilibrium."""
         controller = model()

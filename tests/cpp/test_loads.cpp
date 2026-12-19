@@ -13,7 +13,9 @@
 #include "assembly/boundarys/boundary_condition_rp.h"
 #include "assembly/constraints/couple.h"
 #include "controller.h"
+#ifdef TORCHFEA_ENABLE_SENSITIVITY
 #include "sensitivity/sensitivity_analyzer.h"
+#endif
 #include "inp/inp.h"
 #include "inp/parse.h"
 #include "part/elements/dimension3/c3d4.h"
@@ -314,6 +316,7 @@ namespace
         TORCH_CHECK(standard.to_controller()->get_definition().get_loads().contains("contact:a.top:b.bottom"));
     }
 
+#ifdef TORCHFEA_ENABLE_SENSITIVITY
     // Differentiate a contact-load Jacobian with respect to the initial separation.
     void check_contact_design(AssemblyDefinition p_definition, const WorkCondition &p_step)
     {
@@ -369,6 +372,7 @@ namespace
         TORCH_CHECK(gradient.abs().item<double>() > 1e-6);
         close(gradient, (plus - minus) / (2 * h), "contact Jacobian sensitivity");
     }
+#endif
 
     void check_components(const std::filesystem::path &p_dir, const torch::Device p_device, const uint8_t p_order)
     {
@@ -431,7 +435,9 @@ namespace
         if (p_device.is_cpu() && p_order == 1)
         {
             check_inp(definition, step, p_dir);
+#ifdef TORCHFEA_ENABLE_SENSITIVITY
             check_contact_design(definition, step);
+#endif
         }
         FEAController source(definition);
         source.get_solver().add_step(step);
@@ -590,10 +596,12 @@ namespace
         TORCH_CHECK(results[0].m_converged && results[1].m_converged);
         close(results[0].m_gc, scalar(.1), "first displacement");
         close(results[1].m_gc, scalar(.2), "second displacement");
+#ifdef TORCHFEA_ENABLE_SENSITIVITY
         const StaticSensitivityAnalyzer analyzer(controller.get_definition(), results);
         const auto jacobian = analyzer.get_jacobian({"next"}).at("next");
         close(jacobian.at("force"), xyz(.2, 0., 0.), "force Jacobian");
         close(jacobian.at("spring"), torch::tensor({-.04, 1.}, torch::kDouble), "spring Jacobian");
+#endif
     }
 }
 

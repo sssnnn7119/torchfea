@@ -132,15 +132,6 @@ def main(
     preload.save(output / "pressure_preload.tres")
     target.save(output / "pressure.tres")
 
-    # The last two entries of the design vector are the shear and bulk moduli.
-    nodes = part.parameters.nodes
-    rubber = rubber_parameters(part)
-    moduli = torch.stack((rubber.mu, rubber.kappa))
-    design = torch.cat((nodes.flatten(), moduli))
-    analyzer = fe.StaticSensitivityAnalyzer(definition, results)
-    gradient = analyzer.get_sensitivity(steps, design, apply_design, objective)
-    write_sensitivity(output, nodes, moduli, gradient)
-
     model = controller.assembly
     initial = reference_rotation(model, model.gc_to_rgc(preload.gc)).item()
     rgc = model.gc_to_rgc(target.gc)
@@ -148,9 +139,20 @@ def main(
     print(f"RP1 Ry at 0.04 kPa: {initial:.12g} rad")
     print(f"RP1 Ry at 0.06 kPa: {final:.12g} rad")
     print(f"Rotation increment J: {final - initial:.12g} rad")
-    print(
-        f"dJ/dmu = {gradient[-2].item():.12g}, dJ/dkappa = {gradient[-1].item():.12g}"
-    )
+
+    if fe.sensitivity.is_available():
+        # The last two entries of the design vector are the shear and bulk moduli.
+        nodes = part.parameters.nodes
+        rubber = rubber_parameters(part)
+        moduli = torch.stack((rubber.mu, rubber.kappa))
+        design = torch.cat((nodes.flatten(), moduli))
+        analyzer = fe.StaticSensitivityAnalyzer(definition, results)
+        gradient = analyzer.get_sensitivity(steps, design, apply_design, objective)
+        write_sensitivity(output, nodes, moduli, gradient)
+        print(
+            f"dJ/dmu = {gradient[-2].item():.12g}, dJ/dkappa = {gradient[-1].item():.12g}"
+        )
+
     write_displacements(
         output / "pressure_displacements.csv", model, rgc, ["final_model-1"]
     )

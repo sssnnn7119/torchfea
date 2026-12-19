@@ -1,4 +1,5 @@
 add_library(torchfea_sensitivity STATIC sensitivity_analyzer.cpp)
+target_compile_definitions(torchfea_sensitivity INTERFACE TORCHFEA_ENABLE_SENSITIVITY)
 target_include_directories(torchfea_sensitivity PUBLIC "${PROJECT_SOURCE_DIR}/modules")
 target_link_libraries(torchfea_sensitivity PUBLIC torchfea_kernel)
 set_target_properties(torchfea_sensitivity PROPERTIES POSITION_INDEPENDENT_CODE ON)

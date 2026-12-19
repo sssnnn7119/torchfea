@@ -3696,6 +3696,11 @@ TORCHFEA_API void torchfea_destroy_SparseSolver(torchfea_handle_sparse_solver *p
 
 /* Sensitivity analysis */
 
+/// Checks sensitivity support without constructing an analyzer.
+/// @param[out] p_out_available One when TORCHFEA_ENABLE_SENSITIVITY was enabled, otherwise zero.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_StaticSensitivityAnalyzer_is_available(uint8_t *p_out_available);
+
 /// Creates a standalone analyzer from a solved model definition.
 /// @param[in] p_definition Model inputs shared with the analyzer.
 /// @param[out] p_out_analyzer Owned analyzer. Release with torchfea_destroy_StaticSensitivityAnalyzer.
@@ -3814,6 +3819,138 @@ TORCHFEA_API torchfea_status torchfea_function_StaticSensitivityAnalyzer_get_jac
     const char *const *p_loads, size_t p_load_count, const torchfea_handle_tensor *p_design,
     torchfea_apply_design p_apply, torchfea_objective p_objective, void *p_context,
     torchfea_handle_tensor **p_out_tensor);
+
+/// CAD history and mesh results are independent of the lifetime of Gmsh.
+typedef struct torchfea_handle_cad_history torchfea_handle_cad_history;
+typedef struct torchfea_handle_cad_boundary torchfea_handle_cad_boundary;
+typedef struct torchfea_handle_mesh_data torchfea_handle_mesh_data;
+
+/// Supplies an optional Gmsh 4.15 library hint before first use.
+/// @param[in] p_path Absolute path to the external SDK library.
+/// @return TORCHFEA_OK on success.
+TORCHFEA_API torchfea_status
+torchfea_function_GmshSession_set_library(const char *p_path);
+
+/// Parses a history without loading Gmsh.
+/// @param[in] p_document Serialized CADHistory JSON.
+/// @param[out] p_out_history Owned CAD history.
+/// @return TORCHFEA_OK on success.
+TORCHFEA_API torchfea_status torchfea_create_CADHistory(
+    const char *p_document, torchfea_handle_cad_history **p_out_history);
+
+/// @param[in] p_path Path to a CAD history JSON file.
+/// @param[out] p_out_history Owned CAD history.
+/// @return TORCHFEA_OK on success.
+TORCHFEA_API torchfea_status torchfea_function_CADHistory_load(
+    const char *p_path, torchfea_handle_cad_history **p_out_history);
+
+/// @param[in] p_history History to persist.
+/// @param[in] p_path JSON file destination.
+/// @return TORCHFEA_OK on success.
+TORCHFEA_API torchfea_status torchfea_function_CADHistory_save(
+    const torchfea_handle_cad_history *p_history, const char *p_path);
+
+/// @param[in] p_history History to replay.
+/// @param[in] p_path STEP destination.
+/// @return TORCHFEA_OK on success.
+TORCHFEA_API torchfea_status torchfea_function_CADHistory_export_step(
+    const torchfea_handle_cad_history *p_history, const char *p_path);
+
+/// @param[in] p_history History to triangulate.
+/// @param[out] p_out_nodes Owned coordinates [N,3].
+/// @param[out] p_out_triangles Owned zero-based triangle connectivity [T,3].
+/// @param[out] p_out_tags Owned surface tags [T].
+/// @return TORCHFEA_OK on success.
+TORCHFEA_API torchfea_status torchfea_function_CADHistory_preview(
+    const torchfea_handle_cad_history *p_history,
+    torchfea_handle_tensor **p_out_nodes,
+    torchfea_handle_tensor **p_out_triangles,
+    torchfea_handle_tensor **p_out_tags);
+
+/// @param[in] p_history History to mesh.
+/// @param[out] p_out_mesh Owned tetrahedral mesh.
+/// @return TORCHFEA_OK on success.
+TORCHFEA_API torchfea_status torchfea_function_CADHistory_mesh_data(
+    const torchfea_handle_cad_history *p_history,
+    torchfea_handle_mesh_data **p_out_mesh);
+
+/// @param[in] p_handle Owned history or NULL.
+TORCHFEA_API void
+torchfea_destroy_CADHistory(torchfea_handle_cad_history *p_handle);
+
+/// @param[out] p_out_boundary Owned collection of closed shells.
+/// @return TORCHFEA_OK on success.
+TORCHFEA_API torchfea_status
+torchfea_create_CADBoundary(torchfea_handle_cad_boundary **p_out_boundary);
+
+/// @param[in,out] p_boundary Boundary to edit.
+/// @param[in] p_nodes Floating coordinates [N,3].
+/// @param[in] p_triangles Zero-based integer connectivity [T,3].
+/// @param[in] p_name Optional name for the outer shell, NULL for surface_0_All.
+/// @return TORCHFEA_OK on success.
+TORCHFEA_API torchfea_status torchfea_function_CADBoundary_set_exterior(
+    torchfea_handle_cad_boundary *p_boundary,
+    const torchfea_handle_tensor *p_nodes,
+    const torchfea_handle_tensor *p_triangles, const char *p_name);
+
+/// @param[in,out] p_boundary Boundary to edit.
+/// @param[in] p_nodes Floating coordinates [N,3].
+/// @param[in] p_triangles Zero-based integer connectivity [T,3].
+/// @param[in] p_name Optional cavity name, NULL for automatic naming.
+/// @param[out] p_out_name Assigned name, borrowed until the next cavity
+/// addition or destruction.
+/// @return TORCHFEA_OK on success.
+TORCHFEA_API torchfea_status torchfea_function_CADBoundary_add_cavity(
+    torchfea_handle_cad_boundary *p_boundary,
+    const torchfea_handle_tensor *p_nodes,
+    const torchfea_handle_tensor *p_triangles, const char *p_name,
+    const char **p_out_name);
+
+/// @param[in] p_boundary Exterior followed by sealed cavities.
+/// @param[in] p_mesh_size Target edge length.
+/// @param[out] p_out_mesh Owned tetrahedral mesh.
+/// @return TORCHFEA_OK on success.
+TORCHFEA_API torchfea_status torchfea_function_CADBoundary_mesh_data(
+    const torchfea_handle_cad_boundary *p_boundary, double p_mesh_size,
+    torchfea_handle_mesh_data **p_out_mesh);
+
+/// @param[in] p_handle Owned boundary or NULL.
+TORCHFEA_API void
+torchfea_destroy_CADBoundary(torchfea_handle_cad_boundary *p_handle);
+
+/// @param[in] p_mesh Generated tetrahedra.
+/// @param[in] p_order One for C3D4, two for runtime promotion to C3D10.
+/// @param[out] p_out_part Owned part with one unassigned C3D4 block.
+/// @return TORCHFEA_OK on success.
+TORCHFEA_API torchfea_status torchfea_function_MeshData_to_part(
+    const torchfea_handle_mesh_data *p_mesh, uint8_t p_order,
+    torchfea_handle_part_definition **p_out_part);
+
+/// @param[in] p_mesh Generated tetrahedra.
+/// @param[out] p_out_count Number of named C3D4 row sets.
+/// @return TORCHFEA_OK on success.
+TORCHFEA_API torchfea_status torchfea_function_MeshData_get_element_set_count(
+    const torchfea_handle_mesh_data *p_mesh, size_t *p_out_count);
+
+/// @param[in] p_mesh Generated tetrahedra.
+/// @param[in] p_index Zero-based set index.
+/// @param[out] p_out_name Name borrowed for the lifetime of the mesh.
+/// @return TORCHFEA_OK on success.
+TORCHFEA_API torchfea_status torchfea_function_MeshData_get_element_set_name(
+    const torchfea_handle_mesh_data *p_mesh, size_t p_index,
+    const char **p_out_name);
+
+/// @param[in] p_mesh Generated tetrahedra.
+/// @param[in] p_name Set name.
+/// @param[out] p_out_rows Owned zero-based C3D4 rows.
+/// @return TORCHFEA_OK on success.
+TORCHFEA_API torchfea_status torchfea_function_MeshData_get_element_set(
+    const torchfea_handle_mesh_data *p_mesh, const char *p_name,
+    torchfea_handle_tensor **p_out_rows);
+
+/// @param[in] p_handle Owned mesh or NULL.
+TORCHFEA_API void
+torchfea_destroy_MeshData(torchfea_handle_mesh_data *p_handle);
 
 #ifdef __cplusplus
 }

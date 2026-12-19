@@ -2,6 +2,8 @@
 
 [说明书目录](../README.md) · [整体流程](workflow.md) · [静力求解](solver.md) · [类与方法](../reference/solver.md) · [伴随方程](../design/sensitivity.md)
 
+灵敏度模组默认开启。自定义构建时可用 `-DTORCHFEA_ENABLE_SENSITIVITY=OFF` 关闭，详见[构建选项](build.md)。Python 中可用 `torchfea.sensitivity.is_available()` 检查当前动态库。
+
 载荷 Jacobian 表示平衡状态下独立广义位移对载荷参数的偏导数。形状灵敏度表示标量目标对初始节点坐标的总导数。目标函数可包含多个工况的平衡位移和载荷 Jacobian。
 
 | 待求量                             | `StaticSensitivityAnalyzer` 方法                                          | 输出                                             |

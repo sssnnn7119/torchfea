@@ -1,6 +1,8 @@
 #include "assembly/loads/pressure.h"
 #include "controller.h"
+#ifdef TORCHFEA_ENABLE_SENSITIVITY
 #include "sensitivity/sensitivity_analyzer.h"
+#endif
 #include "part/elements/dimension3/c3d8.h"
 #include "part/elements/materials/linear_elastic.h"
 #include "topology/fskew_penalty.h"
@@ -53,9 +55,11 @@ int main()
     controller.get_solver().add_step(
         {"press", {{"pressure", std::make_shared<PressureParameters>(torch::tensor(.04, torch::kDouble))}}});
     const auto results = controller.solve();
+#ifdef TORCHFEA_ENABLE_SENSITIVITY
     const StaticSensitivityAnalyzer analyzer(controller.get_definition(), results);
     const auto gradient = analyzer.get_sensitivity({"press"}, rho, apply_design, [](const auto &p_states)
                                                    { return p_states.at("press").m_gc.norm(); });
+#endif
 
     controller.get_assembly().prepare();
     const auto &body = dynamic_cast<const C3D8 &>(controller.get_assembly().get_part("cube").get_element("body"));
@@ -63,5 +67,7 @@ int main()
     std::cout << "Volume fraction = " << material.get_volume_fraction(rho)
               << "\nDisplacement norm = " << results.front().m_gc.norm() << '\n';
 
+#ifdef TORCHFEA_ENABLE_SENSITIVITY
     std::cout << "Displacement norm gradient by integration point\n" << gradient << '\n';
+#endif
 }

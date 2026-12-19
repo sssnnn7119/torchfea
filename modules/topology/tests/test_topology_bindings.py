@@ -137,6 +137,7 @@ class TopologyTest(unittest.TestCase):
         torch.testing.assert_close(force, torch.einsum("eabij,ebj->eai", tangent, u))
         self.assertIsNone(prepared_model.get_force_and_tangent(u, False)[1])
 
+    @unittest.skipUnless(fe.sensitivity.is_available(), "Sensitivity module disabled")
     def test_adjoint(self):
         controller = cube(self.rho)
         results = controller.solve()

@@ -13,6 +13,11 @@ from .assembly import Assembly, AssemblyDefinition
 from .solver.static import StaticResult
 
 
+def is_available() -> bool:
+    """Return whether the native library includes static sensitivity analysis."""
+    return bool(call("StaticSensitivityAnalyzer_is_available"))
+
+
 @dataclass(frozen=True)
 class StaticSensitivityState:
     """One CPU equilibrium, valid only during the objective callback."""

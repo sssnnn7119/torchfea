@@ -5,6 +5,8 @@ import torch
 from .assembly import Assembly, AssemblyDefinition
 from .solver.static import StaticResult
 
+def is_available() -> bool: ...
+
 class StaticSensitivityState:
     """One CPU equilibrium, valid only during the objective callback."""
 

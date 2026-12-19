@@ -11,6 +11,7 @@ Use CMake to debug the kernel, run the C and C++ examples, or install the SDK fo
 | Toolchain            | CMake ≥ 3.20, C99, and C++20. GCC, Clang, and MSVC are supported                                                                                |
 | LibTorch             | Use the libraries bundled with PyTorch or a standalone SDK. The Python bindings require PyTorch 2.9.1                                           |
 | Python bindings      | Python ≥ 3.12 and NumPy ≥ 2. You can disable Python packaging for a native build                                                                |
+| Gmsh 4.15 | pip installs Gmsh on Linux x86-64, Windows x64 and macOS. See [CAD runtime requirements](cad.en.md) for other platforms and native builds. |
 | Bundled dependencies | The repository includes [Eigen, ckdtree, libzip, and zlib](../../thirdparty/README.md)                                                          |
 | Sparse direct solver | On x86, TorchFEA tries MKL PARDISO first and falls back to Eigen SparseLU if the runtime is unavailable. Other architectures use Eigen SparseLU |
 
@@ -35,14 +36,19 @@ cmake -S . -B build/native -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=/path/
 | Target                                       | Output                                                                                                                                                                   | CMake option (on by default) |
 | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------- |
 | `torchfea_kernel`                            | Static C++ library with headers in [src/include](../../src/include)                                                                                                      | Always built                 |
-| `torchfea_sensitivity`                       | [Static sensitivity module](../../modules/sensitivity) for analysis of in-memory and saved results, linked to the kernel                                                 | Always built                 |
+| `torchfea_sensitivity`                       | [Static sensitivity module](../../modules/sensitivity) for analysis of in-memory and saved results, linked to the kernel                                                 | `TORCHFEA_ENABLE_SENSITIVITY` |
 | `torchfea_topology`                          | [Topology module](materials.md#拓扑优化组件) for Gauss-point material weights and FSkew void stabilization · [Example](../../modules/topology/example/topology_test.cpp) | `TORCHFEA_ENABLE_TOPOLOGY`   |
+| `torchfea_cad` | [CAD modeling and meshing](cad.en.md) through Gmsh | `TORCHFEA_ENABLE_CAD` |
 | `torchfea_compat`                            | [Legacy model conversion](compat.md) for the CLI and C API                                                                                                               | `TORCHFEA_ENABLE_COMPAT`     |
 | `torchfea_cli`                               | Standalone [command-line solver](cli.en.md) in `bin/`                                                                                                                    | `TORCHFEA_BUILD_CLI`         |
 | `torchfea_capi`                              | Shared library with a C99 API and [torchfea.h](../../include/torchfea.h)                                                                                                 | `TORCHFEA_BUILD_CAPI`        |
 | `torchfea_python`                            | Python package with the shared library and type hints. Requires the C API                                                                                                | `TORCHFEA_BUILD_PYTHON`      |
 | `surface_test`, `surface_test_c`, and others | Native C++ and C examples                                                                                                                                                | `TORCHFEA_BUILD_EXAMPLES`    |
 | `test_*`                                     | Kernel and API regression tests                                                                                                                                          | `BUILD_TESTING`              |
+
+Use `-DTORCHFEA_ENABLE_SENSITIVITY=OFF` to omit static sensitivity analysis, load Jacobians and their derivatives. Static solves and model and result I/O remain available. In Python, check the loaded library with `torchfea.sensitivity.is_available()`.
+
+Pass `-DTORCHFEA_ENABLE_CAD=OFF` to CMake to skip the CAD module. The C API keeps its entry points and reports how to enable CAD when called. The switch leaves Python package dependencies unchanged.
 
 To build just the C API and its dependencies, run `cmake --build build/native --config Release --target torchfea_capi --parallel 4`. To use the Python package built by CMake without installing it, add `build/native/python` to `PYTHONPATH`.
 
