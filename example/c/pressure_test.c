@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#ifdef TORCHFEA_ENABLE_SENSITIVITY
 /// Fixed C3D4 topology and rotations reported by the two-step objective.
 typedef struct PressureAnalysis
 {
@@ -154,6 +155,7 @@ static void analyze(const torchfea_handle_assembly_definition *p_definition, con
     free(derivatives);
     free(values);
 }
+#endif
 
 /// Registers one absolute pressure target.
 /// @param[in,out] p_solver Solver receiving the step.
@@ -267,9 +269,11 @@ int main(int argc, char **argv)
         free(path);
     }
 
+#ifdef TORCHFEA_ENABLE_SENSITIVITY
     const torchfea_handle_assembly_definition *definition;
     run(torchfea_function_FEAController_get_definition(controller, &definition));
     analyze(definition, steps, results, output);
+#endif
 
     /* Export the final displacement field. */
     const char *instances[] = {"final_model-1"};
@@ -284,6 +288,10 @@ int main(int argc, char **argv)
     torchfea_destroy_StaticResult(results[1]);
     torchfea_destroy_StaticResult(results[0]);
     torchfea_destroy_FEAController(controller);
+#ifdef TORCHFEA_ENABLE_SENSITIVITY
     printf("Saved displacements and sensitivities to %s\n", output);
+#else
+    printf("Saved displacements to %s\n", output);
+#endif
     return EXIT_SUCCESS;
 }

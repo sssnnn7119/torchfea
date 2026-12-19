@@ -1,9 +1,11 @@
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 
 import torch
 
 from .assembly import Assembly, AssemblyDefinition
 from .solver.static import StaticResult
+
+def is_available() -> bool: ...
 
 class StaticSensitivityState:
     """One CPU equilibrium, valid only during the objective callback."""
@@ -42,7 +44,7 @@ class StaticSensitivityAnalyzer:
     def get_jacobian_sensitivity(
         self,
         steps: Sequence[str] | str,
-        loads: Sequence[str] | str,
+        loads: Sequence[str] | str | Mapping[str, Mapping[str, Sequence[int]]],
         design: torch.Tensor,
         apply_design: ApplyDesign,
         objective: ObjectiveFunction,

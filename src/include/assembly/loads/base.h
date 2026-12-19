@@ -58,10 +58,24 @@ namespace torchfea
         /// Checks the flat work-condition vector against the concrete load layout.
         virtual void check_values() const = 0;
 
-        /// @return Independent CPU parameters without a computation graph for result snapshots.
-        virtual std::shared_ptr<const LoadParameters> detached_copy() const = 0;
+        /// @param[in] p_device Destination for the independent values, CPU for result snapshots.
+        /// @return A parameter record without a computation graph.
+        virtual std::shared_ptr<const LoadParameters> detached_copy(torch::Device p_device = torch::kCPU) const = 0;
 
     protected:
+        /// Copies the flat fields directly to their destination without linking to the input graph.
+        /// @tparam T Concrete load parameter record.
+        /// @param[in] p_device Device for the copied values.
+        /// @return Independent record, preserving an unset parameter vector.
+        template <class T> std::shared_ptr<const LoadParameters> _detached_copy(const torch::Device p_device) const
+        {
+            auto copy = std::make_shared<T>();
+            copy->m_values = this->m_values.defined()
+                                 ? this->m_values.detach().to(p_device, this->m_values.scalar_type(), false, true)
+                                 : torch::Tensor{};
+            return copy;
+        }
+
         /// Checks the dtype, rank and length of the parameter vector.
         /// @param[in] p_count Number of required entries.
         /// @param[in] p_optional_length Whether a spring may append its unloaded length.

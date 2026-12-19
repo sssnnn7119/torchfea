@@ -47,6 +47,7 @@ def main():
         )
         help_text = run("--help")
         assert f"Usage: {cli.name} MODEL.tfea" in help_text and "--devices" in help_text
+        assert "--step" in help_text and "--initial-guess" in help_text
         assert "bend  <- preload" in run(model, "--info")
         assert "GC=" in run(model, "--check", "--device", "cpu")
         assert not (root / "my beam").exists()
@@ -86,6 +87,35 @@ def main():
             assert len(fields[name]) == 90 and all(map(math.isfinite, fields[name]))
         run(model, code=4)
 
+        # A saved equilibrium needs one Newton check when used as the root guess.
+        warm = root / "warm"
+        seed = output / "preload.tres"
+        guess = ("--initial-guess", "preload", seed)
+        run(model, "--step", "preload", *guess, "--export", "vtu", "-o", warm)
+        report = json.loads((warm / "summary.json").read_bytes())
+        assert [s["name"] for s in report["steps"]] == ["preload"]
+        assert "total_iter:1," in (warm / "my beam.log").read_text()
+        assert {p.name for p in warm.glob("*.tres")} == {"preload.tres"}
+        assert {p.name for p in warm.glob("*.vtu")} == {"preload.vtu"}
+
+        for args in (
+            ("--step",),
+            ("--step", "missing"),
+            ("--initial-guess", "preload"),
+            ("--initial-guess", "missing", seed),
+            ("--initial-guess", "bend", seed),
+            (*guess, *guess),
+            ("--check", "--step", "bend"),
+            ("--info", *guess),
+        ):
+            run(model, "-o", "invalid", *args, code=2)
+        run(
+            model, "-o", "invalid", "--initial-guess", "preload", "missing.tres", code=1
+        )
+        original = seed.read_bytes()
+        run(model, "-o", "invalid", *guess, "--log", seed, code=4)
+        assert seed.read_bytes() == original
+
         run(
             partial,
             "-o",
@@ -118,6 +148,33 @@ def main():
                 assert not (incomplete / (step["name"] + ".tres")).exists()
                 assert not (incomplete / (step["name"] + ".vtu")).exists()
 
+        # Selection preserves stored order, failure propagation and the CPU override.
+        selected = root / "selected"
+        initial = incomplete / "root.tres"
+        subtree = (partial, "--device", "cpu", "--step", "sibling")
+        other_root = ("--initial-guess", "partial", initial)
+        run(
+            *subtree,
+            "-o",
+            selected,
+            "--step",
+            "skipped",
+            *other_root,
+            "--initial-guess",
+            "root",
+            initial,
+            code=3,
+        )
+        steps = json.loads((selected / "summary.json").read_bytes())["steps"]
+        assert [(s["name"], s["status"]) for s in steps] == [
+            ("root", "converged"),
+            ("partial", "not_converged"),
+            ("skipped", "skipped"),
+            ("sibling", "converged"),
+        ]
+        run(*subtree, *other_root, "-o", "invalid", code=2)
+        run(model, "-o", "wrong-size", "--initial-guess", "preload", initial, code=1)
+
         if "TORCHFEA_LIBRARY" in os.environ:
             import torch
             import torchfea as fe
@@ -140,6 +197,24 @@ def main():
                 assert Path(step["result"]).name == step["result"]
                 loaded = fe.StaticResult.load(root / "unsafe" / step["result"])
                 assert loaded.name == step["name"]
+
+            # Changing geometry preserves GC numbering. Both branches share two ancestors.
+            part = next(iter(controller.definition.parts.values()))
+            part.parameters.nodes[:, 0] *= 1.001
+            for name in ("左", "right"):
+                controller.solver.add_step(
+                    fe.WorkCondition(name, {"body": fe.BodyForceParameters([0, 0, 0])}),
+                    parent="bend",
+                )
+            changed = root / "changed.tfea"
+            controller.save_model(changed)
+            run(changed, "--step", "right", "--step", "左", "--step", "right", *guess)
+            folder = root / "changed"
+            steps = json.loads((folder / "summary.json").read_bytes())["steps"]
+            assert [s["name"] for s in steps] == ["preload", "bend", "左", "right"]
+            result = fe.StaticResult.load(folder / "preload.tres")
+            assert result.model_hash == controller.definition.get_model_hash()
+            assert result.model_hash != fe.StaticResult.load(seed).model_hash
 
 
 if __name__ == "__main__":

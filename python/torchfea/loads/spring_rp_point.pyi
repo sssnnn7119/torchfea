@@ -7,10 +7,10 @@ from .base import BaseLoad, LoadDefinition, LoadParameters
 
 class SpringRpPointParameters(LoadParameters):
     k: torch.Tensor
-    point: torch.Tensor
     rest_length: torch.Tensor | None
+    point: torch.Tensor
     def __init__(
-        self, k: TensorLike, point: TensorLike, rest_length: TensorLike | None = None
+        self, k: TensorLike, rest_length: TensorLike | None, point: TensorLike
     ) -> None: ...
 
 class SpringRpPointDefinition(LoadDefinition):

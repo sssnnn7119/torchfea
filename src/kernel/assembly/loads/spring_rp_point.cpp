@@ -10,6 +10,28 @@ namespace torchfea
         const bool registered = LoadDefinition::register_type<SpringRpPointDefinition>();
     } // namespace
 
+    void SpringRpPointParameters::set_rest_length(const torch::Tensor &p_rest_length)
+    {
+        if (!this->m_values.defined() && !p_rest_length.defined())
+        {
+            return;
+        }
+        const at::AutoGradMode guard(true);
+        const auto values = this->m_values.defined() ? this->m_values : torch::zeros({4}, torch::kDouble);
+        const auto k = values.slice(0, 0, 1);
+        const auto point = values.slice(0, -3);
+        if (p_rest_length.defined())
+        {
+            TORCH_CHECK(p_rest_length.is_floating_point() && p_rest_length.numel() == 1,
+                        "Expected a scalar spring rest length.");
+            this->m_values = torch::cat({k, p_rest_length.to(values).reshape({1}), point});
+        }
+        else
+        {
+            this->m_values = torch::cat({k, point});
+        }
+    }
+
     void SpringRpPointDefinition::write_fields(archive::Writer &p_out) const
     {
         p_out.text(this->m_rp_name);
@@ -58,9 +80,9 @@ namespace torchfea
     {
         if (p_values.numel() == 5)
         {
-            return p_values[4];
+            return p_values[1];
         }
-        return (p_values.slice(0, 1, 4) - this->m_reference).norm();
+        return (p_values.slice(0, -3) - this->m_reference).norm();
     }
 
     torch::Tensor SpringRpPoint::get_potential_energy(const torch::Tensor &p_rgc) const
@@ -72,7 +94,7 @@ namespace torchfea
     torch::Tensor SpringRpPoint::_separation(const torch::Tensor &p_rgc) const
     {
         const auto u = p_rgc.index_select(0, this->m_force_indices);
-        return this->_get_values().slice(0, 1, 4) - this->m_reference - u;
+        return this->_get_values().slice(0, -3) - this->m_reference - u;
     }
 
     ForceAndTangent SpringRpPoint::_evaluate(const torch::Tensor &p_rgc, const bool p_tangent) const

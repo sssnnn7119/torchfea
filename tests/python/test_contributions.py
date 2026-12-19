@@ -3,8 +3,9 @@
 import unittest
 
 import torch
-import torchfea as fe
 from test_bindings import apply_design, model
+
+import torchfea as fe
 
 
 class Contributions(unittest.TestCase):
@@ -60,6 +61,7 @@ class Contributions(unittest.TestCase):
             internal[2] - external[2], system.stiffness.to_dense()
         )
 
+    @unittest.skipUnless(fe.sensitivity.is_available(), "Sensitivity module disabled")
     def test_mixed_parameter_columns(self):
         """Check a three-column moment followed by a scalar pressure against finite differences."""
 
@@ -94,6 +96,36 @@ class Contributions(unittest.TestCase):
             gradient[3, 2], (plus - minus) / (2 * h), rtol=1e-5, atol=1e-8
         )
 
+        full = analyzer.get_jacobian("pressure")["pressure"]
+
+        def selected(states):
+            blocks = states["pressure"].jacobian
+            torch.testing.assert_close(blocks["moment"], full["moment"][:, columns])
+            torch.testing.assert_close(blocks["load"], full["load"])
+            # The active Y moment is the first requested column in both selections.
+            return blocks["moment"][0, 0] + 2 * blocks["load"][0, 0]
+
+        for columns in ([1], [1, 0]):
+            with self.subTest(columns=columns):
+                actual = analyzer.get_jacobian_sensitivity(
+                    "pressure",
+                    {"pressure": {"moment": columns, "load": [0]}},
+                    design,
+                    apply_design,
+                    selected,
+                )
+                torch.testing.assert_close(actual, gradient)
+
+        with self.assertRaisesRegex((ValueError, RuntimeError), "(?i)column|index"):
+            analyzer.get_jacobian_sensitivity(
+                "pressure",
+                {"pressure": {"moment": [3]}},
+                design,
+                apply_design,
+                lambda states: self.fail("Invalid column reached the objective"),
+            )
+
+    @unittest.skipUnless(fe.sensitivity.is_available(), "Sensitivity module disabled")
     def test_jacobian_blocks(self):
         """Two pressure loads on the same face have identical columns at each equilibrium."""
         controller = model()
@@ -128,6 +160,20 @@ class Contributions(unittest.TestCase):
             self.assertGreater(reference.abs().sum().item(), 0)
             torch.testing.assert_close(columns["extra"], reference)
             torch.testing.assert_close(columns["load"], reference)
+
+        def selected(states):
+            self.assertEqual(states["second"].jacobian, {})
+            self.assertEqual(set(states["pressure"].jacobian), {"load"})
+            return states["pressure"].jacobian["load"].sum() + states["second"].gc.sum()
+
+        gradient = analyzer.get_jacobian_sensitivity(
+            ["second", "pressure"],
+            {"pressure": {"load": [0]}},
+            controller.definition.get_part("P").parameters.nodes,
+            apply_design,
+            selected,
+        )
+        self.assertTrue(gradient.isfinite().all())
         controller.initialize()
         self.assertEqual(solver.get_linear_solver_backend(), "not_run")
 

@@ -21,15 +21,25 @@ namespace torchfea
         /// Checks the flat work-condition vector in Jacobian column order.
         void check_values() const override { this->_check_values(4, true); }
 
-        /// Pairs the spring stiffness with its fixed anchor and optional rest length.
+        /// Create an empty record for deserialization.
+        SpringRpPointParameters() = default;
+
+        /// Define the spring in Jacobian order [k, L0, Px, Py, Pz].
         ///
         /// @param[in] p_k Scalar stiffness.
+        /// @param[in] p_rest_length Relaxed length, or an undefined tensor to infer it from the geometry.
         /// @param[in] p_point Fixed global position [3].
-        /// @param[in] p_rest_length Optional relaxed length, inferred from reference positions when omitted.
-        explicit SpringRpPointParameters(const torch::Tensor &p_k = {}, const torch::Tensor &p_point = {},
-                                         const torch::Tensor &p_rest_length = {})
+        SpringRpPointParameters(const torch::Tensor &p_k, const torch::Tensor &p_rest_length,
+                                const torch::Tensor &p_point)
         {
-            this->_pack({{p_k, 1}, {p_point, 3}, {p_rest_length, 1}}, true);
+            if (p_rest_length.defined())
+            {
+                this->_pack({{p_k, 1}, {p_rest_length, 1}, {p_point, 3}});
+            }
+            else
+            {
+                this->_pack({{p_k, 1}, {p_point, 3}});
+            }
         }
 
         /// @return Independent stiffness scalar.
@@ -38,24 +48,29 @@ namespace torchfea
         /// @param[in] p_k New stiffness.
         void set_k(const torch::Tensor &p_k) { this->_set_field(0, 1, p_k, 4); }
 
-        /// @return Independent point vector [3].
-        torch::Tensor get_point() const { return this->_get_field(1, 3); }
-
-        /// @param[in] p_point New point.
-        void set_point(const torch::Tensor &p_point) { this->_set_field(1, 3, p_point, 4); }
-
         /// @return Independent rest length scalar or an undefined tensor for an inferred length.
-        torch::Tensor get_rest_length() const { return this->_get_field(4, 1); }
+        torch::Tensor get_rest_length() const
+        {
+            return this->m_values.numel() == 5 ? this->_get_field(1, 1) : torch::Tensor{};
+        }
 
         /// @param[in] p_rest_length New rest length or an undefined tensor to infer it from the geometry.
-        void set_rest_length(const torch::Tensor &p_rest_length) { this->_set_field(4, 1, p_rest_length, 4); }
+        void set_rest_length(const torch::Tensor &p_rest_length);
 
-        /// @return Independent targets without a computation graph for result snapshots.
-        std::shared_ptr<const LoadParameters> detached_copy() const override
+        /// @return Independent point vector [3].
+        torch::Tensor get_point() const { return this->_get_field(this->m_values.numel() == 5 ? 2 : 1, 3); }
+
+        /// @param[in] p_point New point.
+        void set_point(const torch::Tensor &p_point)
         {
-            auto copy = std::make_shared<SpringRpPointParameters>(*this);
-            copy->m_values = _detach_tensor(copy->m_values);
-            return copy;
+            this->_set_field(this->m_values.numel() == 5 ? 2 : 1, 3, p_point, 4);
+        }
+
+        /// @param[in] p_device Destination device, CPU for result snapshots.
+        /// @return Independent targets detached from the input graph.
+        std::shared_ptr<const LoadParameters> detached_copy(torch::Device p_device = torch::kCPU) const override
+        {
+            return this->_detached_copy<SpringRpPointParameters>(p_device);
         }
 
         /// @return Independent parameters retaining the input graph.

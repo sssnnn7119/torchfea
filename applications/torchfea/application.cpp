@@ -13,21 +13,15 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <memory>
 #include <set>
 #include <sstream>
+#include <utility>
 
 namespace torchfea::cli
 {
     namespace
     {
-        /// @param[in] p_path Native input or output path.
-        /// @return UTF-8 text for diagnostics and JSON.
-        std::string utf8(const std::filesystem::path &p_path)
-        {
-            const auto text = p_path.u8string();
-            return {text.begin(), text.end()};
-        }
-
         /// @param[in] p_text UTF-8 field value.
         /// @return Quoted and escaped JSON string.
         std::string json(const std::string &p_text)
@@ -156,6 +150,70 @@ namespace torchfea::cli
                       << "  Work conditions: " << solver.get_step_count() << '\n';
         }
 
+        /// Selects complete loading paths and supplies initial displacements to their roots.
+        /// @param[in,out] p_controller Loaded model with the requested worker devices.
+        /// @param[in] p_args Target names and root result files for this run.
+        /// @return True when all requested steps and initial guesses are valid.
+        bool configure_solver(FEAController &p_controller, const Arguments &p_args)
+        {
+            const auto &source = p_controller.get_solver();
+            const auto names = source.get_step_names();
+            const std::set<std::string> known(names.begin(), names.end());
+            std::set<std::string> selected;
+            for (const auto &target : p_args.m_steps)
+            {
+                if (!known.contains(target))
+                {
+                    std::cerr << "torchfea: Unknown work condition: " << target << '\n';
+                    return false;
+                }
+                // Stop at the first shared ancestor already included by another target.
+                auto step = target;
+                while (selected.insert(step).second)
+                {
+                    const auto parent = source.get_parent(step);
+                    if (!parent)
+                    {
+                        break;
+                    }
+                    step = *parent;
+                }
+            }
+
+            InitialGC guesses;
+            for (const auto &[root, path] : p_args.m_initial_guesses)
+            {
+                if (!known.contains(root) || (!selected.empty() && !selected.contains(root)) || source.get_parent(root))
+                {
+                    std::cerr << "torchfea: --initial-guess requires a selected root work condition: " << root << '\n';
+                    return false;
+                }
+                auto result = StaticResult::load(path);
+                if (!result.m_converged)
+                {
+                    std::cerr << "torchfea: Unknown result type in " << utf8(path) << '\n';
+                    return false;
+                }
+                guesses.emplace(root, std::move(result.m_gc));
+            }
+
+            // Registration order places each parent before its children and fixes the report order.
+            if (!selected.empty())
+            {
+                auto solver = std::make_unique<StaticImplicitSolver>(source.get_options());
+                for (const auto &name : names)
+                {
+                    if (selected.contains(name))
+                    {
+                        solver->add_step(source.get_step(name), source.get_parent(name));
+                    }
+                }
+                p_controller.set_solver(std::move(solver));
+            }
+            p_controller.get_solver().set_initial_guess(std::move(guesses));
+            return true;
+        }
+
         /// Checks that a destination is free of files, directories and symlinks.
         /// @param[in] p_path Destination for a new archive, summary or grid.
         /// @throws std::runtime_error If the path already exists.
@@ -178,9 +236,19 @@ namespace torchfea::cli
             {
                 fs::create_directories(p_args.m_log.parent_path());
             }
-            if (fs::exists(p_args.m_log) && fs::equivalent(p_args.m_input, p_args.m_log))
+            if (fs::exists(p_args.m_log))
             {
-                throw std::runtime_error("Choose a log path separate from the model.");
+                if (fs::equivalent(p_args.m_input, p_args.m_log))
+                {
+                    throw std::runtime_error("Choose a log path separate from the model.");
+                }
+                for (const auto &[root, path] : p_args.m_initial_guesses)
+                {
+                    if (fs::equivalent(path, p_args.m_log))
+                    {
+                        throw std::runtime_error("Choose a log path separate from the initial guess for " + root + ".");
+                    }
+                }
             }
             const auto level = p_args.m_quiet ? LogLevel::error : p_args.m_verbose ? LogLevel::debug : LogLevel::info;
             enable_logging(level, p_args.m_log, LogLevel::debug);
@@ -302,8 +370,7 @@ namespace torchfea::cli
             print_info(*controller);
             return 0;
         }
-        const auto names = controller->get_solver().get_step_names();
-        if (names.empty())
+        if (controller->get_solver().get_step_count() == 0)
         {
             throw std::runtime_error("The model contains no work conditions.");
         }
@@ -313,7 +380,11 @@ namespace torchfea::cli
             return 0;
         }
 
-        const auto stems = file_stems(names);
+        if ((!p_args.m_steps.empty() || !p_args.m_initial_guesses.empty()) && !configure_solver(*controller, p_args))
+        {
+            return 2;
+        }
+        const auto stems = file_stems(controller->get_solver().get_step_names());
         int error_code = 4;
         try
         {

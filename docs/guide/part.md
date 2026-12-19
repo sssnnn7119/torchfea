@@ -162,6 +162,10 @@ solid = instance.get_part().get_element("solid")
 F = solid.get_deformation_gradient(u)
 P = solid.get_first_piola_stress_from_gradient(F)
 torch.testing.assert_close(P, torch.zeros_like(P))
+
+# Transform the integration points from part coordinates to assembly coordinates.
+points = solid.get_gaussian_points() @ instance.get_rotation_matrix().T
+points = points + instance.get_translation()
 ```
 
 [EnergyProvider](../../src/include/energy_provider.h) 的三个入口与上表使用同一局部位移。`get_potential_energy(u)` 返回块的总势能标量，包含材料积分与附加能量。`get_force(u)` 返回 `ForceContribution` 的力索引和值，共 `3EA` 项，可含重复索引。`get_force_and_tangent(u)` 再给出 `ForceAndTangent` 中的 COO 行列号 `[2,K]` 与系数 `[K]`。单元块内相同有序节点对的 3×3 切线块已合并，后续由实例转到装配坐标系。
@@ -186,6 +190,14 @@ T3、T6、Q4、Q8 共用 [`BaseSurfaceDefinition::serialize()`](../../src/kernel
 | [T6](../../src/kernel/part/surface/t6.cpp) |          6 |                3 |                    4 |
 | [Q4](../../src/kernel/part/surface/q4.cpp) |          4 |                4 |                    2 |
 | [Q8](../../src/kernel/part/surface/q8.cpp) |          8 |                9 |                    6 |
+
+对于本页的二次四面体，外表面包含 4 个 T6 面。每个面可划分为 4 个三角形。用完整参考坐标索引三角形的顶点，保留升阶生成的边中点。
+
+```python
+triangles = part.get_surface("part_extern").get_triangle_mesh()
+vertices = part.get_reference_nodes()[triangles]
+assert vertices.shape == (16, 3, 3)
+```
 
 ### 面积分数据
 

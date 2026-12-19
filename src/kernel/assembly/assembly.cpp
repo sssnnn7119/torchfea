@@ -112,7 +112,7 @@ namespace torchfea
         for (const auto &name : p_names)
         {
             auto &record = this->m_work_condition.m_load_parameters.at(name);
-            record = record->detached_copy();
+            record = record->detached_copy(this->m_device);
             this->get_load(name).m_parameters = record;
             auto leaf = record->m_values;
             leaf.requires_grad_(true);

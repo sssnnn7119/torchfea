@@ -364,6 +364,7 @@ class Bindings(unittest.TestCase):
             )
             torch.testing.assert_close(imported.solve()[0].gc, stored.gc)
 
+    @unittest.skipUnless(fe.sensitivity.is_available(), "Sensitivity module disabled")
     def test_offline_sensitivity(self):
         """Replay a saved equilibrium using only the definition and its result."""
         c = model()
@@ -509,6 +510,9 @@ class Bindings(unittest.TestCase):
         results = controller.solve()
         controller.solver.options.worker_devices = ("cuda:0",)
 
+        if not fe.sensitivity.is_available():
+            return
+
         def objective(states):
             state = states["pressure"]
             self.assertEqual(state.apply().device, torch.device("cpu"))
@@ -553,11 +557,13 @@ class Bindings(unittest.TestCase):
         self.assertIs(assembly, controller.assembly)
         self.assertEqual(assembly.gc_to_rgc(repeated.gc).numel(), 18)
         torch.testing.assert_close(result.gc, repeated.gc)
-        analyzer = fe.StaticSensitivityAnalyzer(controller.definition, [repeated])
-        analyzer.get_jacobian("pressure")
+        if fe.sensitivity.is_available():
+            analyzer = fe.StaticSensitivityAnalyzer(controller.definition, [repeated])
+            analyzer.get_jacobian("pressure")
         controller.assembly.prepare()
         self.assertEqual(controller.assembly.get_num_gc_dofs(), result.gc.numel())
 
+    @unittest.skipUnless(fe.sensitivity.is_available(), "Sensitivity module disabled")
     def test_sensitivity(self):
         c = model()
         analyzer = fe.StaticSensitivityAnalyzer(c.definition, c.solve())
@@ -572,6 +578,7 @@ class Bindings(unittest.TestCase):
             torch.stack((grad[3, 2], jac_grad[3, 2])), finite, rtol=1e-5, atol=1e-8
         )
 
+    @unittest.skipUnless(fe.sensitivity.is_available(), "Sensitivity module disabled")
     def test_callback_lifetime_and_errors(self):
         c = model()
         analyzer = fe.StaticSensitivityAnalyzer(c.definition, c.solve())
@@ -621,6 +628,27 @@ class Bindings(unittest.TestCase):
         prepared_model.apply(None, step)
         self.assertEqual(load.get_parameter_values().item(), 0.02)
 
+    def test_spring_rp_point_parameter_order(self):
+        """Keep the anchor in the final three Jacobian columns for either length mode."""
+        controller = model()
+        controller.definition.add_load(fe.SpringRpPointDefinition("rp"), "spring")
+        step = controller.solver.get_step("pressure")
+        point = [1.0, 2.0, 3.0]
+        assembly = controller.initialize()
+        assembly.prepare()
+        spring = assembly.get_load("spring")
+        for length, expected in (
+            (0.4, [5.0, 0.4, *point]),
+            (None, [5.0, *point]),
+            (0.0, [5.0, 0.0, *point]),
+        ):
+            with self.subTest(length=length):
+                step.set_load_parameters(
+                    "spring", fe.SpringRpPointParameters(5.0, length, point)
+                )
+                assembly.apply(None, step)
+                self.assertEqual(spring.get_parameter_values().tolist(), expected)
+
     def test_all_load_records(self):
         c = model()
         d = c.definition
@@ -641,7 +669,7 @@ class Bindings(unittest.TestCase):
             (fe.SpringRpRpDefinition("rp", "other"), fe.SpringRpRpParameters(1.0)),
             (
                 fe.SpringRpPointDefinition("rp"),
-                fe.SpringRpPointParameters(1.0, direction, 0.4),
+                fe.SpringRpPointParameters(1.0, 0.4, direction),
             ),
             (
                 fe.SphericalJointDefinition("rp", "other"),
@@ -718,6 +746,7 @@ class Bindings(unittest.TestCase):
         self.assertEqual(len(counts), 4)
         self.assertEqual(sum(map(int, counts)), 8)
 
+    @unittest.skipUnless(fe.sensitivity.is_available(), "Sensitivity module disabled")
     def test_spring_jacobian_design_graph(self):
         """Keep inferred lengths on the design graph and count only supplied parameters."""
 
@@ -733,7 +762,7 @@ class Bindings(unittest.TestCase):
             )
             if anchored:
                 definition.add_load(fe.SpringRpPointDefinition("s"), "spring")
-                spring = fe.SpringRpPointParameters(5.0, [0.0, 0.0, 0.0])
+                spring = fe.SpringRpPointParameters(5.0, None, [0.0, 0.0, 0.0])
             else:
                 definition.add_load(fe.SpringRpRpDefinition("r", "s"), "spring")
                 spring = fe.SpringRpRpParameters(5.0)
@@ -783,6 +812,7 @@ class Bindings(unittest.TestCase):
                             actual, expected, atol=1.0e-8, rtol=1.0e-6
                         )
 
+    @unittest.skipUnless(fe.sensitivity.is_available(), "Sensitivity module disabled")
     def test_multistep_callback(self):
         c = model()
         c.solver.add_step(
@@ -822,6 +852,7 @@ class Bindings(unittest.TestCase):
         result = c.solve()[0]
         self.assertNotEqual(first.gc.item(), result.gc.item())
 
+    @unittest.skipUnless(fe.sensitivity.is_available(), "Sensitivity module disabled")
     def test_frozen_model_sensitivity(self):
         """A definition edit takes effect only when the controller builds a new assembly."""
         controller = model()
@@ -882,6 +913,7 @@ class Bindings(unittest.TestCase):
         self.assertNotEqual(other.solve()[0].model_hash, result.model_hash)
         self.assertIs(first.solver.get_result("pressure"), result)
 
+    @unittest.skipUnless(fe.sensitivity.is_available(), "Sensitivity module disabled")
     def test_local_design_parameters(self):
         controller = model()
         assembly = controller.initialize()
@@ -928,6 +960,7 @@ class Bindings(unittest.TestCase):
         torch.testing.assert_close(assembly.get_rgc(), rgc)
         torch.testing.assert_close(controller.solve()[0].gc, result.gc)
 
+    @unittest.skipUnless(fe.sensitivity.is_available(), "Sensitivity module disabled")
     def test_failed_design_write(self):
         controller = model()
         source = controller.definition.get_part("P").parameters.nodes.requires_grad_()
@@ -1134,6 +1167,7 @@ class Bindings(unittest.TestCase):
                         derivative, numeric, atol=1.0e-8, rtol=1.0e-6
                     )
 
+    @unittest.skipUnless(fe.sensitivity.is_available(), "Sensitivity module disabled")
     def test_ogden_jacobian_sensitivity(self):
         def evaluate(height):
             c = model(height)

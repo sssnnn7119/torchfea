@@ -4,6 +4,12 @@
 
 namespace torchfea::cli
 {
+    std::string utf8(const std::filesystem::path &p_path)
+    {
+        const auto text = p_path.u8string();
+        return {text.begin(), text.end()};
+    }
+
     Arguments parse_arguments(const std::vector<std::filesystem::path> &p_args)
     {
         Arguments args;
@@ -52,6 +58,18 @@ namespace torchfea::cli
             else if (token == "--check")
             {
                 args.m_check = true;
+            }
+            else if (token == "--step")
+            {
+                args.m_steps.insert(utf8(value()));
+            }
+            else if (token == "--initial-guess")
+            {
+                const auto root = utf8(value());
+                if (!args.m_initial_guesses.emplace(root, value()).second)
+                {
+                    throw std::invalid_argument("Duplicate initial guess for root: " + root);
+                }
             }
             else if (token == "--verbose")
             {
@@ -113,8 +131,9 @@ namespace torchfea::cli
         {
             throw std::invalid_argument("Provide a .tfea model.");
         }
+        const bool solve_only = args.m_vtu || !args.m_steps.empty() || !args.m_initial_guesses.empty();
         if ((args.m_quiet && args.m_verbose) || (args.m_info && args.m_check) ||
-            (args.m_vtu && (args.m_info || args.m_check)))
+            (solve_only && (args.m_info || args.m_check)))
         {
             throw std::invalid_argument("Conflicting options.");
         }

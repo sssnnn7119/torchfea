@@ -43,7 +43,7 @@ mesh.add_node_set([3], "tip")
 mesh.add_surface(fe.SurfaceDefinition([("solid", [0], 2)]), "face")
 ```
 
-采用 INP 网格时，`fe.FeaInp.from_inp(path).to_part(name)` 返回指定零件的定义。实例、边界条件和载荷通过零件名、节点集名和曲面名引用相应对象。详见[零件与单元](part.md)和[文件转换](io.md)。
+采用 INP 网格时，`fe.FeaInp.from_inp(path).to_part(name)` 返回指定零件的定义。实例、边界条件和载荷通过零件名、节点集名和曲面名引用相应对象。详见[零件与单元](part.md)和[INP 转换](inp.md)。
 
 ## 2. 实例放置、刚性耦合与自由度分配
 
@@ -144,26 +144,18 @@ print("dRy/dX", gradient)
 
 `gradient[3, 2]` 表示只改变顶点初始 Z 坐标时，平衡转角的一阶变化率。参考点位置保持固定。设计点改变后，更新模型定义，重新初始化和求解，再创建对应的分析器。
 
-## 6. 模型加载与平衡状态恢复
+## 6. 存档与平衡解核对
 
-`.tfea` 保存装配定义、求解选项、工况树和各工况的载荷参数。`.tres` 保存单个收敛工况的载荷、独立广义位移和求解信息。使用模型文件及对应的结果文件，可在独立进程中恢复该工况的平衡状态。
+第 3 节生成 `tetra.tfea` 和 `bend.tres`。下列代码核对存档的模型身份和独立广义位移。
 
 ```python
-from pathlib import Path
-
-import torchfea as fe
-
-output = Path("build/example/manual")
 restored = fe.load_model(output / "tetra.tfea", devices="cpu")
-model = restored.initialize()
-result = fe.StaticResult.load(output / "bend.tres")
-assert result.model_hash == restored.definition.get_model_hash()
-offline = fe.StaticSensitivityAnalyzer(restored.definition, [result])
-print(offline.get_jacobian("bend", "pressure")["bend"]["pressure"].item())
-offset, _ = model.get_rgc_slice("RP1")
-print(model.gc_to_rgc(result.gc)[offset + 4].item())
+saved = fe.StaticResult.load(output / "bend.tres")
+assert saved.model_hash == restored.definition.get_model_hash()
+torch.testing.assert_close(saved.gc, bend.gc)
 ```
 
-分析器直接使用存档的模型定义、目标工况和收敛位移。计算设计梯度时，沿用第 5 节的两个回调，调用 `offline.get_sensitivity(...)`。模型配对规则见[模型与结果存档](io.md)。
-
-[软体执行器两步加压算例](sensitivity.md#两工况转角增量对节点坐标和材料参数的导数)使用 20,723 个节点和 94,240 个 C3D4 单元。目标为参考点 `RP1` 在 0.06 kPa 与 0.04 kPa 下绕 Y 轴的平衡转角之差。设计向量包含初始节点坐标和两个材料参数。各语言实现见 [C++ 内核](../../example/kernel/pressure_test.cpp)、[C 接口](../../example/c/pressure_test.c)和 [Python](../../example/python/pressure_test.py)。
+-   [模型与结果回放](io.md#平衡状态的加载与恢复)从这两个文件恢复工况、提取转角并校验残差。
+-   [离线灵敏度](sensitivity.md#基于模型与结果存档的灵敏度分析)使用同一组存档对设计变量求导。
+-   [分支工况](solver.md#分支工况与并行求解)在预压工况之后增加一条加载路径。
+-   [软体执行器算例](sensitivity.md#两工况转角增量对节点坐标和材料参数的导数)计算两步转角增量对节点坐标与材料模量的导数。

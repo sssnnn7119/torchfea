@@ -16,6 +16,7 @@
     } while (0)
 #define OK(call) CHECK((call) == TORCHFEA_OK)
 
+#ifdef TORCHFEA_ENABLE_SENSITIVITY
 static torchfea_status set_nodes(torchfea_handle_assembly_definition *p_definition,
                                  const torchfea_handle_tensor *p_nodes, void *p_context)
 {
@@ -82,6 +83,7 @@ static torchfea_status reject_design(torchfea_handle_assembly_definition *p_defi
     (void)p_context;
     return torchfea_function_AssemblyDefinition_set_part_parameters(p_definition, "unknown_part", p_nodes);
 }
+#endif
 
 static torchfea_handle_tensor *scalar(double p_value)
 {
@@ -433,6 +435,7 @@ static void evaluate(double p_height, const char *p_device, double p_values[2], 
     double jac;
     OK(torchfea_function_FEAController_get_definition(controller, &definition));
     OK(torchfea_function_AssemblyDefinition_get_load_name(definition, 0, &load));
+#ifdef TORCHFEA_ENABLE_SENSITIVITY
     OK(torchfea_create_StaticSensitivityAnalyzer(definition, &analyzer));
     OK(torchfea_function_StaticSensitivityAnalyzer_add_result(analyzer, result));
     torchfea_handle_static_result *hold;
@@ -512,6 +515,10 @@ static void evaluate(double p_height, const char *p_device, double p_values[2], 
     }
 
     torchfea_destroy_StaticSensitivityAnalyzer(analyzer);
+#else
+    CHECK(torchfea_create_StaticSensitivityAnalyzer(definition, &analyzer) == TORCHFEA_RUNTIME_ERROR);
+    CHECK(!analyzer && strstr(torchfea_function_Error_get_last_error(), "TORCHFEA_ENABLE_SENSITIVITY=ON"));
+#endif
     torchfea_destroy_FEAController(controller);
     if (p_gradients)
     {
@@ -538,6 +545,7 @@ int main(int argc, char **argv)
     double values[2], plus[2], minus[2], gradients[2];
     evaluate(1., device, values, gradients);
     test_definition_tree(device, values[0]);
+#ifdef TORCHFEA_ENABLE_SENSITIVITY
     evaluate(1. + h, device, plus, NULL);
     evaluate(1. - h, device, minus, NULL);
     for (size_t i = 0; i < 2; ++i)
@@ -547,5 +555,6 @@ int main(int argc, char **argv)
                values[i], gradients[i], fd);
         CHECK(fabs(fd) > 1e-7 && fabs(gradients[i] - fd) < 1e-7 + 1e-5 * fabs(fd));
     }
+#endif
     return EXIT_SUCCESS;
 }

@@ -42,12 +42,11 @@ namespace torchfea
         /// @param[in] p_rest_length New rest length or an undefined tensor to infer it from the geometry.
         void set_rest_length(const torch::Tensor &p_rest_length) { this->_set_field(1, 1, p_rest_length, 1); }
 
-        /// @return Independent targets without a computation graph for result snapshots.
-        std::shared_ptr<const LoadParameters> detached_copy() const override
+        /// @param[in] p_device Destination device, CPU for result snapshots.
+        /// @return Independent targets detached from the input graph.
+        std::shared_ptr<const LoadParameters> detached_copy(torch::Device p_device = torch::kCPU) const override
         {
-            auto copy = std::make_shared<SpringRpRpParameters>(*this);
-            copy->m_values = _detach_tensor(copy->m_values);
-            return copy;
+            return this->_detached_copy<SpringRpRpParameters>(p_device);
         }
 
         /// @return Independent parameters retaining the input graph.

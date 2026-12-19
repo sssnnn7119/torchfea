@@ -1,0 +1,27 @@
+add_library(torchfea_cad STATIC gmsh.cpp operation.cpp history.cpp mesh.cpp boundary.cpp)
+target_link_libraries(torchfea_cad PUBLIC torchfea_kernel PRIVATE ${CMAKE_DL_LIBS})
+target_include_directories(torchfea_cad PUBLIC "${PROJECT_SOURCE_DIR}/modules")
+target_include_directories(torchfea_cad SYSTEM PRIVATE "${PROJECT_SOURCE_DIR}/thirdparty")
+set_target_properties(torchfea_cad PROPERTIES POSITION_INDEPENDENT_CODE ON)
+if(MSVC)
+    target_compile_options(torchfea_cad PRIVATE /utf-8 /bigobj /Zc:preprocessor)
+endif()
+if(TARGET torchfea_capi)
+    target_link_libraries(torchfea_capi PRIVATE torchfea_cad)
+    set_source_files_properties("${PROJECT_SOURCE_DIR}/src/api/cad.cpp" TARGET_DIRECTORY torchfea_capi
+                                PROPERTIES COMPILE_DEFINITIONS TORCHFEA_ENABLE_CAD
+                                           INCLUDE_DIRECTORIES "${PROJECT_SOURCE_DIR}/thirdparty")
+endif()
+
+if(BUILD_TESTING)
+    add_executable(test_cad tests/test_cad.cpp)
+    target_link_libraries(test_cad PRIVATE torchfea_cad)
+    add_test(NAME cad_history COMMAND test_cad)
+    add_test(NAME cad_volume COMMAND test_cad mesh)
+    set_tests_properties(cad_volume PROPERTIES SKIP_RETURN_CODE 77 ENVIRONMENT "OMP_NUM_THREADS=1")
+    if(TARGET torchfea_python AND torch_package AND Python3_Interpreter_FOUND)
+        add_test(NAME cad_python COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_cad.py")
+        set_tests_properties(cad_python PROPERTIES ENVIRONMENT
+            "PYTHONPATH=${PROJECT_SOURCE_DIR}/python;TORCHFEA_LIBRARY=$<TARGET_FILE:torchfea_capi>;OMP_NUM_THREADS=1")
+    endif()
+endif()

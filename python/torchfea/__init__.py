@@ -2,6 +2,7 @@
 
 from . import assembly as assembly
 from . import boundarys as boundarys
+from . import cad as cad
 from . import compat as compat
 from . import component as component
 from . import constraints as constraints

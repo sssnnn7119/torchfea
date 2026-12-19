@@ -1,6 +1,8 @@
 # 载荷 Jacobian 与设计灵敏度
 
-[说明书目录](../README.md) · [整体流程](workflow.md) · [静力求解](solver.md) · [类与方法](../reference/solver.md)
+[说明书目录](../README.md) · [整体流程](workflow.md) · [静力求解](solver.md) · [类与方法](../reference/solver.md) · [伴随方程](../design/sensitivity.md)
+
+灵敏度模组默认开启。自定义构建时可用 `-DTORCHFEA_ENABLE_SENSITIVITY=OFF` 关闭，详见[构建选项](build.md)。Python 中可用 `torchfea.sensitivity.is_available()` 检查当前动态库。
 
 载荷 Jacobian 表示平衡状态下独立广义位移对载荷参数的偏导数。形状灵敏度表示标量目标对初始节点坐标的总导数。目标函数可包含多个工况的平衡位移和载荷 Jacobian。
 
@@ -14,7 +16,7 @@
 
 ## 输入工况与结果维度
 
-沿用[静力求解](solver.md)中的 `controller` 和 `results`。分析器接收模型定义和一组结果，按工况名选择平衡解。静力求解可在 CUDA 上执行，求导统一使用 CPU。
+本页 Python 示例接续[分支工况与并行求解](solver.md#分支工况与并行求解)，使用该节生成的 `controller` 和 `results`。分析器接收模型定义和一组结果，按工况名选择平衡解。静力求解可在 CUDA 上执行，求导统一使用 CPU。
 
 ```python
 import torchfea as fe
@@ -30,6 +32,10 @@ print(dgc_dp.shape)
 **空载荷列表的含义取决于方法。** `get_jacobian("bend")` 返回该工况的全部载荷块。`get_jacobian_sensitivity("bend", [], ...)` 让目标回调只使用位移和模型数据，各状态的 `jacobian` 为空。
 
 `dgc_dp[:, 0]` 表示所有独立广义坐标对压力标量的导数。三分量力矩的块有三列，列序与[载荷参数](loads.md)的 `m_values` 一致。行号遵循 GC 编号，提取物理参考点的位移或转动时应考虑约束和 [RGC 展开](assembly.md)。
+
+只需要部分列时，可将 Python 的 `get_jacobian_sensitivity` 第二个参数写成按工况和载荷分组的字典。假设模型中有三分量力矩 `moment`，传入 `{"bend": {"moment": [2, 0]}}` 后，回调中的 `states["bend"].jacobian["moment"]` 只有两列，第 0 列对应原参数 2，第 1 列对应原参数 0。没有请求列的工况仍提供 `gc`，其 `jacobian` 为空。前向线性求解和反向求导都按选定的列执行。
+
+C++ 调用同一方法时，将 `p_loads` 留空，在最后一个参数传入 `torchfea::JacobianColumns`。每个载荷的参数下标从零开始，必须互不重复。
 
 ## 参考点转角对初始节点坐标的梯度
 
@@ -56,7 +62,7 @@ print(gradient.shape)
 
 若输入节点坐标为 `[N, 3]`，`gradient[i, 2]` 给出转动分量对零基节点 `i` 初始 Z 坐标的导数，单位是弧度除以模型长度单位。[二次单元](part.md)由原网格升阶时，计算图会把中间节点的影响传回原始节点。给优化器的梯度仍与传入的 `design` 一一对应。
 
-C++ 程序链接 `torchfea_sensitivity`，包含 `sensitivity/sensitivity_analyzer.h`。以下代码使用同一模型定义和 `controller.solve()` 返回的结果。
+C++ 程序按[C++ 内核的链接规则](interfaces.md#c-内核)使用 CMake 目标 `torchfea_sensitivity`，包含 `sensitivity/sensitivity_analyzer.h`。以下代码使用同一模型定义和 `controller.solve()` 返回的结果。
 
 ```cpp
 const auto &definition = controller.get_definition();
@@ -138,9 +144,29 @@ response_gradient = analyzer.get_jacobian_sensitivity(
 
 使用 `get_jacobian_sensitivity` 时，从回调参数读取 Jacobian 才能得到它对设计变量的贡献。预先在外部调用 `get_jacobian()` 得到的是数值快照，适合读取响应或独立校验。
 
+### C++ 联合位移与载荷响应
+
+沿用前文 C++ 算例的 `analyzer` 和 `design`。目标取两步 GC 差的平方和与末步压力 Jacobian 的平方范数之和。工程应用可按参考位移和压力尺度对两项分别归一化。
+
+```cpp
+const auto joint_gradient = analyzer.get_jacobian_sensitivity(
+    {"preload", "bend"}, {"pressure"}, design,
+    [](torchfea::AssemblyDefinition &p_definition, const torch::Tensor &p_nodes)
+    {
+        p_definition.set_part_parameters("final_model", torchfea::PartParameters(p_nodes));
+    },
+    [](const auto &p_states)
+    {
+        const auto &preload = p_states.at("preload");
+        const auto &bend = p_states.at("bend");
+        return (bend.m_gc - preload.m_gc).square().sum()
+             + bend.m_jacobian.at("pressure").square().sum();
+    });
+```
+
 ## 两工况转角增量对节点坐标和材料参数的导数
 
-[软体执行器算例](../../example/python/pressure_test.py)从 [INP 网格](../../example/models/pressure_c3d4.inp)导入零件 `final_model`。第一条加载路径包含预压工况 `route_1_0.04kPa` 和后续工况 `route_1_0.06kPa`。两步均收敛后，将两个结果传给同一个 `StaticSensitivityAnalyzer`，在一次 `get_sensitivity()` 调用中指定这两个工况。
+[Python](../../example/python/pressure_test.py)、[C++](../../example/kernel/pressure_test.cpp) 和 [C](../../example/c/pressure_test.c) 三个版本的软体执行器算例从 [INP 网格](../../example/models/pressure_c3d4.inp)导入零件 `final_model`。第一条加载路径包含预压工况 `route_1_0.04kPa` 和后续工况 `route_1_0.06kPa`。两步均收敛后，将两个结果传给同一个 `StaticSensitivityAnalyzer`，在一次 `get_sensitivity()` 调用中指定这两个工况。
 
 **设计向量。** 将初始坐标 `nodes.reshape(-1)` 与 `C3D4` 单元块中 `material_0` 的两个 `NeoHookean` 标量参数依次拼接。20,723 个节点对应 62,169 个坐标分量，设计向量共 62,171 个分量。`apply_design` 按下表拆分设计向量，将各分量写入临时定义，保留计算图。
 
@@ -159,34 +185,7 @@ response_gradient = analyzer.get_jacobian_sensitivity(
 | `pressure_sensitivity.csv`               | 节点坐标梯度，形状为 `[20723, 3]`，对应 `dJ_dx`、`dJ_dy`、`dJ_dz` 三列                                 |
 | `pressure_material_sensitivity.csv`      | 零件、单元块、材料名称、参数值和两个标量导数，表头为 `part,element,material,mu,kappa,dJ_dmu,dJ_dkappa` |
 
-## 平衡方程与伴随灵敏度计算
-
-记平衡位移为 `u = gc`，设计变量为 `x`，载荷展平参数为 `p`。在已收敛工况上，组装残差满足 `R(u, x, p) = 0`，切线刚度为 `K = ∂R/∂u`。三种求导均复用平衡位移和目标工况。
-
-### 载荷响应矩阵
-
-1. `_get_results()` 检查名称、结果和收敛状态。`get_jacobian()` 准备一份 CPU 装配，逐工况用 `apply(nullptr, work_condition, 1)` 恢复目标载荷，再用 `factorize_stiffness_matrix()` 对当前平衡点刚度执行 [CPU 直接分解](solver.md)。
-2. `compute_jacobian()` 在同一装配上调用 `enable_load_gradients()`，使选定载荷的 `m_values` 成为独立可微张量。`jvp()` 对残差做方向导数，每次沿一个载荷参数的单位方向取列，拼出 `∂R/∂p`。
-3. 复用当前工况的刚度分解，把多个参数列合并为一组右端，求解 `K J = -∂R/∂p`，再按载荷名拆分 `J = ∂u/∂p`。
-
-### 普通伴随灵敏度
-
-`get_sensitivity()` 调用一次 `apply_design()`，构建可微装配。目标 `L` 第一次反向传播得到直接设计项和每个工况的位移偏导。分析器逐个处理目标涉及的工况，每次只保留一份刚度分解。
-
-1. 恢复当前工况，在 `NoGradGuard` 下分解平衡点刚度，求解 `K W = -∂L/∂u`。
-2. 在同一工况下组装可微残差 `R`，将 `WᵀR` 对设计变量的导数累加到直接设计项。
-
-分析器在一次目标函数求值后累加各工况的梯度贡献。父工况的平衡位移可作为子工况的求解初值。目标函数包含父工况响应时，`steps` 还需显式包含该父工况。
-
-### 包含 Jacobian 的伴随灵敏度
-
-`get_jacobian_sensitivity()` 先绑定设计图，再逐工况分解刚度并计算 `J`。目标第一次反向传播同时给出对设计、位移和 Jacobian 各列的偏导。单工况分析沿用前向分解。多工况分析在处理每个工况后释放分解，在伴随阶段依次恢复工况并重新分解当前刚度，以限制峰值内存。
-
--   位移项使用 `W0 = -K⁻¹(∂L/∂u)`。对于每个有贡献的载荷参数列 `j`，求解 `K W1 = ∂L/∂J[:, j]`。
--   在当前点用 `u + J[:, j] × (p[j] - p[j].detach())` 组装系统。括号中的数值为零，求导时会带入平衡位移沿该载荷方向的变化，因此可以同时求得刚度和残差随载荷变化的项。
--   内核累加各列对伴随方程的修正与残差贡献，再对设计图反向传播。某列的目标梯度绝对值之和小于 `1e-8` 时跳过该列。累计刚度修正向量的绝对值之和大于 `1e-8` 时才额外求解一次。
-
-详细计算见[分析器实现](../../modules/sensitivity/sensitivity_analyzer.cpp)。Python 的回调封装和异常传递见[分析器包装](../../python/torchfea/sensitivity.py)。
+使用随附网格和 CPU 求解时，参考值为 `J ≈ 0.49740664 rad`、`dJ/dmu ≈ −0.66559199`、`dJ/dkappa ≈ −0.01628991`。工况树决定加载顺序，传给分析器的工况名决定参与目标求值的平衡点。各工况梯度的累加公式见[多工况标量目标](../design/sensitivity.md#多工况标量目标)。
 
 ## 中心差分校验
 

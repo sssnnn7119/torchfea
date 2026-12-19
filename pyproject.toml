@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "torchfea"
-version = "2.0.2"
+version = "2.0.3"
 description = "Finite-element models, static solving and adjoint sensitivities through the TorchFEA C API"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -12,6 +12,8 @@ dependencies = [
     "torch==2.9.1",
     "mkl>=2025.0; (sys_platform == 'win32' and platform_machine == 'AMD64') or (sys_platform == 'linux' and platform_machine == 'x86_64')",
     "numpy>=2.0.0",
+    # Gmsh 4.15 wheels cover x86-64 and Apple Silicon.
+    "gmsh>=4.15.0,<4.16; (sys_platform == 'linux' and platform_machine == 'x86_64') or (sys_platform == 'win32' and platform_machine == 'AMD64') or sys_platform == 'darwin'",
 ]
 
 [tool.setuptools.packages.find]
