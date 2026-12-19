@@ -33,6 +33,10 @@ print(dgc_dp.shape)
 
 `dgc_dp[:, 0]` 表示所有独立广义坐标对压力标量的导数。三分量力矩的块有三列，列序与[载荷参数](loads.md)的 `m_values` 一致。行号遵循 GC 编号，提取物理参考点的位移或转动时应考虑约束和 [RGC 展开](assembly.md)。
 
+只需要部分列时，可将 Python 的 `get_jacobian_sensitivity` 第二个参数写成按工况和载荷分组的字典。假设模型中有三分量力矩 `moment`，传入 `{"bend": {"moment": [2, 0]}}` 后，回调中的 `states["bend"].jacobian["moment"]` 只有两列，第 0 列对应原参数 2，第 1 列对应原参数 0。没有请求列的工况仍提供 `gc`，其 `jacobian` 为空。前向线性求解和反向求导都按选定的列执行。
+
+C++ 调用同一方法时，将 `p_loads` 留空，在最后一个参数传入 `torchfea::JacobianColumns`。每个载荷的参数下标从零开始，必须互不重复。
+
 ## 参考点转角对初始节点坐标的梯度
 
 设计变量取自 `PartDefinition.parameters.nodes`。`apply_design` 将同一组坐标接入本次分析的自动微分图，`objective` 读取对应的平衡状态。参考点在 RGC 中按三个位移、三个转动分量排列，零基偏移 4 是绕 Y 轴的转动分量。

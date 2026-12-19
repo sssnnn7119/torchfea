@@ -628,6 +628,27 @@ class Bindings(unittest.TestCase):
         prepared_model.apply(None, step)
         self.assertEqual(load.get_parameter_values().item(), 0.02)
 
+    def test_spring_rp_point_parameter_order(self):
+        """Keep the anchor in the final three Jacobian columns for either length mode."""
+        controller = model()
+        controller.definition.add_load(fe.SpringRpPointDefinition("rp"), "spring")
+        step = controller.solver.get_step("pressure")
+        point = [1.0, 2.0, 3.0]
+        assembly = controller.initialize()
+        assembly.prepare()
+        spring = assembly.get_load("spring")
+        for length, expected in (
+            (0.4, [5.0, 0.4, *point]),
+            (None, [5.0, *point]),
+            (0.0, [5.0, 0.0, *point]),
+        ):
+            with self.subTest(length=length):
+                step.set_load_parameters(
+                    "spring", fe.SpringRpPointParameters(5.0, length, point)
+                )
+                assembly.apply(None, step)
+                self.assertEqual(spring.get_parameter_values().tolist(), expected)
+
     def test_all_load_records(self):
         c = model()
         d = c.definition
@@ -648,7 +669,7 @@ class Bindings(unittest.TestCase):
             (fe.SpringRpRpDefinition("rp", "other"), fe.SpringRpRpParameters(1.0)),
             (
                 fe.SpringRpPointDefinition("rp"),
-                fe.SpringRpPointParameters(1.0, direction, 0.4),
+                fe.SpringRpPointParameters(1.0, 0.4, direction),
             ),
             (
                 fe.SphericalJointDefinition("rp", "other"),
@@ -741,7 +762,7 @@ class Bindings(unittest.TestCase):
             )
             if anchored:
                 definition.add_load(fe.SpringRpPointDefinition("s"), "spring")
-                spring = fe.SpringRpPointParameters(5.0, [0.0, 0.0, 0.0])
+                spring = fe.SpringRpPointParameters(5.0, None, [0.0, 0.0, 0.0])
             else:
                 definition.add_load(fe.SpringRpRpDefinition("r", "s"), "spring")
                 spring = fe.SpringRpRpParameters(5.0)

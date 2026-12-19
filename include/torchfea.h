@@ -2272,13 +2272,13 @@ TORCHFEA_API torchfea_status torchfea_create_SpringRpRpParameters(const torchfea
 /// Copies SpringRpPoint inputs into a polymorphic load record.
 ///
 /// @param[in] p_k Required. Scalar stiffness.
-/// @param[in] p_point Required. Anchor position [3].
 /// @param[in] p_rest_length Optional scalar. NULL infers the initial length.
+/// @param[in] p_point Required. Anchor position [3].
 /// @param[out] p_out_parameters Required slot. Release with torchfea_destroy_LoadParameters. NULL on failure.
 /// @return TORCHFEA_OK on success, otherwise an error status.
 TORCHFEA_API torchfea_status torchfea_create_SpringRpPointParameters(
-    const torchfea_handle_tensor *p_k, const torchfea_handle_tensor *p_point,
-    const torchfea_handle_tensor *p_rest_length, torchfea_handle_load_parameters **p_out_parameters);
+    const torchfea_handle_tensor *p_k, const torchfea_handle_tensor *p_rest_length,
+    const torchfea_handle_tensor *p_point, torchfea_handle_load_parameters **p_out_parameters);
 
 /// Copies SphericalJoint inputs into a polymorphic load record.
 ///
@@ -3819,6 +3819,27 @@ TORCHFEA_API torchfea_status torchfea_function_StaticSensitivityAnalyzer_get_jac
     const char *const *p_loads, size_t p_load_count, const torchfea_handle_tensor *p_design,
     torchfea_apply_design p_apply, torchfea_objective p_objective, void *p_context,
     torchfea_handle_tensor **p_out_tensor);
+
+/// Differentiate through selected load columns, grouped by step and load in request order.
+///
+/// @param[in] p_analyzer Standalone analyzer holding the selected results.
+/// @param[in] p_steps Required array of distinct converged step names.
+/// @param[in] p_step_count Number of selected steps.
+/// @param[in] p_column_steps Step name for each column, drawn from p_steps.
+/// @param[in] p_column_loads Load name for each column.
+/// @param[in] p_columns Original zero-based parameter indices. Each triple must be unique.
+/// @param[in] p_column_count Length of all three column arrays, which may be NULL for zero entries.
+/// @param[in] p_design Required design values at equilibrium.
+/// @param[in] p_apply Required synchronous design callback.
+/// @param[in] p_objective Required scalar callback receiving compact Jacobian blocks.
+/// @param[in] p_context Caller data for both callbacks, possibly NULL.
+/// @param[out] p_out_tensor Required slot. Owned Tensor on success, NULL on failure.
+/// @return TORCHFEA_OK on success, otherwise an error status.
+TORCHFEA_API torchfea_status torchfea_function_StaticSensitivityAnalyzer_get_jacobian_column_sensitivity(
+    const torchfea_handle_static_sensitivity_analyzer *p_analyzer, const char *const *p_steps, size_t p_step_count,
+    const char *const *p_column_steps, const char *const *p_column_loads, const int64_t *p_columns,
+    size_t p_column_count, const torchfea_handle_tensor *p_design, torchfea_apply_design p_apply,
+    torchfea_objective p_objective, void *p_context, torchfea_handle_tensor **p_out_tensor);
 
 /// CAD history and mesh results are independent of the lifetime of Gmsh.
 typedef struct torchfea_handle_cad_history torchfea_handle_cad_history;

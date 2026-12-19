@@ -113,10 +113,19 @@ namespace
         spring_copy.set_rest_length({});
         TORCH_CHECK(spring_copy.m_values.numel() == 1 && !spring_copy.get_rest_length().defined());
 
-        SpringRpPointParameters anchored(scalar(3.), xyz(1., 2., 3.), scalar(4.));
+        SpringRpPointParameters anchored(scalar(3.), scalar(4.), xyz(1., 2., 3.));
         anchored.set_point(xyz(5., 6., 7.));
-        close(anchored.m_values, torch::tensor({3., 5., 6., 7., 4.}, torch::kDouble), "spring field order");
+        close(anchored.m_values, torch::tensor({3., 4., 5., 6., 7.}, torch::kDouble), "spring field order");
         close(anchored.get_point(), xyz(5., 6., 7.), "spring point");
+        anchored.set_rest_length({});
+        close(anchored.m_values, torch::tensor({3., 5., 6., 7.}, torch::kDouble), "inferred spring length");
+        TORCH_CHECK(!anchored.get_rest_length().defined());
+        anchored.set_point(xyz(8., 9., 10.));
+        auto length = scalar(2.).requires_grad_(true);
+        anchored.set_rest_length(length);
+        close(anchored.m_values, torch::tensor({3., 2., 8., 9., 10.}, torch::kDouble), "restored spring length");
+        close(torch::autograd::grad({anchored.m_values[1]}, {length}).front(), scalar(1.), "spring length graph");
+        close(anchored.get_point(), xyz(8., 9., 10.), "restored spring point");
     }
 
     // Check a component separately so errors cannot cancel between load families.
@@ -427,7 +436,7 @@ namespace
         values["body"] = std::make_shared<BodyForceParameters>(v);
         values["penalty"] = std::make_shared<PenaltyDofParameters>(scalar(4.), scalar(.03));
         values["spring"] = std::make_shared<SpringRpRpParameters>(scalar(3.));
-        values["ground"] = std::make_shared<SpringRpPointParameters>(scalar(3.), xyz(2., 0., 0.));
+        values["ground"] = std::make_shared<SpringRpPointParameters>(scalar(3.), torch::Tensor{}, xyz(2., 0., 0.));
         values["ball"] = std::make_shared<SphericalJointParameters>(scalar(2.), xyz(.5, .1, 0.));
         values["hinge"] = std::make_shared<SingleDoFJointParameters>(
             scalar(2.), xyz(.5, .1, 0.), torch::tensor({0., 0., 0., 0., 0., 1.}, torch::kDouble));

@@ -106,8 +106,9 @@ namespace
     void check_condition()
     {
         rejects([] { PressureParameters invalid(torch::tensor(1, torch::kLong)); });
-        auto spring = std::make_shared<SpringRpPointParameters>(torch::tensor(2.), torch::tensor({1., 2., 3.}),
-                                                                torch::tensor(4.).requires_grad_(true));
+        auto spring = std::make_shared<SpringRpPointParameters>(torch::tensor(2.), torch::tensor(4.).requires_grad_(true),
+                                                                torch::tensor({1., 2., 3.}));
+        TORCH_CHECK(spring->m_values.equal(torch::tensor({2., 4., 1., 2., 3.}, torch::kDouble)));
         const WorkCondition step{"step", {{"ground", spring}}};
         archive::Writer output;
         step.serialize(output);

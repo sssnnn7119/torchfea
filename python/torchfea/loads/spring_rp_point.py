@@ -10,8 +10,8 @@ from .base import BaseLoad, LoadDefinition, LoadParameters
 @dataclass
 class SpringRpPointParameters(LoadParameters):
     k: torch.Tensor
+    rest_length: torch.Tensor | None
     point: torch.Tensor
-    rest_length: torch.Tensor | None = None
 
 
 @dataclass

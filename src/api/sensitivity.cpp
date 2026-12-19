@@ -31,12 +31,13 @@ namespace
     /// @param[in] p_apply Design callback receiving a temporary definition.
     /// @param[in] p_objective Callback returning one scalar objective.
     /// @param[in,out] p_context Opaque user data passed to both callbacks.
+    /// @param[in] p_columns Optional per-step load parameter indices.
     /// @return Owned tensor containing the design gradient.
     torchfea_handle_tensor *differentiate(const torchfea::StaticSensitivityAnalyzer &p_analyzer,
                                           const std::vector<std::string> &p_steps,
                                           const std::vector<std::string> *p_loads, const torch::Tensor &p_design,
                                           const torchfea_apply_design p_apply, const torchfea_objective p_objective,
-                                          void *p_context)
+                                          void *p_context, const torchfea::JacobianColumns &p_columns = {})
     {
         require(p_apply && p_objective, "Both sensitivity callbacks are required.");
         const auto apply = [&](torchfea::AssemblyDefinition &p_definition, const torch::Tensor &p_leaf)
@@ -67,7 +68,7 @@ namespace
         };
         if (p_loads)
         {
-            return owned(p_analyzer.get_jacobian_sensitivity(p_steps, *p_loads, p_design, apply, objective));
+            return owned(p_analyzer.get_jacobian_sensitivity(p_steps, *p_loads, p_design, apply, objective, p_columns));
         }
         return owned(p_analyzer.get_sensitivity(p_steps, p_design, apply, objective));
     }
@@ -257,6 +258,33 @@ torchfea_status torchfea_function_StaticSensitivityAnalyzer_get_jacobian_sensiti
                       return differentiate(borrow<const torchfea::StaticSensitivityAnalyzer>(p_analyzer),
                                            names(p_steps, p_step_count), &loads, tensor(p_design), p_apply, p_objective,
                                            p_context);
+                  });
+#else
+    return sensitivity_disabled(p_out_tensor);
+#endif
+}
+
+torchfea_status torchfea_function_StaticSensitivityAnalyzer_get_jacobian_column_sensitivity(
+    const torchfea_handle_static_sensitivity_analyzer *p_analyzer, const char *const *p_steps, size_t p_step_count,
+    const char *const *p_column_steps, const char *const *p_column_loads, const int64_t *p_columns,
+    size_t p_column_count, const torchfea_handle_tensor *p_design, torchfea_apply_design p_apply,
+    torchfea_objective p_objective, void *p_context, torchfea_handle_tensor **p_out_tensor)
+{
+#ifdef TORCHFEA_ENABLE_SENSITIVITY
+    return output(p_out_tensor,
+                  [&]
+                  {
+                      require(!p_column_count || (p_column_steps && p_column_loads && p_columns),
+                              "Missing Jacobian column arrays.");
+                      torchfea::JacobianColumns columns;
+                      for (size_t i = 0; i < p_column_count; ++i)
+                      {
+                          columns[name(p_column_steps[i])][name(p_column_loads[i])].push_back(p_columns[i]);
+                      }
+                      const std::vector<std::string> loads;
+                      return differentiate(borrow<const torchfea::StaticSensitivityAnalyzer>(p_analyzer),
+                                           names(p_steps, p_step_count), &loads, tensor(p_design), p_apply, p_objective,
+                                           p_context, columns);
                   });
 #else
     return sensitivity_disabled(p_out_tensor);

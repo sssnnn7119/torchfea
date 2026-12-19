@@ -202,7 +202,7 @@
 
 ### SpringRpPoint
 
-[C++ 声明](../../src/include/assembly/loads/spring_rp_point.h#L104) · [Python 类型](../../python/torchfea/loads/spring_rp_point.pyi#L20) · 继承 [`BaseLoad`](loads.md#baseload)
+[C++ 声明](../../src/include/assembly/loads/spring_rp_point.h#L119) · [Python 类型](../../python/torchfea/loads/spring_rp_point.pyi#L20) · 继承 [`BaseLoad`](loads.md#baseload)
 
 -   张量　`m_force_indices`、`m_reference`、`m_tangent_indices`
 -   共享持有　`m_definition` → `SpringRpPointDefinition`
@@ -210,15 +210,15 @@
 
 | 方法与访问范围                                                                                  | 作用                                               |
 | ----------------------------------------------------------------------------------------------- | -------------------------------------------------- |
-| 私有 · [`_separation(p_rgc)`](../../src/include/assembly/loads/spring_rp_point.h#L186)          | 由当前位移计算两端点间的相对向量                   |
-| 私有 · [`_rest_length(p_values)`](../../src/include/assembly/loads/spring_rp_point.h#L166)      | 读取显式原长或根据参考几何推导原长，保留几何计算图 |
-| 私有 · [`_evaluate(p_rgc, p_tangent)`](../../src/include/assembly/loads/spring_rp_point.h#L193) | 按调用方需要计算力或同时计算力与切线               |
+| 私有 · [`_separation(p_rgc)`](../../src/include/assembly/loads/spring_rp_point.h#L201)          | 由当前位移计算两端点间的相对向量                   |
+| 私有 · [`_rest_length(p_values)`](../../src/include/assembly/loads/spring_rp_point.h#L181)      | 读取显式原长或根据参考几何推导原长，保留几何计算图 |
+| 私有 · [`_evaluate(p_rgc, p_tangent)`](../../src/include/assembly/loads/spring_rp_point.h#L208) | 按调用方需要计算力或同时计算力与切线               |
 
 ### SpringRpPointDefinition
 
-[C++ 声明](../../src/include/assembly/loads/spring_rp_point.h#L66) · [Python 类型](../../python/torchfea/loads/spring_rp_point.pyi#L16) · 继承 [`LoadDefinition`](loads.md#loaddefinition)
+[C++ 声明](../../src/include/assembly/loads/spring_rp_point.h#L81) · [Python 类型](../../python/torchfea/loads/spring_rp_point.pyi#L16) · 继承 [`LoadDefinition`](loads.md#loaddefinition)
 
--   构造　[`SpringRpPointDefinition(p_rp_name)`](../../src/include/assembly/loads/spring_rp_point.h#L81)
+-   构造　[`SpringRpPointDefinition(p_rp_name)`](../../src/include/assembly/loads/spring_rp_point.h#L96)
 -   值成员　`m_rp_name`
 -   [通用方法](README.md#通用方法)　`create_component`、`clone`、`_create_component`、`write_fields`、`read_fields`、`get_type`
 
@@ -226,17 +226,19 @@
 
 [C++ 声明](../../src/include/assembly/loads/spring_rp_point.h#L12) · [Python 类型](../../python/torchfea/loads/spring_rp_point.pyi#L8) · 继承 [`LoadParameters`](loads.md#loadparameters)
 
--   构造　[`SpringRpPointParameters(p_k, p_point, p_rest_length)`](../../src/include/assembly/loads/spring_rp_point.h#L29)
+-   C++ 构造　[`SpringRpPointParameters(p_k, p_rest_length, p_point)`](../../src/include/assembly/loads/spring_rp_point.h#L32)。第二个参数传入 `{}` 时根据初始几何推导原长。
+-   Python 构造　`SpringRpPointParameters(k, rest_length, point)`。传入 `None` 时根据初始几何推导原长。
+-   Jacobian 列顺序　指定原长时为 `[k, rest_length, x, y, z]`，推导原长时为 `[k, x, y, z]`。
 -   [通用方法](README.md#通用方法)　`detached_copy`、`clone`、`get_type`、`check_values`
 
 | 方法                                                                                       | 作用                       |
 | ------------------------------------------------------------------------------------------ | -------------------------- |
-| [`get_k()`](../../src/include/assembly/loads/spring_rp_point.h#L36)                        | 读取刚度系数的张量副本     |
-| [`set_k(p_k)`](../../src/include/assembly/loads/spring_rp_point.h#L39)                     | 更新刚度系数               |
-| [`get_point()`](../../src/include/assembly/loads/spring_rp_point.h#L42)                    | 读取空间端点坐标的张量副本 |
-| [`set_point(p_point)`](../../src/include/assembly/loads/spring_rp_point.h#L45)             | 更新空间端点坐标           |
-| [`get_rest_length()`](../../src/include/assembly/loads/spring_rp_point.h#L48)              | 读取弹簧原长的张量副本     |
-| [`set_rest_length(p_rest_length)`](../../src/include/assembly/loads/spring_rp_point.h#L51) | 更新弹簧原长               |
+| [`get_k()`](../../src/include/assembly/loads/spring_rp_point.h#L46)                        | 读取刚度系数的张量副本     |
+| [`set_k(p_k)`](../../src/include/assembly/loads/spring_rp_point.h#L49)                     | 更新刚度系数               |
+| [`get_point()`](../../src/include/assembly/loads/spring_rp_point.h#L61)                    | 读取空间端点坐标的张量副本 |
+| [`set_point(p_point)`](../../src/include/assembly/loads/spring_rp_point.h#L64)             | 更新空间端点坐标           |
+| [`get_rest_length()`](../../src/include/assembly/loads/spring_rp_point.h#L52)              | 读取弹簧原长的张量副本     |
+| [`set_rest_length(p_rest_length)`](../../src/include/assembly/loads/spring_rp_point.h#L58) | 更新弹簧原长               |
 
 ### SpringRpRp
 

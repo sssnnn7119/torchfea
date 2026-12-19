@@ -128,7 +128,7 @@ assert math.isclose(force.values[1].item(), 0.3)
 | [`ConcentrateForce`](../../src/include/assembly/loads/concentrate_force.h) | `rp_name`                                                                 | `force[3]`                                  | 3          |
 | [`Moment`](../../src/include/assembly/loads/moment.h)                      | `rp_name`                                                                 | `moment[3]`                                 | 3          |
 | [`PenaltyDof`](../../src/include/assembly/loads/penalty_dof.h)             | `obj_name, local_dof, obj_type="auto"`                                    | `k, target`                                 | 2          |
-| [`SpringRpPoint`](../../src/include/assembly/loads/spring_rp_point.h)      | `rp_name`                                                                 | `k, point[3], [rest_length]`                | 4 或 5     |
+| [`SpringRpPoint`](../../src/include/assembly/loads/spring_rp_point.h)      | `rp_name`                                                                 | `k, [rest_length], point[3]`                | 4 或 5     |
 | [`SpringRpRp`](../../src/include/assembly/loads/spring_rp_rp.h)            | `rp_name1, rp_name2`                                                      | `k, [rest_length]`                          | 1 或 2     |
 | [`SphericalJoint`](../../src/include/assembly/loads/spherical_joint.h)     | `rp_name1, rp_name2`                                                      | `k, connection_point[3]`                    | 4          |
 | [`SingleDoFJoint`](../../src/include/assembly/loads/single_dof_joint.h)    | `rp_name1, rp_name2`                                                      | `k, connection_point[3], free_direction[6]` | 10         |
@@ -155,7 +155,9 @@ assert math.isclose(force.values[1].item(), 0.3)
 
 `SpringRpPoint` 连接参考点和固定的全局坐标 `point`。`SpringRpRp` 连接两个参考点。两类弹簧只使用平移分量。`prepare()` 缓存端点参考位置或其差向量，`get_force()` 按当前轴线和伸长量返回弹簧力，`get_force_and_tangent()` 进一步计入轴线方向变化。
 
-省略 `rest_length` 时，弹簧根据初始端点位置计算原长，并保留几何量的计算图。`SpringRpRp` 将负的原长解释为初始距离，`0.0` 表示零原长。Jacobian 的列严格对应 `LoadParameters.m_values`。显式提供原长时，最后一列对应原长。
+未指定 `rest_length` 时，弹簧根据初始端点位置计算原长，并保留几何量的计算图。`SpringRpRp` 也将负的原长解释为初始距离。`0.0` 表示零原长。
+
+Jacobian 的列顺序与 `LoadParameters.m_values` 一致。定点弹簧在 Python 中使用 `SpringRpPointParameters(k, rest_length, point)`，显式指定原长时列顺序为 `[k, rest_length, x, y, z]`。传入 `SpringRpPointParameters(k, None, point)` 时列顺序为 `[k, x, y, z]`。C 接口用 `NULL` 表示推导原长，C++ 可直接调用 `SpringRpPointParameters(k, {}, point)`。
 
 ### 球关节与单自由度关节
 

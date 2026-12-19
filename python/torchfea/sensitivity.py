@@ -2,13 +2,22 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import partial
 
 import torch
 
-from ._ffi import Apply, Error, Handle, Objective, call, tensor_handle, tensor_value
+from ._ffi import (
+    Apply,
+    Error,
+    Handle,
+    Objective,
+    call,
+    indices,
+    tensor_handle,
+    tensor_value,
+)
 from .assembly import Assembly, AssemblyDefinition
 from .solver.static import StaticResult
 
@@ -94,19 +103,36 @@ class StaticSensitivityAnalyzer:
     def get_jacobian_sensitivity(
         self,
         steps: Sequence[str] | str,
-        loads: Sequence[str] | str,
+        loads: Sequence[str] | str | Mapping[str, Mapping[str, Sequence[int]]],
         design: torch.Tensor,
         apply_design: ApplyDesign,
         objective: ObjectiveFunction,
     ) -> torch.Tensor:
-        """Differentiate through both equilibrium and the selected load Jacobians."""
-        return self._gradient(
-            _selection(steps), _selection(loads), design, apply_design, objective
-        )
+        """Differentiate through equilibrium and requested load parameters.
+
+        Args:
+            steps: Converged work conditions passed to the objective.
+            loads: Load names for full blocks on all steps, or a mapping from
+                step to load to distinct zero-based indices. Selected blocks
+                contain only the requested columns, in the supplied order.
+            design: Design values used at equilibrium.
+            apply_design: Bind the design to the local model definition.
+            objective: Return one scalar from the selected states.
+
+        Returns:
+            A detached design gradient with the same shape as the input.
+        """
+        if not isinstance(loads, Mapping):
+            loads = _selection(loads)
+        return self._gradient(_selection(steps), loads, design, apply_design, objective)
 
     def _gradient(self, steps, loads, design, apply_design, objective):
         if not steps:
             raise ValueError("Select at least one step")
+        if isinstance(loads, Mapping):
+            blocks = loads
+        else:
+            blocks = {step: loads or () for step in steps}
         definition = None
         errors = []
 
@@ -155,7 +181,7 @@ class StaticSensitivityAnalyzer:
                                 name: call(
                                     "StaticSensitivityState_get_jacobian", state, name
                                 )
-                                for name in loads or ()
+                                for name in blocks.get(steps[i], ())
                             },
                         )
                     value = objective(states)
@@ -180,6 +206,27 @@ class StaticSensitivityAnalyzer:
                     self._handle,
                     steps,
                     len(steps),
+                    *args,
+                )
+            if isinstance(loads, Mapping):
+                column_steps, column_loads, columns = [], [], []
+                for step, requested in loads.items():
+                    for name, selected in requested.items():
+                        if not len(selected):
+                            raise ValueError(f"Select at least one column for {name}")
+                        for column in selected:
+                            column_steps.append(step)
+                            column_loads.append(name)
+                            columns.append(column)
+                return call(
+                    "StaticSensitivityAnalyzer_get_jacobian_column_sensitivity",
+                    self._handle,
+                    steps,
+                    len(steps),
+                    column_steps,
+                    column_loads,
+                    indices(columns),
+                    len(columns),
                     *args,
                 )
             return call(

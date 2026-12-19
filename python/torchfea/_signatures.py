@@ -722,6 +722,10 @@ SIGNATURES = {
         "static_sensitivity_analyzer strings size_t strings size_t tensor apply objective pointer",
         "tensor",
     ),
+    "function_StaticSensitivityAnalyzer_get_jacobian_column_sensitivity": (
+        "static_sensitivity_analyzer strings size_t strings strings indices size_t tensor apply objective pointer",
+        "tensor",
+    ),
     "function_GmshSession_set_library": ("string", ""),
     "create_CADHistory": ("string", "cad_history"),
     "function_CADHistory_load": ("string", "cad_history"),
