@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "torchfea"
-version = "2.0.4"
+version = "2.0.5"
 description = "Finite-element models, static solving and adjoint sensitivities through the TorchFEA C API"
 readme = "README.md"
 requires-python = ">=3.12"

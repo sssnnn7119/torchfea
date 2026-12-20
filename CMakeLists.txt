@@ -183,7 +183,8 @@ if(TORCHFEA_BUILD_CAPI)
     # The ctypes package loads the runtime next to its Python entry point.
     set(runtime_destinations)
     if(TORCHFEA_PYTHON_PACKAGE)
-        set(runtime_destinations RUNTIME DESTINATION . LIBRARY DESTINATION .)
+        # Keep the DLL next to the ctypes package and install its import library for C++ consumers.
+        set(runtime_destinations RUNTIME DESTINATION . LIBRARY DESTINATION . ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
     endif()
     install(TARGETS torchfea_capi torchfea_cpp EXPORT TorchFEACapiTargets ${runtime_destinations})
     install(FILES include/torchfea.h include/torchfea.hpp DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
