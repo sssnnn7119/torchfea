@@ -170,8 +170,19 @@ if(TORCHFEA_BUILD_CAPI)
             APPEND
             PROPERTY LINK_DEPENDS "${torchfea_export_map}")
     endif()
-    install(TARGETS torchfea_capi EXPORT TorchFEACapiTargets)
-    install(FILES include/torchfea.h DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+
+    add_library(torchfea_cpp INTERFACE)
+    add_library(TorchFEA::cpp ALIAS torchfea_cpp)
+    target_compile_features(torchfea_cpp INTERFACE cxx_std_20)
+    target_link_libraries(torchfea_cpp INTERFACE TorchFEA::capi)
+    set_target_properties(torchfea_cpp PROPERTIES EXPORT_NAME cpp)
+    if(MSVC)
+        target_compile_options(torchfea_cpp INTERFACE /utf-8 /EHsc)
+    endif()
+
+    install(TARGETS torchfea_capi torchfea_cpp EXPORT TorchFEACapiTargets)
+    install(FILES include/torchfea.h include/torchfea.hpp DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+    install(DIRECTORY include/torchfea DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}" FILES_MATCHING PATTERN "*.hpp")
     install(
         EXPORT TorchFEACapiTargets
         FILE TorchFEAConfig.cmake
@@ -179,11 +190,13 @@ if(TORCHFEA_BUILD_CAPI)
         DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/TorchFEA")
 endif()
 
-option(TORCHFEA_BUILD_EXAMPLES "Build the kernel and C API examples" ON)
+option(TORCHFEA_BUILD_EXAMPLES "Build the kernel, C and C++ API examples" ON)
 if(TORCHFEA_BUILD_EXAMPLES)
     add_library(torchfea_example_output STATIC example/kernel/output.cpp)
     target_link_libraries(torchfea_example_output PUBLIC torchfea_kernel)
     if(TORCHFEA_BUILD_CAPI)
+        add_executable(example_torchfea_cpp example/cpp/basic.cpp)
+        target_link_libraries(example_torchfea_cpp PRIVATE TorchFEA::cpp)
         add_library(torchfea_example_c STATIC example/c/model.c example/c/output.c)
         target_link_libraries(torchfea_example_c PUBLIC TorchFEA::capi)
         set_target_properties(
@@ -221,6 +234,17 @@ if(TORCHFEA_BUILD_CAPI AND TORCHFEA_BUILD_PYTHON)
 endif()
 if(BUILD_TESTING)
     if(TORCHFEA_BUILD_CAPI)
+        set(torchfea_cpp_tests api tensor)
+        if(TORCHFEA_ENABLE_SENSITIVITY)
+            list(APPEND torchfea_cpp_tests sensitivity)
+        endif()
+        foreach(name IN LISTS torchfea_cpp_tests)
+            add_executable(test_torchfea_cpp_${name} tests/cpp_api/test_${name}.cpp)
+            target_link_libraries(test_torchfea_cpp_${name} PRIVATE TorchFEA::cpp)
+            add_test(NAME torchfea_cpp_${name} COMMAND test_torchfea_cpp_${name})
+            set_tests_properties(torchfea_cpp_${name} PROPERTIES LABELS cpp_api ENVIRONMENT "OMP_NUM_THREADS=1")
+        endforeach()
+
         add_executable(test_capi tests/c/test_capi.c)
         set_target_properties(
             test_capi

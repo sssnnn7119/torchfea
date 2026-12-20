@@ -16,7 +16,7 @@ TorchFEA computes displacements, reaction forces, and stresses, along with their
 | Model assemblies                        | Multiple instances of a part, reference points, rigid coupling, springs, joints, contact, and self-contact               | [Contact example](example/python/contact_test.py)              |
 | Compare loading paths                   | Independent root steps, branching load histories, per-root initial conditions, and concurrent CPU and CUDA workers       | [Multi-step pressure example](example/python/pressure_test.py) |
 | Optimize shapes and material properties | Adjoint sensitivities with respect to nodal coordinates and material parameters, load Jacobians, and their sensitivities | [Python sensitivity API](docs/guide/sensitivity.md)            |
-| Embed the solver in an application      | Python exchanges PyTorch tensors through ctypes. C and C++ applications can link against the shared library              | [C API](docs/guide/c-api.md)                                   |
+| Embed the solver in an application      | Python exchanges PyTorch tensors through ctypes. C and C++ applications can link against the shared library              | [C++20](docs/cpp_api.md) · [C API](docs/guide/c-api.md)                                   |
 
 The kernel supports static analysis of 3D solids. Build a model in code or import a part or assembly from an Abaqus INP file. After importing, configure the solver and load steps in your application. See the [INP guide](docs/guide/inp.md) for supported keywords and export limitations.
 

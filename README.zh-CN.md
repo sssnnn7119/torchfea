@@ -16,7 +16,7 @@ TorchFEA 计算结构的位移、反力和应力及其对设计变量的导数�
 | 分析装配体             | 同一零件的多个实例、参考点、刚性耦合、弹簧、关节、接触和自接触       | [接触算例](example/python/contact_test.py)        |
 | 比较多条加载路径       | 独立根工况、分支续算、按根工况指定初值、CPU 与 CUDA 多线程调度       | [多工况压力算例](example/python/pressure_test.py) |
 | 做形状和材料优化       | 对节点坐标、材料参数等张量求伴随灵敏度，计算载荷 Jacobian 及其灵敏度 | [Python 灵敏度接口](docs/guide/sensitivity.md)    |
-| 在已有程序中嵌入求解器 | Python 通过 ctypes 与 PyTorch 交换张量，C 和 C++ 可链接共享库        | [C API](docs/guide/c-api.md)                      |
+| 在已有程序中嵌入求解器 | Python 通过 ctypes 与 PyTorch 交换张量，C 和 C++ 可链接共享库        | [C++20](docs/cpp_api.md) · [C API](docs/guide/c-api.md)                      |
 
 当前内核面向三维实体静力分析。可以读取 Abaqus INP 中的零件或装配定义，也可以直接用代码建模。导入后由调用方配置求解器和工况，支持的关键字及导出限制见 [INP 转换](docs/guide/inp.md)。
 

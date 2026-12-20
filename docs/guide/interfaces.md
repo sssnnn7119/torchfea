@@ -6,13 +6,15 @@
 | ----------------------------------------------------- | ---------------------------------------------- | -------------------------------------------------- |
 | 建模、优化、张量后处理、定义灵敏度目标                | [Python 包](../../python/torchfea/__init__.py) | PyTorch 和 TorchFEA 动态库                         |
 | 在仓库内扩展材料、单元、载荷或求解算法                | [C++20 内核](../../src/include/controller.h)   | CMake 目标 `torchfea_kernel`，使用 LibTorch 类型   |
-| 在外部 C、C++ 程序或其他支持 C ABI 的语言中嵌入求解器 | [C99 接口](c-api.md)                           | `torchfea.h` 和动态库，安装后链接 `TorchFEA::capi` |
+| 在外部 C++20 程序中嵌入求解器 | [C++ 头文件接口](../cpp_api.md) | `torchfea.hpp` 和动态库，安装后链接 `TorchFEA::cpp` |
+| 在外部 C 程序或其他支持 C ABI 的语言中嵌入求解器 | [C99 接口](c-api.md)                           | `torchfea.h` 和动态库，安装后链接 `TorchFEA::capi` |
 
 ```mermaid
 flowchart LR
     PY["Python 组件与求解器"] --> FFI["ctypes · _ffi.py"]
     FFI --> C["C99 动态库 · torchfea_capi"]
-    EXT["外部应用"] --> C
+    EXT["外部 C 程序"] --> C
+    CPP["外部 C++ 程序"] --> SDK["torchfea.hpp"] --> C
     C --> K["C++ 内核 · torchfea_kernel"]
     C --> S["灵敏度模块 · torchfea_sensitivity"]
     S --> K
@@ -21,7 +23,7 @@ flowchart LR
     K --> T["LibTorch"]
 ```
 
-三个编程入口都通过 [FEAController](controller.md) 发起静力求解。Python 绑定和外部应用共用 [C 头文件](../../include/torchfea.h)中的函数。独立进程通过 [`.tfea` 模型和 `.tres` 结果](io.md)交换数据。已有模型可直接交给[命令行求解器](cli.md)检查、求解或导出。
+各编程入口都通过 [FEAController](controller.md) 发起静力求解。Python 绑定和外部应用共用 [C 头文件](../../include/torchfea.h)中的函数。独立进程通过 [`.tfea` 模型和 `.tres` 结果](io.md)交换数据。已有模型可直接交给[命令行求解器](cli.md)检查、求解或导出。
 
 ## 悬臂梁算例
 
