@@ -75,6 +75,8 @@ CMake 使用 `cmake-format --line-width 120 --tab-size 4 --enable-markup=false`�
 | 路径                  | 职责                                                                           |
 | --------------------- | ------------------------------------------------------------------------------ |
 | `include/torchfea.h`  | 对外发布的 C 头文件，可由 C 和 C++ 调用方独立包含                              |
+| `include/torchfea.hpp`、`include/torchfea/` | 基于 C API 的 C++20 纯头文件封装，命名空间为 `torchfea::api`，仅依赖公开 C 头文件和标准库 |
+| `tests/cpp_api/`      | 只链接 `TorchFEA::cpp` 的 C++ 接口测试 |
 | `src/api/`            | 按领域实现 C 入口，在 `common.h` 中统一处理句柄、参数转换和异常                |
 | `python/torchfea/`    | 基于 `ctypes` 的 Python 包装，统一声明 C 函数原型并管理句柄、Tensor 引用和回调 |
 | `src/include/<模块>/` | 私有 C++ 声明。跨模块共享的数据类型放在 `src/include/types/` 下                |
@@ -183,7 +185,7 @@ private:
 -   通过不透明句柄表示内核对象。每种拥有所有权的句柄提供一个销毁函数。各具体载荷参数返回相同的 `torchfea_handle_load_parameters` 句柄，由 `torchfea_destroy_LoadParameters` 统一销毁。借用视图由其所属对象管理。可能失败的操作返回 `torchfea_status`，结果通过 `p_out_*` 交付。适配层捕获异常并转换为状态码。
 -   C 接口沿用头文件注释格式。指针形参须说明可空条件、所有权、有效期以及失败时的输出状态。
 
-`example/kernel/` 放直接链接 `torchfea_kernel` 的 C++ 内核示例，`example/c/` 放调用公开 C API 的 C 示例，`example/python/` 放 Python ctypes 包装示例。各版本共用 `example/models/` 中的网格。
+`example/kernel/` 放直接链接 `torchfea_kernel` 的 C++ 内核示例，`example/c/` 放调用公开 C API 的 C 示例，`example/cpp/` 放使用公开 C++ 头文件的示例，`example/python/` 放 Python ctypes 包装示例。各版本共用 `example/models/` 中的网格。
 
 同一算例在不同调用层的示例必须保持相同的模型、载荷、边界、求解设置、灵敏度设计变量与目标函数、命令行参数和输出格式。修改算例时同步更新各版本。
 

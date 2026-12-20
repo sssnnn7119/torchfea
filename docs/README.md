@@ -9,7 +9,7 @@
 | 配置环境、编译、测试或部署 | [安装 Python 包](../README.zh-CN.md#安装-python-包) · [源码构建与运行依赖](guide/build.md) · [增量编译与动态库查找](guide/interfaces.md#本地动态库与增量开发) |
 | 使用已有 `.tfea` 模型      | [命令行求解器](guide/cli.md) · [指定工况与初值文件](guide/cli.md#工况选择与初始位移)                                                                          |
 | 从网格开始建模             | [C3D4 受压算例](guide/workflow.md) · [Abaqus INP 导入与导出](guide/inp.md) · [从 CAD 创建悬臂梁](../README.zh-CN.md#从-cad-创建悬臂梁)                        |
-| 在应用程序中调用求解器     | [Python、C++ 与 C 编程接口](guide/interfaces.md) · [C API 与句柄管理](guide/c-api.md)                                                                         |
+| 在应用程序中调用求解器     | [Python、C++ 与 C 编程接口](guide/interfaces.md) · [C++20 头文件接口](cpp_api.md) · [C API 与句柄管理](guide/c-api.md)                                                                         |
 | 使用已保存的数据           | [模型与结果回放](guide/io.md) · [旧版 NPZ 模型转换](guide/compat.md)                                                                                          |
 
 ## 有限元分析

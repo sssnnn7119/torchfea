@@ -211,3 +211,7 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Local C++ SDK installed with an editable Python package
+/python/torchfea/include/
+/python/torchfea/lib/

@@ -10,7 +10,7 @@
 cmake --install build/native --config Release --prefix build/sdk
 ```
 
-外部 C99 和 C++ 工程使用相同的 `torchfea.h`。将 [C99 悬臂梁程序](interfaces.md#c99)保存为 `main.c`，在同一目录下创建 `CMakeLists.txt`。
+C99 工程直接包含 `torchfea.h`。C++20 工程还可使用[纯头文件封装](../cpp_api.md)。将 [C99 悬臂梁程序](interfaces.md#c99)保存为 `main.c`，在同一目录下创建 `CMakeLists.txt`。
 
 ```cmake
 cmake_minimum_required(VERSION 3.20)

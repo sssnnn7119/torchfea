@@ -66,6 +66,8 @@ cmake --install build/cli --config Release --component cli --prefix build/instal
 
 ## 外部 C 和 C++ 工程
 
+外部 C++20 工程可使用[纯头文件接口](../cpp_api.md)并链接 `TorchFEA::cpp`。
+
 [安装 SDK 并链接共享库](c-api.md#构建与安装)介绍头文件、共享库、CMake 导入目标和安装路径。Python 绑定加载同一份共享库，开发环境的选择顺序见[动态库查找](interfaces.md#本地动态库与增量开发)。
 
 ## 外部运行库
