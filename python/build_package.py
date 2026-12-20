@@ -53,9 +53,11 @@ class CMakeBuildExt(build_ext):
             str(binary),
             "-DCMAKE_BUILD_TYPE=Release",
             f"-DPython3_EXECUTABLE={sys.executable}",
-            f"-DTORCHFEA_PYTHON_OUTPUT_DIRECTORY={output}",
+            "-DTORCHFEA_PYTHON_PACKAGE=ON",
+            "-DCMAKE_INSTALL_LIBDIR=lib",
             "-DTORCHFEA_BUILD_CAPI=ON",
-            "-DTORCHFEA_BUILD_PYTHON=ON",
+            "-DTORCHFEA_BUILD_PYTHON=OFF",
+            "-DTORCHFEA_BUILD_CLI=OFF",
             "-DTORCHFEA_BUILD_EXAMPLES=OFF",
             "-DBUILD_TESTING=OFF",
         ]
@@ -80,9 +82,22 @@ class CMakeBuildExt(build_ext):
                 "--config",
                 "Release",
                 "--target",
-                "torchfea_python",
+                "torchfea_capi",
             ],
             env=environment,
+            check=True,
+        )
+        # Install the same public headers, CMake targets and runtime as a native SDK.
+        subprocess.run(
+            [
+                "cmake",
+                "--install",
+                str(binary),
+                "--config",
+                "Release",
+                "--prefix",
+                str(output),
+            ],
             check=True,
         )
         if not runtime.is_file():

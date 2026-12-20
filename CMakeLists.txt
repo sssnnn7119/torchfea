@@ -180,7 +180,12 @@ if(TORCHFEA_BUILD_CAPI)
         target_compile_options(torchfea_cpp INTERFACE /utf-8 /EHsc)
     endif()
 
-    install(TARGETS torchfea_capi torchfea_cpp EXPORT TorchFEACapiTargets)
+    # The ctypes package loads the runtime next to its Python entry point.
+    set(runtime_destinations)
+    if(TORCHFEA_PYTHON_PACKAGE)
+        set(runtime_destinations RUNTIME DESTINATION . LIBRARY DESTINATION .)
+    endif()
+    install(TARGETS torchfea_capi torchfea_cpp EXPORT TorchFEACapiTargets ${runtime_destinations})
     install(FILES include/torchfea.h include/torchfea.hpp DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
     install(DIRECTORY include/torchfea DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}" FILES_MATCHING PATTERN "*.hpp")
     install(
