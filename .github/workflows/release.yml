@@ -192,7 +192,7 @@ jobs:
         with:
           name: source-distribution
           path: source-dist
-      - name: Build, repair and test platform wheel from sdist
+      - name: Build and repair wheel, then test external C++ and Python consumers
         env:
           CIBW_ARCHS: ${{ matrix.arch }}
           CIBW_BEFORE_BUILD: >-

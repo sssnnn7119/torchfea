@@ -20,7 +20,7 @@ recursive-include example/models *.inp *.tfea
 recursive-include tests/cli *.py
 recursive-include tests/c *.c
 recursive-include tests/cpp *.cpp *.h
-recursive-include tests/cpp_api *.cpp
+recursive-include tests/cpp_api *.cpp CMakeLists.txt
 recursive-include tests/python *.py
 recursive-include tests/packaging *.py
 recursive-include tests/cmake *.txt *.cpp
