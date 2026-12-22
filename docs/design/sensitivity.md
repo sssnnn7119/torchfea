@@ -34,25 +34,22 @@ $$
 
 ## 含载荷 Jacobian 的目标
 
-`get_jacobian_sensitivity()` 允许目标同时依赖 $u$ 和 $J$。单工况分析沿用前向阶段的分解。多工况分析在前向阶段保存各工况的 $J$，伴随阶段按需重新分解当前刚度，同时只持有一份分解。
+当目标 $L$ 同时依赖多个工况的位移和载荷响应矩阵时，所有工况先提供求值所需的响应。每个工况的切线刚度在本次灵敏度分析中至多分解一次。请求了载荷响应的工况保留各自的分解，联合目标求值后依次完成伴随回代并释放分解。仅使用位移的工况在伴随阶段按需分解。峰值内存随同时保留的分解数量增加。
 
-`Ldx` 表示目标对当前 GC 的偏导，`Ldy[:, j]` 表示对第 $j$ 个载荷响应列的偏导。对一个工况，先计算位移项，再累加载荷列贡献。
+对每个工况，将目标对响应列 $J_j$ 的非零偏导合并为多个右端项，一次求解各列伴随向量 $v_j$。把线性化平衡方程与 $v_j$ 收缩为标量 $D_j$。
 
-```text
-W0 = -solve(K, Ldx)
-wKdp = 0
-obj_part_y = 0
-for each contributing column j:
-    W1 = solve(K, Ldy[:, j])
-    GC_now = GC + J[:, j] * (p_j - detach(p_j))
-    Kdp = dK(GC_now, p) / dp_j
-    wKdp += Kdp @ W1
-    obj_part_y -= d(W1ᵀ R(GC_now, p)) / dp_j
-obj_total = (W0 + solve(K, wKdp))ᵀ R + obj_part_y
-```
+$$
+K^{\mathsf{T}}v_j=\nabla_{J_j}L,\qquad
+D_j=v_j^{\mathsf{T}}\left(R_u J_j + R_{p_j}\right).
+$$
 
-`p_j - detach(p_j)` 的值为零，对该参数的导数为一。`GC_now` 因此保留当前平衡位移的数值，并向计算图传递 $J$ 的对应列。每列的残差和刚度来自同一次组装。刚度的方向导数直接作用于稀疏 COO 数值，沿用原索引。
+求 $D_j$ 的偏导时固定 $v_j$ 和 $J_j$。`accumulate_jacobian_adjoint()` 对同一份残差计算图逐列求导，保留压力等载荷对参数的显式依赖。每列只需对标量求导，省去逐列组装刚度导数矩阵的开销。
 
-当 `sum(abs(Ldy[:, j])) < 1e-8` 时跳过该列。当 `sum(abs(wKdp)) > 1e-8` 时求解刚度修正项，其余情况该项取零。每个工况将 `obj_total` 对设计变量的导数累加到显式设计项，最后一个工况完成后释放共享计算图。
+位移偏导与各列修正项合并后，每个工况只需求解一次位移伴随方程。此处 $L_x$ 表示固定位移与载荷响应矩阵时的显式设计梯度。
 
-[中心差分校验](../guide/sensitivity.md#中心差分校验)比较指定方向上的解析导数和扰动结果。[多载荷回归测试](../../tests/python/test_contributions.py)覆盖多列响应的梯度。
+$$
+K_s^{\mathsf{T}}w_s=-\nabla_{u_s}L+\sum_j\nabla_{u_s}D_{s,j},\qquad
+\nabla_x L=L_x+\sum_s\left(R_{s,x}^{\mathsf{T}}w_s-\sum_j\nabla_x D_{s,j}\right).
+$$
+
+[中心差分校验](../guide/sensitivity.md#中心差分校验)比较指定方向上的解析导数和扰动结果。[多工况回归测试](../../tests/python/test_contributions.py)覆盖载荷列顺序、跨工况耦合以及目标缩放后的梯度一致性。

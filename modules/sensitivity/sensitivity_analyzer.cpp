@@ -32,7 +32,7 @@ namespace torchfea
 
         /// Compute torch.autograd.functional.jvp with the i-th basis vector by double backward.
         ///
-        /// @param[in] p_output Residual or stiffness values already evaluated on the graph.
+        /// @param[in] p_output Residual already evaluated on the graph.
         /// @param[in] p_parameters Flat parameters of the current load.
         /// @param[in] p_index Local parameter column within this load.
         /// @return Numeric directional derivative, zero for a disconnected parameter.
@@ -117,6 +117,75 @@ namespace torchfea
                 offset += indices.size();
             }
             return blocks;
+        }
+
+        /// Accumulate the Jacobian contribution to the displacement and design gradients.
+        /// Each column j satisfies R_u J_j + R_{p_j} = 0. Contract this equation with its
+        /// adjoint before differentiating, so the graph never contains a stiffness derivative.
+        /// @param[in] p_state Equilibrium and compact Jacobian blocks after the objective backward.
+        /// @param[in] p_columns Original parameter indices in each compact block.
+        /// @param[in] p_loads Parameter leaves used to assemble the residual, in block order.
+        /// @param[in] p_residual Differentiable reduced residual at the equilibrium.
+        /// @param[in] p_design Design leaf shared across work conditions.
+        /// @param[in,out] p_solver Stiffness factors used to compute the Jacobian.
+        void accumulate_jacobian_adjoint(const StaticSensitivityState &p_state, const LoadColumns &p_columns,
+                                         const std::vector<torch::Tensor> &p_loads, const torch::Tensor &p_residual,
+                                         const torch::Tensor &p_design, SparseSolver &p_solver)
+        {
+            struct Direction
+            {
+                torch::Tensor m_response;
+                torch::Tensor m_parameters;
+                int64_t m_index;
+            };
+            std::vector<Direction> directions;
+            std::vector<torch::Tensor> rhs;
+            size_t load = 0;
+            for (const auto &[name, indices] : p_columns)
+            {
+                const auto &parameters = p_loads[load++];
+                const auto &block = p_state.m_jacobian.at(name);
+                if (!block.grad().defined())
+                {
+                    continue;
+                }
+                for (size_t j = 0; j < indices.size(); ++j)
+                {
+                    const auto column = block.grad().select(1, j);
+                    if (column.any().item<bool>())
+                    {
+                        directions.push_back({block.detach().select(1, j), parameters, indices[j]});
+                        rhs.push_back(column);
+                    }
+                }
+            }
+            if (rhs.empty())
+            {
+                return;
+            }
+            const auto adjoints = p_solver.solve(torch::stack(rhs, 1));
+            const auto &gc = p_state.m_gc;
+            for (size_t j = 0; j < directions.size(); ++j)
+            {
+                const auto &[response, parameters, index] = directions[j];
+                const auto partials =
+                    torch::autograd::grad({p_residual}, {gc, parameters}, {adjoints.select(1, j)}, true, true, true);
+                // Keep both terms for displacement- and design-dependent loads such as pressure.
+                auto work = gc.new_zeros({});
+                if (partials[0].defined())
+                {
+                    work = partials[0].dot(response);
+                }
+                if (partials[1].defined())
+                {
+                    work = work + partials[1][index];
+                }
+                if (work.requires_grad())
+                {
+                    // Release this column's derivative graph before building the next one.
+                    torch::autograd::backward({-work}, {}, true, false, {gc, p_design});
+                }
+            }
         }
     } // namespace
 
@@ -284,7 +353,9 @@ namespace torchfea
 
         // Set gradient tracking for each step's GC and Jacobians.
         std::map<std::string, StaticSensitivityState> fe_results;
-        std::unique_ptr<SparseSolver> K_solver;
+        // A joint objective needs every requested response before any adjoint RHS is known.
+        std::vector<std::unique_ptr<SparseSolver>> factors;
+        factors.reserve(steps.size());
         std::vector<torch::Tensor> inputs{design_vars_grad};
         for (const StaticResult &step : steps)
         {
@@ -294,16 +365,11 @@ namespace torchfea
             {
                 requested = full_columns(step, p_loads);
             }
+            auto &solver = factors.emplace_back();
             if (!requested.empty())
             {
-                assembly->apply(nullptr, step.m_work_condition, 1.);
-                K_solver = factorize_stiffness_matrix(*assembly, fe_result.m_gc);
-                fe_result.m_jacobian = compute_jacobian(*assembly, fe_result.m_gc, requested, *K_solver);
-                // Keep factors only when the adjoint immediately reuses this equilibrium.
-                if (steps.size() > 1)
-                {
-                    K_solver.reset();
-                }
+                solver = factorize_stiffness_matrix(fe_result.apply(), fe_result.m_gc);
+                fe_result.m_jacobian = compute_jacobian(*assembly, fe_result.m_gc, requested, *solver);
             }
 
             // Prepare the autograd graph.
@@ -311,7 +377,7 @@ namespace torchfea
             inputs.push_back(fe_result.m_gc);
             for (auto &[name, value] : fe_result.m_jacobian)
             {
-                value = value.detach().clone().requires_grad_(true);
+                value.requires_grad_(true);
                 inputs.push_back(value);
             }
         }
@@ -321,81 +387,44 @@ namespace torchfea
         TORCH_CHECK(objective.defined() && objective.numel() == 1 && objective.is_floating_point(),
                     "Expected one floating scalar objective.");
 
-        // Get Ldx and Ldy for the adjoint solve.
+        // Seed the direct design, displacement and Jacobian partials together.
         if (objective.requires_grad())
         {
             torch::autograd::backward({objective}, {}, true, false, inputs);
         }
         for (std::size_t idx = 0; idx < steps.size(); ++idx)
         {
-            // Restore the step before assembling the residual, then bind fresh parameter leaves.
-            const auto &fe_result = fe_results.at(p_steps[idx]);
-            const auto &GC = fe_result.m_gc;
-
-            const auto &active = fe_result.apply();
-            if (!K_solver)
+            const auto &state = fe_results.at(p_steps[idx]);
+            const auto &gc = state.m_gc;
+            auto solver = std::move(factors[idx]);
+            if (!solver && (!gc.grad().defined() || !gc.grad().any().item<bool>()))
             {
-                K_solver = factorize_stiffness_matrix(active, GC);
+                continue;
             }
-            const auto R_grad = active.assemble_gc_force(GC);
-            const auto Ldx = GC.grad().defined() ? GC.grad() : torch::zeros_like(GC);
-            const auto W0_tensor = -K_solver->solve(Ldx);
-
-            // Keep each Jacobian and its gradient in load-local column order.
-            const auto &requested = columns.at(p_steps[idx]);
-            const auto load_parameters = bind_loads(*assembly, requested);
-            auto obj_part_y = GC.new_zeros({1});
-            auto wKdp = torch::zeros_like(GC);
-            size_t i = 0;
-            for (const auto &[name, indices] : requested)
+            const auto &active = state.apply();
+            if (!solver)
             {
-                const auto &parameters = load_parameters[i++];
-                const auto &block = fe_result.m_jacobian.at(name);
-                if (!block.grad().defined())
+                solver = factorize_stiffness_matrix(active, gc);
+            }
+            const auto &requested = columns.at(p_steps[idx]);
+            const auto parameters = bind_loads(*assembly, requested);
+            const auto residual = active.assemble_gc_force(gc);
+            if (!residual.requires_grad())
+            {
+                continue;
+            }
+            if (!requested.empty())
+            {
+                accumulate_jacobian_adjoint(state, requested, parameters, residual, design_vars_grad, *solver);
+                if (!gc.grad().defined() || !gc.grad().any().item<bool>())
                 {
                     continue;
                 }
-                const auto jacobian = block.detach();
-                for (size_t column = 0; column < indices.size(); ++column)
-                {
-                    // Compact block coordinates differ from the original parameter indices.
-                    const auto idx_now = indices[column];
-                    const auto Ldy_now = block.grad().select(1, column);
-                    if (Ldy_now.abs().sum().item<double>() < 1e-8)
-                    {
-                        continue;
-                    }
-                    const auto W1_tensor = K_solver->solve(Ldy_now);
-
-                    // Evaluate the stiffness matrix sensitivity dK/dPara using autograd.
-                    // The load already references this leaf. No in-place parameter update is needed.
-                    const auto load_now = parameters[idx_now];
-                    const auto GC_now = GC + jacobian.select(1, column) * (load_now - load_now.detach());
-                    const auto system = assembly->assemble_gc_system(GC_now);
-                    const auto Kdp_values = jvp(system.m_values, parameters, idx_now);
-                    const auto Kdp = torch::sparse_coo_tensor(system.m_indices, Kdp_values, {GC.numel(), GC.numel()},
-                                                              Kdp_values.options().layout(torch::kSparse));
-                    wKdp += Kdp.mv(W1_tensor);
-
-                    // The tangent assembly already evaluated the residual on this graph.
-                    const auto Rdp =
-                        torch::autograd::grad({system.m_force.dot(W1_tensor)}, {parameters}, {}, true, true, true)
-                            .front();
-                    if (Rdp.defined())
-                    {
-                        obj_part_y = obj_part_y - Rdp[idx_now];
-                    }
-                }
             }
-            const auto wKdpKinv_tensor =
-                wKdp.abs().sum().item<double>() > 1e-8 ? K_solver->solve(wKdp) : torch::zeros_like(wKdp);
-            K_solver.reset();
-            const auto obj_part_x = ((W0_tensor + wKdpKinv_tensor) * R_grad).sum();
-            const auto obj_total = obj_part_x + obj_part_y;
-            if (obj_total.requires_grad())
-            {
-                torch::autograd::backward({obj_total}, {}, idx + 1 < steps.size(), false, {design_vars_grad});
-            }
+            // The displacement partial now includes the Jacobian correction. Solve their sum once.
+            const auto adjoint = solver->solve(-gc.grad());
+            solver.reset();
+            torch::autograd::backward({residual}, {adjoint}, idx + 1 < steps.size(), false, {design_vars_grad});
         }
         return design_vars_grad.grad().defined() ? design_vars_grad.grad().clone().detach()
                                                  : torch::zeros_like(design_vars_grad);

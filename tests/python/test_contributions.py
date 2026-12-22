@@ -177,6 +177,67 @@ class Contributions(unittest.TestCase):
         controller.initialize()
         self.assertEqual(solver.get_linear_solver_backend(), "not_run")
 
+    @unittest.skipUnless(fe.sensitivity.is_available(), "Sensitivity module disabled")
+    def test_multistep_jacobian_sensitivity(self):
+        """Couple displacements and different Jacobian columns across two steps."""
+        steps = ["second", "pressure"]
+        columns = {"pressure": {"force": [2, 0]}, "second": {"load": [0]}}
+
+        def solve(height):
+            controller = model(height)
+            controller.definition.boundaries["hinge"].components = (3, 4, 5)
+            controller.definition.add_load(fe.ConcentrateForceDefinition("rp"), "force")
+            controller.solver.get_step("pressure").set_load_parameters(
+                "force", fe.ConcentrateForceParameters([0.005, 0, -0.03])
+            )
+            controller.solver.add_step(
+                fe.WorkCondition(
+                    "second",
+                    {
+                        "force": fe.ConcentrateForceParameters([-0.012, 0.003, 0.02]),
+                        "load": fe.PressureParameters(0.04),
+                    },
+                )
+            )
+            results = controller.solve()
+            self.assertTrue(all(r.converged for r in results))
+            analyzer = fe.StaticSensitivityAnalyzer(controller.definition, results)
+            return analyzer, controller.definition.get_part("P").parameters.nodes, results
+
+        def objective(first, second, force, pressure):
+            return (first + force[:, 0]).dot(second + force[:, 1] + pressure[:, 0])
+
+        def evaluate(height):
+            analyzer, _, (first, second) = solve(height)
+            blocks = analyzer.get_jacobian(steps)
+            return objective(
+                first.gc,
+                second.gc,
+                blocks["pressure"]["force"][:, [2, 0]],
+                blocks["second"]["load"],
+            )
+
+        def coupled(states):
+            first, second = states["pressure"], states["second"]
+            self.assertEqual(first.jacobian["force"].shape, (3, 2))
+            return objective(
+                first.gc, second.gc, first.jacobian["force"], second.jacobian["load"]
+            )
+
+        analyzer, design, _ = solve(1.0)
+        gradient = analyzer.get_jacobian_sensitivity(
+            steps, columns, design, apply_design, coupled
+        )
+        h = 1.0e-5
+        finite = (evaluate(1 + h) - evaluate(1 - h)) / (2 * h)
+        torch.testing.assert_close(gradient[3, 2], finite, rtol=1.0e-5, atol=1.0e-8)
+
+        # A change of objective units must scale even very small Jacobian partials.
+        scaled = analyzer.get_jacobian_sensitivity(
+            steps, columns, design, apply_design, lambda states: 1e-12 * coupled(states)
+        )
+        torch.testing.assert_close(scaled * 1e12, gradient, rtol=1e-9, atol=1e-12)
+
 
 if __name__ == "__main__":
     unittest.main()
