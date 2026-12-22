@@ -304,11 +304,15 @@ namespace
             { return modulus(p_states) + p_states.at("a").m_gc.sum() - p_states.at("b").m_gc.sum(); });
         check_close(with_direct, standard + 1.);
 
-        // Python skips W1 when the column's absolute objective gradient sums to less than 1e-8.
-        const auto negligible =
-            analyzer.get_jacobian_sensitivity({"a"}, {"p"}, design, apply, [](const auto &p_states)
-                                              { return 1e-9 * p_states.at("a").m_jacobian.at("p").sum(); });
-        TORCH_CHECK(negligible.item<double>() == 0.);
+        // A small Jacobian partial still contributes to the derivative in the original units.
+        const auto scaled_response = [&](double scale)
+        {
+            return analyzer.get_jacobian_sensitivity({"a"}, {"p"}, design, apply, [scale](const auto &p_states)
+                                                     { return scale * p_states.at("a").m_jacobian.at("p").sum(); });
+        };
+        const auto response = scaled_response(1.);
+        TORCH_CHECK(response.abs().item<double>() > 0.);
+        check_close(scaled_response(1e-9) * 1e9, response);
 
         bool missing_gc = false;
         try

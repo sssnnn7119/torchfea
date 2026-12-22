@@ -108,7 +108,7 @@
 | [`add_result(p_result)`](../../modules/sensitivity/sensitivity_analyzer.h#L53)                                                              | 核对模型哈希，按名称保存工况结果                                     |
 | [`get_jacobian(p_steps, p_loads)`](../../modules/sensitivity/sensitivity_analyzer.h#L61)                                                    | 计算各工况的 GC 对指定载荷参数的导数矩阵                             |
 | [`get_sensitivity(p_steps, p_design, p_apply_design, p_objective)`](../../modules/sensitivity/sensitivity_analyzer.h#L71)                   | 逐工况分解刚度并累加标量目标的设计梯度                               |
-| [`get_jacobian_sensitivity(p_steps, p_loads, p_design, p_apply_design, p_objective, p_columns)`](../../modules/sensitivity/sensitivity_analyzer.h#L90) | 对含载荷响应矩阵的目标求设计梯度。多工况反向求解时逐个重算刚度和分解 |
+| [`get_jacobian_sensitivity(p_steps, p_loads, p_design, p_apply_design, p_objective, p_columns)`](../../modules/sensitivity/sensitivity_analyzer.h#L90) | 对含载荷响应矩阵的目标求设计梯度。每个工况的正向和伴随求解共用刚度分解 |
 | 私有 · [`_build_assembly(p_design, p_apply_design)`](../../modules/sensitivity/sensitivity_analyzer.h#L101)                                 | 从定义构建数值或可微 CPU 装配，分配自由度并准备计算数据              |
 | 私有 · [`_get_results(p_steps, p_loads)`](../../modules/sensitivity/sensitivity_analyzer.h#L110)                                            | 按名称筛选已收敛步骤，核对指定载荷                                   |
 
